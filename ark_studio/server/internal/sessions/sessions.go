@@ -128,8 +128,9 @@ type Session struct {
 	codexAgentsSeen map[string]string
 	// A Codex app server (codex_app.go): the requests waiting for an
 	// answer, and the turn to run with codex exec if it does not start.
-	codexWait  map[int64]chan *pyjson.Object
-	codexRetry func()
+	codexWait             map[int64]chan *pyjson.Object
+	codexRetry            func()
+	codexFallbackPreamble string
 	// An Antigravity ACP server (antigravity_acp.go): pending RPC waiters,
 	// in-memory rules reminder (not serialized to meta.json), and fallback
 	// retry to `agy -p` if ACP fails to initialize.
@@ -230,8 +231,8 @@ type Manager struct {
 	tcache     transcriptCaches
 	tokBuckets tokenBucketCaches
 	stream     streamState
-	Root      string
-	IdleAfter time.Duration
+	Root       string
+	IdleAfter  time.Duration
 	// Set by the server after Open.
 	Presets        []*pyjson.Object
 	StripEnvValues []string
@@ -363,7 +364,7 @@ func (m *Manager) presetByID(id string) *pyjson.Object {
 			return p
 		}
 	}
-	return nil
+	return resolveGenericACPPreset(id)
 }
 
 func (m *Manager) all() []*Session {

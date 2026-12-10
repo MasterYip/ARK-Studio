@@ -177,7 +177,9 @@ public final class Transcript {
             JSONObject item = items.optJSONObject(index);
             if (item == null) continue;
             String type = item.optString("type", "");
-            String id = item.optString("id", String.valueOf(index));
+            String rawId = item.optString("id", "").trim();
+            String id = !rawId.isEmpty() ? rawId
+                    : ("error".equals(type) ? stableErrorKey(item) : String.valueOf(index));
             if (type.equals("tool")) {
                 if (tools == null) {
                     tools = new ArrayList<>();
@@ -203,6 +205,16 @@ public final class Transcript {
             blocks.add(new Block(kind, id, item, null, null));
         }
         return blocks;
+    }
+
+    private static String stableErrorKey(JSONObject item) {
+        String at = item.optString("at", "");
+        String text = item.optString("text", "");
+        long h = 0xcbf29ce484222325L;
+        for (int i = 0; i < at.length(); i++) { h ^= at.charAt(i); h *= 0x100000001b3L; }
+        h ^= 0xffL; h *= 0x100000001b3L;
+        for (int i = 0; i < text.length(); i++) { h ^= text.charAt(i); h *= 0x100000001b3L; }
+        return "err-" + Long.toHexString(h) + "-" + text.length();
     }
 
     private static void separator(List<Block> blocks, JSONObject item) {

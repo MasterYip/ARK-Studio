@@ -78,6 +78,9 @@
     <string name="about_af_hit">Harbin Institute of Technology</string>
     <string name="about_af_sii">Shanghai Innovation Institute</string>
     <string name="about_af_sftr">SFTR</string>
+    <string name="about_acknowledgements">Acknowledgements</string>
+    <string name="about_acknowledgements_summary">Inspired by Cordis, Paseo, Drover, Danus, Obsidian, LabWeft, DS-Bot, VS Code and Lucide; integrates coding-agent harnesses and ACP/MCP protocols; adapts author prior work and research skills; built on open-source libraries.</string>
+    <string name="about_acknowledgements_link">Read full ACKNOWLEDGEMENTS.md ›</string>
     <string name="about_install_perm_label">Install unknown apps</string>
     <string name="about_install_perm_granted">Allowed</string>
     <string name="about_install_perm_needed">Not allowed</string>
@@ -87,7 +90,7 @@
     <string name="about_link_releases">Latest release</string>
     <string name="about_link_docs">Documentation</string>
     <string name="about_link_issues">Report an issue</string>
-    <string name="about_link_attribution">Attribution</string>
+    <string name="about_link_attribution">Acknowledgements</string>
     <string name="about_copy_diag">Copy version &amp; diagnostics</string>
     <string name="about_diag_copied">Version &amp; diagnostics copied</string>
     <string name="about_open_release_notes">Release notes</string>

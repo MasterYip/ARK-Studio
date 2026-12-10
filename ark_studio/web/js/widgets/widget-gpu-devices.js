@@ -12,7 +12,9 @@ import {
   gpuJobStateLabel, gpuLoadBarColor, openDeckMenu, renderDeckMoreButton,
   statusDotClass, variantSwitcher,
 } from "./widget-shared.js";
-import { buildDeviceItemMenuItems, buildGpuServerMenuItems } from "./widget-menus.js";
+import {
+  buildDeviceItemMenuItems, buildDevicesBoardMenuItems, buildGpuBoardMenuItems, buildGpuServerMenuItems,
+} from "./widget-menus.js";
 
 // --------------------------------------------------------- Layer 2B: GPU
 export function renderGpuQueueList(pulse, {

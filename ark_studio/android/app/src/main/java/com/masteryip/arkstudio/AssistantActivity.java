@@ -14,11 +14,8 @@ import static com.masteryip.arkstudio.SessionIcons.Shape.MORE;
 import static com.masteryip.arkstudio.SessionIcons.Shape.PLUS;
 import static com.masteryip.arkstudio.SessionIcons.Shape.SPARKLES;
 import static com.masteryip.arkstudio.SessionIcons.Shape.STOP;
-import static com.masteryip.arkstudio.SessionIcons.Shape.TERMINAL;
 import static com.masteryip.arkstudio.SessionIcons.Shape.X;
 
-import android.animation.Animator;
-import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.ClipData;
@@ -27,13 +24,9 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -55,7 +48,6 @@ import androidx.core.view.ContentInfoCompat;
 import androidx.core.view.ViewCompat;
 
 import com.masteryip.arkstudio.model.AssistantAttachments;
-import com.masteryip.arkstudio.model.Markdown;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
@@ -70,8 +62,10 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * The current account's unified cross-project ARK Assistant conversation, aligned with web
@@ -87,6 +81,8 @@ import java.util.Locale;
 public final class AssistantActivity extends BaseActivity {
     private static final int REQ_PICK_FILES = 911;
     private static final int REQ_PICK_IMAGES = 912;
+    private static final int INITIAL_VISIBLE_MESSAGES = 20;
+    private static final int OLDER_MESSAGES_PAGE = 30;
 
     private static final int[] PROMPTS = {
             R.string.assistant_suggest_1,
@@ -105,25 +101,17 @@ public final class AssistantActivity extends BaseActivity {
     private LinearLayout attachmentTray;
     private TextView statusDot;
     private TextView scopeChip;
-    private TextView phase;
-    private TextView liveStateBadge;
-    private LinearLayout liveAnswerBox;
-    private LinearLayout liveDetails;
-    private final Handler liveHandler = new Handler(Looper.getMainLooper());
-    private String renderedLiveAnswer = "";
-    private long lastLiveMarkdownAtMs;
-    private boolean liveMarkdownPending;
-    private final Runnable flushLiveMarkdown = () -> {
-        liveMarkdownPending = false;
-        renderLiveAnswerNow();
-    };
-    private final List<Animator> liveAnimators = new ArrayList<>();
+    private AssistantLiveUi liveUi;
+    private SessionScrollController scrollController;
     private final List<AssistantAttachments.Draft> stagedAttachments = new ArrayList<>();
+    private final Set<String> expandedHistorySections = new HashSet<>();
+    private String historyAccountScope = "";
     private ObjectAnimator headerDotAnimator;
     private int painted = -1;
-    private boolean follow = true;
-    private boolean showThoughts;
-    private boolean showTools;
+    private int visibleLimit = INITIAL_VISIBLE_MESSAGES;
+    private boolean loadingOlder;
+    private String lastControlsSignature = "";
+    private int lastStatusDotColor = Integer.MIN_VALUE;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -132,6 +120,18 @@ public final class AssistantActivity extends BaseActivity {
         buildWorkspaceFrame(getString(R.string.web_assistant), MobileWorkspaceBar.Workspace.ASSISTANT);
         thread = AssistantThread.get();
         thread.bindScreen(session, threadListener);
+        syncExpandedScope();
+        liveUi = new AssistantLiveUi(this, new AssistantLiveUi.Host() {
+            @Override
+            public void onOpenUnit(String projectId, String projectName, String uid) {
+                openProjectDestination(projectId, projectName, NodeActivity.intent(AssistantActivity.this, uid));
+            }
+
+            @Override
+            public void onUserToggleSection() {
+                if (scrollController != null) scrollController.markInPlaceToggle();
+            }
+        });
 
         buildAssistantHeader();
         content.setPadding(dp(10), dp(6), dp(10), dp(12));
@@ -146,10 +146,8 @@ public final class AssistantActivity extends BaseActivity {
             buildComposer(state);
         }
 
-        scroll.setOnScrollChangeListener((View v, int x, int y, int ox, int oy) -> {
-            if (y < oy) follow = false;
-            if (!scroll.canScrollVertically(1)) follow = true;
-        });
+        scrollController = new SessionScrollController(
+                this, stage, scroll, content, message, this::loadOlderMessages);
 
         if (!thread.loaded && !thread.busy && !thread.loading && thread.loadFailure == null) reload();
         else paint();
@@ -160,11 +158,19 @@ public final class AssistantActivity extends BaseActivity {
         super.onResume();
         if (thread != null && session != null) {
             thread.setScreenActive(true, session);
+            syncExpandedScope();
+            paint();
             if (!thread.busy && !thread.loading) {
                 thread.load(api, true, true);
-            } else {
-                paint();
             }
+        }
+    }
+
+    private void syncExpandedScope() {
+        String scope = session == null ? "" : (session.serverUrl + "\n" + session.user);
+        if (!scope.equals(historyAccountScope)) {
+            historyAccountScope = scope;
+            expandedHistorySections.clear();
         }
     }
 
@@ -177,15 +183,13 @@ public final class AssistantActivity extends BaseActivity {
             }
             thread.setScreenActive(false, null);
         }
-        cancelLiveMarkdownFlush();
-        stopLiveAnimations();
+        if (liveUi != null) liveUi.stopAnimationsAndTimer();
         updateHeaderDotPulse(false);
     }
 
     @Override
     protected void onDestroy() {
-        cancelLiveMarkdownFlush();
-        stopLiveAnimations();
+        if (liveUi != null) liveUi.detachMount();
         updateHeaderDotPulse(false);
         if (thread != null) thread.unbindScreen(threadListener);
         super.onDestroy();
@@ -557,19 +561,27 @@ public final class AssistantActivity extends BaseActivity {
         boolean busy = thread != null && thread.busy;
         boolean stopping = thread != null && thread.stopping;
         boolean hasText = !message.getText().toString().trim().isEmpty();
-        boolean hasAtts = !stagedAttachments.isEmpty();
+        int attCount = stagedAttachments.size();
+        boolean hasAtts = attCount > 0;
         boolean hasPayload = hasText || hasAtts;
+        boolean readOnly = session.isReadOnly();
+        String ctxLabel = hasAtts
+                ? getString(R.string.assistant_attach_count, attCount, AssistantAttachments.MAX_COUNT)
+                : defaultContextLabel();
+
+        String sig = (busy ? "1" : "0") + (stopping ? "1" : "0") + (hasText ? "1" : "0")
+                + (readOnly ? "1" : "0") + "|" + attCount + "|" + ctxLabel;
+        if (sig.equals(lastControlsSignature)) return;
+        lastControlsSignature = sig;
 
         message.setHint(getString(busy ? R.string.assistant_prompt_running : R.string.assistant_prompt));
 
         if (contextTag != null) {
-            contextTag.setText(hasAtts
-                    ? getString(R.string.assistant_attach_count, stagedAttachments.size(), AssistantAttachments.MAX_COUNT)
-                    : defaultContextLabel());
+            contextTag.setText(ctxLabel);
             contextTag.setTextColor(hasAtts ? Ui.accent(this) : Ui.faint(this));
         }
 
-        boolean canAttach = !session.isReadOnly() && !stopping && stagedAttachments.size() < AssistantAttachments.MAX_COUNT;
+        boolean canAttach = !readOnly && !stopping && attCount < AssistantAttachments.MAX_COUNT;
         if (addFileBtn != null) {
             addFileBtn.setEnabled(canAttach);
             addFileBtn.setAlpha(canAttach ? 1f : 0.45f);
@@ -580,19 +592,19 @@ public final class AssistantActivity extends BaseActivity {
         }
 
         if (busy && !hasPayload) {
-            boolean canStop = !session.isReadOnly() && !stopping;
+            boolean canStop = !readOnly && !stopping;
             sendBtn.setEnabled(canStop);
             sendBtn.setContentDescription(getString(stopping ? R.string.assistant_stopping : R.string.assistant_stop));
             sendBtn.setImageDrawable(new SessionIcons(this, STOP, Ui.cardColor(this), 16));
             sendBtn.setBackground(Ui.rounded(canStop ? Ui.text(this) : Ui.faint(this), 0, this, 30));
         } else if (busy) {
-            boolean canSteer = !session.isReadOnly() && !stopping;
+            boolean canSteer = !readOnly && !stopping;
             sendBtn.setEnabled(canSteer);
             sendBtn.setContentDescription(getString(R.string.assistant_steer_send));
             sendBtn.setImageDrawable(new SessionIcons(this, ARROW_UP, Ui.cardColor(this), 19));
             sendBtn.setBackground(Ui.rounded(canSteer ? Ui.accent(this) : Ui.faint(this), 0, this, 30));
         } else {
-            boolean canSend = !session.isReadOnly() && hasPayload;
+            boolean canSend = !readOnly && hasPayload;
             sendBtn.setEnabled(canSend);
             sendBtn.setContentDescription(getString(R.string.send));
             sendBtn.setImageDrawable(new SessionIcons(this, ARROW_UP, Ui.cardColor(this), 19));
@@ -620,23 +632,15 @@ public final class AssistantActivity extends BaseActivity {
         stagedAttachments.clear();
         renderAttachmentTray();
         message.setText("");
-        if (!thread.busy) {
-            showThoughts = false;
-            showTools = false;
+        if (!thread.busy && liveUi != null) {
+            liveUi.resetUserTogglesForNewTurn();
         }
-        follow = true;
+        if (scrollController != null) scrollController.onMessageSent();
         String fallbackLabel = batch.isEmpty()
                 ? ""
                 : getString(R.string.assistant_attach_only, AssistantAttachments.joinNames(batch));
         thread.send(Accounts.client(session), text, batch, fallbackLabel);
         paintControls();
-    }
-
-    private void stopLiveAnimations() {
-        for (Animator anim : liveAnimators) {
-            if (anim != null) anim.cancel();
-        }
-        liveAnimators.clear();
     }
 
     private void updateHeaderDotPulse(boolean active) {
@@ -658,44 +662,6 @@ public final class AssistantActivity extends BaseActivity {
         }
     }
 
-    private LinearLayout buildPulseDots(int color, int dotDp) {
-        LinearLayout dots = Ui.row(this);
-        dots.setGravity(Gravity.CENTER_VERTICAL);
-        int size = dp(dotDp);
-        for (int i = 0; i < 3; i++) {
-            View dot = new View(this);
-            GradientDrawable gd = new GradientDrawable();
-            gd.setShape(GradientDrawable.OVAL);
-            gd.setColor(color);
-            dot.setBackground(gd);
-            dots.addView(dot, Ui.margins(this, size, size, i == 0 ? 0 : 3, 0, 0, 0));
-
-            ObjectAnimator alpha = ObjectAnimator.ofFloat(dot, View.ALPHA, 0.28f, 1f);
-            alpha.setDuration(550L);
-            alpha.setStartDelay(i * 150L);
-            alpha.setRepeatMode(ValueAnimator.REVERSE);
-            alpha.setRepeatCount(ValueAnimator.INFINITE);
-
-            ObjectAnimator sx = ObjectAnimator.ofFloat(dot, View.SCALE_X, 0.78f, 1.16f);
-            sx.setDuration(550L);
-            sx.setStartDelay(i * 150L);
-            sx.setRepeatMode(ValueAnimator.REVERSE);
-            sx.setRepeatCount(ValueAnimator.INFINITE);
-
-            ObjectAnimator sy = ObjectAnimator.ofFloat(dot, View.SCALE_Y, 0.78f, 1.16f);
-            sy.setDuration(550L);
-            sy.setStartDelay(i * 150L);
-            sy.setRepeatMode(ValueAnimator.REVERSE);
-            sy.setRepeatCount(ValueAnimator.INFINITE);
-
-            AnimatorSet set = new AnimatorSet();
-            set.playTogether(alpha, sx, sy);
-            set.start();
-            liveAnimators.add(set);
-        }
-        return dots;
-    }
-
     private Button button(LinearLayout row, int label, Runnable action) {
         Button button = Ui.button(this, getString(label), false, false);
         button.setOnClickListener(v -> action.run());
@@ -709,7 +675,11 @@ public final class AssistantActivity extends BaseActivity {
                 .setTitle(R.string.assistant_clear_history)
                 .setMessage(R.string.assistant_clear_confirm)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.assistant_clear_history, (d, w) -> thread.clear(api))
+                .setPositiveButton(R.string.assistant_clear_history, (d, w) -> {
+                    visibleLimit = INITIAL_VISIBLE_MESSAGES;
+                    expandedHistorySections.clear();
+                    thread.clear(api);
+                })
                 .show();
     }
 
@@ -761,8 +731,34 @@ public final class AssistantActivity extends BaseActivity {
         sheet.show();
     }
 
+    private void loadOlderMessages() {
+        if (thread == null || loadingOlder || content.isLayoutRequested()) return;
+        int total = thread.messages.length();
+        if (visibleLimit >= total) return;
+        loadingOlder = true;
+        if (scrollController != null) scrollController.captureOlderAnchor();
+        visibleLimit = Math.min(total, visibleLimit + OLDER_MESSAGES_PAGE);
+        painted = -1;
+        paint();
+    }
+
+    private void renderOlderBanner() {
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER);
+        row.setPadding(0, dp(4), 0, dp(6));
+        TextView btn = Ui.mediumLabel(this, getString(R.string.session_older), 12f, Ui.accent(this));
+        btn.setBackground(Ui.rounded(Ui.cardColor(this), Ui.border(this), this, 999));
+        btn.setPadding(dp(14), dp(6), dp(14), dp(6));
+        Ui.clickable(btn, v -> loadOlderMessages());
+        row.addView(btn, Ui.lp(Ui.WRAP, Ui.WRAP));
+        content.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+    }
+
     private void paint() {
+        if (isFinishing() || isDestroyed() || thread == null || !thread.isScreenActive()) return;
+        syncExpandedScope();
         paintControls();
+        if (!thread.loading) doneRefreshing();
         if (statusDot != null) {
             boolean avail = thread.harness == null || thread.harness.optBoolean("available", true);
             int dotColor = thread.busy
@@ -770,141 +766,60 @@ public final class AssistantActivity extends BaseActivity {
                     : thread.hasActiveError()
                     ? Ui.semErrorSolid(this)
                     : (avail ? Ui.ok(this) : Ui.muted(this));
-            statusDot.setTextColor(dotColor);
+            if (dotColor != lastStatusDotColor) {
+                lastStatusDotColor = dotColor;
+                statusDot.setTextColor(dotColor);
+            }
             updateHeaderDotPulse(thread.busy);
         }
 
         if (painted != thread.revision) {
             painted = thread.revision;
-            if (!thread.loading) doneRefreshing();
-            stopLiveAnimations();
+            boolean wasLoadingOlder = loadingOlder;
+            int prevY = scroll.getScrollY();
+            if (scrollController != null) scrollController.beginRebuild();
+            if (liveUi != null) liveUi.detachMount();
             content.removeAllViews();
-            cancelLiveMarkdownFlush();
-            phase = null;
-            liveStateBadge = null;
-            liveAnswerBox = null;
-            liveDetails = null;
-            renderedLiveAnswer = "";
 
             if (!thread.loaded && thread.loading && !thread.busy) {
                 showLoading();
+                if (scrollController != null) scrollController.endRebuild(false, 0);
+                if (wasLoadingOlder) scroll.postOnAnimation(() -> loadingOlder = false);
                 return;
             }
             if (thread.loadFailure != null && thread.messages.length() == 0 && !thread.busy) {
                 content.addView(stateView(this, thread.loadFailure, this::reload));
             }
             if (thread.loaded && thread.messages.length() == 0 && !thread.busy && thread.turnError == null) {
+                visibleLimit = INITIAL_VISIBLE_MESSAGES;
                 renderEmptyWelcome();
             }
-            for (int i = 0; i < thread.messages.length(); i++) {
+            int total = thread.messages.length();
+            int start = Math.max(0, total - visibleLimit);
+            if (start > 0) {
+                renderOlderBanner();
+            }
+            for (int i = start; i < total; i++) {
                 JSONObject item = thread.messages.optJSONObject(i);
-                if (item != null) renderMessageItem(item);
+                if (item != null) renderMessageItem(item, i);
             }
             if (!thread.busy && thread.turnError != null) {
                 renderTurnErrorCard(thread.turnError);
             }
-            if (thread.busy) {
+            if (thread.busy && liveUi != null) {
                 String speaker = (thread.harness != null && !thread.harness.optString("label").isEmpty())
                         ? thread.harness.optString("label")
                         : getString(R.string.web_assistant);
-                LinearLayout liveCard = buildAssistantCardShell(
-                        speaker,
-                        getString(thread.stopping ? R.string.assistant_stopping : R.string.assistant_background_running),
-                        null, true);
-                LinearLayout phaseRow = Ui.row(this);
-                phaseRow.setGravity(Gravity.CENTER_VERTICAL);
-                phaseRow.addView(buildPulseDots(Ui.accent(this), 4), Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 7, 0));
-                phase = Ui.mediumLabel(this, "", 12f, Ui.accent(this));
-                phaseRow.addView(phase, Ui.lp(0, Ui.WRAP, 1));
-                liveCard.addView(phaseRow, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
-
-                liveDetails = Ui.column(this);
-                liveCard.addView(liveDetails, Ui.lp(Ui.MATCH, Ui.WRAP));
-
-                liveAnswerBox = Ui.column(this);
-                liveCard.addView(liveAnswerBox, Ui.lp(Ui.MATCH, Ui.WRAP));
-
-                if (thread.steerError != null) {
-                    liveCard.addView(buildSteerErrorBanner(thread.steerError),
-                            Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
-                }
+                LinearLayout liveAnswerCard = buildAssistantCardShell(speaker, null, null, true, false);
+                View steerBanner = thread.steerError != null ? buildSteerErrorBanner(thread.steerError) : null;
+                liveUi.mountLiveTimeline(content, liveAnswerCard, steerBanner);
             }
+            if (scrollController != null) scrollController.endRebuild(wasLoadingOlder, prevY);
+            if (wasLoadingOlder) scroll.postOnAnimation(() -> loadingOlder = false);
         }
-        if (thread.busy && phase != null) {
-            if (liveStateBadge != null) {
-                liveStateBadge.setText(getString(thread.stopping
-                        ? R.string.assistant_stopping
-                        : R.string.assistant_background_running));
-            }
-            String livePhaseText;
-            if (thread.stopping) {
-                livePhaseText = getString(R.string.assistant_stopping);
-            } else if (!thread.phase.isEmpty()) {
-                livePhaseText = thread.phase;
-            } else {
-                livePhaseText = getString(thread.answer.length() == 0
-                        ? R.string.assistant_thinking
-                        : R.string.assistant_writing);
-            }
-            phase.setText(livePhaseText);
-            scheduleLiveAnswerRender();
-            liveDetails.removeAllViews();
-            if (thread.reasoning.length() > 0) {
-                View chip = buildToggleChip(getString(R.string.assistant_reasoning), showThoughts,
-                        () -> { showThoughts = !showThoughts; paint(); });
-                liveDetails.addView(chip, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 5));
-                if (showThoughts) {
-                    TextView tv = Ui.body(this, thread.reasoning);
-                    tv.setTextSize(12.5f);
-                    tv.setTextColor(Ui.muted(this));
-                    liveDetails.addView(tv, Ui.margins(this, Ui.MATCH, Ui.WRAP, 6, 0, 0, 6));
-                }
-            }
-            if (!thread.steps.isEmpty()) {
-                View chip = buildToggleChip(getString(R.string.assistant_tool_steps, thread.steps.size()), showTools,
-                        () -> { showTools = !showTools; paint(); });
-                liveDetails.addView(chip, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 5));
-                if (showTools) {
-                    for (JSONObject step : thread.steps.values()) tool(liveDetails, step);
-                }
-            }
+        if (thread.busy && liveUi != null && liveUi.isMounted()) {
+            liveUi.updateLive(thread.live, session.projectId);
         }
-        if (follow) scroll.post(() -> { if (follow) scroll.fullScroll(View.FOCUS_DOWN); });
-    }
-
-    private void cancelLiveMarkdownFlush() {
-        liveHandler.removeCallbacks(flushLiveMarkdown);
-        liveMarkdownPending = false;
-    }
-
-    private void scheduleLiveAnswerRender() {
-        if (liveAnswerBox == null || thread == null) return;
-        String raw = thread.answer.toString();
-        if (raw.equals(renderedLiveAnswer)) return;
-        long now = SystemClock.uptimeMillis();
-        long elapsed = now - lastLiveMarkdownAtMs;
-        if (renderedLiveAnswer.isEmpty() || elapsed >= 90L) {
-            cancelLiveMarkdownFlush();
-            renderLiveAnswerNow();
-        } else if (!liveMarkdownPending) {
-            liveMarkdownPending = true;
-            liveHandler.postDelayed(flushLiveMarkdown, Math.max(16L, 90L - elapsed));
-        }
-    }
-
-    private void renderLiveAnswerNow() {
-        if (liveAnswerBox == null || thread == null || isFinishing() || isDestroyed()) return;
-        String raw = thread.answer.toString();
-        if (raw.equals(renderedLiveAnswer)) return;
-        renderedLiveAnswer = raw;
-        lastLiveMarkdownAtMs = SystemClock.uptimeMillis();
-        liveAnswerBox.removeAllViews();
-        if (raw.isEmpty()) return;
-        String prepared = Markdown.prepareStreamingMarkdown(SimpleSearchActivity.normalizeAiMarkdown(raw));
-        liveAnswerBox.addView(
-                MarkdownView.renderNative(this, prepared, href -> Links.open(this, href)),
-                Ui.lp(Ui.MATCH, Ui.WRAP));
-        if (follow) scroll.post(() -> { if (follow) scroll.fullScroll(View.FOCUS_DOWN); });
     }
 
     private void renderTurnErrorCard(AssistantThread.ErrorNotice err) {
@@ -950,7 +865,7 @@ public final class AssistantActivity extends BaseActivity {
             retryChip.setBackground(Ui.rounded(Ui.semErrorSolid(this), 0, this, 999));
             retryChip.setPadding(dp(11), dp(4), dp(11), dp(4));
             Ui.clickable(retryChip, v -> {
-                follow = true;
+                if (scrollController != null) scrollController.onMessageSent();
                 thread.retryTurnError(Accounts.client(session));
             });
             actionsRow.addView(retryChip, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
@@ -1125,7 +1040,8 @@ public final class AssistantActivity extends BaseActivity {
     }
 
     /** Full-width assistant card with compact header copy icon. */
-    private LinearLayout buildAssistantCardShell(String speaker, String when, String copyPayload, boolean live) {
+    private LinearLayout buildAssistantCardShell(
+            String speaker, String when, String copyPayload, boolean live, boolean attachToContent) {
         LinearLayout card = Ui.column(this);
         int border = live
                 ? ColorUtils.setAlphaComponent(Ui.accent(this), Ui.isDark(this) ? 115 : 85)
@@ -1146,7 +1062,6 @@ public final class AssistantActivity extends BaseActivity {
 
         if (when != null && !when.isEmpty()) {
             TextView whenTv = Ui.label(this, when, 10.5f, live ? Ui.accent(this) : Ui.faint(this), live);
-            if (live) liveStateBadge = whenTv;
             head.addView(whenTv, Ui.margins(this, Ui.WRAP, Ui.WRAP, 4, 0, 2, 0));
         }
         if (copyPayload != null && !copyPayload.isEmpty()) {
@@ -1155,11 +1070,13 @@ public final class AssistantActivity extends BaseActivity {
         }
         card.addView(head, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
 
-        content.addView(card, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 3, 0, 6));
+        if (attachToContent) {
+            content.addView(card, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 3, 0, 6));
+        }
         return card;
     }
 
-    private void renderMessageItem(JSONObject item) {
+    private void renderMessageItem(JSONObject item, int index) {
         boolean assistant = "assistant".equals(item.optString("role"));
         String body = item.optString("content");
         String when = Fmt.ago(this, item.optString("at"));
@@ -1168,37 +1085,44 @@ public final class AssistantActivity extends BaseActivity {
             renderUserBubble(body, when, meta);
             return;
         }
+        String rawId = item.isNull("id") ? "" : item.optString("id", "").trim();
+        String msgId = (!rawId.isEmpty() && !"0".equals(rawId))
+                ? rawId
+                : (item.optString("at", "") + "#" + index);
+        String reasoning = meta == null ? "" : meta.optString("reasoning");
+        JSONArray tools = item.optJSONArray("tools");
+        boolean hasReasoning = !reasoning.trim().isEmpty();
+        boolean hasTools = tools != null && tools.length() > 0;
+        boolean interrupted = meta != null && meta.optBoolean("interrupted", false);
+        String error = meta == null ? "" : meta.optString("error");
+
+        // Standalone Session-style reasoning & tool activity rows above the answer card
+        if (liveUi != null && hasReasoning) {
+            liveUi.addCompletedReasoningSection(content, reasoning, msgId + ":reasoning", expandedHistorySections);
+        }
+        if (liveUi != null && hasTools) {
+            liveUi.addCompletedToolsSection(content, tools, session.projectId, msgId + ":tools", expandedHistorySections);
+        }
+
+        boolean needCard = !body.isEmpty() || interrupted || !error.isEmpty() || (!hasReasoning && !hasTools);
+        if (!needCard) return;
+
         String who = getString(R.string.web_assistant);
         String speaker = meta != null && !meta.optString("harness").isEmpty() ? meta.optString("harness") : who;
-        LinearLayout card = buildAssistantCardShell(speaker, when, body, false);
-
-        if (meta != null && !meta.optString("reasoning").isEmpty()) {
-            TextView thoughts = Ui.body(this, meta.optString("reasoning"));
-            thoughts.setTextSize(12.5f);
-            thoughts.setTextColor(Ui.muted(this));
-            addCollapsibleSection(card, getString(R.string.assistant_reasoning), thoughts);
-        }
-        JSONArray tools = item.optJSONArray("tools");
-        if (tools != null && tools.length() > 0) {
-            LinearLayout list = Ui.column(this);
-            for (int i = 0; i < tools.length(); i++) {
-                if (tools.optJSONObject(i) != null) tool(list, tools.optJSONObject(i));
-            }
-            addCollapsibleSection(card, getString(R.string.assistant_tool_steps, tools.length()), list);
-        }
+        LinearLayout card = buildAssistantCardShell(speaker, when, body, false, true);
 
         if (!body.isEmpty()) {
             card.addView(MarkdownView.render(this, SimpleSearchActivity.normalizeAiMarkdown(body),
                     href -> Links.open(this, href)));
         }
-        if (meta != null && meta.optBoolean("interrupted", false)) {
+        if (interrupted) {
             TextView stopped = Ui.label(this, getString(R.string.assistant_stopped_badge), 11f, Ui.muted(this), true);
             stopped.setBackground(Ui.rounded(Ui.color(this, R.color.ark_secondary_bg), Ui.border(this), this, 999));
             stopped.setPadding(dp(9), dp(3), dp(9), dp(3));
             card.addView(stopped, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 7, 0, 0));
         }
-        if (meta != null && !meta.optString("error").isEmpty()) {
-            TextView err = Ui.body(this, meta.optString("error"));
+        if (!error.isEmpty()) {
+            TextView err = Ui.body(this, error);
             err.setTextColor(Ui.danger(this));
             err.setTextSize(12.5f);
             err.setBackground(Ui.rounded(Ui.dangerSoft(this), Ui.danger(this), this, 8));
@@ -1207,72 +1131,11 @@ public final class AssistantActivity extends BaseActivity {
         }
     }
 
-    private View buildToggleChip(String label, boolean open, Runnable onToggle) {
-        LinearLayout header = Ui.row(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setBackground(Ui.rounded(Ui.color(this, R.color.ark_secondary_bg), Ui.border(this), this, 8));
-        header.setPadding(dp(9), dp(5), dp(9), dp(5));
-        ImageView glyph = new ImageView(this);
-        glyph.setImageDrawable(new SessionIcons(this, TERMINAL, Ui.muted(this), 13));
-        header.addView(glyph, Ui.margins(this, dp(16), dp(16), 0, 0, 6, 0));
-        header.addView(Ui.mediumLabel(this, label, 12f, Ui.muted(this)), Ui.lp(0, Ui.WRAP, 1));
-        header.addView(Ui.small(this, open ? "▾" : "▸"));
-        Ui.clickable(header, v -> onToggle.run());
-        return header;
-    }
-
-    private void addCollapsibleSection(LinearLayout parent, String label, View details) {
-        LinearLayout wrap = Ui.column(this);
-        wrap.setBackground(Ui.rounded(Ui.color(this, R.color.ark_secondary_bg), Ui.border(this), this, 8));
-        wrap.setPadding(dp(9), dp(5), dp(9), dp(5));
-
-        LinearLayout header = Ui.row(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(Ui.mediumLabel(this, label, 12f, Ui.muted(this)), Ui.lp(0, Ui.WRAP, 1));
-        TextView chev = Ui.small(this, "▸");
-        header.addView(chev);
-        wrap.addView(header, Ui.lp(Ui.MATCH, Ui.WRAP));
-
-        details.setVisibility(View.GONE);
-        details.setPadding(0, dp(6), 0, dp(2));
-        wrap.addView(details, Ui.lp(Ui.MATCH, Ui.WRAP));
-
-        Ui.clickable(header, v -> {
-            boolean show = details.getVisibility() != View.VISIBLE;
-            details.setVisibility(show ? View.VISIBLE : View.GONE);
-            chev.setText(show ? "▾" : "▸");
-        });
-        parent.addView(wrap, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
-    }
-
     private void copyMessage(String body) {
         ClipboardManager clip = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         if (clip != null) {
             clip.setPrimaryClip(ClipData.newPlainText(getString(R.string.web_assistant), body));
             toast(getString(android.R.string.copy));
         }
-    }
-
-    private void tool(LinearLayout parent, JSONObject event) {
-        JSONObject args = event.optJSONObject("args");
-        JSONObject result = event.optJSONObject("result");
-        String target = args == null ? "" : args.optString("ref", args.optString("query", args.optString("title")));
-        boolean running = "running".equals(event.optString("state"));
-        boolean ok = event.optBoolean("ok", true);
-        String state = running ? "…" : ok ? "✓" : "×";
-        TextView row = Ui.label(this, state + "  " + event.optString("name") + "  " + target,
-                12f, running ? Ui.accent(this) : (ok ? Ui.muted(this) : Ui.danger(this)), false);
-        row.setTypeface(Typeface.MONOSPACE);
-        row.setPadding(0, dp(2), 0, dp(2));
-        parent.addView(row);
-        if (result == null || result.optString("uid").isEmpty()) return;
-        String uid = result.optString("uid");
-        JSONObject project = result.optJSONObject("project");
-        String id = project == null ? session.projectId : project.optString("id", session.projectId);
-        String name = project == null ? session.projectName : project.optString("name", id);
-        TextView ref = Ui.chip(this, session.projectId.equals(id) ? uid : name + " · " + uid,
-                Ui.accent(this), Ui.accentSoft(this));
-        Ui.clickable(ref, v -> openProjectDestination(id, name, NodeActivity.intent(this, uid)));
-        parent.addView(ref, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 3, 0, 3));
     }
 }

@@ -7,7 +7,7 @@
 // The shell list is intentionally explicit.  A Python test compares it with the
 // files under web/js so a new module cannot silently be missing from offline
 // mode.  Bump CACHE_VERSION whenever the shell changes.
-const CACHE_VERSION = "ark-shell-v681";
+const CACHE_VERSION = "ark-shell-v693";
 const SHELL_ASSETS = [
   "./vendor/dompurify/purify.es.js",
   "./vendor/marked/marked.esm.js",
@@ -48,6 +48,7 @@ const SHELL_ASSETS = [
   "./css/color-tokens.css",
   "./css/app.css",
   "./css/bookmarks.css",
+  "./css/dsbot-features.css",
   "./css/notifications.css",
   "./css/login.css",
   "./css/startup.css",
@@ -117,6 +118,7 @@ const SHELL_ASSETS = [
   "./js/assign-model.js",
   "./js/assignee.js",
   "./js/profile.js",
+  "./js/session-steer-pref.js",
   "./js/users.js",
   "./js/ui-mode.js",
   "./js/ui-locator.js",
@@ -137,6 +139,7 @@ const SHELL_ASSETS = [
   "./js/usage-telemetry.js",
   "./js/usage-telemetry-panel.js",
   "./js/comments.js",
+  "./js/review-comments.js",
   "./js/comment-reveal.js",
   "./js/comments-model.js",
   "./js/components.js",
@@ -220,6 +223,7 @@ const SHELL_ASSETS = [
   "./js/image-viewer-model.js",
   "./js/infohub-panel.js",
   "./js/inspector.js",
+  "./js/inspector-body.js",
   "./js/inspector-multi.js",
   "./js/selection-model.js",
   "./js/inspector-width.js",
@@ -238,6 +242,8 @@ const SHELL_ASSETS = [
   "./js/remote-access-model.js",
   "./js/needs-model.js",
   "./js/needs-ui.js",
+  "./js/review-claims.js",
+  "./js/acp-engines-panel.js",
   "./js/agent-messages.js",
   "./js/agent-messages-model.js",
   "./js/agent-conversation.js",
@@ -260,6 +266,8 @@ const SHELL_ASSETS = [
   "./js/prompt-library-model.js",
   "./js/starter-token-store.js",
   "./js/session-dock.js",
+  "./js/session-sideask.js",
+  "./js/session-notes.js",
   "./js/session-library.js",
   "./js/session-model.js",
   "./js/session-notices.js",
@@ -282,6 +290,7 @@ const SHELL_ASSETS = [
   "./js/single-flight.js",
   "./js/model-accounts-model.js",
   "./js/model-accounts-panel.js",
+  "./js/personal-model-accounts-panel.js",
   "./js/prompt-run-model.js",
   "./js/session-stream.js",
   "./js/session-stream-model.js",
@@ -290,6 +299,7 @@ const SHELL_ASSETS = [
   "./js/session-activity-model.js",
   "./js/session-images.js",
   "./js/session-menu.js",
+  "./js/session-list-dom.js",
   "./js/session-touch.js",
   "./js/shortcuts.js",
   "./js/skills-panel.js",
@@ -377,6 +387,7 @@ const SHELL_ASSETS = [
   "./js/views/prompt-library.js",
   "./js/views/overview.js",
   "./js/views/simple-home.js",
+  "./js/views/simple-home-comments.js",
   "./js/views/plan.js",
   "./js/views/production.js",
   "./js/views/review.js",

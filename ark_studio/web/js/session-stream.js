@@ -130,12 +130,12 @@ export function clearSessionContext(sessionId) {
 // effort, access_mode }).  When a long-lived session waits between turns and
 // the user changed next-turn settings (`nextTurnOverride`), route to continue
 // so the backend recycles the parked process with the new settings.
-export async function sendSessionMessage(session, text, { mode, context = [], choices = {}, now = false, nextTurnOverride = false, project = "" } = {}) {
+export async function sendSessionMessage(session, text, { mode, context = [], choices = {}, now = false, queue = false, nextTurnOverride = false, project = "" } = {}) {
   const pid = resolveSessionProject(session, project);
   const client = sessionApiFor(pid);
   const useContinue = mode !== "steer" || nextTurnOverride;
   if (!useContinue) {
-    const data = await client.sessionSteer(session.id, text, context, now);
+    const data = await client.sessionSteer(session.id, text, context, { now, queue });
     if (data.session) patchStreams(data.session, pid);
     if (data.mode) refreshStreams(pid);
     return { session: data.session || null, steer: data.steer || null, mode: data.mode || "" };

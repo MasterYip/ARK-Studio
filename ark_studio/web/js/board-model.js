@@ -243,7 +243,7 @@ export function aggregateRuntimePulse(projects = []) {
   let gpuSeriesWindow = 60;
   const gpuSeriesMap = new Map();
 
-  const deviceMap = new Map();
+  const deviceMap = new Map(), deviceAliases = {};
 
   for (const proj of list) {
     const p = proj.pulse;
@@ -403,6 +403,7 @@ export function aggregateRuntimePulse(projects = []) {
     });
 
     const dev = p.devices || {};
+    if (dev.aliases && typeof dev.aliases === "object") Object.assign(deviceAliases, dev.aliases);
     for (const d of Array.isArray(dev.items) ? dev.items : []) {
       if (!d) continue;
       const dKey = d.id || d.label || d.name;
@@ -588,13 +589,8 @@ export function aggregateRuntimePulse(projects = []) {
       buckets: gpuSeriesBuckets,
     },
     devices: {
-      online: devOnline,
-      stale: devStale,
-      offline: devOffline,
-      unknown: devUnknown,
-      workers: devWorkers,
-      total: deviceItems.length,
-      items: deviceItems,
+      online: devOnline, stale: devStale, offline: devOffline, unknown: devUnknown,
+      workers: devWorkers, total: deviceItems.length, aliases: deviceAliases, items: deviceItems,
     },
   };
 }

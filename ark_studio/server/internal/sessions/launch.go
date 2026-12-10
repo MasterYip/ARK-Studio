@@ -201,7 +201,8 @@ func (m *Manager) startWithHistory(h *Hooks, body *pyjson.Object, baseURL, actor
 	if err := m.checkEffort(preset, model, effort); err != nil {
 		return nil, err
 	}
-	account, err := m.startAccount(h, actor, presetID, limit(pytext.Strip(bodyStr(body, "model_account")), 40))
+	requestedAccount := limit(pytext.Strip(bodyStr(body, "model_account")), 40)
+	account, err := m.startAccount(h, actor, presetID, requestedAccount)
 	if err != nil {
 		return nil, err
 	}
@@ -423,6 +424,9 @@ func (m *Manager) startWithHistory(h *Hooks, body *pyjson.Object, baseURL, actor
 	if account != nil && account.ID != "" {
 		meta.Set("model_account", account.ID).Set("model_account_label", account.Label)
 	}
+	if requestedAccount != "" {
+		meta.Set("model_account_explicit", true)
+	}
 	if remoteWorker != nil {
 		meta.Set("remote_worker", remoteWorker).Set("session_type", "remote_worker")
 	} else {
@@ -601,14 +605,38 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		m.failSpawn(s, se.Message)
 		return se
 	}
-	env = withAccountEnv(env, modelAccount)
+	env = withAccountEnv(env, m.withPersonalPreserved(h, s, actor, presetID, modelAccount))
+	m.mu.Lock()
+	previous := strOr(meta.Value("linux_account"))
+	m.mu.Unlock()
+	selected := ""
+	if h != nil && h.LinuxAccount != nil {
+		account, err := h.LinuxAccount(actor)
+		if err != nil {
+			se := serr(err.Error(), 409, "LINUX_ACCOUNT_UNAVAILABLE")
+			errors.As(err, &se)
+			m.failSpawn(s, se.Message)
+			return se
+		}
+		selected = pytext.Strip(account)
+	}
+	if selected != "" && modelAccount != nil && modelAccount.Subscription {
+		msg := modelaccounts.ErrIsolated(modelaccounts.Account{Label: modelAccount.Label}).Message
+		m.failSpawn(s, msg)
+		return serr(msg, 409, "MODEL_ACCOUNT_ISOLATED")
+	}
+	if previous != "" && selected != previous {
+		msg := "the assigned Linux account '" + previous + "' is no longer selected or assigned; relaunch after an admin reassigns it"
+		m.failSpawn(s, msg)
+		return serr(msg, 409, "LINUX_ACCOUNT_REVOKED")
+	}
 	// What the agent is told about ARK (preamble.go): Claude Code takes it
 	// as an appended system prompt on every run, other agents ahead of
 	// their first message.
 	userPrompt := prompt
 	m.mu.Lock()
 	firstTurn := intOr(meta.Value("turn"), 1) <= 1
-	freshProvider := (pyjson.Truthy(meta.Value("provider_switched")) || pyjson.Truthy(meta.Delete("worker_switched"))) && resumeID == ""
+	freshProvider := (pyjson.Truthy(meta.Value("provider_switched")) || pyjson.Truthy(meta.Delete("worker_switched")) || pyjson.Truthy(meta.Delete("fresh_handoff"))) && resumeID == ""
 	start := s.start
 	s.start = nil
 	m.mu.Unlock()
@@ -616,9 +644,9 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		start = m.resumeStart(h, s, actor)
 	}
 	preamble := m.sessionPreamble(h, s, preset, projectRef, env, actor, start)
-	// A Gemini, Antigravity, or DSH run without --resume / --conversation /
-	// --session-id is a new conversation: it needs the block again.
-	if preamble != "" && presetID != "claude" && (firstTurn || freshProvider || presetID == "gemini" || presetID == PlatformAntigravity || presetID == "dsh") &&
+	// Any non-Claude run without --resume / --conversation / --session-id starts
+	// a fresh provider conversation and needs the full session block + rules.
+	if preamble != "" && presetID != "claude" && (firstTurn || freshProvider || presetID == "codex" || presetID == "gemini" || presetID == PlatformAntigravity || presetID == "dsh") &&
 		resumeID == "" && forkID == "" && prompt != "" {
 		prompt = preamble + "\n\n---\n\n" + prompt
 	}
@@ -635,7 +663,12 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	// Antigravity as a long-lived ACP server (antigravity_acp.go): supports
 	// true non-destructive mid-turn steering and fast session/cancel.
 	agyAcct := antigravityAccount(modelAccount)
-	agyACP := presetID == PlatformAntigravity && forkID == "" && m.antigravityACPWanted(argv, agyAcct)
+	genericACP := isGenericACPPlatform(presetID) && forkID == ""
+	agyACP := genericACP || (presetID == PlatformAntigravity && forkID == "" && m.antigravityACPWanted(argv, agyAcct))
+	if genericACP {
+		argv = genericACPBuildArgv(preset, argv)
+		env = applyGenericACPEnv(env, presetID, s.Folder)
+	}
 	var agyACPAccess string
 	var agyACPDirs []string
 	var codexThread, codexTurn *pyjson.Object
@@ -750,18 +783,10 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		argv = insertAt(argv, at, agentFlag...)
 	}
 	if presetID == "claude" && len(argv) > 1 {
-		var extra []string
-		if model != "" && !contains(argv, "--model") {
-			extra = append(extra, "--model", model)
-		}
-		if effort != "" && !contains(argv, "--effort") {
-			extra = append(extra, "--effort", effort)
-		}
-		extra = append(extra, agentFlag...)
-		argv = insertAt(argv, 1, extra...)
-		if preamble != "" && !contains(argv, "--append-system-prompt") && !contains(argv, "--append-system-prompt-file") {
-			argv = append(argv, systemPromptArgs(preamble, workspace)...)
-		}
+		m.mu.Lock()
+		access := pyjson.Str(or(meta.Value("access_mode"), "read_only"))
+		m.mu.Unlock()
+		argv = claudeArgv(s.ID, argv, model, effort, access, selected, env, agentFlag, preamble, workspace)
 	}
 	// Long-lived sessions (Claude stream-json, Codex app-server, Antigravity ACP, DSH stream).
 	stream := codexApp || agyACP || dshStream
@@ -803,30 +828,6 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		}
 		argv, stdinPrompt = next, viaStdin
 	}
-	m.mu.Lock()
-	previous := strOr(meta.Value("linux_account"))
-	m.mu.Unlock()
-	selected := ""
-	if h != nil && h.LinuxAccount != nil {
-		account, err := h.LinuxAccount(actor)
-		if err != nil {
-			se := serr(err.Error(), 409, "LINUX_ACCOUNT_UNAVAILABLE")
-			errors.As(err, &se)
-			m.failSpawn(s, se.Message)
-			return se
-		}
-		selected = pytext.Strip(account)
-	}
-	if selected != "" && modelAccount != nil && modelAccount.Subscription {
-		msg := modelaccounts.ErrIsolated(modelaccounts.Account{Label: modelAccount.Label}).Message
-		m.failSpawn(s, msg)
-		return serr(msg, 409, "MODEL_ACCOUNT_ISOLATED")
-	}
-	if previous != "" && selected != previous {
-		msg := "the assigned Linux account '" + previous + "' is no longer selected or assigned; relaunch after an admin reassigns it"
-		m.failSpawn(s, msg)
-		return serr(msg, 409, "LINUX_ACCOUNT_REVOKED")
-	}
 	if selected != "" {
 		info, err := linuxacct.Preflight(selected, cwdDir)
 		if err != nil {
@@ -844,8 +845,10 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		meta.Set("linux_account", selected).Set("linux_account_home", info.Home)
 		m.mu.Unlock()
 	}
+	var mcpAttached bool
+	argv, mcpAttached = attachSessionMCP(s, presetID, argv, env, codexApp, agyACP)
 	m.mu.Lock()
-	meta.Set("command_preview", preview(argv, prompt))
+	meta.Set("command_preview", preview(argv, prompt)).Set("mcp_attached", mcpAttached)
 	m.mu.Unlock()
 	m.markTurnStart(s)
 	proc, err := m.startProcess(s, argv, cwdDir, env)
@@ -905,12 +908,12 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		}
 		switch {
 		case codexApp:
-			m.codexAppBegin(s, prompt, m.codexImagePaths(s, pending), resumeID, codexThread, codexTurn, retry)
+			m.codexAppBegin(s, prompt, m.codexImagePaths(s, pending), resumeID, preamble, codexThread, codexTurn, retry)
 		case agyACP:
 			m.antigravityACPBegin(s, prompt, pending, resumeID, cwdDir, agyACPDirs, model, effort, agyACPAccess,
 				m.rulesReminder(h, s, preset, projectRef, actor), retry)
 		case dshStream:
-			m.dshStreamBegin(s, prompt, pending, m.rulesReminder(h, s, preset, projectRef, actor), retry)
+			m.dshStreamBegin(s, prompt, pending, resumeID, m.rulesReminder(h, s, preset, projectRef, actor), retry)
 		}
 		if recordPrompt && (prompt != "" || len(pending) > 0) {
 			m.appendEvent(s, "stdout", "› "+strings.TrimRight(prompt, "\r\n"), "input")

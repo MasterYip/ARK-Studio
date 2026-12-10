@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (c) 2026 Raymon Yip (MasterYip).
+  SPDX-License-Identifier: AGPL-3.0-only
+
+  Direct-distribution overlay (GitHub Releases / self-hosted /download APK).
+  Store builds (src/store/) omit REQUEST_INSTALL_PACKAGES and InstallReceiver.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application>
+        <receiver
+            android:name=".update.InstallReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

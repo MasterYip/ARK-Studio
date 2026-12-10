@@ -17,7 +17,6 @@ import (
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/org"
-	"arkstudio/go/internal/sqlitedb"
 )
 
 // permApp: owner (org owner), ana (write), vic (read) on project "Team".
@@ -243,99 +242,62 @@ func TestEndedSessionAgentTokensRevokedAtStart(t *testing.T) {
 	}
 }
 
-func TestLinuxIsolationEnforcement(t *testing.T) {
+func TestLinuxIsolationDefaultOffAllowsUnassignedMember(t *testing.T) {
 	app, team := permApp(t)
-	ctx := context.Background()
 	ana := as(app, "ana", team)
 
-	// Default on: ana has write access but no Linux account.
-	r := gpuCall(t, app, "POST", "/api/agent-sessions", map[string]any{"platform": "echo", "prompt": "x"}, ana)
-	if r.code != 403 || r.errCode() != codeLinuxRequired {
-		t.Fatalf("enforced, no account: %d %s", r.code, r.raw)
+	// Default off (T-0527): an unassigned non-admin member with project write
+	// access can launch sessions without msgLinuxRequired.
+	isoResp := gpuCall(t, app, "GET", sessionIsolationPath, nil, sessionCookie(app, "owner"))
+	if isoResp.code != 200 {
+		t.Fatalf("GET isolation: %d %s", isoResp.code, isoResp.raw)
 	}
-	if p := gpuCall(t, app, "GET", "/api/agent-sessions/presets", nil, ana); p.body["launch"].(map[string]any)["code"] != codeLinuxRequired {
-		t.Fatalf("presets launch: %s", p.raw)
+	iso := isoResp.body["isolation"].(map[string]any)
+	if iso["enforced"] != false || iso["default_enforced"] != false {
+		t.Fatalf("expected default off isolation: %v", iso)
 	}
-	// The owner keeps launching as the server account.
-	startEcho(t, app, as(app, "owner", team), nil)
-
-	iso := setIsolation(t, app, map[string]any{"username": "ana", "server_account": true})
-	if iso["enforced"] != true {
-		t.Fatalf("still enforced: %v", iso)
-	}
-	startEcho(t, app, ana, nil) // mapped to the server account by an admin
-	setIsolation(t, app, map[string]any{"username": "ana", "server_account": false})
-	if r := gpuCall(t, app, "POST", "/api/agent-sessions", map[string]any{"platform": "echo", "prompt": "x"}, ana); r.code != 403 {
-		t.Fatalf("mapping removed: %d %s", r.code, r.raw)
-	}
-
-	// Switch off: members without an account run as the server account, as before.
-	iso = setIsolation(t, app, map[string]any{"enforced": false})
-	if iso["enforced"] != false || iso["server_account_count"].(float64) < 2 {
-		t.Fatalf("off: %v", iso)
+	if p := gpuCall(t, app, "GET", "/api/agent-sessions/presets", nil, ana); p.code != 200 ||
+		p.body["launch"].(map[string]any)["allowed"] != true || p.body["launch"].(map[string]any)["runs_as"] != "server" {
+		t.Fatalf("presets launch should allow unassigned member by default: %d %s", p.code, p.raw)
 	}
 	startEcho(t, app, ana, nil)
-	// Every change is audited.
-	var rows []sqlitedb.Row
-	err := app.Org.DB.Read(ctx, func(q sqlitedb.Querier) error {
-		var err error
-		rows, err = sqlitedb.Query(ctx, q, "SELECT action FROM audit WHERE action IN (?,?)",
-			org.SessionIsolationAction, org.SessionServerAccountAction)
-		return err
-	})
-	if err != nil || len(rows) != 3 {
-		t.Fatalf("audit rows %d %v", len(rows), err)
-	}
-	// Only an org admin may change it, never a token.
-	if r := gpuCall(t, app, "POST", sessionIsolationPath, map[string]any{"enforced": true}, sessionCookie(app, "ana")); r.code != 403 {
-		t.Fatalf("member changes isolation: %d %s", r.code, r.raw)
-	}
-	if r := gpuCall(t, app, "GET", sessionIsolationPath, nil, sessionCookie(app, "vic")); r.code != 403 {
-		t.Fatalf("viewer reads isolation: %d %s", r.code, r.raw)
-	}
 }
 
-// A lookup that fails, a stale selection, or an account the host cannot
-// switch to refuses the launch; it never runs as the server account.
-func TestLinuxAccountFailsClosed(t *testing.T) {
+func TestAgentSessionsIgnoreLinuxIsolation(t *testing.T) {
 	app, team := permApp(t)
-	setIsolation(t, app, map[string]any{"enforced": false})
+	ana := as(app, "ana", team)
+
+	// The session Linux-account switch is retired: even an org that still has
+	// it enabled must not block an unassigned member from starting an agent.
+	iso := setIsolation(t, app, map[string]any{"enforced": true})
+	if iso["enforced"] != true {
+		t.Fatalf("legacy opt-in stored: %v", iso)
+	}
+	p := gpuCall(t, app, "GET", "/api/agent-sessions/presets", nil, ana)
+	if p.code != 200 || p.body["launch"].(map[string]any)["allowed"] != true ||
+		p.body["launch"].(map[string]any)["runs_as"] != "server" {
+		t.Fatalf("presets launch should ignore Linux isolation: %d %s", p.code, p.raw)
+	}
+	startEcho(t, app, ana, nil)
+}
+
+func TestLinuxAccountIsIgnoredForAgentSessions(t *testing.T) {
+	app, team := permApp(t)
 	ctx := context.Background()
 	anaID, _ := app.Org.UserIDFor(ctx, "ana")
 	ana := as(app, "ana", team)
+	setIsolation(t, app, map[string]any{"enforced": false})
 
-	// Selected but no longer assigned.
+	// A stale selection and an unswitchable account are irrelevant now.
 	if err := app.Org.SaveSettings(ctx, anaID, "environment", pyjson.NewObject("linux_account", "alice"), nil); err != nil {
 		t.Fatal(err)
 	}
-	r := gpuCall(t, app, "POST", "/api/agent-sessions", map[string]any{"platform": "echo", "prompt": "x"}, ana)
-	if r.code != 409 || r.errCode() != codeLinuxUnusable {
-		t.Fatalf("stale selection: %d %s", r.code, r.raw)
-	}
-	// Assigned and selected, but the switch fails (not Linux here, or no sudo in CI).
 	if err := app.Org.DB.Exec("INSERT INTO linux_accounts(user_id,account,assigned_by,created_at) VALUES('" + anaID +
 		"','alice','','2026-11-28T00:00:00+00:00')"); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("ARK_SUDO_BINARY", filepath.Join(t.TempDir(), "no-sudo"))
-	r = gpuCall(t, app, "POST", "/api/agent-sessions", map[string]any{"platform": "echo", "prompt": "x"}, ana)
-	if r.code == 200 {
-		t.Fatalf("a failed account switch runs as the server account: %s", r.raw)
-	}
-	for _, item := range app.Sessions.List().Value("sessions").([]any) {
-		meta := item.(*pyjson.Object)
-		if meta.Value("owner") == "ana" && meta.Value("status") == "running" {
-			t.Fatalf("a session of ana runs: %v", meta)
-		}
-	}
-	// A lookup error (the org database is gone) refuses too.
-	if err := app.Org.DB.Exec("ALTER TABLE linux_accounts RENAME TO linux_accounts_gone"); err != nil {
-		t.Fatal(err)
-	}
-	r = gpuCall(t, app, "POST", "/api/agent-sessions", map[string]any{"platform": "echo", "prompt": "x"}, ana)
-	if r.code != 503 || r.errCode() != codeLinuxUnusable {
-		t.Fatalf("lookup failure: %d %s", r.code, r.raw)
-	}
+	startEcho(t, app, ana, nil)
 }
 
 func TestLinuxIsolationExemptions(t *testing.T) {
@@ -346,12 +308,33 @@ func TestLinuxIsolationExemptions(t *testing.T) {
 	}
 	startEcho(t, local, nil, nil)
 
-	// A server with a single active member.
+	// A server with a single active member (when isolation is explicitly enabled).
 	app, _ := permApp(t)
+	setIsolation(t, app, map[string]any{"enforced": true})
 	if err := app.Org.DB.Exec("UPDATE users SET disabled=1 WHERE username IN ('owner','vic')"); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := app.sessionLinuxFor(context.Background(), "ana"); err != nil || got.Reason != "single" {
 		t.Fatalf("single member: %v %v", got, err)
+	}
+}
+
+func TestLinuxAccountHookIsEmpty(t *testing.T) {
+	app, _ := permApp(t)
+	ctx := context.Background()
+	anaID, _ := app.Org.UserIDFor(ctx, "ana")
+	if err := app.Org.DB.Exec("INSERT INTO linux_accounts(user_id,account,assigned_by,created_at) VALUES('" + anaID +
+		"','alice','','2026-11-28T00:00:00+00:00')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Org.SaveSettings(ctx, anaID, "environment", pyjson.NewObject("linux_account", "alice"), nil); err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	rc := &reqCtx{app: app, ctx: canceled, user: "ana"}
+	account, err := rc.linuxAccountHook("ana")
+	if err != nil || account != "" {
+		t.Fatalf("agent Linux hook must be empty: account=%q err=%v", account, err)
 	}
 }

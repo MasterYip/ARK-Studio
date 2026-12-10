@@ -164,3 +164,50 @@ func TestSessionProblem(t *testing.T) {
 		t.Fatal("platforms with accounts")
 	}
 }
+
+func TestWithAccountEnvPreservesPersonalAPIKey(t *testing.T) {
+	m := &Manager{}
+	h := &Hooks{
+		AgentConfig: func(actor string) (*pyjson.Object, error) {
+			return pyjson.NewObject("presets", pyjson.NewObject("claude", pyjson.NewObject(
+				"env", pyjson.NewObject("ANTHROPIC_API_KEY", "sk-personal-override"),
+				"personal_env_keys", []any{"ANTHROPIC_API_KEY"},
+			))), nil
+		},
+	}
+	baseEnv := []string{"PATH=/bin", "ANTHROPIC_API_KEY=sk-personal-override", "ANTHROPIC_AUTH_TOKEN=srv-tok"}
+
+	// Fallback (non-explicit) subscription account must NOT wipe user's personal ANTHROPIC_API_KEY,
+	// while still unsetting unrelated server credentials like ANTHROPIC_AUTH_TOKEN.
+	fallback := &modelaccounts.Launch{
+		ID: "ma_srv", Scope: modelaccounts.ScopeServer, Subscription: true,
+		Unset: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"},
+		Env:   [][2]string{{"CLAUDE_CONFIG_DIR", "/srv/ma_srv"}},
+	}
+	sFallback := &Session{Meta: pyjson.NewObject("model_account", "ma_srv")}
+	got := strings.Join(withAccountEnv(baseEnv, m.withPersonalPreserved(h, sFallback, "ana", "claude", fallback)), "|")
+	if !strings.Contains(got, "ANTHROPIC_API_KEY=sk-personal-override") {
+		t.Fatalf("fallback wiped personal API key: %s", got)
+	}
+	if strings.Contains(got, "ANTHROPIC_AUTH_TOKEN=srv-tok") {
+		t.Fatalf("fallback kept unrelated server token: %s", got)
+	}
+
+	// Personal API-key account active: its own key wins cleanly and is never wiped.
+	personalAcct := &modelaccounts.Launch{
+		ID: "ma_per", Scope: modelaccounts.ScopePersonal, Method: modelaccounts.MethodAPIKey,
+		Unset: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"},
+		Env:   [][2]string{{"ANTHROPIC_API_KEY", "sk-personal-acct-key"}},
+	}
+	gotPersonal := strings.Join(withAccountEnv(baseEnv, m.withPersonalPreserved(h, sFallback, "ana", "claude", personalAcct)), "|")
+	if !strings.Contains(gotPersonal, "ANTHROPIC_API_KEY=sk-personal-acct-key") || strings.Contains(gotPersonal, "sk-personal-override") {
+		t.Fatalf("personal account key did not win cleanly: %s", gotPersonal)
+	}
+
+	// Explicit non-personal selection still unsets ANTHROPIC_API_KEY as requested.
+	sExplicit := &Session{Meta: pyjson.NewObject("model_account", "ma_srv", "model_account_explicit", true)}
+	gotExplicit := strings.Join(withAccountEnv(baseEnv, m.withPersonalPreserved(h, sExplicit, "ana", "claude", fallback)), "|")
+	if strings.Contains(gotExplicit, "ANTHROPIC_API_KEY") {
+		t.Fatalf("explicit server subscription should unset ANTHROPIC_API_KEY: %s", gotExplicit)
+	}
+}

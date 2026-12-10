@@ -98,7 +98,7 @@ func mediaDict(r sqlitedb.Row) *pyjson.Object {
 // mediaPreview is Store._media_preview.
 func mediaPreview(ctx context.Context, q sqlitedb.Querier, idList []any) (map[int64][]any, error) {
 	out := map[int64][]any{}
-	rows, err := groupRows(ctx, q, "SELECT * FROM unit_media WHERE unit_id IN ({marks}) ORDER BY id", idList)
+	rows, err := groupRows(ctx, q, "SELECT * FROM unit_media WHERE unit_id IN ({marks}) ORDER BY created_at DESC, id DESC", idList)
 	for _, r := range rows {
 		out[r.Int("unit_id")] = append(out[r.Int("unit_id")], mediaDict(r))
 	}
@@ -243,7 +243,7 @@ func relatedAllLive(ctx context.Context, q sqlitedb.Querier) (*related, error) {
 				"title", row.Get("title"), "status", row.Get("status"), "type", row.Get("type")))
 		}
 	}
-	if rows, err = sqlitedb.Query(ctx, q, "SELECT * FROM unit_media WHERE unit_id IN ("+live+") ORDER BY unit_id, id"); err != nil {
+	if rows, err = sqlitedb.Query(ctx, q, "SELECT * FROM unit_media WHERE unit_id IN ("+live+") ORDER BY unit_id, created_at DESC, id DESC"); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {

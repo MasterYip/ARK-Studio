@@ -13,6 +13,7 @@ import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.api.ChatStreamRecovery;
 import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.AssistantAttachments;
+import com.masteryip.arkstudio.model.AssistantStreamModel;
 import com.masteryip.arkstudio.model.UnreadBadges;
 
 import org.json.JSONArray;
@@ -21,8 +22,6 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -59,14 +58,8 @@ public final class AssistantThread {
         final boolean retryReload;
         final long atMs;
 
-        private ErrorNotice(
-                int status,
-                String code,
-                String message,
-                String retryText,
-                List<AssistantAttachments.Draft> retryDrafts,
-                String retryFallback,
-                boolean retryReload) {
+        private ErrorNotice(int status, String code, String message, String retryText,
+                List<AssistantAttachments.Draft> retryDrafts, String retryFallback, boolean retryReload) {
             this.status = status;
             this.code = code == null ? "" : code.trim();
             String msg = message == null ? "" : message.trim();
@@ -81,26 +74,18 @@ public final class AssistantThread {
             this.atMs = System.currentTimeMillis();
         }
 
-        static ErrorNotice forSend(
-                ApiException ex,
-                String retryText,
-                List<AssistantAttachments.Draft> retryDrafts,
-                String retryFallback) {
-            return new ErrorNotice(
-                    ex.getStatus(), ex.getCode(), ex.getMessage(),
+        static ErrorNotice forSend(ApiException ex, String retryText,
+                List<AssistantAttachments.Draft> retryDrafts, String retryFallback) {
+            return new ErrorNotice(ex.getStatus(), ex.getCode(), ex.getMessage(),
                     retryText, retryDrafts, retryFallback, false);
         }
 
         static ErrorNotice forReload(ApiException ex) {
-            return new ErrorNotice(
-                    ex.getStatus(), ex.getCode(), ex.getMessage(),
-                    "", Collections.emptyList(), "", true);
+            return new ErrorNotice(ex.getStatus(), ex.getCode(), ex.getMessage(), "", Collections.emptyList(), "", true);
         }
 
         static ErrorNotice forSteer(ApiException ex) {
-            return new ErrorNotice(
-                    ex.getStatus(), ex.getCode(), ex.getMessage(),
-                    "", Collections.emptyList(), "", false);
+            return new ErrorNotice(ex.getStatus(), ex.getCode(), ex.getMessage(), "", Collections.emptyList(), "", false);
         }
 
         boolean canRetrySend() {
@@ -140,16 +125,13 @@ public final class AssistantThread {
     });
     private final Handler main = new Handler(Looper.getMainLooper());
 
-    final StringBuilder answer = new StringBuilder();
-    final StringBuilder reasoning = new StringBuilder();
-    final LinkedHashMap<String, JSONObject> steps = new LinkedHashMap<>();
+    final AssistantStreamModel.LiveState live = new AssistantStreamModel.LiveState();
 
     JSONArray messages = new JSONArray();
     JSONObject harness = new JSONObject();
     JSONObject config = new JSONObject();
 
-    String activeStreamId = "";
-    String phase = "";
+    volatile String activeStreamId = "";
     ApiException loadFailure;
     ErrorNotice turnError;
     ErrorNotice steerError;
@@ -157,16 +139,18 @@ public final class AssistantThread {
     boolean loaded;
     boolean loading;
     boolean sending;
-    boolean stopping;
+    volatile boolean stopping;
     int revision;
     Runnable changed;
 
     private String accountScope = "";
-    private int scopeEpoch;
+    private volatile int scopeEpoch;
+    private volatile ArkClient.StreamCancelHandle activeCancel;
     private AccountSession activeSession;
     private ArkClient lastClient;
     private PendingTurn pendingFollowUp;
     private volatile boolean screenActive;
+    private boolean clearing;
     private boolean paintQueued;
     private final Runnable notifyScreen = () -> {
         paintQueued = false;
@@ -198,6 +182,9 @@ public final class AssistantThread {
         if (nextScope.equals(accountScope)) return;
         accountScope = nextScope;
         scopeEpoch++;
+        ArkClient.StreamCancelHandle cancel = activeCancel;
+        activeCancel = null;
+        if (cancel != null) cancel.cancel();
         main.removeCallbacks(notifyScreen);
         paintQueued = false;
         messages = new JSONArray();
@@ -210,6 +197,7 @@ public final class AssistantThread {
         busy = false;
         loaded = false;
         loading = false;
+        clearing = false;
         sending = false;
         stopping = false;
         pendingFollowUp = null;
@@ -285,48 +273,57 @@ public final class AssistantThread {
         }
     }
 
-    void load(ArkClient client) {
-        load(client, false, false);
-    }
+    void load(ArkClient client) { load(client, false, false); }
 
-    void load(ArkClient client, boolean force) {
-        load(client, force, false);
-    }
+    void load(ArkClient client, boolean force) { load(client, force, false); }
 
     void load(ArkClient client, boolean force, boolean preserveTurnError) {
-        if (client == null) return;
+        if (client == null || clearing) return;
         lastClient = client;
         if (loading && !force) return;
         final int epoch = scopeEpoch;
+        boolean hadError = loadFailure != null || (!preserveTurnError && turnError != null);
         loading = true;
         loadFailure = null;
         if (!preserveTurnError) turnError = null;
-        revision++;
-        notifyScreen.run();
+        if (!loaded || hadError) {
+            revision++;
+            notifyScreen.run();
+        }
         controlPool.execute(() -> {
             try {
                 JSONObject data = client.getFresh("/api/chat?limit=100");
                 main.post(() -> {
                     if (epoch != scopeEpoch) return;
                     loading = false;
+                    if (busy || clearing) {
+                        if (data.optJSONObject("harness") != null) harness = data.optJSONObject("harness");
+                        if (data.optJSONObject("assistant") != null) config = data.optJSONObject("assistant");
+                        return;
+                    }
+                    boolean wasLoaded = loaded;
+                    String prevSig = AssistantStreamModel.historySignature(messages, harness);
                     loaded = true;
                     applyHistory(data);
+                    String nextSig = AssistantStreamModel.historySignature(messages, harness);
                     JSONObject activeRun = data.optJSONObject("active_run");
                     String runStreamId = activeRun == null ? "" : activeRun.optString("stream_id", "").trim();
                     boolean runStopping = activeRun != null && activeRun.optBoolean("stopping", false);
+                    Object runStartedAt = activeRun == null ? null : activeRun.opt("started_at");
                     if (screenActive && activeSession != null) {
                         BadgeStore.get().markAssistantViewed(activeSession, latestAssistantKey());
                     }
-                    revision++;
+                    if (!wasLoaded || !nextSig.equals(prevSig)) revision++;
                     notifyScreen.run();
                     if (!runStreamId.isEmpty() && !busy) {
-                        attach(client, runStreamId, runStopping);
+                        attach(client, runStreamId, runStopping, runStartedAt);
                     }
                 });
             } catch (Exception e) {
                 main.post(() -> {
                     if (epoch != scopeEpoch) return;
                     loading = false;
+                    if (busy || clearing) return;
                     ApiException ex = toApiException(e);
                     if (!loaded && messages.length() == 0) {
                         loadFailure = ex;
@@ -345,9 +342,10 @@ public final class AssistantThread {
     }
 
     void clear(ArkClient client) {
-        if (client == null || busy || messages.length() == 0) return;
+        if (client == null || busy || clearing || messages.length() == 0) return;
         lastClient = client;
         final int epoch = scopeEpoch;
+        clearing = true;
         loading = true;
         loadFailure = null;
         turnError = null;
@@ -358,7 +356,8 @@ public final class AssistantThread {
             try {
                 client.delete("/api/chat");
                 main.post(() -> {
-                    if (epoch != scopeEpoch) return;
+                    if (epoch != scopeEpoch || busy) { clearing = false; return; }
+                    clearing = false;
                     loading = false;
                     messages = new JSONArray();
                     resetLive();
@@ -370,7 +369,8 @@ public final class AssistantThread {
                 });
             } catch (Exception e) {
                 main.post(() -> {
-                    if (epoch != scopeEpoch) return;
+                    if (epoch != scopeEpoch || busy) { clearing = false; return; }
+                    clearing = false;
                     loading = false;
                     ApiException ex = toApiException(e);
                     turnError = ErrorNotice.forReload(ex);
@@ -386,7 +386,7 @@ public final class AssistantThread {
     }
 
     void send(ArkClient client, String rawText, List<AssistantAttachments.Draft> rawDrafts, String fallbackLabel) {
-        if (client == null) return;
+        if (client == null || clearing) return;
         lastClient = client;
         String text = rawText == null ? "" : rawText.trim();
         List<AssistantAttachments.Draft> drafts = rawDrafts == null
@@ -401,6 +401,8 @@ public final class AssistantThread {
 
         final int epoch = scopeEpoch;
         final AccountSession snapSession = activeSession;
+        final ArkClient.StreamCancelHandle cancelHandle = new ArkClient.StreamCancelHandle();
+        activeCancel = cancelHandle;
         busy = true;
         sending = true;
         stopping = false;
@@ -409,7 +411,7 @@ public final class AssistantThread {
         turnError = null;
         steerError = null;
         BadgeStore.get().clearAssistantError(snapSession);
-        resetLive();
+        live.startNew(System.currentTimeMillis());
 
         String displayText = text.isEmpty() ? (fallbackLabel == null ? "" : fallbackLabel) : text;
         JSONObject optimisticUser = buildLocalUserMessage(displayText, drafts, false);
@@ -420,7 +422,11 @@ public final class AssistantThread {
         streamPool.execute(() -> {
             final AtomicBoolean serverAccepted = new AtomicBoolean(false);
             try {
-                List<AssistantAttachments.Draft> prepared = prepareAttachments(client, drafts);
+                List<AssistantAttachments.Draft> prepared = prepareAttachments(client, drafts, epoch);
+                if (epoch != scopeEpoch || stopping || cancelHandle.isCancelled()) {
+                    main.post(() -> { if (epoch == scopeEpoch) finalizeRunEnd(client); });
+                    return;
+                }
                 JSONArray metaAtts = AssistantAttachments.toMetaArray(prepared);
                 JSONObject payload = new JSONObject().put("message", text);
                 if (!prepared.isEmpty()) {
@@ -428,10 +434,9 @@ public final class AssistantThread {
                 }
                 ArkClient streamClient = client.withTimeouts(CONNECT_TIMEOUT_MS, STREAM_READ_TIMEOUT_UNLIMITED);
                 ChatStreamRecovery.Result result = ChatStreamRecovery.runWithReattach(
-                        "",
-                        false,
-                        onEv -> streamClient.chatStream(payload, onEv),
-                        (sid, onEv) -> streamClient.chatAttachStream(sid, onEv),
+                        "", false,
+                        onEv -> streamClient.chatStream(payload, onEv, cancelHandle),
+                        (sid, onEv) -> streamClient.chatAttachStream(sid, onEv, cancelHandle),
                         ev -> {
                             serverAccepted.set(true);
                             main.post(() -> {
@@ -441,21 +446,20 @@ public final class AssistantThread {
                         },
                         () -> main.post(() -> {
                             if (epoch != scopeEpoch) return;
-                            resetLive();
+                            live.resetForReattach();
                             revision++;
                             notifyScreen.run();
                         }),
-                        () -> epoch != scopeEpoch || stopping,
-                        ChatStreamRecovery.DEFAULT_BACKOFF_MS,
-                        Thread::sleep);
+                        () -> epoch != scopeEpoch || stopping || cancelHandle.isCancelled(),
+                        ChatStreamRecovery.DEFAULT_BACKOFF_MS, Thread::sleep);
                 main.post(() -> {
                     if (epoch != scopeEpoch) return;
                     if (result.needsHistorySync) {
                         finalizeRunEnd(client);
-                        load(client, true, false);
+                        if (!busy) load(client, true, false);
                     } else {
                         JSONObject finalAssistant = handleTerminal(result.terminal, optimisticUser, metaAtts);
-                        notifyTerminalBadge(snapSession, finalAssistant);
+                        if (finalAssistant != null) notifyTerminalBadge(snapSession, finalAssistant);
                         finalizeRunEnd(client);
                     }
                 });
@@ -506,7 +510,8 @@ public final class AssistantThread {
 
         controlPool.execute(() -> {
             try {
-                List<AssistantAttachments.Draft> prepared = prepareAttachments(client, drafts);
+                List<AssistantAttachments.Draft> prepared = prepareAttachments(client, drafts, epoch);
+                if (epoch != scopeEpoch || stopping) return;
                 JSONArray metaAtts = AssistantAttachments.toMetaArray(prepared);
                 JSONObject body = new JSONObject().put("message", text);
                 if (!activeStreamId.isEmpty()) body.put("stream_id", activeStreamId);
@@ -555,9 +560,13 @@ public final class AssistantThread {
         final int epoch = scopeEpoch;
         stopping = true;
         steerError = null;
-        if (stoppingLabel != null && !stoppingLabel.isEmpty()) phase = stoppingLabel;
+        live.markStopping(stoppingLabel);
         notifyScreen.run();
         String sid = activeStreamId;
+        if (sid.isEmpty()) {
+            ArkClient.StreamCancelHandle cancel = activeCancel;
+            if (cancel != null) cancel.cancel();
+        }
         controlPool.execute(() -> {
             try {
                 client.withTimeouts(8_000, 15_000).chatStop(sid);
@@ -565,7 +574,7 @@ public final class AssistantThread {
                 main.post(() -> {
                     if (epoch != scopeEpoch || !busy) return;
                     stopping = false;
-                    phase = "";
+                    live.cancelStopping();
                     steerError = ErrorNotice.forSteer(toApiException(e));
                     revision++;
                     notifyScreen.run();
@@ -574,11 +583,13 @@ public final class AssistantThread {
         });
     }
 
-    void attach(ArkClient client, String streamId, boolean isStopping) {
+    void attach(ArkClient client, String streamId, boolean isStopping, Object startedAt) {
         if (client == null || busy) return;
         lastClient = client;
         final int epoch = scopeEpoch;
         final AccountSession snapSession = activeSession;
+        final ArkClient.StreamCancelHandle cancelHandle = new ArkClient.StreamCancelHandle();
+        activeCancel = cancelHandle;
         busy = true;
         sending = true;
         stopping = isStopping;
@@ -586,7 +597,7 @@ public final class AssistantThread {
         loadFailure = null;
         turnError = null;
         steerError = null;
-        resetLive();
+        live.startAttach(startedAt, isStopping, System.currentTimeMillis());
         revision++;
         notifyScreen.run();
 
@@ -595,23 +606,21 @@ public final class AssistantThread {
             try {
                 ArkClient streamClient = client.withTimeouts(CONNECT_TIMEOUT_MS, STREAM_READ_TIMEOUT_UNLIMITED);
                 ChatStreamRecovery.Result result = ChatStreamRecovery.runWithReattach(
-                        sid,
-                        true,
-                        onEv -> streamClient.chatAttachStream(sid, onEv),
-                        (retrySid, onEv) -> streamClient.chatAttachStream(retrySid, onEv),
+                        sid, true,
+                        onEv -> streamClient.chatAttachStream(sid, onEv, cancelHandle),
+                        (retrySid, onEv) -> streamClient.chatAttachStream(retrySid, onEv, cancelHandle),
                         ev -> main.post(() -> {
                             if (epoch != scopeEpoch) return;
                             applyLiveEvent(ev, null, null);
                         }),
                         () -> main.post(() -> {
                             if (epoch != scopeEpoch) return;
-                            resetLive();
+                            live.resetForReattach();
                             revision++;
                             notifyScreen.run();
                         }),
-                        () -> epoch != scopeEpoch || stopping,
-                        ChatStreamRecovery.DEFAULT_BACKOFF_MS,
-                        Thread::sleep);
+                        () -> epoch != scopeEpoch || cancelHandle.isCancelled() || (!isStopping && stopping),
+                        ChatStreamRecovery.DEFAULT_BACKOFF_MS, Thread::sleep);
                 main.post(() -> {
                     if (epoch != scopeEpoch) return;
                     boolean gotDone = !result.needsHistorySync
@@ -622,9 +631,7 @@ public final class AssistantThread {
                         notifyTerminalBadge(snapSession, finalAssistant);
                     }
                     finalizeRunEnd(client);
-                    if (!gotDone) {
-                        load(client, true, false);
-                    }
+                    if (!gotDone && !busy) load(client, true, false);
                 });
             } catch (Exception e) {
                 main.post(() -> {
@@ -633,7 +640,7 @@ public final class AssistantThread {
                         JSONObject partial = buildInterruptedAssistantFallback();
                         if (partial != null) appendOrUpdateMessage(partial);
                         finalizeRunEnd(client);
-                        load(client, true, false);
+                        if (!busy) load(client, true, false);
                     } else {
                         ApiException ex = toApiException(e);
                         if (!ChatStreamRecovery.isRecoverableStreamDrop(ex)) {
@@ -675,80 +682,49 @@ public final class AssistantThread {
     }
 
     private void resetLive() {
-        phase = "";
-        answer.setLength(0);
-        reasoning.setLength(0);
-        steps.clear();
+        live.reset();
     }
 
     private void applyLiveEvent(JSONObject event, JSONObject optimisticUser, JSONArray metaAtts) {
         if (!sending || event == null) return;
-        switch (event.optString("type")) {
-            case "stream_start":
-                String sid = event.optString("stream_id", "").trim();
-                if (!sid.isEmpty()) activeStreamId = sid;
-                scheduleNotify();
-                return;
-            case "user":
-                JSONObject savedUser = event.optJSONObject("message");
-                if (savedUser != null) {
-                    mergeAttachmentsIntoMeta(savedUser, metaAtts);
-                    replaceOptimisticOrAppend(optimisticUser, savedUser);
-                    revision++;
-                    notifyScreen.run();
-                }
-                return;
-            case "steer_queued":
-                JSONObject steerUser = event.optJSONObject("user");
-                if (steerUser == null) {
-                    steerUser = buildLocalUserMessage(event.optString("message", ""), Collections.emptyList(), true);
-                } else {
-                    ensureSteerMeta(steerUser, null);
-                }
-                if (appendOrUpdateMessage(steerUser)) {
-                    revision++;
-                    notifyScreen.run();
-                }
-                return;
-            case "steer_applied":
-                String appliedText = event.optString("text", "");
-                if (!appliedText.isEmpty()) phase = appliedText;
-                scheduleNotify();
-                return;
-            case "content":
-                answer.append(event.optString("text"));
-                scheduleNotify();
-                return;
-            case "reasoning":
-                reasoning.append(event.optString("text"));
-                scheduleNotify();
-                return;
-            case "status":
-                if ("stopping".equals(event.optString("phase"))) {
-                    stopping = true;
-                }
-                phase = event.optString("text", event.optString("phase"));
-                scheduleNotify();
-                return;
-            case "tool":
-                String id = event.optString("id");
-                if (id.isEmpty()) return;
-                JSONObject step = steps.get(id);
-                if (step == null) {
-                    steps.put(id, event);
-                } else {
-                    Iterator<String> keys = event.keys();
-                    while (keys.hasNext()) {
-                        String key = keys.next();
-                        try { step.put(key, event.get(key)); }
-                        catch (JSONException ignored) {}
-                    }
-                }
-                scheduleNotify();
-                return;
-            default:
-                return;
+        String type = event.optString("type");
+        if ("stream_start".equals(type)) {
+            String sid = event.optString("stream_id", "").trim();
+            if (!sid.isEmpty()) activeStreamId = sid;
+            live.applyEvent(event);
+            scheduleNotify();
+            return;
         }
+        if ("user".equals(type)) {
+            JSONObject savedUser = event.optJSONObject("message");
+            if (savedUser != null) {
+                mergeAttachmentsIntoMeta(savedUser, metaAtts);
+                if (replaceOptimisticOrAppend(optimisticUser, savedUser)) {
+                    revision++;
+                    notifyScreen.run();
+                }
+            }
+            return;
+        }
+        if ("steer_queued".equals(type)) {
+            JSONObject steerUser = event.optJSONObject("user");
+            if (steerUser == null) {
+                steerUser = buildLocalUserMessage(event.optString("message", ""), Collections.emptyList(), true);
+            } else {
+                ensureSteerMeta(steerUser, null);
+            }
+            live.applyEvent(event);
+            if (appendOrUpdateMessage(steerUser)) {
+                revision++;
+                notifyScreen.run();
+            }
+            return;
+        }
+        if ("status".equals(type) && "stopping".equals(event.optString("phase"))) {
+            stopping = true;
+        }
+        live.applyEvent(event);
+        scheduleNotify();
     }
 
     private JSONObject handleTerminal(JSONObject terminal, JSONObject optimisticUser, JSONArray metaAtts) {
@@ -786,6 +762,7 @@ public final class AssistantThread {
         stopping = false;
         steerError = null;
         activeStreamId = "";
+        activeCancel = null;
         resetLive();
         revision++;
         notifyScreen.run();
@@ -794,9 +771,7 @@ public final class AssistantThread {
             PendingTurn next = pendingFollowUp;
             pendingFollowUp = null;
             ArkClient c = client != null ? client : lastClient;
-            if (c != null) {
-                send(c, next.text, next.drafts, AssistantAttachments.joinNames(next.drafts));
-            }
+            if (c != null) send(c, next.text, next.drafts, AssistantAttachments.joinNames(next.drafts));
         }
     }
 
@@ -813,19 +788,18 @@ public final class AssistantThread {
     }
 
     private List<AssistantAttachments.Draft> prepareAttachments(
-            ArkClient client, List<AssistantAttachments.Draft> drafts) {
-        if (drafts == null || drafts.isEmpty()) return Collections.emptyList();
+            ArkClient client, List<AssistantAttachments.Draft> drafts, int epoch) {
+        if (drafts == null || drafts.isEmpty() || epoch != scopeEpoch || stopping) return Collections.emptyList();
         List<AssistantAttachments.Draft> out = new ArrayList<>(drafts.size());
         for (AssistantAttachments.Draft d : drafts) {
+            if (epoch != scopeEpoch || stopping) return Collections.emptyList();
             if (d == null) continue;
             String rawUrl = d.rawUrl;
             if (d.isImage() && rawUrl.isEmpty() && !d.dataBase64.isEmpty()) {
                 try {
                     JSONObject up = new JSONObject()
-                            .put("filename", d.name)
-                            .put("mime_type", d.mime)
-                            .put("data_base64", d.dataBase64)
-                            .put("caption", d.name);
+                            .put("filename", d.name).put("mime_type", d.mime)
+                            .put("data_base64", d.dataBase64).put("caption", d.name);
                     JSONObject res = client.withTimeouts(CONNECT_TIMEOUT_MS, 25_000)
                             .post("/api/media/project/upload", up);
                     if (res != null) {
@@ -836,26 +810,38 @@ public final class AssistantThread {
                             if (id > 0) rawUrl = "/api/media/project/" + id + "/raw";
                         }
                     }
-                } catch (Exception ignored) {
-                    // Best-effort persistence; inline base64 still reaches the model.
-                }
+                } catch (Exception ignored) {}
             }
+            if (epoch != scopeEpoch || stopping) return Collections.emptyList();
             out.add(rawUrl.isEmpty() ? d : d.withRawUrl(rawUrl));
         }
         return out;
     }
 
-    private void replaceOptimisticOrAppend(JSONObject optimistic, JSONObject persisted) {
-        if (persisted == null) return;
+    /** Replaces {@code optimistic} in place; returns {@code true} if visual refresh is needed. */
+    private boolean replaceOptimisticOrAppend(JSONObject optimistic, JSONObject persisted) {
+        if (persisted == null) return false;
         if (optimistic != null) {
             for (int i = messages.length() - 1; i >= 0; i--) {
                 if (messages.optJSONObject(i) == optimistic) {
                     try { messages.put(i, persisted); } catch (JSONException ignored) {}
-                    return;
+                    return !optimistic.optString("content", "").equals(persisted.optString("content", ""))
+                            || hasAttachmentRawUrl(persisted);
                 }
             }
         }
-        appendOrUpdateMessage(persisted);
+        return appendOrUpdateMessage(persisted);
+    }
+
+    private static boolean hasAttachmentRawUrl(JSONObject msg) {
+        JSONObject meta = msg == null ? null : msg.optJSONObject("meta");
+        JSONArray atts = meta == null ? null : meta.optJSONArray("attachments");
+        if (atts == null) return false;
+        for (int i = 0; i < atts.length(); i++) {
+            JSONObject a = atts.optJSONObject(i);
+            if (a != null && !a.optString("raw_url", "").trim().isEmpty()) return true;
+        }
+        return false;
     }
 
     private boolean appendOrUpdateMessage(JSONObject msg) {
@@ -882,94 +868,24 @@ public final class AssistantThread {
 
     private static JSONObject buildLocalUserMessage(
             String content, List<AssistantAttachments.Draft> drafts, boolean steer) {
-        JSONObject msg = new JSONObject();
-        try {
-            msg.put("role", "user");
-            msg.put("content", content == null ? "" : content);
-            JSONObject meta = new JSONObject();
-            if (steer) meta.put("steer", true);
-            if (drafts != null && !drafts.isEmpty()) {
-                meta.put("attachments", AssistantAttachments.toMetaArray(drafts));
-            }
-            msg.put("meta", meta);
-        } catch (JSONException ignored) {}
-        return msg;
+        return AssistantMessageBuilders.buildLocalUserMessage(content, drafts, steer);
     }
 
     private static void ensureSteerMeta(JSONObject msg, JSONArray metaAtts) {
-        try {
-            JSONObject meta = msg.optJSONObject("meta");
-            if (meta == null) {
-                meta = new JSONObject();
-                msg.put("meta", meta);
-            }
-            meta.put("steer", true);
-            if (metaAtts != null && metaAtts.length() > 0
-                    && (meta.optJSONArray("attachments") == null || meta.optJSONArray("attachments").length() == 0)) {
-                meta.put("attachments", metaAtts);
-            }
-        } catch (JSONException ignored) {}
+        AssistantMessageBuilders.ensureSteerMeta(msg, metaAtts);
     }
 
     private static void mergeAttachmentsIntoMeta(JSONObject msg, JSONArray metaAtts) {
-        if (msg == null || metaAtts == null || metaAtts.length() == 0) return;
-        try {
-            JSONObject meta = msg.optJSONObject("meta");
-            if (meta == null) {
-                meta = new JSONObject();
-                msg.put("meta", meta);
-            }
-            if (meta.optJSONArray("attachments") == null || meta.optJSONArray("attachments").length() == 0) {
-                meta.put("attachments", metaAtts);
-            }
-        } catch (JSONException ignored) {}
+        AssistantMessageBuilders.mergeAttachmentsIntoMeta(msg, metaAtts);
     }
 
     private JSONObject buildInterruptedAssistantFallback() {
-        if (answer.length() == 0 && reasoning.length() == 0 && steps.isEmpty()) return null;
-        JSONObject msg = new JSONObject();
-        try {
-            msg.put("role", "assistant");
-            msg.put("content", answer.toString());
-            JSONObject meta = new JSONObject();
-            meta.put("interrupted", true);
-            if (reasoning.length() > 0) meta.put("reasoning", reasoning.toString());
-            if (harness != null && !harness.optString("label").isEmpty()) {
-                meta.put("harness", harness.optString("label"));
-            }
-            msg.put("meta", meta);
-            if (!steps.isEmpty()) {
-                JSONArray tools = new JSONArray();
-                for (JSONObject s : steps.values()) tools.put(s);
-                msg.put("tools", tools);
-            }
-        } catch (JSONException ignored) {}
-        return msg;
+        return live.buildFallbackMessage(true, null, harness == null ? "" : harness.optString("label"));
     }
 
-    /** Preserves partial streamed content/reasoning/tools when a stream aborts with an API error. */
     private JSONObject buildErroredAssistantFallback(ApiException ex) {
-        if (answer.length() == 0 && reasoning.length() == 0 && steps.isEmpty()) return null;
-        JSONObject msg = new JSONObject();
-        try {
-            msg.put("role", "assistant");
-            msg.put("content", answer.toString());
-            JSONObject meta = new JSONObject();
-            if (ex != null && ex.getMessage() != null && !ex.getMessage().trim().isEmpty()) {
-                meta.put("error", ex.getMessage().trim());
-            }
-            if (reasoning.length() > 0) meta.put("reasoning", reasoning.toString());
-            if (harness != null && !harness.optString("label").isEmpty()) {
-                meta.put("harness", harness.optString("label"));
-            }
-            msg.put("meta", meta);
-            if (!steps.isEmpty()) {
-                JSONArray tools = new JSONArray();
-                for (JSONObject s : steps.values()) tools.put(s);
-                msg.put("tools", tools);
-            }
-        } catch (JSONException ignored) {}
-        return msg;
+        String errMsg = ex == null ? "" : ex.getMessage();
+        return live.buildFallbackMessage(false, errMsg, harness == null ? "" : harness.optString("label"));
     }
 
     private void scheduleNotify() {

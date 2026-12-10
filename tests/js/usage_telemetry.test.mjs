@@ -21,12 +21,14 @@ import {
 } from "../../ark_studio/web/js/usage-telemetry-model.js";
 import {
   clearTelemetryEvents,
+  flushCurrentRouteDwell,
   getTelemetryEvents,
   isTelemetryEnabled,
   recordTelemetryAction,
   resolveClickTelemetry,
   saveTelemetryEvents,
   setTelemetryEnabled,
+  syncTelemetryRoute,
 } from "../../ark_studio/web/js/usage-telemetry.js";
 import { EN } from "../../ark_studio/web/js/i18n-en.js";
 import { ZH } from "../../ark_studio/web/js/i18n-zh.js";
@@ -53,10 +55,14 @@ function memoryStorage({ maxBytes = Infinity } = {}) {
   };
 }
 
-function fakeElement({ matches = [], dataset = {}, parent = null } = {}) {
+function fakeElement({ matches = [], dataset = {}, classes = [], parent = null } = {}) {
   const set = new Set(matches);
+  const classSet = new Set(classes);
   return {
     dataset,
+    classList: {
+      contains(c) { return classSet.has(c); },
+    },
     closest(selector) {
       const parts = selector.split(",").map((s) => s.trim());
       for (const p of parts) {
@@ -414,4 +420,118 @@ test("bilingual i18n keys for telemetry and KNOWN_UI_SURFACES have 100% EN/ZH pa
     assert.ok(EN[surface.labelKey], `missing EN label for ${surface.labelKey}`);
     assert.ok(ZH[surface.labelKey], `missing ZH label for ${surface.labelKey}`);
   }
+  const targets = new Set(KNOWN_UI_SURFACES.map((s) => s.target));
+  assert.equal(targets.has("route:research"), false, "unreachable bare route:research removed");
+  assert.equal(targets.has("route:execute"), false, "unreachable bare route:execute removed");
+  assert.equal(targets.has("action:feed:channel"), true);
+  assert.equal(targets.has("action:nav:settings"), true);
+});
+
+test("T-0511: syncTelemetryRoute settles dwell across SPA pushState/replaceState transitions", () => {
+  const storage = memoryStorage();
+  setTelemetryEnabled(true, storage);
+  clearTelemetryEvents(storage);
+
+  assert.equal(syncTelemetryRoute("#/settings/experimental", { storage, now: 1000 }), true);
+  // Identical route is ignored without duplicating
+  assert.equal(syncTelemetryRoute("#/settings/about", { storage, now: 3000 }), false);
+  // Leaving settings via pushState/replaceState settles settings dwell (12s) and records editor
+  assert.equal(syncTelemetryRoute("#/editor/T-0511", { storage, now: 13000 }), true);
+  assert.equal(syncTelemetryRoute("#/home", { storage, now: 28000 }), true);
+  flushCurrentRouteDwell({ finalize: true, storage, now: 33000 });
+
+  const events = getTelemetryEvents(storage);
+  assert.equal(events.length, 3);
+  assert.deepEqual(events.map((e) => [e.target, e.dwell_ms]), [
+    ["route:settings", 12000],
+    ["route:editor", 15000],
+    ["route:home", 5000],
+  ]);
+});
+
+test("T-0511: Simple Feed controls, footer split, mode switch, and active widget dedup", () => {
+  assert.deepEqual(
+    resolveClickTelemetry(fakeElement({ matches: ["[data-sf-action]"], dataset: { sfAction: "accept" } })),
+    { target: "action:needs:accept", variant: "simple_feed" },
+  );
+  assert.deepEqual(
+    resolveClickTelemetry(fakeElement({ matches: ["[data-sf-action]"], dataset: { sfAction: "open-comments" } })),
+    { target: "action:feed:open_comments", variant: "" },
+  );
+  assert.deepEqual(
+    resolveClickTelemetry(fakeElement({ matches: ["[data-sf-action]"], dataset: { sfAction: "open-attachments" } })),
+    { target: "action:feed:open_attachments", variant: "" },
+  );
+  assert.deepEqual(
+    resolveClickTelemetry(fakeElement({ matches: ["[data-sf-action]"], dataset: { sfAction: "toggle-marker" } })),
+    { target: "action:feed:toggle_bookmark", variant: "" },
+  );
+  assert.deepEqual(
+    resolveClickTelemetry(fakeElement({ matches: [".sf-card-title"] })),
+    { target: "action:feed:open_detail", variant: "" },
+  );
+  assert.deepEqual(
+    resolveClickTelemetry(fakeElement({ matches: ["[data-sf-channel]"], dataset: { sfChannel: "bookmarks" } })),
+    { target: "action:feed:channel", variant: "bookmarks" },
+  );
+  assert.deepEqual(
+    resolveClickTelemetry(fakeElement({ matches: ["button[data-sf-layout]"], dataset: { sfLayout: "waterfall" } })),
+    { target: "action:feed:layout", variant: "waterfall" },
+  );
+  // Outer feed region with data-sf-layout must NOT misfire layout telemetry
+  assert.equal(
+    resolveClickTelemetry(fakeElement({ matches: [".sf-feed-region"], dataset: { sfLayout: "reading" } })),
+    null,
+  );
+  assert.deepEqual(
+    resolveClickTelemetry(fakeElement({ matches: ["[data-sf-ai-toggle]"] })),
+    { target: "action:feed:ai_search_toggle", variant: "" },
+  );
+  const filterWrap = fakeElement({ matches: ["[data-sf-filter-dd]"], dataset: { sfFilterDd: "branch" } });
+  const filterBtn = fakeElement({ matches: ["[data-sf-filter-dd] button"], parent: filterWrap });
+  assert.deepEqual(
+    resolveClickTelemetry(filterBtn),
+    { target: "action:feed:filter", variant: "branch" },
+  );
+
+  // Activity bar footer split vs regular workspace tab
+  const foot = fakeElement({ matches: [".wb-activity-foot"] });
+  assert.deepEqual(
+    resolveClickTelemetry(fakeElement({ matches: [".wb-act"], classes: ["wb-foot-btn", "about-act-btn"], dataset: { aboutButton: "" }, parent: foot })),
+    { target: "action:nav:about", variant: "" },
+  );
+  assert.deepEqual(
+    resolveClickTelemetry(fakeElement({ matches: [".wb-act"], classes: ["account-btn"], parent: foot })),
+    { target: "action:nav:account", variant: "" },
+  );
+  assert.deepEqual(
+    resolveClickTelemetry(fakeElement({ matches: [".wb-act"], classes: ["wb-foot-btn"], dataset: { workspace: "settings" }, parent: foot })),
+    { target: "action:nav:settings", variant: "" },
+  );
+  assert.deepEqual(
+    resolveClickTelemetry(fakeElement({ matches: [".wb-act"], dataset: { workspace: "editor" } })),
+    { target: "action:wb:activity_tab", variant: "editor" },
+  );
+
+  // Status toggle carries layout variant
+  assert.deepEqual(
+    resolveClickTelemetry(fakeElement({ matches: [".wb-status-toggle"], dataset: { layout: "left" } })),
+    { target: "action:wb:toggle_pane", variant: "left" },
+  );
+
+  // Settings footer Simple -> Full switch
+  assert.deepEqual(
+    resolveClickTelemetry(fakeElement({ matches: [".settings-simple-switch"], classes: ["settings-simple-switch"] })),
+    { target: "action:ui_mode:switch", variant: "full" },
+  );
+
+  // Already-active widget variant & curve group buttons are ignored
+  assert.equal(
+    resolveClickTelemetry(fakeElement({ matches: [".hw-var-btn"], classes: ["is-active"], dataset: { variant: "curve" } })),
+    null,
+  );
+  assert.equal(
+    resolveClickTelemetry(fakeElement({ matches: [".hw-cg-btn"], classes: ["is-active"], dataset: { curveGroup: "agent" } })),
+    null,
+  );
 });

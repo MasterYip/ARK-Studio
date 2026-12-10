@@ -70,13 +70,13 @@ export const START_SHARED = {
       zh: "文档：本提示词有意保持简短。先 GET {{url}}/api/agent/v1/docs（使用相同的 Authorization 和 X-ARK-Project 请求头）：它列出 ARK 的全部文档，并给出“从这里开始”的阅读顺序。需要时再用 GET /api/agent/v1/docs/<path> 读取相关文档（加上 ?section=<heading-slug> 只读一节）；文档比本提示词更详细的地方，以文档为准。如果 /api/agent/v1/docs 返回 404（旧版 ARK），改用 GET /api/agent/v1/interface 和 GET /api/agent/v1/skills。",
     },
   ],
-  // ARK defaults as composed by the server (internal/agentrules, rules r-17195cb6).
+  // ARK defaults as composed by the server (internal/agentrules, rules r-f7a6a030).
   // Used when the server cannot compose them (older ARK); agentrules_test.go
   // checks that these lines are the catalog's default composition.
   rules: [
     {
-      en: "CORE RULES (rules r-17195cb6): they hold for this whole conversation, for every task. ARK is the record: work that is not in ARK did not happen. GET /api/agent/v1/rules returns the current rules; when you check updates and its version is not r-17195cb6, follow the new rules. Details and examples: GET /api/agent/v1/docs/agents/working-mode.md.",
-      zh: "核心规则（规则 r-17195cb6）：在整段对话中、对每个任务都有效。ARK 就是记录：没有写进 ARK 的工作等于没有发生。GET /api/agent/v1/rules 返回当前规则；查看 updates 时如果它的版本不是 r-17195cb6，按新规则执行。细节和示例见 GET /api/agent/v1/docs/agents/working-mode.md。",
+      en: "CORE RULES (rules r-f7a6a030): they hold for this whole conversation, for every task. ARK is the record: work that is not in ARK did not happen. GET /api/agent/v1/rules returns the current rules; when you check updates and its version is not r-f7a6a030, follow the new rules. Details and examples: GET /api/agent/v1/docs/agents/working-mode.md.",
+      zh: "核心规则（规则 r-f7a6a030）：在整段对话中、对每个任务都有效。ARK 就是记录：没有写进 ARK 的工作等于没有发生。GET /api/agent/v1/rules 返回当前规则；查看 updates 时如果它的版本不是 r-f7a6a030，按新规则执行。细节和示例见 GET /api/agent/v1/docs/agents/working-mode.md。",
     },
     {
       en: "C1. Read before your first write: GET /api/agent/v1/context, GET /api/agent/v1/setup and the whole of working-mode.md (about 27 KB: read all of it, in parts if you must; do not cut it off with head or a byte limit).",
@@ -159,8 +159,12 @@ export const START_SHARED = {
       zh: "P6. 并行处理独立任务：当请求或待办列表中存在两个或以上彼此独立、可并行的子任务（如检查不同文件、审查不同模块或运行独立实验）时，优先并行启动原生子代理并发执行，避免单线程串行逐个处理（对于长时独立工作流，可用时通过 POST /api/agent-sessions 启动 ARK 子会话）。结束本轮前务必汇总并验证所有轮内子代理的结果（C13）。",
     },
     {
-      en: "SELF-CHECK before every reply to me: is everything I must look at in review or an open decision (every question you wait on included, with its uid in your last message), and does every hand-off to review carry an anchored review_note? Is progress in the task body? Is every new unit linked to its task? Is no finished work left active? Is every task-related file in the folder of its task (or of its node, with no task above) or in the repo, with its absolute path and device written in ARK, and is nothing a task needs left only in the session workspace or the OS temp dir? Did you check updates? Did you follow the preference rules P1-P6?",
-      zh: "回复我之前自检：需要我看的东西是否都在 review 或未完成的决定节点里（包括你在等我回答的每个问题，并在最后一条消息里列出其 uid），每次交付审阅是否都附了带锚点的 review_note？进展是否写在任务正文里？每个新节点是否都关联到了它的任务？是否没有已完成的工作停留在 active？与任务相关的每个文件是否都在它所属任务的文件夹（上面没有任务时是节点自己的文件夹）或代码仓库里，并在 ARK 里写了绝对路径并注明设备？任务之后要用的东西是否没有只留在会话工作区或系统临时目录里？是否查看过 updates？是否遵守了偏好规则 P1-P6？",
+      en: "P7. Periodic task-space Git sync: when the project's task space (from GET /api/agent/v1/setup/paths) is a Git repository with a configured remote, check the time since its last commit (`git log -1 --format=%ct`). If at least 3 days have passed since the last commit (or no commit exists yet) and there are uncommitted changes or unpushed commits, run `scripts/taskspace.py check` if present (never commit secrets or oversized binaries), commit the task-space changes if dirty, then `git pull --rebase` and push to its configured remote (never force-push). This is my standing approval for these periodic task-space pushes where the setup policy says push: ask (not where it says deny). Report any check, conflict, or push failure in the task body instead of retrying silently. When the last commit is newer than 3 days, skip periodic committing unless I ask.",
+      zh: "P7. 任务空间定期 Git 同步：当项目的任务空间（来自 GET /api/agent/v1/setup/paths）是配置了远程的 Git 仓库时，检查距离上一次提交的时间（`git log -1 --format=%ct`）。若距离上一次提交已满 3 天（或尚无提交）且存在未提交改动或未推送提交，若存在 `scripts/taskspace.py` 先运行 `scripts/taskspace.py check`（绝不提交密钥或超限二进制文件），工作区有改动时提交任务空间改动，再执行 `git pull --rebase` 并推送到已配置的远程（绝不强制推送）。这是我对任务空间定期同步推送的长期批准，适用于配置策略为 push: ask 的情况（策略为 deny 时不适用）。检查失败、冲突或推送失败写进任务正文，不要默默重试。距离上次提交不足 3 天时，除非我明确要求，否则跳过定期提交。",
+    },
+    {
+      en: "SELF-CHECK before every reply to me: is everything I must look at in review or an open decision (every question you wait on included, with its uid in your last message), and does every hand-off to review carry an anchored review_note? Is progress in the task body? Is every new unit linked to its task? Is no finished work left active? Is every task-related file in the folder of its task (or of its node, with no task above) or in the repo, with its absolute path and device written in ARK, and is nothing a task needs left only in the session workspace or the OS temp dir? Did you check updates? Did you follow the preference rules P1-P7?",
+      zh: "回复我之前自检：需要我看的东西是否都在 review 或未完成的决定节点里（包括你在等我回答的每个问题，并在最后一条消息里列出其 uid），每次交付审阅是否都附了带锚点的 review_note？进展是否写在任务正文里？每个新节点是否都关联到了它的任务？是否没有已完成的工作停留在 active？与任务相关的每个文件是否都在它所属任务的文件夹（上面没有任务时是节点自己的文件夹）或代码仓库里，并在 ARK 里写了绝对路径并注明设备？任务之后要用的东西是否没有只留在会话工作区或系统临时目录里？是否查看过 updates？是否遵守了偏好规则 P1-P7？",
     },
   ],
 };

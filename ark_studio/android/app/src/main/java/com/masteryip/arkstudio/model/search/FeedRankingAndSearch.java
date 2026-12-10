@@ -10,6 +10,7 @@ import static com.masteryip.arkstudio.model.feed.FeedExcerptParser.str;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.SimpleFeedModel.FeedItem;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.time.Instant;
@@ -19,9 +20,12 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 
 /**
  * Pure-Java ranking (Zhihu 「推荐」 &amp; 「热榜」), ISO-8601 timestamp parsing, importance
@@ -37,6 +41,11 @@ public final class FeedRankingAndSearch {
      * discussion/media tie-bonus.
      */
     public static int recommendScore(FeedItem item, long nowMs) {
+        if (item == null) return 0;
+        return recommendScoreWithTs(item, parseTimestampMs(item.updatedAt), nowMs);
+    }
+
+    private static int recommendScoreWithTs(FeedItem item, long ts, long nowMs) {
         if (item == null) return 0;
         int score = 0;
 
@@ -88,7 +97,6 @@ public final class FeedRankingAndSearch {
         }
 
         // 3. Freshness recency curve
-        long ts = parseTimestampMs(item.updatedAt);
         if (ts > 0L) {
             long ageMs = Math.max(0L, nowMs - ts);
             if (ageMs < 3_600_000L) {
@@ -136,6 +144,11 @@ public final class FeedRankingAndSearch {
      */
     public static int hotScore(FeedItem item, long nowMs) {
         if (item == null) return 0;
+        return hotScoreWithTs(item, parseTimestampMs(item.updatedAt), nowMs);
+    }
+
+    private static int hotScoreWithTs(FeedItem item, long ts, long nowMs) {
+        if (item == null) return 0;
         int score = 0;
 
         score += item.commentCount * 14;
@@ -152,7 +165,6 @@ public final class FeedRankingAndSearch {
         if (item.unread) {
             score += 24;
         }
-        long ts = parseTimestampMs(item.updatedAt);
         if (ts > 0L) {
             long ageMs = Math.max(0L, nowMs - ts);
             if (ageMs < 3_600_000L) {
@@ -282,144 +294,440 @@ public final class FeedRankingAndSearch {
         }
     }
 
+    // ------------------------------------------------ T-0497 Multi-Term CJK/ASCII Fuzzy Search
+
+    public static String foldSearchText(String raw) {
+        return FuzzyTextSearch.foldSearchText(raw);
+    }
+
+    public static List<String> tokenizeSearchQuery(String raw) {
+        return FuzzyTextSearch.tokenizeSearchQuery(raw);
+    }
+
+    public static double fuzzyTextScore(String rawField, String rawQuery) {
+        return FuzzyTextSearch.fuzzyTextScore(rawField, rawQuery, true);
+    }
+
+    public static boolean matchesGraphSearch(String searchable, String query) {
+        return FuzzyTextSearch.matchesGraphSearch(searchable, query);
+    }
+
+    public static List<int[]> highlightSpans(String text, String query) {
+        return FuzzyTextSearch.highlightSpans(text, query);
+    }
+
+    private static final int MAX_QUERY_TOKENS = 12;
+
+    private static final class PreparedTerm {
+        final String folded;
+        final String compact;
+        final String uidNorm;
+        final String pureDigitNum;
+        final boolean hasCjk;
+
+        PreparedTerm(String folded) {
+            this.folded = folded;
+            this.compact = FuzzyTextSearch.compactSearchText(folded);
+            this.uidNorm = FuzzyTextSearch.normalizedUidFromCompact(this.compact);
+            this.pureDigitNum = FuzzyTextSearch.PURE_UID_DIGITS.matcher(folded).matches()
+                    ? String.valueOf(Long.parseLong(folded)) : "";
+            this.hasCjk = FuzzyTextSearch.containsCjk(folded);
+        }
+    }
+
+    private static final class PreparedQuery {
+        final String trimmed;
+        final String qFold;
+        final String qCompact;
+        final String qUidNorm;
+        final boolean pureUidDigits;
+        final PreparedTerm phrase;
+        final List<PreparedTerm> terms;
+
+        PreparedQuery(String trimmed, String qFold, List<PreparedTerm> terms) {
+            this.trimmed = trimmed;
+            this.qFold = qFold;
+            this.phrase = new PreparedTerm(qFold);
+            this.qCompact = this.phrase.compact;
+            this.qUidNorm = this.phrase.uidNorm;
+            this.pureUidDigits = FuzzyTextSearch.PURE_UID_DIGITS.matcher(this.qCompact).matches();
+            this.terms = terms;
+        }
+    }
+
+    private static final class PreparedField {
+        final String folded;
+        private String compact;
+
+        PreparedField(String raw) {
+            this.folded = FuzzyTextSearch.foldSearchText(raw);
+            if (this.folded.isEmpty()) this.compact = "";
+        }
+
+        double score(PreparedTerm t, boolean allowLoose) {
+            if (folded.isEmpty()) return 0.0;
+            if (compact == null) compact = FuzzyTextSearch.compactSearchText(folded);
+            return FuzzyTextSearch.fuzzyTextScoreFolded(folded, compact, t.folded, t.compact, allowLoose);
+        }
+    }
+
+    private static final class PreparedItem {
+        final String primaryUid;
+        final String primaryUidNorm;
+        final String primaryUidNum;
+        final List<String> memberUidNorms;
+        final PreparedField uid;
+        final PreparedField title;
+        final PreparedField reviewNote;
+        final PreparedField branch;
+        final PreparedField tag;
+        final PreparedField people;
+        final PreparedField meta;
+        final PreparedField body;
+
+        PreparedItem(FeedItem item) {
+            this.primaryUid = !item.unitUid.isEmpty() ? item.unitUid : item.uid;
+            this.primaryUidNorm = FuzzyTextSearch.normalizedUidCompact(this.primaryUid);
+            Matcher numMatch = FuzzyTextSearch.UID_ALPHA_NUM.matcher(this.primaryUidNorm);
+            this.primaryUidNum = numMatch.matches() ? numMatch.group(2) : "";
+
+            StringBuilder uidBuf = new StringBuilder();
+            if (!item.unitUid.isEmpty()) uidBuf.append(item.unitUid);
+            if (!item.uid.isEmpty() && !item.uid.equals(item.unitUid)) {
+                if (uidBuf.length() > 0) uidBuf.append(' ');
+                uidBuf.append(item.uid);
+            }
+            List<String> mNorms = Collections.emptyList();
+            if (!item.groupMemberUids.isEmpty()) {
+                mNorms = new ArrayList<>(item.groupMemberUids.size());
+                for (String mUid : item.groupMemberUids) {
+                    if (mUid != null && !mUid.isEmpty()) {
+                        if (uidBuf.length() > 0) uidBuf.append(' ');
+                        uidBuf.append(mUid);
+                        String mn = FuzzyTextSearch.normalizedUidCompact(mUid);
+                        if (!mn.isEmpty()) mNorms.add(mn);
+                    }
+                }
+            }
+            this.memberUidNorms = mNorms;
+
+            StringBuilder branchBuf = new StringBuilder();
+            StringBuilder tagBuf = new StringBuilder();
+            if (item.rawItem != null) {
+                JSONArray tagsArr = item.rawItem.optJSONArray("tags");
+                if (tagsArr != null) {
+                    for (int i = 0; i < tagsArr.length(); i++) {
+                        String t = tagsArr.optString(i, "").trim();
+                        if (t.isEmpty()) continue;
+                        if (tagBuf.length() > 0) tagBuf.append(' ');
+                        tagBuf.append(t);
+                        if (t.startsWith("branch:") && t.length() > 7) {
+                            if (branchBuf.length() > 0) branchBuf.append(' ');
+                            branchBuf.append(t.substring(7));
+                        }
+                    }
+                }
+            }
+            this.uid = new PreparedField(uidBuf.toString());
+            this.title = new PreparedField(item.title);
+            this.reviewNote = new PreparedField(item.reviewNote);
+            this.branch = new PreparedField(branchBuf.toString());
+            this.tag = new PreparedField(tagBuf.toString());
+            this.people = new PreparedField(joinNonEmpty(
+                    item.effectiveAssignee, item.authorLabel, item.rawAuthor, item.projectName));
+            this.meta = new PreparedField(joinNonEmpty(item.unitType, item.status, kindSearchAliases(item.kind)));
+            this.body = new PreparedField(joinNonEmpty(item.excerpt, item.bodyText, item.kind));
+        }
+    }
+
+    private static final class ScoredCandidate {
+        final FeedItem item;
+        final double rankScore;
+        final int hotScore;
+        final long timestampMs;
+
+        ScoredCandidate(FeedItem item, double rankScore, int hotScore, long timestampMs) {
+            this.item = item;
+            this.rankScore = rankScore;
+            this.hotScore = hotScore;
+            this.timestampMs = timestampMs;
+        }
+    }
+
+    private static PreparedQuery prepareQuery(String query) {
+        String trimmed = query == null ? "" : query.trim();
+        String qFold = FuzzyTextSearch.foldSearchText(trimmed);
+        if (qFold.isEmpty()) {
+            return new PreparedQuery("", "", Collections.emptyList());
+        }
+        List<String> rawTerms = FuzzyTextSearch.tokenizeSearchQuery(qFold);
+        int limit = Math.min(rawTerms.size(), MAX_QUERY_TOKENS);
+        List<PreparedTerm> terms = new ArrayList<>(limit);
+        for (int i = 0; i < limit; i++) {
+            terms.add(new PreparedTerm(rawTerms.get(i)));
+        }
+        return new PreparedQuery(trimmed, qFold, terms);
+    }
+
     /**
-     * Smart fuzzy + multi-token search matcher (non-rigid): supports multi-word out-of-order
-     * queries, separator-insensitive UID matching ({@code t273} -> {@code T-0273}), non-contiguous
-     * CJK matching ({@code 评论折叠} -> {@code 评论区的折叠}), kind aliases ({@code 验收/审批/决策/分配}),
-     * ordered subsequence matching, and 1-edit-distance Latin typo tolerance.
+     * Filters and ranks feed items for an active search query (T-0497 parity with web
+     * {@code feed-search.js#filterSearchAllNodes}): ignores channel/scope filters and sorts by
+     * composite {@link #searchRankScore} -> {@link #hotScore} -> updatedAt -> uid.
+     */
+    public static List<FeedItem> filterAndSortSearch(List<FeedItem> items, String query, long nowMs) {
+        if (items == null || items.isEmpty()) return Collections.emptyList();
+        PreparedQuery pq = prepareQuery(query);
+        if (pq.qFold.isEmpty()) return Collections.emptyList();
+        List<ScoredCandidate> candidates = new ArrayList<>();
+        for (FeedItem it : items) {
+            if (it == null) continue;
+            long ts = parseTimestampMs(it.updatedAt);
+            int heat = hotScoreWithTs(it, ts, nowMs);
+            int rec = recommendScoreWithTs(it, ts, nowMs);
+            double score = searchRankScorePrepared(it, pq, heat, rec);
+            if (score <= 0.0) continue;
+            candidates.add(new ScoredCandidate(it, score, heat, ts));
+        }
+        candidates.sort((a, b) -> {
+            int cmpRank = Double.compare(b.rankScore, a.rankScore);
+            if (cmpRank != 0) return cmpRank;
+            int cmpHot = Integer.compare(b.hotScore, a.hotScore);
+            if (cmpHot != 0) return cmpHot;
+            int cmpTs = Long.compare(b.timestampMs, a.timestampMs);
+            if (cmpTs != 0) return cmpTs;
+            return a.item.uid.compareTo(b.item.uid);
+        });
+        List<FeedItem> out = new ArrayList<>(candidates.size());
+        for (ScoredCandidate c : candidates) out.add(c.item);
+        return out;
+    }
+
+    /**
+     * Merges local feed items with remote {@code /api/units?q=} hits, deduplicating by
+     * {@code projectId + unitUid} and carrying over {@code remoteMatchedQuery/serverMatch/serverRank}
+     * onto non-mutated copies of matching local items (T-0497 parity with web {@code mergeFeedWithAllNodes}).
+     */
+    public static List<FeedItem> mergeWithRemoteSearch(
+            List<FeedItem> base, List<FeedItem> remote, String query) {
+        int baseSize = base == null ? 0 : base.size();
+        int remoteSize = remote == null ? 0 : remote.size();
+        List<FeedItem> out = new ArrayList<>(baseSize + remoteSize);
+        Map<String, Integer> seenUnitIdx = new HashMap<>(baseSize + remoteSize);
+        Map<String, Integer> memberToGroupIdx = new HashMap<>(baseSize);
+        if (base != null) {
+            for (FeedItem it : base) {
+                if (it == null) continue;
+                int idx = out.size();
+                out.add(it);
+                if (!it.unitUid.isEmpty()) {
+                    seenUnitIdx.putIfAbsent(it.projectId + "\n" + it.unitUid, idx);
+                }
+                for (String mUid : it.groupMemberUids) {
+                    if (mUid != null && !mUid.isEmpty()) {
+                        memberToGroupIdx.putIfAbsent(it.projectId + "\n" + mUid, idx);
+                    }
+                }
+            }
+        }
+        if (remote != null) {
+            String q = query == null ? "" : query.trim();
+            for (FeedItem node : remote) {
+                if (node == null || node.unitUid.isEmpty()) continue;
+                String key = node.projectId + "\n" + node.unitUid;
+                Integer existingIdx = seenUnitIdx.get(key);
+                if (existingIdx == null) {
+                    existingIdx = memberToGroupIdx.get(key);
+                }
+                if (existingIdx != null) {
+                    FeedItem existing = out.get(existingIdx);
+                    if (node.serverMatch) {
+                        boolean sameQuery = existing.serverMatch
+                                && q.equalsIgnoreCase(existing.remoteMatchedQuery);
+                        boolean betterRank = node.serverRank >= 0
+                                && (existing.serverRank < 0 || node.serverRank < existing.serverRank);
+                        if (!sameQuery || betterRank) {
+                            String mq = !node.remoteMatchedQuery.isEmpty() ? node.remoteMatchedQuery : q;
+                            int rank = !sameQuery ? node.serverRank
+                                    : (existing.serverRank < 0 ? node.serverRank
+                                            : Math.min(existing.serverRank, node.serverRank));
+                            out.set(existingIdx, existing.withServerMatch(mq, rank));
+                        }
+                    }
+                    continue;
+                }
+                seenUnitIdx.put(key, out.size());
+                out.add(node);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Smart fuzzy + multi-token search matcher (T-0497 parity): supports CJK/ASCII script-boundary
+     * splitting, full-width folding, out-of-order multi-term queries with all-terms priority and
+     * partial-term fallback, separator-insensitive UID matching, non-contiguous CJK matching,
+     * kind aliases, and 1-edit / transposition / bigram typo tolerance.
      */
     public static boolean matchesQuery(FeedItem item, String query) {
         if (item == null || query == null || query.trim().isEmpty()) return true;
-        return smartQueryScore(item, query) > 0;
+        return searchMatchScore(item, query) > 0.0;
     }
 
-    /** Returns a positive relevance score when {@code item} smartly matches {@code query}, else 0. */
+    /** Returns an integer relevance score (rounded {@link #searchMatchScore}) for backward compatibility. */
     public static int smartQueryScore(FeedItem item, String query) {
         if (item == null || query == null) return 0;
-        String trimmed = query.trim().toLowerCase(Locale.ROOT);
-        if (trimmed.isEmpty()) return 1;
-
-        String title = safeLower(item.title);
-        String uid = safeLower(item.uid);
-        StringBuilder memberUidBuf = new StringBuilder(safeLower(item.unitUid));
-        for (String mUid : item.groupMemberUids) {
-            if (mUid != null && !mUid.isEmpty()) {
-                if (memberUidBuf.length() > 0) memberUidBuf.append(' ');
-                memberUidBuf.append(mUid.toLowerCase(Locale.ROOT));
-            }
-        }
-        String unitUid = memberUidBuf.toString();
-        String project = safeLower(item.projectName);
-        String author = safeLower(item.authorLabel);
-        String kindAliases = kindSearchAliases(item.kind);
-        String secondary = safeLower(item.excerpt) + " " + safeLower(item.reviewNote) + " " + safeLower(item.bodyText);
-
-        int phraseBonus = 0;
-        if (uid.equals(trimmed) || unitUid.equals(trimmed) || title.equals(trimmed)) {
-            phraseBonus = 180;
-        } else if (matchesLooseUid(compactAlnum(trimmed), uid) || matchesLooseUid(compactAlnum(trimmed), unitUid)) {
-            phraseBonus = 150;
-        } else if (title.contains(trimmed) || uid.contains(trimmed) || unitUid.contains(trimmed)) {
-            phraseBonus = 95;
-        } else if (project.contains(trimmed) || author.contains(trimmed) || matchesKindAliasWord(trimmed, kindAliases)) {
-            phraseBonus = 55;
-        } else if (secondary.contains(trimmed)) {
-            phraseBonus = 25;
-        }
-
-        String[] rawTokens = trimmed.split("[\\s,，、/;:：]+");
-        List<String> tokens = new ArrayList<>();
-        for (String tok : rawTokens) {
-            if (!tok.isEmpty()) tokens.add(tok);
-        }
-        if (tokens.isEmpty()) return phraseBonus > 0 ? phraseBonus : 1;
-
-        String compactUid = compactAlnum(uid + " " + unitUid);
-        String compactTitle = compactAlnum(title);
-        String[] titleWords = splitAsciiWords(title);
-
-        int total = phraseBonus;
-        for (String tok : tokens) {
-            int tokScore = scoreToken(
-                    tok, title, uid, unitUid, project, author, kindAliases, secondary,
-                    compactUid, compactTitle, titleWords);
-            if (tokScore <= 0) {
-                return 0;
-            }
-            total += tokScore;
-        }
-        return total;
+        if (query.trim().isEmpty()) return 1;
+        return (int) Math.round(searchMatchScore(item, query));
     }
 
-    private static int scoreToken(
-            String tok,
-            String title,
-            String uid,
-            String unitUid,
-            String project,
-            String author,
-            String kindAliases,
-            String secondary,
-            String compactUid,
-            String compactTitle,
-            String[] titleWords) {
-        if (uid.equals(tok) || unitUid.equals(tok)) return 150;
-        String compactTok = compactAlnum(tok);
-        if (compactTok.length() >= 2
-                && (matchesLooseUid(compactTok, uid) || matchesLooseUid(compactTok, unitUid))) {
-            return 130;
-        }
-        if (title.startsWith(tok) || uid.startsWith(tok) || unitUid.startsWith(tok)) return 110;
-        if (title.contains(tok)) return 95;
-        if (uid.contains(tok) || unitUid.contains(tok)) return 90;
-        if (project.contains(tok) || author.contains(tok)) return 65;
-        if (matchesKindAliasWord(tok, kindAliases)) return 55;
-        if (secondary.contains(tok)) return 35;
+    /**
+     * Pure relevance score (&gt;= 0) of a feed item against a user search query (T-0497 parity with
+     * web {@code feed-search.js#searchMatchScore}).
+     */
+    public static double searchMatchScore(FeedItem item, String query) {
+        if (item == null) return 0.0;
+        PreparedQuery pq = prepareQuery(query);
+        if (pq.qFold.isEmpty()) return 0.0;
+        return searchMatchScorePrepared(item, pq);
+    }
 
-        if (compactTok.length() >= 3) {
-            if (compactUid.contains(compactTok)) return 75;
-            if (compactTitle.contains(compactTok)) return 55;
+    private static double searchMatchScorePrepared(FeedItem item, PreparedQuery pq) {
+        PreparedItem pi = new PreparedItem(item);
+        double phraseScore = scoreSingleTerm(pq.phrase, pi);
+        if (pq.terms.size() <= 1) {
+            if (phraseScore <= 0.0 && pq.pureUidDigits && !pq.qUidNorm.isEmpty()) {
+                String uNum = pi.primaryUid.toLowerCase(Locale.ROOT);
+                if (uNum.endsWith("-" + pq.qCompact) || uNum.contains(pq.qCompact)) return 520.0;
+            }
+            return phraseScore;
         }
 
-        if (containsCjk(tok) && tok.length() >= 2) {
-            if (isTightOrderedSubsequence(tok, title)) return 48;
-            return 0;
-        }
-
-        if (compactTok.length() >= 5 && isAsciiAlnum(compactTok)) {
-            for (String w : titleWords) {
-                if (w.length() >= 4 && withinEditDistanceOne(compactTok, w)) return 40;
+        int matchedCount = 0;
+        double sumScores = 0.0;
+        boolean hasCleanPartial = false;
+        for (PreparedTerm term : pq.terms) {
+            double s = scoreSingleTerm(term, pi);
+            if (s > 0.0) {
+                matchedCount++;
+                sumScores += s;
+                if (s >= 140.0 && (term.folded.length() >= 2 || term.hasCjk)) {
+                    hasCleanPartial = true;
+                }
             }
         }
-        return 0;
-    }
+        if (matchedCount == 0 && phraseScore <= 0.0) return 0.0;
 
-    private static boolean matchesKindAliasWord(String tok, String kindAliases) {
-        if (tok == null || tok.isEmpty() || kindAliases == null || kindAliases.isEmpty()) return false;
-        for (String alias : kindAliases.split(" ")) {
-            if (alias.equals(tok)) return true;
+        int termCount = pq.terms.size();
+        double avg = matchedCount > 0 ? (sumScores / termCount) : 0.0;
+        if (matchedCount == termCount) {
+            double phraseBonus = phraseScore > 0.0 ? Math.min(120.0, phraseScore * 0.15) : 0.0;
+            return Math.max(phraseScore + 120.0, avg + 380.0 + phraseBonus);
         }
-        return false;
+
+        int majority = (int) Math.ceil(termCount * 0.65);
+        if (matchedCount < majority && !hasCleanPartial && phraseScore <= 0.0) return 0.0;
+        double coverage = (double) matchedCount / termCount;
+        // Cap partial-term fallback strictly below all-terms-matched items even after max activity boost.
+        double partialScore = Math.min(280.0, avg * (0.4 + 0.4 * coverage));
+        return Math.max(phraseScore, partialScore);
     }
 
-    private static boolean isTightOrderedSubsequence(String needle, String title) {
-        if (needle == null || needle.isEmpty() || title == null || title.isEmpty()) return false;
-        int n = needle.length();
-        int maxSpan = n * 3 + 4;
-        char first = needle.charAt(0);
-        for (int start = title.indexOf(first); start >= 0; start = title.indexOf(first, start + 1)) {
-            int j = 1;
-            int limit = Math.min(title.length(), start + maxSpan);
-            for (int i = start + 1; i < limit && j < n; i++) {
-                if (title.charAt(i) == needle.charAt(j)) j++;
+    /**
+     * Composite search ranking metric (T-0497 parity with web {@code feed-search.js#searchRankScore}):
+     * combines text match relevance (primary) with relevance-gated activity boost, while preserving
+     * server relevance ordering for {@code /api/units?q=} hits whose body was omitted from slim excerpts.
+     */
+    public static double searchRankScore(FeedItem item, String query, long nowMs) {
+        if (item == null) return 0.0;
+        PreparedQuery pq = prepareQuery(query);
+        if (pq.qFold.isEmpty()) return 0.0;
+        long ts = parseTimestampMs(item.updatedAt);
+        return searchRankScorePrepared(item, pq, hotScoreWithTs(item, ts, nowMs), recommendScoreWithTs(item, ts, nowMs));
+    }
+
+    private static double searchRankScorePrepared(FeedItem item, PreparedQuery pq, int heat, int rec) {
+        double relevance = searchMatchScorePrepared(item, pq);
+        String remoteQuery = item.remoteMatchedQuery == null ? "" : item.remoteMatchedQuery.trim();
+        boolean isRemoteMatch = !remoteQuery.isEmpty()
+                ? remoteQuery.equalsIgnoreCase(pq.trimmed)
+                : item.serverMatch;
+        double activityBoost = Math.min(140.0, heat * 0.45 + rec * 0.28);
+
+        // Preserve server relevance order for upgraded /api/units?q= hits whose full body is omitted from slim excerpts.
+        if (isRemoteMatch && item.serverRank >= 0) {
+            double serverFloor = 120.0 + (140.0 / (1.0 + item.serverRank * 0.15));
+            if (relevance < serverFloor) {
+                return serverFloor + Math.min(0.25, (relevance * 0.0004) + (activityBoost * 0.001));
             }
-            if (j == n) return true;
         }
-        return false;
+
+        if (relevance <= 0.0) {
+            if (!isRemoteMatch) return 0.0;
+            relevance = 120.0;
+        }
+        double relevanceGate = Math.min(1.0, relevance / 180.0);
+        return relevance + activityBoost * relevanceGate;
     }
 
-    private static String safeLower(String s) {
-        return s == null ? "" : s.toLowerCase(Locale.ROOT);
+    private static double scoreSingleTerm(PreparedTerm term, PreparedItem pi) {
+        double best = 0.0;
+        if (!pi.uid.folded.isEmpty()) {
+            if (!term.uidNorm.isEmpty() && !pi.primaryUidNorm.isEmpty() && pi.primaryUidNorm.equals(term.uidNorm)) {
+                best = Math.max(best, 960.0);
+            } else if (!term.pureDigitNum.isEmpty() && !pi.primaryUidNum.isEmpty()
+                    && pi.primaryUidNum.equals(term.pureDigitNum)) {
+                best = Math.max(best, 915.0);
+            } else {
+                boolean matchedMember = false;
+                if (!term.uidNorm.isEmpty() && !pi.memberUidNorms.isEmpty()) {
+                    for (String mNorm : pi.memberUidNorms) {
+                        if (term.uidNorm.equals(mNorm)) {
+                            best = Math.max(best, 940.0);
+                            matchedMember = true;
+                            break;
+                        }
+                    }
+                }
+                if (!matchedMember) {
+                    double s = pi.uid.score(term, true);
+                    if (s > 0.0) best = Math.max(best, s * 800.0);
+                }
+            }
+        }
+        double titleScore = pi.title.score(term, true);
+        if (titleScore > 0.0) best = Math.max(best, titleScore * 680.0);
+
+        double noteScore = pi.reviewNote.score(term, true);
+        if (noteScore > 0.0) best = Math.max(best, noteScore * 420.0);
+
+        double branchScore = pi.branch.score(term, true);
+        if (branchScore > 0.0) best = Math.max(best, branchScore * 380.0);
+
+        double tagScore = pi.tag.score(term, true);
+        if (tagScore > 0.0) best = Math.max(best, tagScore * 360.0);
+
+        double peopleScore = pi.people.score(term, true);
+        if (peopleScore > 0.0) best = Math.max(best, peopleScore * 340.0);
+
+        double metaScore = pi.meta.score(term, false);
+        if (metaScore > 0.0) best = Math.max(best, metaScore * 320.0);
+
+        // Keep body/excerpt matching exact/substring/compact to avoid noisy scattered false positives.
+        double bodyScore = pi.body.score(term, false);
+        if (bodyScore > 0.0) best = Math.max(best, bodyScore * 200.0);
+
+        return best;
+    }
+
+    private static String joinNonEmpty(String... parts) {
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (p != null && !p.trim().isEmpty()) {
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(p.trim());
+            }
+        }
+        return sb.toString();
     }
 
     private static String kindSearchAliases(String kind) {
@@ -435,81 +743,6 @@ public final class FeedRankingAndSearch {
             case SimpleFeedModel.KIND_MENTION: return "@ @我的 提及 mention";
             default: return kind;
         }
-    }
-
-    private static String compactAlnum(String s) {
-        if (s == null || s.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char ch = s.charAt(i);
-            if (Character.isLetterOrDigit(ch)) sb.append(ch);
-        }
-        return sb.toString();
-    }
-
-    private static boolean matchesLooseUid(String compactTok, String rawUid) {
-        if (compactTok.length() < 2 || rawUid == null || rawUid.isEmpty()) return false;
-        String normUid = compactAlnum(rawUid);
-        if (normUid.equals(compactTok)) return true;
-        String strippedUid = normUid.replaceFirst("^([a-z]+)0+(\\d+)$", "$1$2");
-        String strippedTok = compactTok.replaceFirst("^([a-z]+)0+(\\d+)$", "$1$2");
-        return !strippedUid.isEmpty() && strippedUid.equals(strippedTok);
-    }
-
-    private static boolean containsCjk(String s) {
-        for (int i = 0; i < s.length(); i++) {
-            char ch = s.charAt(i);
-            if (ch >= 0x4E00 && ch <= 0x9FFF) return true;
-        }
-        return false;
-    }
-
-    private static boolean isAsciiAlnum(String s) {
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return false;
-        }
-        return true;
-    }
-
-    private static String[] splitAsciiWords(String s) {
-        if (s == null || s.isEmpty()) return new String[0];
-        return s.split("[^a-z0-9]+");
-    }
-
-    private static boolean withinEditDistanceOne(String a, String b) {
-        if (a == null || b == null) return false;
-        int la = a.length();
-        int lb = b.length();
-        if (lb < 3 || Math.abs(la - lb) > 1) return false;
-        if (a.equals(b)) return true;
-        int i = 0;
-        int j = 0;
-        int edits = 0;
-        while (i < la && j < lb) {
-            if (a.charAt(i) == b.charAt(j)) {
-                i++;
-                j++;
-            } else {
-                if (edits == 0 && i + 1 < la && j + 1 < lb
-                        && a.charAt(i) == b.charAt(j + 1)
-                        && a.charAt(i + 1) == b.charAt(j)) {
-                    edits++;
-                    i += 2;
-                    j += 2;
-                    continue;
-                }
-                if (++edits > 1) return false;
-                if (la > lb) i++;
-                else if (lb > la) j++;
-                else {
-                    i++;
-                    j++;
-                }
-            }
-        }
-        if (i < la || j < lb) edits++;
-        return edits <= 1;
     }
 
     public static boolean matchesStatusPill(FeedItem item, String pill) {

@@ -286,14 +286,30 @@ func (b *transcriptBuilder) claudeStreamLine(line string, at any) bool {
 	obj, ok := jsonLineObject(text)
 	if !ok {
 		if streamLineRe.MatchString(text) {
+			b.seenClaude = true
+			if b.turnHarness == "" {
+				b.turnHarness = "claude"
+			}
 			b.brokenStreamLine(text, at)
 			return true
 		}
 		return false
 	}
+	return b.claudeStreamObj(obj, at)
+}
+
+func (b *transcriptBuilder) claudeStreamObj(obj *pyjson.Object, at any) bool {
 	etype := pytext.Lower(pytext.Strip(strOr(obj.Value("type"))))
 	stream := obj.Has("uuid") && obj.Has("session_id")
+	if stream {
+		b.seenClaude = true
+		b.turnHarness = "claude"
+	}
 	if parent := strOr(obj.Value("parent_tool_use_id")); parent != "" && parent != b.agent {
+		b.seenClaude = true
+		if b.turnHarness == "" {
+			b.turnHarness = "claude"
+		}
 		if etype == "assistant" || etype == "user" {
 			b.childLine(parent, obj, at)
 		}
@@ -304,7 +320,18 @@ func (b *transcriptBuilder) claudeStreamLine(line string, at any) bool {
 		sub := pytext.Lower(strOr(obj.Value("subtype")))
 		switch sub {
 		case "task_started", "task_progress", "task_updated", "task_notification":
+			b.seenClaude = true
+			b.turnHarness = "claude"
 			b.taskEvent(sub, obj, at)
+			return true
+		}
+		return stream
+	case "control_response":
+		if _, ok := obj.Value("response").(*pyjson.Object); ok {
+			b.seenClaude = true
+			if b.turnHarness == "" {
+				b.turnHarness = "claude"
+			}
 			return true
 		}
 		return stream
@@ -314,11 +341,15 @@ func (b *transcriptBuilder) claudeStreamLine(line string, at any) bool {
 			return false
 		}
 		if text, ok := message.Value("content").(string); ok && b.taskNotificationText(text, at) {
+			b.seenClaude = true
+			b.turnHarness = "claude"
 			return true
 		}
 		if list, ok := message.Value("content").([]any); ok {
 			for _, x := range list {
 				if blk, ok := x.(*pyjson.Object); ok && strOr(blk.Value("type")) == "text" && b.taskNotificationText(strOr(blk.Value("text")), at) {
+					b.seenClaude = true
+					b.turnHarness = "claude"
 					return true
 				}
 			}
@@ -327,6 +358,8 @@ func (b *transcriptBuilder) claudeStreamLine(line string, at any) bool {
 		if meta == nil {
 			return false
 		}
+		b.seenClaude = true
+		b.turnHarness = "claude"
 		b.handleEvents(eventsFromContent(message.Value("content"), "user"), at, "stdout")
 		for _, x := range blocks(message.Value("content")) {
 			if id := strOr(x.Value("tool_use_id")); id != "" && b.tools[id] != nil {
@@ -342,6 +375,8 @@ func (b *transcriptBuilder) claudeStreamLine(line string, at any) bool {
 		if pytext.Strip(text) == "" || !strings.HasSuffix(pytext.Strip(strOr(b.openAssistant.Value("text"))), pytext.Strip(text)) {
 			return false
 		}
+		b.seenClaude = true
+		b.turnHarness = "claude"
 		if n := usageNumbers(obj); n.Len() > 0 {
 			b.handleEvents([]*pyjson.Object{usageEvent(n)}, at, "stdout")
 		}

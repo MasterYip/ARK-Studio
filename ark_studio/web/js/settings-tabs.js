@@ -26,6 +26,7 @@ export const SETTINGS_TABS = [
   { id: "common", scope: "home", sections: ["common"] },
   // Personal
   { id: "profile", scope: "personal", sections: ["profile", "account", "environment"] },
+  { id: "personalAgents", scope: "personal", sections: ["personalAgents"] },
   // Appearance and graphs are yours (N-0004 second round): a project's old
   // palette and graph values only fill in what you have not set.
   { id: "display", scope: "personal", sections: ["display", "uiTheme", "homeFilter"] },
@@ -41,7 +42,7 @@ export const SETTINGS_TABS = [
   { id: "lines", scope: "project", sections: ["lines", "markers"] },
   { id: "schedules", scope: "project", sections: ["schedules"] },
   { id: "agents", scope: "project", sections: ["projectAgents", "projectModelAccounts", "projectAssistant", "agentRules", "skills", "worktrees"],
-    mine: ["personalAgents", "sessionDefaults", "localWorker", "assistant", "personalAgentRules"] },
+    mine: ["sessionDefaults", "localWorker", "assistant", "personalAgentRules"] },
   { id: "data", scope: "project", sections: ["data", "sessionUploads", "blackbox"] },
   { id: "trash", scope: "project", sections: ["trash"] },
   { id: "members", scope: "project", sections: ["members"] },
@@ -74,6 +75,7 @@ export const DEFAULT_SETTINGS_TAB = "common";
 export const SIMPLE_SETTINGS_TAB_IDS = new Set([
   "common",
   "profile",
+  "personalAgents",
   "display",
   "notifications",
   "projects",

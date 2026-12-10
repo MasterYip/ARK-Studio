@@ -18,6 +18,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.masteryip.arkstudio.api.ApiException;
@@ -300,6 +301,10 @@ public class ShellActivity extends BaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (!ready()) return;
+        // Registered before ForceSurface.graphBack so 3D, filters, popovers and modals consume Back first.
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() { handleShellBack(); }
+        });
         SimpleFeedCache.init(this);
         simpleMode = UiModeStore.isSimpleMode(this, session);
         pendingProjectManager = savedInstanceState == null && getIntent().getBooleanExtra("manage_projects", false);
@@ -964,8 +969,7 @@ public class ShellActivity extends BaseActivity {
     private final com.masteryip.arkstudio.model.BackGate backGate = new com.masteryip.arkstudio.model.BackGate();
 
     /** Home tab: a second back within 2.5 s goes to the server list, still signed in. */
-    @Override
-    public void onBackPressed() {
+    private void handleShellBack() {
         if (current != TAB_HOME) {
             select(TAB_HOME);
             return;

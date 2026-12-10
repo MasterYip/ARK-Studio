@@ -1213,7 +1213,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
         const pid = resolvePid(job);
         if (pid) onOpenProject(pid, "#/execute/gpu");
       },
-      onOpenDevices: () => { if (fallbackPid) onOpenProject(fallbackPid, "#/execute/resources"); },
+      onOpenDevices: () => { if (fallbackPid) onOpenProject(fallbackPid, "#/execute/resources"); }, onOpenDeviceSettings: () => (ctx.openSettingsAt ? ctx.openSettingsAt("mobile") : (fallbackPid && onOpenProject(fallbackPid, "#/execute/resources"))),
       onOpenReview: focusUnifiedNeeds,
       onOpenMap: () => { if (fallbackPid) onOpenProject(fallbackPid, "#/map"); },
       onRefreshPulse: ({ window: win } = {}) => reload(true, win),

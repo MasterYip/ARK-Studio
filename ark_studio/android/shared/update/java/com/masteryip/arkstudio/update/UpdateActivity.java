@@ -67,7 +67,7 @@ public final class UpdateActivity extends AppCompatActivity {
     private static final String RELEASES_URL = REPO_URL + "/releases/latest";
     private static final String DOCS_URL = REPO_URL + "/blob/main/docs/README.md";
     private static final String ISSUES_URL = REPO_URL + "/issues";
-    private static final String ATTRIBUTION_URL = REPO_URL + "/blob/main/docs/agents/skills-attribution.md";
+    private static final String ACKNOWLEDGEMENTS_URL = REPO_URL + "/blob/main/ACKNOWLEDGEMENTS.md";
 
     private LinearLayout updatedNoticeSlot;
     private View statusDot;
@@ -547,6 +547,23 @@ public final class UpdateActivity extends AppCompatActivity {
                 getString(R.string.about_af_sftr), ""),
                 Ui.lp(Ui.MATCH, Ui.WRAP));
 
+        card.addView(Ui.divider(this), Ui.margins(this, Ui.MATCH, Ui.dp(this, 1), 0, 12, 0, 10));
+
+        TextView ackHeader = Ui.label(this, getString(R.string.about_acknowledgements),
+                12f, ZhihuReviewCardView.zhihuMuted(this), true);
+        card.addView(ackHeader, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
+
+        TextView ackSummary = Ui.label(this, getString(R.string.about_acknowledgements_summary),
+                12.5f, ZhihuReviewCardView.zhihuMuted(this), false);
+        ackSummary.setLineSpacing(Ui.dp(this, 3), 1f);
+        card.addView(ackSummary, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
+
+        TextView ackLink = Ui.label(this, getString(R.string.about_acknowledgements_link),
+                12.5f, Ui.primaryBtn(this), true);
+        ackLink.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 2));
+        Ui.clickable(ackLink, v -> openUrl(ACKNOWLEDGEMENTS_URL));
+        card.addView(ackLink, Ui.lp(Ui.WRAP, Ui.WRAP));
+
         return card;
     }
 
@@ -611,7 +628,7 @@ public final class UpdateActivity extends AppCompatActivity {
         addLinkRow(card, true, getString(R.string.about_link_releases), "", v -> openUrl(RELEASES_URL));
         addLinkRow(card, true, getString(R.string.about_link_docs), "", v -> openUrl(DOCS_URL));
         addLinkRow(card, true, getString(R.string.about_link_issues), "", v -> openUrl(ISSUES_URL));
-        addLinkRow(card, true, getString(R.string.about_link_attribution), "", v -> openUrl(ATTRIBUTION_URL));
+        addLinkRow(card, true, getString(R.string.about_link_attribution), "ACKNOWLEDGEMENTS.md", v -> openUrl(ACKNOWLEDGEMENTS_URL));
         addLinkRow(card, true, getString(R.string.about_copy_diag), "", v -> copyDiagnostics());
 
         return card;

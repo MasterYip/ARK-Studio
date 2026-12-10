@@ -126,20 +126,19 @@ final class HomeMonitorDeck extends LinearLayout {
             segHost.setBackground(Ui.rounded(Ui.codeBg(a), Ui.border(a), a, 9));
             segHost.setPadding(Ui.dp(a, 2), Ui.dp(a, 2), Ui.dp(a, 2), Ui.dp(a, 2));
         }
+        int runningAgents = !pulse.agents.items.isEmpty()
+                ? HomeBoardCompactFormat.filterRunningAgents(pulse.agents).size() : pulse.agents.running;
         segHost.addView(phoneTab(TAB_AGENTS, R.string.pulse_tab_agents,
-                pulse.agents.running > 0 ? pulse.agents.running : pulse.agents.total,
-                pulse.agents.errored > 0 ? Ui.danger(a)
-                        : pulse.agents.waiting > 0 ? Ui.warn(a)
-                        : pulse.agents.running > 0 ? Ui.ok(a) : Ui.muted(a)),
+                runningAgents,
+                runningAgents > 0 ? Ui.ok(a) : Ui.muted(a)),
                 Ui.lp(0, Ui.WRAP, embedded ? 1.15f : 1f));
         LinearLayout.LayoutParams gpuLp = embedded
                 ? Ui.margins(a, 0, Ui.WRAP, 2, 0, 2, 0)
                 : Ui.margins(a, 0, Ui.WRAP, 4, 0, 4, 0);
         gpuLp.weight = 1f;
         segHost.addView(phoneTab(TAB_GPU, R.string.pulse_tab_gpu,
-                pulse.gpu.running + pulse.gpu.queued,
-                pulse.gpu.failed > 0 ? Ui.danger(a)
-                        : pulse.gpu.running > 0 ? Ui.accent(a) : Ui.muted(a)),
+                pulse.gpu.running,
+                pulse.gpu.running > 0 ? Ui.accent(a) : Ui.muted(a)),
                 gpuLp);
         segHost.addView(phoneTab(TAB_DEVICES, R.string.pulse_tab_devices,
                 pulse.devices.online,
@@ -331,15 +330,15 @@ final class HomeMonitorDeck extends LinearLayout {
 
     private void populateAgents(LinearLayout host, boolean showTitle) {
         HomePulseModel.AgentsSummary ag = pulse.agents;
-        String badge = ag.running > 0 ? a.getString(R.string.pulse_agents_running, ag.running)
-                : String.valueOf(ag.total);
-        int fg = ag.errored > 0 ? Ui.danger(a) : ag.running > 0 ? Ui.ok(a) : Ui.muted(a);
-        int bg = ag.errored > 0 ? Ui.dangerSoft(a) : ag.running > 0 ? Ui.okSoft(a) : Ui.codeBg(a);
+        int runCount = !ag.items.isEmpty() ? HomeBoardCompactFormat.filterRunningAgents(ag).size() : ag.running;
+        String badge = runCount > 0 ? a.getString(R.string.pulse_agents_running, runCount) : "0";
+        int fg = runCount > 0 ? Ui.ok(a) : Ui.muted(a);
+        int bg = runCount > 0 ? Ui.okSoft(a) : Ui.codeBg(a);
 
         int[] labels = embedded
                 ? new int[]{R.string.pulse_var_agent_list_short, R.string.pulse_var_token_curve_short, R.string.pulse_var_timeline_short}
                 : new int[]{R.string.pulse_var_agent_list, R.string.pulse_var_token_curve, R.string.pulse_var_timeline};
-        String inlineKpi = embedded ? HomeBoardCompactFormat.agentsKpi(ag, pulse.tokenSeries, isZh()) : null;
+        String inlineKpi = embedded ? HomeBoardCompactFormat.agentsKpi(ag, HomeBoardCompactFormat.filterRunningTokenSeries(pulse.tokenSeries), isZh()) : null;
         widgetHeader(host, R.string.pulse_tab_agents, badge, fg, bg,
                 new String[]{"list", "token-curve", "timeline"},
                 labels,
@@ -352,9 +351,8 @@ final class HomeMonitorDeck extends LinearLayout {
         // Status summary chips (merged into Row 2 KPI chip in embedded compact mode)
         if (!embedded) {
             LinearLayout summary = Ui.row(a);
-            if (ag.running > 0) summary.addView(Ui.chip(a, a.getString(R.string.pulse_agents_running, ag.running), Ui.ok(a), Ui.okSoft(a)));
+            if (runCount > 0) summary.addView(Ui.chip(a, a.getString(R.string.pulse_agents_running, runCount), Ui.ok(a), Ui.okSoft(a)));
             if (ag.waiting > 0) summary.addView(Ui.chip(a, a.getString(R.string.pulse_agents_waiting, ag.waiting), Ui.warn(a), Ui.warnSoft(a)));
-            if (ag.errored > 0) summary.addView(Ui.chip(a, a.getString(R.string.pulse_agents_errored, ag.errored), Ui.danger(a), Ui.dangerSoft(a)));
             if (ag.stalled > 0) summary.addView(Ui.chip(a, a.getString(R.string.pulse_agents_stalled, ag.stalled), Ui.warn(a), Ui.warnSoft(a)));
             if (summary.getChildCount() > 0) {
                 host.addView(summary, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
@@ -371,7 +369,7 @@ final class HomeMonitorDeck extends LinearLayout {
     }
 
     private void renderAgentList(LinearLayout host) {
-        List<HomePulseModel.AgentItem> items = pulse.agents.items;
+        List<HomePulseModel.AgentItem> items = HomeBoardCompactFormat.filterRunningAgents(pulse.agents);
         if (items.isEmpty()) {
             host.addView(Ui.small(a, a.getString(R.string.pulse_agents_empty)));
             return;
@@ -424,7 +422,7 @@ final class HomeMonitorDeck extends LinearLayout {
     }
 
     private void renderAgentTokenCurve(LinearLayout host) {
-        HomePulseModel.TokenSeries ts = pulse.tokenSeries;
+        HomePulseModel.TokenSeries ts = HomeBoardCompactFormat.filterRunningTokenSeries(pulse.tokenSeries);
         if (!ts.hasTraffic()) {
             host.addView(Ui.small(a, a.getString(R.string.pulse_token_empty)));
             return;
@@ -504,8 +502,7 @@ final class HomeMonitorDeck extends LinearLayout {
     }
 
     private void renderAgentTimeline(LinearLayout host) {
-        HomePulseModel.TokenSeries ts = pulse.tokenSeries;
-        List<HomePulseModel.TokenSessionSeries> sessions = ts.sessions;
+        List<HomePulseModel.TokenSessionSeries> sessions = HomeBoardCompactFormat.filterRunningTokenSessions(pulse.tokenSeries);
         if (sessions.isEmpty()) {
             renderAgentList(host);
             return;
@@ -566,9 +563,9 @@ final class HomeMonitorDeck extends LinearLayout {
         HomePulseModel.GpuSummary gp = pulse.gpu;
         String badge = gp.freeGpus != null && gp.totalGpus != null
                 ? gp.freeGpus + "/" + gp.totalGpus
-                : String.valueOf(gp.running + gp.queued);
-        int fg = gp.failed > 0 ? Ui.danger(a) : gp.running > 0 ? Ui.accent(a) : Ui.muted(a);
-        int bg = gp.failed > 0 ? Ui.dangerSoft(a) : gp.running > 0 ? Ui.accentSoft(a) : Ui.codeBg(a);
+                : String.valueOf(gp.running);
+        int fg = gp.running > 0 ? Ui.accent(a) : Ui.muted(a);
+        int bg = gp.running > 0 ? Ui.accentSoft(a) : Ui.codeBg(a);
 
         boolean simple = UiModeStore.isSimpleMode(a, a.session);
         int[] gpuLabels = embedded
@@ -605,13 +602,14 @@ final class HomeMonitorDeck extends LinearLayout {
     }
 
     private void renderGpuJobs(LinearLayout host, HomePulseModel.GpuSummary gp) {
-        if (gp.items.isEmpty()) {
+        List<HomePulseModel.GpuJob> jobs = HomeBoardCompactFormat.filterRunningGpuJobs(gp);
+        if (jobs.isEmpty()) {
             host.addView(Ui.small(a, a.getString(R.string.pulse_gpu_no_jobs)));
             return;
         }
         LinearLayout list = Ui.column(a);
-        for (int i = 0; i < gp.items.size(); i++) {
-            HomePulseModel.GpuJob job = gp.items.get(i);
+        for (int i = 0; i < jobs.size(); i++) {
+            HomePulseModel.GpuJob job = jobs.get(i);
             String cleanRef = HomeBoardCompactFormat.cleanTaskRef(job.taskRef);
             LinearLayout row = Ui.column(a);
             row.setPadding(Ui.dp(a, 4), Ui.dp(a, 6), Ui.dp(a, 4), Ui.dp(a, 6));
@@ -674,7 +672,7 @@ final class HomeMonitorDeck extends LinearLayout {
                 sheet.show();
             });
             list.addView(row);
-            if (i < gp.items.size() - 1) list.addView(Ui.divider(a));
+            if (i < jobs.size() - 1) list.addView(Ui.divider(a));
         }
         addBoundedScroll(host, list, MONITOR_SCROLL_MAX_DP);
     }

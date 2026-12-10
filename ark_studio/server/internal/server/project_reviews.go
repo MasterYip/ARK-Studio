@@ -462,7 +462,7 @@ func (c *reqCtx) getNeedsNew() error {
 // project's reviews wait for them too.
 func (c *reqCtx) mayWriteTo(p *project.Project) bool {
 	if c.token != nil {
-		if cap, ok := org.PermissionRank[pyjson.Str(c.token.row.Get("scope"))]; ok && cap < org.PermissionRank["write"] {
+		if org.TokenProjectCap(pyjson.Str(c.token.row.Get("scope"))) < org.PermissionRank["write"] {
 			return false
 		}
 	}

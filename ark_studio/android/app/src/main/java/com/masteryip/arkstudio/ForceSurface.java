@@ -61,7 +61,7 @@ final class ForceSurface extends WebView {
     private WebMessagePort port;
     private JSONObject pending, latest, environment;
     private String environmentSignature = "";
-    private boolean ready, released, threeOpen, filtersOpen, overlayBackEnabled;
+    private boolean ready, released, threeOpen, filtersOpen, overlayBackEnabled, hostActive = true;
 
     ForceSurface(BaseActivity owner, Consumer<JSONObject> events) {
         this(owner, events, false, false);
@@ -87,12 +87,19 @@ final class ForceSurface extends WebView {
                 if (ready && !released && isShown()) {
                     evaluateJavascript("window.arkForce.back()", result -> {
                         if ("true".equals(result) || released) return;
-                        setEnabled(false);
+                        threeOpen = false;
+                        filtersOpen = false;
+                        overlayBackEnabled = false;
+                        syncBackCallback();
                         owner.getOnBackPressedDispatcher().onBackPressed();
                     });
                 } else {
                     setEnabled(false);
-                    owner.getOnBackPressedDispatcher().onBackPressed();
+                    try {
+                        owner.getOnBackPressedDispatcher().onBackPressed();
+                    } finally {
+                        syncBackCallback();
+                    }
                 }
             }
         };
@@ -238,8 +245,14 @@ final class ForceSurface extends WebView {
         }
     }
 
+    void setHostActive(boolean active) {
+        if (hostActive == active) return;
+        hostActive = active;
+        syncBackCallback();
+    }
+
     private void syncBackCallback() {
-        graphBack.setEnabled(threeOpen || filtersOpen || overlayBackEnabled);
+        graphBack.setEnabled(hostActive && (threeOpen || filtersOpen || overlayBackEnabled));
     }
 
     static String safeJson(JSONObject data) {
@@ -258,6 +271,9 @@ final class ForceSurface extends WebView {
     }
 
     void resetEnvironment() {
+        if (ready && !released) {
+            evaluateJavascript("window.arkForce && window.arkForce.exitThreeD && window.arkForce.exitThreeD()", null);
+        }
         environment = null;
         environmentSignature = "";
         latest = null;
@@ -415,6 +431,18 @@ final class ForceSurface extends WebView {
 
     void locate(String uid) {
         if (ready && !released) evaluateJavascript("window.arkForce.locate(" + JSONObject.quote(uid) + ")", null);
+    }
+
+    boolean isThreeOpen() {
+        return threeOpen;
+    }
+
+    void exitThreeD() {
+        if (ready && !released) {
+            evaluateJavascript("(function(){if(window.arkForce&&window.arkForce.exitThreeD){return window.arkForce.exitThreeD();}var b=document.querySelector('.graph-3d-btn.on');if(b){b.click();return true;}return false;})()", null);
+        }
+        threeOpen = false;
+        syncBackCallback();
     }
 
     void release() {

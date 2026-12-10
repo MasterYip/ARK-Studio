@@ -1,12 +1,7 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip).
 // SPDX-License-Identifier: AGPL-3.0-only
-// Tasks → Sessions workspace: session rail, real conversation thread, details rail.
-//
-// The transport is line-buffered stdout/stderr, so the thread renders complete
-// lines from GET /api/agent-sessions/{id}/transcript (polled).  New lines are
-// patched into a keyed conversation column; the UI never pretends to have
-// token-level streaming and shows the honest session state.
-
+// Tasks → Sessions workspace: session rail, conversation thread (polled line-buffered stdout/stderr), details rail.
+import { sessionQuickToolsSection } from "./session-sideask.js";
 import { keepDraft, dropDraft } from "./drafts.js";
 import { h, clear, richText, emptyState, fmtDateTime, relativeTime, copyText, download, highlightCode } from "./dom.js";
 import { t, locale, localizeServer } from "./i18n.js";
@@ -42,10 +37,11 @@ import { capFirst, fmtDuration, textValue, renderToolGroup as renderToolGroupRow
 import { createActivityChips, activityRow } from "./session-activity.js";
 import { activityList, activitySignature, blockKeyFor } from "./session-activity-model.js";
 import {
-  composerKeyAction, composerHintKey, sendNowMode, imageContext, windowBlocks, drawLimit, turnRunning, stopLabelKey, stopBackgroundMode,
+  composerKeyAction, composerHintKey, composerPlaceholderKey, sendNowMode, imageContext, windowBlocks, drawLimit, turnRunning, stopLabelKey, stopBackgroundMode,
   loadAgentTabs, saveAgentTabs, openAgentTab as openAgentTabIn, closeAgentTab, activateAgentTab,
-  tabRoot, openForkTab,
+  tabRoot, openForkTab, loadBlocks, toggleBlock, contextCandidates,
 } from "./session-sidebar-model.js";
+import { sessionSteerMode } from "./session-steer-pref.js";
 import { readImages, releaseImages, imageTray, bindImageInput, imagePicker, turnImages } from "./session-images.js";
 import {
   broadcastWorkerBridge, dirMatchKey, isLocalWorker, isWorkerBridgeBusy, markWorkerSelectChanged,
@@ -54,14 +50,13 @@ import {
 import { handoffMenuItems, messageForkButton } from "./session-handoff.js";
 import { openContextMenu, contextMenuOpen } from "./context-menu.js";
 import { closeDeleteItems, sessionRowMenuItems, stopBackgroundItems } from "./session-menu.js";
+import { scheduleNextFrame, syncSessionListNotices, syncSessionListSelection } from "./session-list-dom.js";
 import { longPressMenu, swipeDownToClose, watchKeyboard } from "./session-touch.js";
-import { loadBlocks, toggleBlock } from "./session-sidebar-model.js";
 import { openTranscript } from "./session-library.js";
 import { delegateImageContextMenu } from "./image-copy.js";
 import { SESSION_NOTICES, sessionNotices, sessionTurnEnded, viewSession } from "./session-notices.js";
 import { createAgentConversation, presenceMark } from "./agent-conversation.js";
 import { filterConversations, agentName, conversationPresence, THREAD_POLL_MS } from "./agent-conversation-model.js";
-import { contextCandidates } from "./session-sidebar-model.js";
 import { accountModelOptions, alternativeAccounts, chosenAccountOption, composerAccountChoices } from "./model-accounts-model.js";
 import { composerProviders } from "./launch-dialog-model.js";
 import { cachedSessionPresets, loadSessionPresets, onSessionPresetsChanged, switchedOffNote } from "./session-presets.js";
@@ -362,7 +357,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   // Finished sessions not opened yet (session-notices.js): the list's marks.
   const onNotices = () => {
     if (destroyed) { window.removeEventListener(SESSION_NOTICES, onNotices); return; }
-    paintList();
+    syncSessionListNotices(listBody, sessionNotices(ctx).unseen, t);
+    if (!hoveringList) paintList();
   };
   window.addEventListener(SESSION_NOTICES, onNotices);
   let lastTurnEnds = "";
@@ -492,7 +488,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     main.classList.add("sw-ext-on");
     viewSession(ctx, "");
     external.open(target, { unit });
-    paintList();
+    if (!syncSessionListSelection(listBody, { selectedId, selectedExternal })) paintList({ force: true });
     paintExternalHead();
     paintSide();
     closeMobilePanels();
@@ -510,49 +506,41 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     if (!id) return;
     if (selectedExternal) {
       leaveExternal();
-      if (id === selectedId) { paintAll(); if (threadMode === "thread") loadTranscript(true); return; }
+      if (id === selectedId) {
+        viewSession(ctx, id);
+        if (!syncSessionListSelection(listBody, { selectedId, selectedExternal, unseenMap: sessionNotices(ctx).unseen, tr: t })) paintList({ force: true });
+        paintMain();
+        paintSide();
+        if (threadMode === "thread") {
+          const seq = ++transcriptSeq;
+          scheduleNextFrame(() => { if (!destroyed && selectedId === id && transcriptSeq === seq) loadTranscript(true); });
+        }
+        return;
+      }
     }
-    if (id === selectedId) {
-      closeMobilePanels();
-      return;
-    }
-    selectedId = id;
-    S.selectedSessionId = id;
-    transcript = null;
-    transcriptFor = "";
-    transcriptError = "";
-    transcriptLoading = true;
-    transcriptSeq += 1;
-    detail = null;
-    detailFor = "";
-    media = null;
-    mediaFor = "";
-    mediaError = "";
-    taskArtifacts = null;
-    taskArtifactsFor = "";
-    revealedToken = "";
-    contextOpen = false;
-    contextPickerOpen = false;
-    steerEditing = null;
-    composerSignature = "";
+    if (id === selectedId) { closeMobilePanels(); return; }
+    selectedId = id; S.selectedSessionId = id;
+    transcript = null; transcriptFor = ""; transcriptError = ""; transcriptLoading = true; transcriptSeq += 1;
+    detail = null; detailFor = ""; media = null; mediaFor = ""; mediaError = "";
+    taskArtifacts = null; taskArtifactsFor = ""; revealedToken = "";
+    contextOpen = false; contextPickerOpen = false; steerEditing = null; composerSignature = "";
+    activitySig = ""; activityFor = ""; busyKey = "";
     artifactState = { path: "", for: "", data: null, loading: false, error: "", preview: null, previewLoading: false };
     rawState = { stream: "stdout", offsets: { stdout: 0, stderr: 0 }, entries: [], following: true, loading: false, error: "", for: id };
-    openTools.clear();
-    activityCount = "";
-    mainData = null;
-    pageLimit = PAGE_BLOCKS;
+    openTools.clear(); activityCount = ""; mainData = null; pageLimit = PAGE_BLOCKS;
     activityChips.update([], { session: null });
-    paintList({ force: true });
+    viewSession(ctx, id);
+    if (!syncSessionListSelection(listBody, { selectedId, selectedExternal, unseenMap: sessionNotices(ctx).unseen, tr: t })) paintList({ force: true });
     paintMain();
     paintSide();
     ctx.updateTopbar?.();
     closeMobilePanels();
-    if (threadMode === "thread") loadTranscript(true);
-    else loadRaw(true);
-    loadDetail();
-    ensureTabData();
-    ensureActiveFile();
-    applyPendingFile();
+    const seq = transcriptSeq;
+    scheduleNextFrame(() => {
+      if (destroyed || selectedId !== id || transcriptSeq !== seq) return;
+      if (threadMode === "thread") loadTranscript(true); else loadRaw(true);
+      loadDetail(); ensureTabData(); ensureActiveFile(); applyPendingFile();
+    });
   }
 
   function applyPendingFile() {
@@ -718,7 +706,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     try {
       await stopAgentSession(session.id);
       session.status = "stopping";
-      paintList();
+      paintList({ force: true });
       paintMain();
       ctx.toast(t("tasks.status.stopping"), "ok");
     } catch (err) { ctx.toast(err.message, "err"); }
@@ -793,18 +781,19 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
 
   // Polls repaint the list and the header; not while a menu or a rename is
   // open on them (the repaint would close or drop it).
-  let renaming = false;
-  let heldPaint = false;
+  let renaming = false, heldPaint = false, heldMain = false;
   function held(includeHover = false) {
     if (!renaming && !contextMenuOpen() && !(includeHover && hoveringList)) return false;
+    if (!includeHover) heldMain = true;
     if (!heldPaint) {
       heldPaint = true;
       const retry = setInterval(() => {
-        if (renaming || contextMenuOpen() || hoveringList) return;
-        clearInterval(retry);
-        heldPaint = false;
-        paintList();
-        paintMain();
+        if (destroyed) { clearInterval(retry); heldPaint = false; heldMain = false; return; }
+        if (renaming || contextMenuOpen()) return;
+        if (hoveringList) { if (heldMain) { heldMain = false; paintMain(); } return; }
+        clearInterval(retry); heldPaint = false;
+        const repaintMain = heldMain; heldMain = false;
+        paintList(); if (repaintMain) paintMain();
       }, 250);
     }
     return true;
@@ -885,7 +874,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     return h("div", { class: "sw-group sw-ext-group", dataset: { extGroup: "" } },
       h("button", {
         class: `sw-group-head ${collapsed ? "collapsed" : ""}`.trim(), type: "button", "aria-expanded": collapsed ? "false" : "true",
-        onclick: () => { if (collapsed) collapsedGroups.delete("external"); else collapsedGroups.add("external"); paintList(); },
+        onclick: () => { if (collapsed) collapsedGroups.delete("external"); else collapsedGroups.add("external"); paintList({ force: true }); },
       }, icon("chevron", "sm"), h("span", { class: "sw-group-label" }, t("conv.group_external")), h("span", { class: "sw-group-count" }, list.length)),
       collapsed ? null : h("div", { class: "sw-group-items" }, list.map((c) => externalRow(c))));
   }
@@ -1346,16 +1335,15 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   async function loadTranscript(initial = false) {
     const id = selectedId;
     if (!id || destroyed) return;
-    follow();
     const key = viewKey();
     if (initial) {
       const cached = sessionStream.cachedTranscript(key);
-      transcript = cached;
-      transcriptFor = cached ? id : "";
-      transcriptLoading = !cached;
-      transcriptError = "";
+      transcript = cached; transcriptFor = cached ? id : ""; transcriptLoading = !cached; transcriptError = "";
+      if (cached && key === selectedId) { mainData = cached; refreshActivity(cached.activity || cached.items || [], current()); }
       paintThread(true);
+      if (cached && key === selectedId) { refreshUsageBadge(); if (railTab === "overview") paintSide(); }
     }
+    follow();
     try {
       const data = await sessionStream.transcript(key, { maxAge: initial ? 0 : TRANSCRIPT_SHARE_MS });
       if (destroyed || selectedId !== id || key !== viewKey() || !data) return;
@@ -1363,8 +1351,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       if (initial) requestAnimationFrame(() => scrollThread(true));
     } catch (err) {
       if (destroyed || selectedId !== id || key !== viewKey()) return;
-      transcriptLoading = false;
-      transcriptError = err.message;
+      transcriptLoading = false; transcriptError = err.message;
       if (initial || !transcript) paintThread(true);
     } finally {
       transcriptLoading = false;
@@ -2514,7 +2501,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       localBridge?.running ? "lr" : "", localBridge?.allowAccess ? "la" : "",
       workers.map((w) => `${w.id}:${w.online ? 1 : 0}`).join(","),
       choices.dirty ? "d" : "",
-      customModelSessions.has(session.id), modelClock, session.quota_exhausted ? "q" : "", session.model_account || "",
+      customModelSessions.has(session.id), modelClock, session.quota_exhausted ? "q" : "", session.model_account || "", sessionSteerMode(),
       contextPickerOpen, composerConfigOpen, steerEditing?.id || "", String(steerEditing?.text || "").slice(0, 24),
     ].join("|");
     if (signature === composerSignature) return;
@@ -2684,9 +2671,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       value: draftBySession[session.id] || "",
       "aria-label": t("tasks.thread.composer_label"),
       title: t("tasks.thread.composer_keys"),
-      placeholder: mode.mode === "steer"
-        ? t(mode.channel === "stdin" ? "tasks.thread.steer_placeholder" : "tasks.thread.queue_placeholder", { provider: providerName })
-        : t("tasks.thread.work_with", { provider: providerName }),
+      placeholder: t(composerPlaceholderKey(mode, session, sessionSteerMode()), { provider: providerName }),
     });
     // Same draft as the Home card's answer box (drafts.js): kept across reloads.
     keepDraft(input, `board:session::${session.id}`);
@@ -2712,8 +2697,9 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       sendButton.classList.toggle("empty", !stopMode && !hasContent);
       sendButton.toggleAttribute("data-stop-background", stopBackground);
       // The keys live in the tooltips, not in a row of their own.
-      sendButton.title = `${label} · ${t(composerHintKey(turnRunning(session)))}`;
-      input.title = t(composerHintKey(turnRunning(session)));
+      const hint = t(composerHintKey(turnRunning(live), live, sessionSteerMode()));
+      sendButton.title = `${label} · ${hint}`;
+      input.title = hint;
       sendButton.setAttribute("aria-label", label);
       clear(sendButton);
       sendButton.appendChild(icon(stopMode ? "stop" : "arrowUp", "sm"));
@@ -2726,7 +2712,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     paintSendButton();
     repaintSend = () => { if (sendButton.isConnected) paintSendButton(); };
     let busy = false;
-    const send = async (now = false) => {
+    const send = async ({ now = false, queue = false } = {}) => {
       const text = input.value.trim();
       const context = [...contextPayload(session), ...imageContext(images())];
       if ((!text && !context.length) || busy) return;
@@ -2743,7 +2729,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           ...(choices.worker_explicit ? { worker_id: choices.worker_id || "", worker_explicit: true } : {}),
         };
         const data = await sendSessionMessage(session, text, {
-          mode: mode.mode, context, choices: sendChoices, now: now && mode.mode === "steer", nextTurnOverride,
+          mode: mode.mode, context, choices: sendChoices, now: now && mode.mode === "steer", queue: queue && mode.mode === "steer", nextTurnOverride,
         });
         const payload = data.session;
         if (data.mode) {
@@ -2787,13 +2773,14 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         }) });
         return;
       }
-      if (stopMode) stopSession(); else send();
+      if (stopMode) stopSession(); else send({ queue: turnRunning(current() || session) && sessionSteerMode() === "queue" });
     });
     input.addEventListener("keydown", (event) => {
-      const action = composerKeyAction(event, { running: turnRunning(session) });
+      const live = current()?.id === session.id ? current() : session;
+      const action = composerKeyAction(event, { running: turnRunning(live), liveSteer: Boolean(live?.capabilities?.live_steer), steerMode: sessionSteerMode() });
       if (!action || action === "newline") return;
       event.preventDefault();
-      send(action === "now");
+      send({ now: action === "now", queue: action === "queue" });
     });
     // Images: paste, drop, or the image button.
     const addImages = async (files) => {
@@ -3703,6 +3690,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           h("div", { class: "sw-muted" }, t("session.task_not_loaded"))))
       : h("div", { class: "sw-side-empty" }, t("tasks.no_task"));
     sideBody.append(
+      sessionQuickToolsSection(ctx, session, sideSection),
       activitySection(session),
       sideSection(t("type.task"), taskBody),
       sideSection(t("session.section.progress"), progress),

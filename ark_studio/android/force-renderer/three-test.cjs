@@ -97,6 +97,7 @@ test("the packaged phone map and topic use Web Three.js shaders, perspective and
             const g=window.graphRef;
             const now=performance.now.bind(performance);
             await g.set3D(false);
+            try { localStorage.clear(); } catch {}
             g._pos3d=new Map();
             let cost=0;
             performance.now=()=>now()+(cost+=65);
@@ -129,5 +130,68 @@ test("the packaged phone map and topic use Web Three.js shaders, perspective and
         assert.equal(await app.locator(".graph3d-layer").count(),0);
         assert.equal(await app.locator("canvas").first().isVisible(),true);
         assert.deepEqual(errors,[]);assert.deepEqual(foreign,[]);
+    } finally { await browser.close(); }
+});
+
+test("simple-map narrow mobile toolbar keeps the 3D toggle button reachable and exits 3D back to 2D", {skip:!chromium, timeout:40000}, async()=>{
+    const browser = await chromium.launch({args:["--no-sandbox","--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"], ...(process.env.ARK_TEST_BROWSER?{executablePath:process.env.ARK_TEST_BROWSER}:{})});
+    try {
+        const ctx = await browser.newContext({viewport:{width:360,height:740},deviceScaleFactor:1,isMobile:true,hasTouch:true});
+        await ctx.route("**/*", async route=>{
+            const url = new URL(route.request().url());
+            if(url.host!=="ark.test") return route.abort();
+            const p=url.pathname.slice(1);
+            const file=path.join(assets,p);
+            let body=fs.existsSync(file)?fs.readFileSync(file):fs.existsSync(file+".gz")?gunzipSync(fs.readFileSync(file+".gz")):null;
+            if (p === "index.html" && body) body=Buffer.from(body.toString("utf8").replace("<html ","<html class=\"ark-simple-map\" "));
+            return route.fulfill({status:body?200:404,contentType:file.endsWith(".html")?"text/html":file.endsWith(".css")?"text/css":"text/javascript",body:body||""});
+        });
+        const page = await ctx.newPage();
+        await page.goto("http://ark.test/index.html");
+        await page.evaluate(d=>window.arkForce.render(d), {...fixture, key:"simple-map-3d"});
+        await page.locator(".graph-3d-btn").click();
+        await until(page, ()=>document.querySelector(".graph-is-3d") && window.arkForce?.snapshot?.()?.three);
+        const layout = await page.evaluate(()=>{
+            const tools = document.querySelector(".graph-tools");
+            const btn = document.querySelector(".graph-3d-btn");
+            const tr = tools.getBoundingClientRect(), br = btn.getBoundingClientRect();
+            return {
+                justify: getComputedStyle(tools).justifyContent,
+                toolsLeft: tr.left, toolsRight: tr.right,
+                btnLeft: br.left, btnRight: br.right,
+                scrollWidth: tools.scrollWidth, clientWidth: tools.clientWidth,
+            };
+        });
+        assert.ok(["flex-start", "flow-start"].includes(layout.justify),
+            `Expected start justification, got: ${layout.justify}`);
+        assert.ok(layout.btnLeft >= layout.toolsLeft && layout.btnRight <= layout.toolsRight,
+            `3D toggle must remain inside the visible toolbar on narrow phones: ${JSON.stringify(layout)}`);
+        await page.locator(".graph-3d-btn").click();
+        assert.equal(await page.locator(".graph3d-layer").count(), 0);
+        assert.equal(await page.evaluate(()=>!!window.arkForce.snapshot().three), false);
+
+        // Regression [B-P1-1]: switching data.key while in 3D (fresh=true) emits dimension{three:false},
+        // and window.arkForce.exitThreeD() exits 3D cleanly and emits dimension{three:false}.
+        await page.evaluate(()=>{
+            window.__arkEvents = [];
+            const ch = new MessageChannel();
+            ch.port1.onmessage = ev => { try { window.__arkEvents.push(JSON.parse(ev.data)); } catch {} };
+            window.postMessage("ark-force-connect", "*", [ch.port2]);
+        });
+        await page.locator(".graph-3d-btn").click();
+        await until(page, ()=>document.querySelector(".graph-is-3d") && window.arkForce?.snapshot?.()?.three);
+        await page.evaluate(()=>{ window.__arkEvents.length = 0; });
+        await page.evaluate(d=>window.arkForce.render(d), {...fixture, key:"simple-map-3d-switched"});
+        await until(page, ()=>window.__arkEvents.some(e=>e.type==="dimension" && e.three===false));
+        assert.equal(await page.evaluate(()=>!!window.arkForce.snapshot().three), false);
+
+        await page.locator(".graph-3d-btn").click();
+        await until(page, ()=>document.querySelector(".graph-is-3d") && window.arkForce?.snapshot?.()?.three);
+        await page.evaluate(()=>{ window.__arkEvents.length = 0; });
+        const exited = await page.evaluate(()=>window.arkForce.exitThreeD());
+        assert.equal(exited, true);
+        await until(page, ()=>window.__arkEvents.some(e=>e.type==="dimension" && e.three===false));
+        assert.equal(await page.locator(".graph3d-layer").count(), 0);
+        assert.equal(await page.evaluate(()=>!!window.arkForce.snapshot().three), false);
     } finally { await browser.close(); }
 });

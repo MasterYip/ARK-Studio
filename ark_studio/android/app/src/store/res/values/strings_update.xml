@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (c) 2026 Raymon Yip (MasterYip).
+  SPDX-License-Identifier: AGPL-3.0-only
+-->
+<resources>
+    <string name="update_title">About &amp; legal</string>
+    <string name="update_badge_new">New %1$s</string>
+</resources>

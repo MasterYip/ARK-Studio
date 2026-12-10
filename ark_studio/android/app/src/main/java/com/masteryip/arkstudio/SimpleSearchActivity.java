@@ -8,9 +8,6 @@ package com.masteryip.arkstudio;
 import static com.masteryip.arkstudio.SessionIcons.Shape.SPARKLES;
 
 import android.animation.Animator;
-import android.animation.AnimatorSet;
-import android.animation.ObjectAnimator;
-import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -18,6 +15,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -43,11 +41,11 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
-import com.masteryip.arkstudio.model.Markdown;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
+import com.masteryip.arkstudio.model.search.AiSearchHelper;
+import com.masteryip.arkstudio.model.search.FeedRankingAndSearch;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
-import com.masteryip.arkstudio.ui.MarkdownView;
 import com.masteryip.arkstudio.ui.ShimmerSkeletonView;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -63,6 +61,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Future;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Standalone Zhihu-inspired Search &amp; AI Search screen (T-0273 R39):
@@ -139,6 +139,9 @@ public final class SimpleSearchActivity extends BaseActivity {
     private LinearLayout headerHost;
     private LinearLayout bodyHost;
     private ScrollView bodyScroll;
+    private LinearLayout aiCardSlot, nodeListSlot;
+    private View aiSlotGap;
+    private SimpleSearchAiCard.Holder aiCardHolder;
     private EditText activeInput;
     private boolean showingResults = false;
     private boolean aiSearchEnabled = true;
@@ -158,20 +161,45 @@ public final class SimpleSearchActivity extends BaseActivity {
     private boolean nodesLoading = false;
     private List<SimpleFeedModel.FeedItem> nodeResults = Collections.emptyList();
 
-    // Streaming AI Search state
+    // Streaming AI Search state (T-0497 0-round fast mode)
+    private static final long AI_REPAINT_THROTTLE_MS = 45L;
+    private static final long AI_ELAPSED_TICK_MS = 200L;
     private int aiGen = 0;
     private boolean aiStarted = false;
     private boolean aiStreaming = false;
+    private boolean aiStopped = false;
     private boolean aiExpanded = false;
+    private boolean aiToolsExpanded = false;
+    private long aiStartedAtMs = 0L;
+    private long aiElapsedMs = 0L;
+    private TextView aiElapsedView;
+    private Future<?> aiStreamFuture;
+    private volatile ArkClient.StreamCancelHandle aiCancelHandle;
     private final StringBuilder aiAnswer = new StringBuilder();
     private String aiPhase = "";
     private String aiError = "";
     private final LinkedHashMap<String, JSONObject> aiTools = new LinkedHashMap<>();
-    private boolean aiPaintQueued = false;
+    private boolean aiPaintQueued, uiPaused, aiPaintDirty;
     private final Runnable aiPaintTask = () -> {
         aiPaintQueued = false;
-        if (showingResults && !isFinishing() && !isDestroyed()) {
-            paintResultsBody();
+        if (!showingResults || isFinishing() || isDestroyed()) return;
+        if (uiPaused) {
+            aiPaintDirty = true;
+            return;
+        }
+        updateAiCardSlot();
+    };
+    private final Runnable aiElapsedTask = new Runnable() {
+        @Override public void run() {
+            if (uiPaused || !aiStreaming || aiStartedAtMs <= 0L || isFinishing() || isDestroyed()) return;
+            long elapsed = Math.max(0L, SystemClock.elapsedRealtime() - aiStartedAtMs);
+            aiElapsedMs = elapsed;
+            if (aiElapsedView != null) {
+                String txt = AiSearchHelper.formatElapsed(elapsed);
+                aiElapsedView.setText(txt);
+                aiElapsedView.setVisibility(txt.isEmpty() ? View.GONE : View.VISIBLE);
+            }
+            Async.main().postDelayed(this, AI_ELAPSED_TICK_MS);
         }
     };
 
@@ -232,16 +260,31 @@ public final class SimpleSearchActivity extends BaseActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        uiPaused = true;
         stopLiveAnimations();
         aiPaintQueued = false;
         Async.main().removeCallbacks(aiPaintTask);
+        Async.main().removeCallbacks(aiElapsedTask);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        uiPaused = false;
+        if (showingResults && (aiStreaming || aiPaintDirty)) {
+            aiPaintDirty = false;
+            updateAiCardSlot();
+            if (aiStreaming) {
+                Async.main().removeCallbacks(aiElapsedTask);
+                Async.main().postDelayed(aiElapsedTask, AI_ELAPSED_TICK_MS);
+            }
+        }
     }
 
     @Override
     protected void onDestroy() {
         stopLiveAnimations();
-        aiPaintQueued = false;
-        Async.main().removeCallbacks(aiPaintTask);
+        cancelAiStreamInternal();
         super.onDestroy();
     }
 
@@ -479,10 +522,8 @@ public final class SimpleSearchActivity extends BaseActivity {
 
     private void enterLandingMode(boolean showKeyboard) {
         showingResults = false;
-        aiGen++;
+        cancelAiStreamInternal();
         searchGen++;
-        aiPaintQueued = false;
-        Async.main().removeCallbacks(aiPaintTask);
         stopLiveAnimations();
         paintLandingHeader(showKeyboard);
         paintLandingBody();
@@ -621,6 +662,9 @@ public final class SimpleSearchActivity extends BaseActivity {
         pill.addView(track, Ui.lp(dp(30), dp(17)));
 
         Ui.clickable(pill, v -> {
+            if (activeInput != null && activeInput.getText() != null) {
+                currentQuery = activeInput.getText().toString();
+            }
             aiSearchEnabled = !aiSearchEnabled;
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_AI_ENABLED, aiSearchEnabled).apply();
             paintLandingHeader(false);
@@ -629,6 +673,10 @@ public final class SimpleSearchActivity extends BaseActivity {
     }
 
     private void paintLandingBody() {
+        aiCardSlot = null;
+        aiSlotGap = null;
+        nodeListSlot = null;
+        aiCardHolder = null;
         bodyHost.removeAllViews();
         bodyHost.setBackgroundColor(ZhihuReviewCardView.zhihuChrome(this));
         bodyScroll.setBackgroundColor(ZhihuReviewCardView.zhihuChrome(this));
@@ -816,13 +864,11 @@ public final class SimpleSearchActivity extends BaseActivity {
 
         showingResults = true;
         activeResultTab = RESULT_TAB_ALL;
-        aiExpanded = false;
-        aiStarted = false;
-        aiStreaming = false;
-        aiAnswer.setLength(0);
-        aiPhase = "";
-        aiError = "";
-        aiTools.clear();
+        cancelAiStreamInternal();
+        aiExpanded = false; aiToolsExpanded = false; aiStarted = false;
+        aiStreaming = false; aiStopped = false;
+        aiStartedAtMs = 0L; aiElapsedMs = 0L; aiElapsedView = null;
+        aiAnswer.setLength(0); aiPhase = ""; aiError = ""; aiTools.clear();
         nodeResults = filterLocalNodes(currentQuery);
         nodesLoading = true;
 
@@ -830,7 +876,7 @@ public final class SimpleSearchActivity extends BaseActivity {
         paintResultsBody();
 
         runGlobalNodeSearch(currentQuery);
-        if (aiSearchEnabled && !session.isReadOnly()) {
+        if (aiSearchEnabled && session != null && !session.isReadOnly()) {
             runAiSearchStream(currentQuery);
         }
     }
@@ -893,22 +939,20 @@ public final class SimpleSearchActivity extends BaseActivity {
                         if (arr == null || arr.length() == 0) return found;
                         JSONObject stubProj = new JSONObject();
                         stubProj.put("id", pid).put("name", pname);
+                        int rank = 0;
                         for (int i = 0; i < arr.length(); i++) {
                             JSONObject u = arr.optJSONObject(i);
                             if (u == null) continue;
                             SimpleFeedModel.FeedItem item = SimpleFeedModel.fromBoardItem(stubProj, u, "unit");
-                            if (item != null) found.add(item);
+                            if (item != null) found.add(item.withServerMatch(query, rank++));
                         }
                     } catch (Exception ignored) {}
                     return found;
                 }));
             }
 
-            List<SimpleFeedModel.FeedItem> merged = new ArrayList<>(filterLocalNodes(query));
-            Set<String> seen = new LinkedHashSet<>();
-            for (SimpleFeedModel.FeedItem it : merged) {
-                if (!it.unitUid.isEmpty()) seen.add(it.projectId + "\n" + it.unitUid);
-            }
+            List<SimpleFeedModel.FeedItem> remoteFound = new ArrayList<>();
+            Set<String> seenRemote = new LinkedHashSet<>();
             final long deadlineNs = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
             for (Future<List<SimpleFeedModel.FeedItem>> fut : futures) {
                 try {
@@ -917,8 +961,8 @@ public final class SimpleSearchActivity extends BaseActivity {
                     if (chunk != null) {
                         for (SimpleFeedModel.FeedItem it : chunk) {
                             String k = it.projectId + "\n" + it.unitUid;
-                            if (!it.unitUid.isEmpty() && seen.add(k)) {
-                                merged.add(it);
+                            if (!it.unitUid.isEmpty() && seenRemote.add(k)) {
+                                remoteFound.add(it);
                             }
                         }
                     }
@@ -926,6 +970,8 @@ public final class SimpleSearchActivity extends BaseActivity {
                     fut.cancel(true);
                 } catch (Exception ignored) {}
             }
+            List<SimpleFeedModel.FeedItem> merged = FeedRankingAndSearch.mergeWithRemoteSearch(
+                    localItems, remoteFound, query);
             return SimpleFeedModel.filterItems(
                     merged, null, null, SimpleFeedModel.FILTER_ALL, query,
                     System.currentTimeMillis(), UiModeStore.FEED_SCOPE_ALL);
@@ -933,69 +979,144 @@ public final class SimpleSearchActivity extends BaseActivity {
             if (gen != searchGen || !showingResults) return;
             nodesLoading = false;
             nodeResults = results != null ? results : Collections.emptyList();
-            paintResultsBody();
+            paintNodeResultsSlot();
         }, err -> {
             if (gen != searchGen) return;
             nodesLoading = false;
             if (err.isSignedOut()) signedOut();
-            else if (showingResults) paintResultsBody();
+            else if (showingResults) paintNodeResultsSlot();
         });
     }
 
-    private void runAiSearchStream(final String query) {
-        final int gen = ++aiGen;
-        aiStarted = true;
-        aiStreaming = true;
-        aiAnswer.setLength(0);
-        aiPhase = getString(R.string.simple_search_ai_thinking);
-        aiError = "";
-        aiTools.clear();
-        if (showingResults) paintResultsBody();
+    private boolean isChineseUi() {
+        return AppLanguage.MODE_ZH.equals(
+                AppLanguage.effectiveLanguageTag(this, AppLanguage.currentMode(this)));
+    }
 
-        final String prompt = "请作为 AI 搜索助手，结合 ARK 工作台中的相关节点、决策与进展，简明扼要、分点回答用户搜索的主题：「"
-                + query + "」。如引用到具体节点请标注其编号（如 T-xxxx）。";
+    private void stopAiElapsedTimer() {
+        Async.main().removeCallbacks(aiElapsedTask);
+        if (aiStartedAtMs > 0L) {
+            aiElapsedMs = Math.max(aiElapsedMs, SystemClock.elapsedRealtime() - aiStartedAtMs);
+        }
+    }
+
+    private void cancelAiStreamInternal() {
+        aiGen++;
+        aiPaintQueued = false;
+        aiPaintDirty = false;
+        Async.main().removeCallbacks(aiPaintTask);
+        stopAiElapsedTimer();
+        aiStreaming = false;
+        aiPhase = "";
+        aiElapsedView = null;
+        ArkClient.StreamCancelHandle ch = aiCancelHandle;
+        aiCancelHandle = null;
+        if (ch != null) ch.cancel();
+        if (aiStreamFuture != null) {
+            aiStreamFuture.cancel(true);
+            aiStreamFuture = null;
+        }
+    }
+
+    private void stopAiSearch() {
+        cancelAiStreamInternal();
+        aiStopped = true;
+        if (showingResults) updateAiCardSlot();
+    }
+
+    private void runAiSearchStream(final String query) {
+        if (session == null || session.isReadOnly() || api == null) return;
+        cancelAiStreamInternal();
+        final int gen = ++aiGen;
+        final boolean zh = isChineseUi();
+        final ArkClient.StreamCancelHandle cancelHandle = new ArkClient.StreamCancelHandle();
+        aiCancelHandle = cancelHandle;
+        aiStarted = true; aiStreaming = true; aiStopped = false;
+        aiExpanded = false; aiToolsExpanded = false;
+        aiStartedAtMs = SystemClock.elapsedRealtime(); aiElapsedMs = 0L;
+        aiAnswer.setLength(0); aiError = ""; aiTools.clear();
+        aiPhase = SimpleSearchAiCard.localizePhase(this, AiSearchHelper.PHASE_THINKING);
+        if (showingResults) {
+            if (uiPaused) aiPaintDirty = true;
+            else updateAiCardSlot();
+        }
+        if (!uiPaused) Async.main().postDelayed(aiElapsedTask, AI_ELAPSED_TICK_MS);
+
+        final String prompt = AiSearchHelper.buildPrompt(query, zh);
         final ArkClient client = api.copyWithTimeouts(8000, 180000);
-        AI_STREAM_POOL.submit(() -> {
+        aiStreamFuture = AI_STREAM_POOL.submit(() -> {
             try {
+                JSONObject reqBody = new JSONObject()
+                        .put("message", prompt)
+                        .put("ephemeral", true)
+                        .put("mode", "search")
+                        .put("query", query);
                 JSONObject res = client.chatStream(
-                        new JSONObject().put("message", prompt).put("ephemeral", true),
+                        reqBody,
                         ev -> runOnUiThread(() -> {
-                            if (gen != aiGen || isFinishing() || isDestroyed()) return;
+                            if (gen != aiGen || cancelHandle.isCancelled() || isFinishing() || isDestroyed()) return;
                             String type = ev.optString("type");
                             if ("content".equals(type)) {
                                 aiAnswer.append(ev.optString("text", ""));
+                                aiPhase = SimpleSearchAiCard.localizePhase(this, AiSearchHelper.PHASE_ANSWERING);
                                 queueAiRepaint();
                             } else if ("status".equals(type)) {
-                                String ph = ev.optString("text", ev.optString("phase", ""));
-                                if (!ph.isEmpty()) {
-                                    aiPhase = ph;
+                                String rawPh = ev.optString("text", ev.optString("phase", ""));
+                                if (!rawPh.isEmpty()) {
+                                    aiPhase = SimpleSearchAiCard.localizePhase(this, rawPh);
                                     queueAiRepaint();
                                 }
                             } else if ("tool".equals(type)) {
                                 String id = ev.optString("id");
-                                if (!id.isEmpty()) {
-                                    aiTools.put(id, ev);
-                                    queueAiRepaint();
+                                if (id.isEmpty()) id = ev.optString("name", "tool_" + aiTools.size());
+                                JSONObject merged = SimpleSearchAiCard.mergeToolEvent(aiTools.get(id), ev);
+                                aiTools.put(id, merged);
+                                if ("running".equals(merged.optString("state")) && !merged.optString("name").isEmpty()) {
+                                    aiPhase = AiSearchHelper.toolDisplayName(merged.optString("name"), zh);
                                 }
+                                queueAiRepaint();
                             }
-                        }));
+                        }),
+                        cancelHandle);
                 runOnUiThread(() -> {
-                    if (gen != aiGen || isFinishing() || isDestroyed()) return;
+                    if (gen != aiGen || cancelHandle.isCancelled() || isFinishing() || isDestroyed()) return;
                     if (aiAnswer.length() == 0 && res != null) {
                         JSONObject asst = res.optJSONObject("assistant");
                         if (asst != null) aiAnswer.append(asst.optString("content", ""));
                     }
-                    aiStreaming = false;
-                    aiPhase = "";
-                    if (showingResults) paintResultsBody();
+                    stopAiElapsedTimer();
+                    aiStreaming = false; aiPhase = ""; aiPaintQueued = false;
+                    Async.main().removeCallbacks(aiPaintTask);
+                    if (showingResults) {
+                        if (uiPaused) aiPaintDirty = true;
+                        else updateAiCardSlot();
+                    }
                 });
             } catch (Exception e) {
+                if (cancelHandle.isCancelled()
+                        || (e instanceof ApiException && "STREAM_CANCELLED".equals(((ApiException) e).getCode()))) {
+                    return null;
+                }
+                if (e instanceof ApiException && ((ApiException) e).isSignedOut()) {
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        stopAiElapsedTimer();
+                        aiStreaming = false;
+                        signedOut();
+                    });
+                    return null;
+                }
                 runOnUiThread(() -> {
-                    if (gen != aiGen || isFinishing() || isDestroyed()) return;
-                    aiStreaming = false;
-                    aiPhase = "";
-                    aiError = e.getMessage() == null ? "AI 搜索请求失败" : e.getMessage();
-                    if (showingResults) paintResultsBody();
+                    if (gen != aiGen || cancelHandle.isCancelled() || isFinishing() || isDestroyed()) return;
+                    stopAiElapsedTimer();
+                    aiStreaming = false; aiPhase = ""; aiPaintQueued = false;
+                    Async.main().removeCallbacks(aiPaintTask);
+                    aiError = e.getMessage() == null || e.getMessage().trim().isEmpty()
+                            ? getString(R.string.simple_search_ai_error) : e.getMessage();
+                    if (showingResults) {
+                        if (uiPaused) aiPaintDirty = true;
+                        else updateAiCardSlot();
+                    }
                 });
             }
             return null;
@@ -1003,43 +1124,31 @@ public final class SimpleSearchActivity extends BaseActivity {
     }
 
     private void queueAiRepaint() {
+        if (uiPaused) {
+            aiPaintDirty = true;
+            return;
+        }
         if (!aiPaintQueued) {
             aiPaintQueued = true;
-            Async.main().postDelayed(aiPaintTask, 160L);
+            Async.main().postDelayed(aiPaintTask, AI_REPAINT_THROTTLE_MS);
         }
     }
+
+    private static final Pattern WIKILINK_UID = Pattern.compile(
+            "\\[\\[(prj_[A-Za-z0-9]+/)?([A-Za-z]{1,6}-\\d{1,8})(#[^\\]|\\s]+)?\\]\\]");
 
     /** Converts ARK wikilinks like {@code [[T-0273]]} or {@code [[prj_xxx/C-0059]]} into clickable markdown links. */
-    static String normalizeAiMarkdown(String raw) {
+    public static String normalizeAiMarkdown(String raw) {
         if (raw == null || raw.isEmpty()) return "";
-        return raw.replaceAll("\\[\\[((?:prj_[A-Za-z0-9]+/)?[A-Za-z]{1,6}-\\d{1,8}(?:#[^\\]|\\s]+)?)\\]\\]", "[$1](unit:$1)");
-    }
-
-    /** Clamps markdown preview at a clean line/word boundary without leaving broken bold/code fences. */
-    private static String clampMarkdownSafely(String md, int maxChars) {
-        if (md == null || md.length() <= maxChars) return md == null ? "" : md;
-        int cut = md.lastIndexOf('\n', maxChars);
-        if (cut < maxChars / 2) {
-            cut = md.lastIndexOf('。', maxChars);
-            if (cut > maxChars / 2) cut++;
+        Matcher m = WIKILINK_UID.matcher(raw);
+        StringBuffer sb = new StringBuffer(raw.length());
+        while (m.find()) {
+            String target = (m.group(1) == null ? "" : m.group(1))
+                    + m.group(2).toUpperCase(Locale.ROOT)
+                    + (m.group(3) == null ? "" : m.group(3));
+            m.appendReplacement(sb, Matcher.quoteReplacement("[" + target + "](unit:" + target + ")"));
         }
-        if (cut < maxChars / 2) {
-            cut = md.lastIndexOf(' ', maxChars);
-        }
-        if (cut < maxChars / 3) {
-            cut = maxChars;
-        }
-        String sub = md.substring(0, cut).trim();
-        // Close any odd inline code backticks or bold markers left open by clamping
-        int backticks = 0;
-        for (int i = 0; i < sub.length(); i++) {
-            if (sub.charAt(i) == '`') backticks++;
-        }
-        if ((backticks & 1) == 1) sub = sub + "`";
-        int boldCount = 0;
-        for (int idx = 0; (idx = sub.indexOf("**", idx)) >= 0; idx += 2) boldCount++;
-        if ((boldCount & 1) == 1) sub = sub + "**";
-        return sub + "…";
+        return m.appendTail(sb).toString();
     }
 
     // --------------------------------------------------------- Results Header & Tabs (Screenshot 3)
@@ -1113,12 +1222,15 @@ public final class SimpleSearchActivity extends BaseActivity {
         tabs.setGravity(Gravity.CENTER_VERTICAL);
         tabs.setPadding(dp(12), dp(2), dp(12), 0);
 
+        boolean readOnly = session != null && session.isReadOnly();
+        if (readOnly && activeResultTab == RESULT_TAB_AI) activeResultTab = RESULT_TAB_ALL;
         int[] labels = {
                 R.string.simple_search_tab_all,
                 R.string.simple_search_tab_ai,
                 R.string.simple_search_tab_nodes
         };
         for (int i = 0; i < labels.length; i++) {
+            if (readOnly && i == RESULT_TAB_AI) continue;
             final int idx = i;
             boolean active = (i == activeResultTab);
             LinearLayout tab = Ui.column(this);
@@ -1138,7 +1250,7 @@ public final class SimpleSearchActivity extends BaseActivity {
             Ui.clickable(tab, v -> {
                 if (activeResultTab == idx) return;
                 activeResultTab = idx;
-                if (idx == RESULT_TAB_AI && !aiStarted && !session.isReadOnly()) {
+                if (idx == RESULT_TAB_AI && !aiStarted && !readOnly) {
                     runAiSearchStream(currentQuery);
                 }
                 paintResultsHeader();
@@ -1150,140 +1262,63 @@ public final class SimpleSearchActivity extends BaseActivity {
         headerHost.addView(Ui.divider(this), Ui.lp(Ui.MATCH, Math.max(1, dp(0.7f))));
     }
 
-    private void paintResultsBody() {
+    private void ensureResultsSlots() {
+        if (aiCardSlot != null && nodeListSlot != null && aiCardSlot.getParent() == bodyHost) return;
         stopLiveAnimations();
         bodyHost.removeAllViews();
         bodyHost.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(this));
         bodyScroll.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(this));
-
-        if (activeResultTab == RESULT_TAB_ALL) {
-            if (aiStarted) {
-                bodyHost.addView(buildAiSummaryCard(true), Ui.lp(Ui.MATCH, Ui.WRAP));
-                bodyHost.addView(Ui.space(this, 8));
-            } else if (!session.isReadOnly()) {
-                bodyHost.addView(buildAiTriggerBanner(), Ui.lp(Ui.MATCH, Ui.WRAP));
-                bodyHost.addView(Ui.space(this, 8));
-            }
-            bodyHost.addView(buildNodeResultsSection(), Ui.lp(Ui.MATCH, Ui.WRAP));
-        } else if (activeResultTab == RESULT_TAB_AI) {
-            bodyHost.addView(buildAiSummaryCard(false), Ui.lp(Ui.MATCH, Ui.WRAP));
-        } else {
-            bodyHost.addView(buildNodeResultsSection(), Ui.lp(Ui.MATCH, Ui.WRAP));
-        }
+        aiCardSlot = Ui.column(this);
+        aiSlotGap = Ui.space(this, 8);
+        nodeListSlot = Ui.column(this);
+        bodyHost.addView(aiCardSlot, Ui.lp(Ui.MATCH, Ui.WRAP));
+        bodyHost.addView(aiSlotGap);
+        bodyHost.addView(nodeListSlot, Ui.lp(Ui.MATCH, Ui.WRAP));
+        aiCardHolder = null;
     }
 
-    private View buildAiTriggerBanner() {
-        LinearLayout card = Ui.row(this);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
-        card.setPadding(dp(16), dp(12), dp(16), dp(12));
-
-        ImageView star = new ImageView(this);
-        star.setImageDrawable(new SessionIcons(this, SPARKLES, 0xFF7C3AED, 16));
-        card.addView(star, Ui.margins(this, dp(18), dp(18), 0, 0, 8, 0));
-
-        TextView tv = Ui.oneLine(Ui.mediumLabel(this,
-                getString(R.string.simple_search_ai_trigger_banner, currentQuery),
-                13.5f, ZhihuReviewCardView.zhihuBlue(this)));
-        card.addView(tv, Ui.lp(0, Ui.WRAP, 1f));
-
-        Ui.clickable(card, v -> runAiSearchStream(currentQuery));
-        return card;
+    private void paintResultsBody() {
+        ensureResultsSlots();
+        updateAiCardSlot();
+        paintNodeResultsSlot();
     }
 
-    /** AI Search Answer card matching Zhihu Screenshot 3 (query pill, rich markdown, ⌄ expand toggle). */
-    private View buildAiSummaryCard(boolean allowClamp) {
-        LinearLayout card = Ui.column(this);
-        card.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
-        card.setPadding(dp(16), dp(12), dp(16), dp(12));
-
-        // Header + right-aligned query pill (like Screenshot 3)
-        LinearLayout top = Ui.row(this);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView star = new ImageView(this);
-        star.setImageDrawable(new SessionIcons(this, SPARKLES, 0xFF7C3AED, 15));
-        top.addView(star, Ui.margins(this, dp(18), dp(18), 0, 0, 6, 0));
-        top.addView(Ui.mediumLabel(this, getString(R.string.simple_search_ai_header),
-                12.5f, ZhihuReviewCardView.zhihuMuted(this)), Ui.lp(0, Ui.WRAP, 1f));
-        card.addView(top, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
-
-        // Right-aligned query bubble
-        LinearLayout qRow = Ui.row(this);
-        qRow.setGravity(Gravity.END);
-        TextView qBubble = Ui.label(this, currentQuery, 13.5f, ZhihuReviewCardView.zhihuTitle(this), false);
-        qBubble.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 12));
-        qBubble.setPadding(dp(12), dp(7), dp(12), dp(7));
-        qRow.addView(qBubble, Ui.lp(Ui.WRAP, Ui.WRAP));
-        card.addView(qRow, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
-
-        if (aiStreaming) {
-            LinearLayout statusRow = Ui.row(this);
-            statusRow.setGravity(Gravity.CENTER_VERTICAL);
-            statusRow.addView(buildPulseDots(0xFF7C3AED, 4), Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
-            String st = aiPhase.isEmpty() ? getString(R.string.simple_search_ai_thinking) : aiPhase;
-            statusRow.addView(Ui.mediumLabel(this, st, 12.5f, ZhihuReviewCardView.zhihuBlue(this)),
-                    Ui.lp(0, Ui.WRAP, 1f));
-            card.addView(statusRow, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
-        }
-
-        if (!aiTools.isEmpty()) {
-            StringBuilder toolNames = new StringBuilder();
-            for (JSONObject t : aiTools.values()) {
-                if (toolNames.length() > 0) toolNames.append(" · ");
-                toolNames.append(t.optString("name", "tool"));
-            }
-            TextView toolChip = Ui.oneLine(Ui.label(this, "⚙ " + toolNames, 11.5f,
-                    ZhihuReviewCardView.zhihuMuted(this), false));
-            toolChip.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 8));
-            toolChip.setPadding(dp(8), dp(4), dp(8), dp(4));
-            card.addView(toolChip, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 0, 8));
-        }
-
-        String answerStr = normalizeAiMarkdown(aiAnswer.toString().trim());
-        if (!answerStr.isEmpty()) {
-            boolean shouldClamp = allowClamp && !aiExpanded && answerStr.length() > 320;
-            String displayText = shouldClamp ? clampMarkdownSafely(answerStr, 320) : answerStr;
-            View mdView = aiStreaming
-                    ? MarkdownView.renderNative(this, Markdown.prepareStreamingMarkdown(displayText),
-                            href -> Links.open(this, href))
-                    : MarkdownView.render(this, displayText, href -> Links.open(this, href));
-            card.addView(mdView, Ui.lp(Ui.MATCH, Ui.WRAP));
-
-            if (allowClamp && answerStr.length() > 320) {
-                LinearLayout toggleRow = Ui.row(this);
-                toggleRow.setGravity(Gravity.CENTER);
-                toggleRow.setPadding(0, dp(8), 0, dp(2));
-                TextView pill = Ui.mediumLabel(this,
-                        aiExpanded ? ("⌃ " + getString(R.string.simple_search_ai_collapse))
-                                : ("⌄ " + getString(R.string.simple_search_ai_expand)),
-                        12f, ZhihuReviewCardView.zhihuBlue(this));
-                pill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), Ui.border(this), this, 999));
-                pill.setPadding(dp(14), dp(5), dp(14), dp(5));
-                Ui.clickable(pill, v -> {
-                    aiExpanded = !aiExpanded;
-                    paintResultsBody();
-                });
-                toggleRow.addView(pill, Ui.lp(Ui.WRAP, Ui.WRAP));
-                card.addView(toggleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
-            }
-        } else if (!aiError.isEmpty()) {
-            TextView errTv = Ui.label(this, aiError, 13f, Ui.danger(this), false);
-            card.addView(errTv, Ui.lp(Ui.MATCH, Ui.WRAP));
-        }
-
-        // Bottom follow-up action -> opens AssistantActivity
-        LinearLayout foot = Ui.row(this);
-        foot.setGravity(Gravity.END);
-        foot.setPadding(0, dp(8), 0, 0);
-        TextView followUp = Ui.mediumLabel(this, getString(R.string.simple_search_ai_followup),
-                12.5f, ZhihuReviewCardView.zhihuBlue(this));
-        followUp.setPadding(dp(8), dp(4), dp(2), dp(4));
-        Ui.clickable(followUp, v -> startActivity(new Intent(this, AssistantActivity.class)));
-        foot.addView(followUp, Ui.lp(Ui.WRAP, Ui.WRAP));
-        card.addView(foot, Ui.lp(Ui.MATCH, Ui.WRAP));
-
-        return card;
+    private void updateAiCardSlot() {
+        ensureResultsSlots();
+        boolean readOnly = session != null && session.isReadOnly();
+        boolean hideAll = activeResultTab == RESULT_TAB_NODES || (readOnly && activeResultTab == RESULT_TAB_AI);
+        boolean allowClamp = activeResultTab == RESULT_TAB_ALL;
+        long elapsedNow = (aiStreaming && aiStartedAtMs > 0L)
+                ? Math.max(0L, SystemClock.elapsedRealtime() - aiStartedAtMs) : aiElapsedMs;
+        SimpleSearchAiCard.State st = new SimpleSearchAiCard.State(
+                currentQuery, allowClamp, aiStreaming, aiStopped, aiExpanded, aiToolsExpanded,
+                aiPhase, AiSearchHelper.formatElapsed(elapsedNow),
+                normalizeAiMarkdown(aiAnswer.toString().trim()), aiError, aiTools, isChineseUi(), readOnly);
+        aiCardHolder = SimpleSearchAiCard.updateSlot(this, aiCardSlot, aiSlotGap, aiCardHolder,
+                hideAll, allowClamp && !aiStarted, allowClamp, st, aiCardCallbacks, liveAnimators,
+                this::stopLiveAnimations);
     }
+
+    private void paintNodeResultsSlot() {
+        ensureResultsSlots();
+        if (activeResultTab == RESULT_TAB_AI) {
+            nodeListSlot.setVisibility(View.GONE);
+            return;
+        }
+        nodeListSlot.setVisibility(View.VISIBLE);
+        nodeListSlot.removeAllViews();
+        nodeListSlot.addView(buildNodeResultsSection(), Ui.lp(Ui.MATCH, Ui.WRAP));
+    }
+
+    private final SimpleSearchAiCard.Callbacks aiCardCallbacks = new SimpleSearchAiCard.Callbacks() {
+        @Override public void onStop() { stopAiSearch(); }
+        @Override public void onRetry() { runAiSearchStream(currentQuery); }
+        @Override public void onToggleAnswerExpand() { aiExpanded = !aiExpanded; updateAiCardSlot(); }
+        @Override public void onToggleToolsExpand() { aiToolsExpanded = !aiToolsExpanded; updateAiCardSlot(); }
+        @Override public void onFollowUp() { startActivity(new Intent(SimpleSearchActivity.this, AssistantActivity.class)); }
+        @Override public void onOpenLink(String href) { Links.openWithContext(SimpleSearchActivity.this, href, aiAnswer.toString()); }
+        @Override public void onElapsedViewCreated(TextView elapsedTv) { aiElapsedView = elapsedTv; }
+    };
 
     /** Cross-project node search results list with keyword highlighting (Screenshot 3 bottom half). */
     private View buildNodeResultsSection() {
@@ -1383,19 +1418,13 @@ public final class SimpleSearchActivity extends BaseActivity {
         if (text == null || text.isEmpty() || query == null || query.trim().isEmpty()) {
             return text == null ? "" : text;
         }
+        List<int[]> spans = FeedRankingAndSearch.highlightSpans(text, query);
+        if (spans.isEmpty()) return text;
         SpannableStringBuilder ssb = new SpannableStringBuilder(text);
-        String lower = text.toLowerCase(Locale.ROOT);
         int highlightColor = Ui.isDark(this) ? 0xFFFB923C : 0xFFEA580C;
-        String[] tokens = query.trim().toLowerCase(Locale.ROOT).split("\\s+");
-        for (String tok : tokens) {
-            if (tok.isEmpty()) continue;
-            int idx = 0;
-            while ((idx = lower.indexOf(tok, idx)) >= 0) {
-                int end = Math.min(text.length(), idx + tok.length());
-                ssb.setSpan(new ForegroundColorSpan(highlightColor), idx, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                ssb.setSpan(new StyleSpan(Typeface.BOLD), idx, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                idx = end;
-            }
+        for (int[] sp : spans) {
+            ssb.setSpan(new ForegroundColorSpan(highlightColor), sp[0], sp[1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            ssb.setSpan(new StyleSpan(Typeface.BOLD), sp[0], sp[1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return ssb;
     }
@@ -1412,43 +1441,5 @@ public final class SimpleSearchActivity extends BaseActivity {
             if (anim != null) anim.cancel();
         }
         liveAnimators.clear();
-    }
-
-    private LinearLayout buildPulseDots(int color, int dotDp) {
-        LinearLayout dots = Ui.row(this);
-        dots.setGravity(Gravity.CENTER_VERTICAL);
-        int size = dp(dotDp);
-        for (int i = 0; i < 3; i++) {
-            View dot = new View(this);
-            GradientDrawable gd = new GradientDrawable();
-            gd.setShape(GradientDrawable.OVAL);
-            gd.setColor(color);
-            dot.setBackground(gd);
-            dots.addView(dot, Ui.margins(this, size, size, i == 0 ? 0 : 3, 0, 0, 0));
-
-            ObjectAnimator alpha = ObjectAnimator.ofFloat(dot, View.ALPHA, 0.28f, 1f);
-            alpha.setDuration(550L);
-            alpha.setStartDelay(i * 150L);
-            alpha.setRepeatMode(ValueAnimator.REVERSE);
-            alpha.setRepeatCount(ValueAnimator.INFINITE);
-
-            ObjectAnimator sx = ObjectAnimator.ofFloat(dot, View.SCALE_X, 0.78f, 1.16f);
-            sx.setDuration(550L);
-            sx.setStartDelay(i * 150L);
-            sx.setRepeatMode(ValueAnimator.REVERSE);
-            sx.setRepeatCount(ValueAnimator.INFINITE);
-
-            ObjectAnimator sy = ObjectAnimator.ofFloat(dot, View.SCALE_Y, 0.78f, 1.16f);
-            sy.setDuration(550L);
-            sy.setStartDelay(i * 150L);
-            sy.setRepeatMode(ValueAnimator.REVERSE);
-            sy.setRepeatCount(ValueAnimator.INFINITE);
-
-            AnimatorSet set = new AnimatorSet();
-            set.playTogether(alpha, sx, sy);
-            set.start();
-            liveAnimators.add(set);
-        }
-        return dots;
     }
 }

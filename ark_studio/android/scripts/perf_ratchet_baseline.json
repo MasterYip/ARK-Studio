@@ -1,0 +1,371 @@
+{
+  "schema_version": 1,
+  "policy": "monotonic-ratchet (values may only tighten via --tighten; regressions fail --check)",
+  "static_hazards": {
+    "bitmap_decode_calls": {
+      "com/masteryip/arkstudio/SessionControls.java": 2,
+      "com/masteryip/arkstudio/ShareActivity.java": 1,
+      "com/masteryip/arkstudio/SimpleDetailCommentComposer.java": 4,
+      "com/masteryip/arkstudio/WorkspaceSettingsActivity.java": 2,
+      "com/masteryip/arkstudio/ui/Images.java": 2
+    },
+    "fullScroll_calls": {
+      "com/masteryip/arkstudio/AgentConversationActivity.java": 1,
+      "com/masteryip/arkstudio/SessionRawLog.java": 1
+    },
+    "inline_pattern_compile": {
+      "com/masteryip/arkstudio/EditorOutline.java": 1,
+      "com/masteryip/arkstudio/LaunchCatalog.java": 2,
+      "com/masteryip/arkstudio/Links.java": 2,
+      "com/masteryip/arkstudio/model/UnitLinkHint.java": 1,
+      "com/masteryip/arkstudio/model/feed/FeedExcerptParser.java": 1
+    },
+    "new_simple_date_format": {},
+    "notifyDataSetChanged_calls": {
+      "com/masteryip/arkstudio/CommandPalette.java": 2,
+      "com/masteryip/arkstudio/GraphActivity.java": 1,
+      "com/masteryip/arkstudio/SessionDialogs.java": 1,
+      "com/masteryip/arkstudio/SimpleMapPage.java": 1
+    },
+    "removeAllViews_calls": {
+      "com/masteryip/arkstudio/AgentConversationActivity.java": 2,
+      "com/masteryip/arkstudio/AppSettingsActivity.java": 1,
+      "com/masteryip/arkstudio/AssistantActivity.java": 1,
+      "com/masteryip/arkstudio/AssistantLiveUi.java": 11,
+      "com/masteryip/arkstudio/AttachmentActivity.java": 2,
+      "com/masteryip/arkstudio/BaseActivity.java": 3,
+      "com/masteryip/arkstudio/DocumentActivity.java": 1,
+      "com/masteryip/arkstudio/EditorActivity.java": 3,
+      "com/masteryip/arkstudio/GlobalBoardView.java": 1,
+      "com/masteryip/arkstudio/GpuPage.java": 2,
+      "com/masteryip/arkstudio/GraphActivity.java": 2,
+      "com/masteryip/arkstudio/GraphChecks.java": 2,
+      "com/masteryip/arkstudio/HomeCommandStrip.java": 1,
+      "com/masteryip/arkstudio/HomeMonitorDeck.java": 1,
+      "com/masteryip/arkstudio/HomePage.java": 3,
+      "com/masteryip/arkstudio/InboxActivity.java": 2,
+      "com/masteryip/arkstudio/InviteActivity.java": 1,
+      "com/masteryip/arkstudio/MainActivity.java": 2,
+      "com/masteryip/arkstudio/MarkerPickerSheet.java": 1,
+      "com/masteryip/arkstudio/MediaActivity.java": 1,
+      "com/masteryip/arkstudio/MentionPicker.java": 3,
+      "com/masteryip/arkstudio/MorePage.java": 1,
+      "com/masteryip/arkstudio/NeedsList.java": 1,
+      "com/masteryip/arkstudio/NodeActivity.java": 7,
+      "com/masteryip/arkstudio/NodeBrowserActivity.java": 2,
+      "com/masteryip/arkstudio/NodeHistory.java": 8,
+      "com/masteryip/arkstudio/NodeMarkers.java": 1,
+      "com/masteryip/arkstudio/NodeTopics.java": 1,
+      "com/masteryip/arkstudio/NotifySettingsActivity.java": 1,
+      "com/masteryip/arkstudio/OutputActivity.java": 2,
+      "com/masteryip/arkstudio/ProjectPicker.java": 1,
+      "com/masteryip/arkstudio/ResearchActivity.java": 1,
+      "com/masteryip/arkstudio/ResearchGraph.java": 2,
+      "com/masteryip/arkstudio/ResearchIdeas.java": 2,
+      "com/masteryip/arkstudio/ReviewUi.java": 2,
+      "com/masteryip/arkstudio/RunActivity.java": 4,
+      "com/masteryip/arkstudio/RunsPage.java": 1,
+      "com/masteryip/arkstudio/SessionLaunch.java": 2,
+      "com/masteryip/arkstudio/SessionOptions.java": 1,
+      "com/masteryip/arkstudio/SessionProperties.java": 2,
+      "com/masteryip/arkstudio/SessionRail.java": 3,
+      "com/masteryip/arkstudio/SettingsAdminSections.java": 5,
+      "com/masteryip/arkstudio/SettingsAgentSections.java": 2,
+      "com/masteryip/arkstudio/SettingsAppearanceSection.java": 3,
+      "com/masteryip/arkstudio/SettingsGraphSection.java": 2,
+      "com/masteryip/arkstudio/SettingsNavigation.java": 1,
+      "com/masteryip/arkstudio/SettingsPersonalSections.java": 3,
+      "com/masteryip/arkstudio/SettingsProjectSections.java": 5,
+      "com/masteryip/arkstudio/ShareActivity.java": 1,
+      "com/masteryip/arkstudio/ShellActivity.java": 5,
+      "com/masteryip/arkstudio/SimpleBookmarksActivity.java": 2,
+      "com/masteryip/arkstudio/SimpleDetailCommentComposer.java": 1,
+      "com/masteryip/arkstudio/SimpleDetailCommentsSection.java": 1,
+      "com/masteryip/arkstudio/SimpleFeedDetailActivity.java": 8,
+      "com/masteryip/arkstudio/SimpleFeedPage.java": 4,
+      "com/masteryip/arkstudio/SimpleMapPage.java": 1,
+      "com/masteryip/arkstudio/SimpleMePage.java": 1,
+      "com/masteryip/arkstudio/SimpleMessageCategoryActivity.java": 2,
+      "com/masteryip/arkstudio/SimpleMessagesPage.java": 2,
+      "com/masteryip/arkstudio/SimpleQuickMenu.java": 2,
+      "com/masteryip/arkstudio/SimpleReviewHistoryActivity.java": 2,
+      "com/masteryip/arkstudio/SimpleReviewPage.java": 1,
+      "com/masteryip/arkstudio/SimpleSearchActivity.java": 6,
+      "com/masteryip/arkstudio/SimpleSearchAiCard.java": 7,
+      "com/masteryip/arkstudio/TasksPage.java": 1,
+      "com/masteryip/arkstudio/TopicMembers.java": 1,
+      "com/masteryip/arkstudio/TopicWorkspace.java": 2,
+      "com/masteryip/arkstudio/WebActivity.java": 6,
+      "com/masteryip/arkstudio/WorkspaceFilesActivity.java": 2,
+      "com/masteryip/arkstudio/WorkspaceImport.java": 2,
+      "com/masteryip/arkstudio/WorkspaceSettingsActivity.java": 2,
+      "com/masteryip/arkstudio/WorkspaceToolsActivity.java": 4
+    },
+    "string_replaceAll_2arg": {
+      "com/masteryip/arkstudio/EditorOutline.java": 1,
+      "com/masteryip/arkstudio/GpuPage.java": 1,
+      "com/masteryip/arkstudio/InlineReview.java": 3,
+      "com/masteryip/arkstudio/MediaDownload.java": 1,
+      "com/masteryip/arkstudio/RunActivity.java": 1,
+      "com/masteryip/arkstudio/SettingsAgentSections.java": 1,
+      "com/masteryip/arkstudio/SettingsProjectSections.java": 1,
+      "com/masteryip/arkstudio/SimpleSearchActivity.java": 2,
+      "com/masteryip/arkstudio/model/Markdown.java": 3,
+      "com/masteryip/arkstudio/model/NotifyFeed.java": 1,
+      "com/masteryip/arkstudio/model/ReviewNote.java": 2,
+      "com/masteryip/arkstudio/model/feed/FeedExcerptParser.java": 11,
+      "com/masteryip/arkstudio/model/messages/MessageQueueParser.java": 1,
+      "com/masteryip/arkstudio/model/search/AiSearchHelper.java": 1,
+      "com/masteryip/arkstudio/ui/MarkdownView.java": 1
+    },
+    "string_split_regex": {
+      "com/masteryip/arkstudio/EditorBuffer.java": 1,
+      "com/masteryip/arkstudio/EditorNodeFields.java": 1,
+      "com/masteryip/arkstudio/GraphActivity.java": 1,
+      "com/masteryip/arkstudio/GraphEdits.java": 1,
+      "com/masteryip/arkstudio/InlineReview.java": 1,
+      "com/masteryip/arkstudio/ResearchActivity.java": 1,
+      "com/masteryip/arkstudio/ResearchModel.java": 1,
+      "com/masteryip/arkstudio/RunActivity.java": 1,
+      "com/masteryip/arkstudio/SettingsAgentSections.java": 1,
+      "com/masteryip/arkstudio/SettingsAppearanceSection.java": 1,
+      "com/masteryip/arkstudio/SimpleSearchActivity.java": 1,
+      "com/masteryip/arkstudio/UserAvatar.java": 1,
+      "com/masteryip/arkstudio/WorkspaceForms.java": 1,
+      "com/masteryip/arkstudio/WorkspaceMenu.java": 1,
+      "com/masteryip/arkstudio/api/ReadCache.java": 1,
+      "com/masteryip/arkstudio/data/PairingLink.java": 1,
+      "com/masteryip/arkstudio/model/Markdown.java": 1,
+      "com/masteryip/arkstudio/model/MentionModel.java": 1,
+      "com/masteryip/arkstudio/model/SessionActivityModel.java": 1,
+      "com/masteryip/arkstudio/model/feed/FeedExcerptParser.java": 1,
+      "com/masteryip/arkstudio/model/search/FuzzyTextSearch.java": 1
+    },
+    "thread_sleep_calls": {}
+  },
+  "layout_xml": {
+    "default_max_depth": 5,
+    "default_max_views": 60,
+    "files": {
+      "widget_board_column.xml": {
+        "max_depth": 3,
+        "views": 20
+      },
+      "widget_board_compact.xml": {
+        "max_depth": 5,
+        "views": 58
+      },
+      "widget_board_large.xml": {
+        "max_depth": 3,
+        "views": 21
+      },
+      "widget_board_medium.xml": {
+        "max_depth": 4,
+        "views": 57
+      },
+      "widget_board_strip.xml": {
+        "max_depth": 4,
+        "views": 24
+      },
+      "widget_inc_action_queue.xml": {
+        "max_depth": 2,
+        "views": 3
+      },
+      "widget_inc_kpi_strip.xml": {
+        "max_depth": 3,
+        "views": 13
+      },
+      "widget_inc_telemetry_deck.xml": {
+        "max_depth": 5,
+        "views": 41
+      },
+      "widget_item_action_row.xml": {
+        "max_depth": 3,
+        "views": 6
+      },
+      "widget_item_agent_row.xml": {
+        "max_depth": 2,
+        "views": 5
+      },
+      "widget_item_device_row.xml": {
+        "max_depth": 2,
+        "views": 4
+      },
+      "widget_item_gpu_bar.xml": {
+        "max_depth": 3,
+        "views": 6
+      },
+      "widget_item_gpu_server.xml": {
+        "max_depth": 4,
+        "views": 31
+      },
+      "widget_item_swimlane_row.xml": {
+        "max_depth": 3,
+        "views": 6
+      }
+    }
+  },
+  "apk_artifacts": {
+    "tolerances": {
+      "apk_size_bytes": {
+        "pct": 1.0,
+        "min_delta": 65536
+      },
+      "dex_count": {
+        "pct": 0.0,
+        "min_delta": 0
+      },
+      "dex_raw_bytes": {
+        "pct": 1.0,
+        "min_delta": 65536
+      },
+      "dex_compressed_bytes": {
+        "pct": 1.0,
+        "min_delta": 32768
+      },
+      "dex_methods": {
+        "pct": 1.0,
+        "min_delta": 400
+      },
+      "dex_classes": {
+        "pct": 1.0,
+        "min_delta": 80
+      },
+      "assets_raw_bytes": {
+        "pct": 1.0,
+        "min_delta": 32768
+      },
+      "assets_compressed_bytes": {
+        "pct": 1.0,
+        "min_delta": 16384
+      },
+      "res_raw_bytes": {
+        "pct": 1.0,
+        "min_delta": 32768
+      },
+      "resources_arsc_bytes": {
+        "pct": 2.0,
+        "min_delta": 8192
+      }
+    },
+    "bundle_tolerance": {
+      "pct": 1.0,
+      "min_delta": 16384
+    },
+    "variants": {
+      "directDebug": {
+        "apk_size_bytes": 15021242,
+        "dex_count": 11,
+        "dex_raw_bytes": 11536296,
+        "dex_compressed_bytes": 4835345,
+        "dex_methods": 63268,
+        "dex_classes": 8745,
+        "assets_raw_bytes": 9309004,
+        "assets_compressed_bytes": 3652264,
+        "res_raw_bytes": 8966694,
+        "resources_arsc_bytes": 483000,
+        "bundles": {
+          "assets/document/renderer.js": 2805660,
+          "assets/force/force.css": 926486,
+          "assets/force/renderer.js": 2709729,
+          "assets/force/resources.js": 1432248,
+          "res/font/harmonyos_sans_regular.ttf": 8483132
+        }
+      },
+      "directPreview": {
+        "apk_size_bytes": 15021094,
+        "dex_count": 11,
+        "dex_raw_bytes": 11536356,
+        "dex_compressed_bytes": 4835087,
+        "dex_methods": 63268,
+        "dex_classes": 8745,
+        "assets_raw_bytes": 9309004,
+        "assets_compressed_bytes": 3652264,
+        "res_raw_bytes": 8966718,
+        "resources_arsc_bytes": 483108,
+        "bundles": {
+          "assets/document/renderer.js": 2805660,
+          "assets/force/force.css": 926486,
+          "assets/force/renderer.js": 2709729,
+          "assets/force/resources.js": 1432248,
+          "res/font/harmonyos_sans_regular.ttf": 8483132
+        }
+      },
+      "storeDebug": {
+        "apk_size_bytes": 14973998,
+        "dex_count": 11,
+        "dex_raw_bytes": 11464432,
+        "dex_compressed_bytes": 4800685,
+        "dex_methods": 62824,
+        "dex_classes": 8707,
+        "assets_raw_bytes": 9309004,
+        "assets_compressed_bytes": 3652264,
+        "res_raw_bytes": 8966694,
+        "resources_arsc_bytes": 470476,
+        "bundles": {
+          "assets/document/renderer.js": 2805660,
+          "assets/force/force.css": 926486,
+          "assets/force/renderer.js": 2709729,
+          "assets/force/resources.js": 1432248,
+          "res/font/harmonyos_sans_regular.ttf": 8483132
+        }
+      }
+    }
+  },
+  "jvm_benchmarks": {
+    "scaling_ceilings": {
+      "fuzzy_search_4x_alloc_ratio": 5.5,
+      "markdown_parse_4x_alloc_ratio": 5.0
+    },
+    "benchmarks": {
+      "assistant_stream_200_deltas": {
+        "baseline_alloc_bytes": 49864,
+        "baseline_cpu_ms": 0.211,
+        "alloc_tolerance_pct": 5.0,
+        "alloc_min_delta_bytes": 16384,
+        "cpu_multiplier": 3.0,
+        "cpu_floor_ms": 12.0
+      },
+      "fuzzy_search_800": {
+        "baseline_alloc_bytes": 39421384,
+        "baseline_cpu_ms": 90.167,
+        "alloc_tolerance_pct": 5.0,
+        "alloc_min_delta_bytes": 16384,
+        "cpu_multiplier": 3.0,
+        "cpu_floor_ms": 12.0
+      },
+      "home_pulse_parse_overview": {
+        "baseline_alloc_bytes": 29800,
+        "baseline_cpu_ms": 0.27,
+        "alloc_tolerance_pct": 5.0,
+        "alloc_min_delta_bytes": 16384,
+        "cpu_multiplier": 3.0,
+        "cpu_floor_ms": 12.0
+      },
+      "markdown_parse_rich_doc": {
+        "baseline_alloc_bytes": 332152,
+        "baseline_cpu_ms": 1.923,
+        "alloc_tolerance_pct": 5.0,
+        "alloc_min_delta_bytes": 16384,
+        "cpu_multiplier": 3.0,
+        "cpu_floor_ms": 12.0
+      },
+      "media_extract_sort_200": {
+        "baseline_alloc_bytes": 229904,
+        "baseline_cpu_ms": 0.259,
+        "alloc_tolerance_pct": 5.0,
+        "alloc_min_delta_bytes": 16384,
+        "cpu_multiplier": 3.0,
+        "cpu_floor_ms": 12.0
+      },
+      "transcript_200_items": {
+        "baseline_alloc_bytes": 107744,
+        "baseline_cpu_ms": 0.307,
+        "alloc_tolerance_pct": 5.0,
+        "alloc_min_delta_bytes": 16384,
+        "cpu_multiplier": 3.0,
+        "cpu_floor_ms": 12.0
+      }
+    }
+  }
+}

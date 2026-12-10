@@ -188,4 +188,18 @@ func TestDefaultSessionAccessPreference(t *testing.T) {
 	if s2["access_mode"] != "read_only" {
 		t.Fatalf("explicit access_mode = %v, want read_only", s2["access_mode"])
 	}
+	// T-0530: session_steer_mode preference validates and persists on PATCH /api/me.
+	if r := gpuCall(t, app, "PATCH", "/api/me",
+		map[string]any{"prefs": map[string]any{"session_steer_mode": "bogus"}}, owner); r.code != 400 {
+		t.Fatalf("invalid session_steer_mode: %d %s", r.code, r.raw)
+	}
+	rSteer := gpuCall(t, app, "PATCH", "/api/me",
+		map[string]any{"prefs": map[string]any{"session_steer_mode": "queue"}}, owner)
+	if rSteer.code != 200 {
+		t.Fatalf("save session_steer_mode: %d %s", rSteer.code, rSteer.raw)
+	}
+	steerPrefs, _ := rSteer.body["profile"].(map[string]any)["prefs"].(map[string]any)
+	if steerPrefs["session_steer_mode"] != "queue" {
+		t.Fatalf("expected persisted session_steer_mode=queue, got %v", steerPrefs)
+	}
 }

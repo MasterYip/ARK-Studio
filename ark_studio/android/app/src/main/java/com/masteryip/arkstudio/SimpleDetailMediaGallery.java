@@ -59,16 +59,32 @@ final class SimpleDetailMediaGallery {
             img.setContentDescription(cap);
             slideImages[i] = img;
             slide.addView(img, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+            if (ref.isNew || ref.isVideo) {
+                LinearLayout badgeRow = Ui.row(host);
+                badgeRow.setGravity(Gravity.CENTER_VERTICAL);
+                if (ref.isNew) {
+                    TextView newTag = Ui.label(host, host.getString(R.string.simple_media_new_badge),
+                            10f, Color.WHITE, true);
+                    newTag.setBackground(Ui.rounded(Ui.ok(host), 0, host, 5));
+                    newTag.setPadding(Ui.dp(host, 7), Ui.dp(host, 2.5f), Ui.dp(host, 7), Ui.dp(host, 2.5f));
+                    badgeRow.addView(newTag, ref.isVideo
+                            ? Ui.margins(host, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0)
+                            : Ui.lp(Ui.WRAP, Ui.WRAP));
+                }
+                if (ref.isVideo) {
+                    TextView vTag = Ui.label(host, host.getString(R.string.simple_video_tag),
+                            10f, Color.WHITE, true);
+                    vTag.setBackground(Ui.rounded(0xB30F172A, 0, host, 5));
+                    vTag.setPadding(Ui.dp(host, 7), Ui.dp(host, 2.5f), Ui.dp(host, 7), Ui.dp(host, 2.5f));
+                    badgeRow.addView(vTag, Ui.lp(Ui.WRAP, Ui.WRAP));
+                }
+                FrameLayout.LayoutParams bLp = new FrameLayout.LayoutParams(
+                        Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.START);
+                bLp.setMargins(Ui.dp(host, 10), Ui.dp(host, 10), 0, 0);
+                slide.addView(badgeRow, bLp);
+            }
             if (ref.isVideo) {
                 img.setBackground(ZhihuReviewCardView.videoTileGradient(host));
-                TextView vTag = Ui.label(host, host.getString(R.string.simple_video_tag), 10f, Color.WHITE, true);
-                vTag.setBackground(Ui.rounded(0xB30F172A, 0, host, 5));
-                vTag.setPadding(Ui.dp(host, 7), Ui.dp(host, 2.5f), Ui.dp(host, 7), Ui.dp(host, 2.5f));
-                FrameLayout.LayoutParams vLp = new FrameLayout.LayoutParams(
-                        Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.START);
-                vLp.setMargins(Ui.dp(host, 10), Ui.dp(host, 10), 0, 0);
-                slide.addView(vTag, vLp);
-
                 TextView play = Ui.label(host, host.getString(R.string.simple_play_video), 14.5f, Color.WHITE, true);
                 play.setGravity(Gravity.CENTER);
                 play.setBackground(Ui.rounded(0xB80F172A, 0xCCFFFFFF, host, 999));
@@ -99,6 +115,12 @@ final class SimpleDetailMediaGallery {
             }
         };
         java.util.function.IntConsumer ensureSlideWindow = center -> {
+            for (int i = 0; i < loadedSlides.length; i++) {
+                if (loadedSlides[i] && Math.abs(i - center) > 2) {
+                    if (slideImages[i] != null) slideImages[i].setImageDrawable(null);
+                    loadedSlides[i] = false;
+                }
+            }
             loadOneSlide.accept(center);
             loadOneSlide.accept(center - 1);
             loadOneSlide.accept(center + 1);
@@ -167,7 +189,8 @@ final class SimpleDetailMediaGallery {
                 FrameLayout thumbWrap = new FrameLayout(host);
                 thumbWrap.setPadding(Ui.dp(host, 2), Ui.dp(host, 2), Ui.dp(host, 2), Ui.dp(host, 2));
                 thumbWrap.setBackground(Ui.rounded(Color.TRANSPARENT,
-                        i == 0 ? ZhihuReviewCardView.zhihuBlue(host) : Color.TRANSPARENT, host, 7));
+                        i == 0 ? ZhihuReviewCardView.zhihuBlue(host)
+                                : (ref.isNew ? Ui.ok(host) : Color.TRANSPARENT), host, 7));
 
                 FrameLayout inner = new FrameLayout(host);
                 inner.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(host), 0, host, 5));
@@ -181,6 +204,17 @@ final class SimpleDetailMediaGallery {
                     TextView miniPlay = Ui.label(host, "▶", 10f, Color.WHITE, true);
                     miniPlay.setGravity(Gravity.CENTER);
                     inner.addView(miniPlay, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+                }
+                if (ref.isNew) {
+                    TextView miniNew = Ui.label(host, host.getString(R.string.simple_media_new_badge),
+                            8.5f, Color.WHITE, true);
+                    miniNew.setBackground(Ui.rounded(Ui.ok(host), 0, host, 3));
+                    miniNew.setPadding(Ui.dp(host, 3.5f), Ui.dp(host, 0.5f),
+                            Ui.dp(host, 3.5f), Ui.dp(host, 0.5f));
+                    FrameLayout.LayoutParams nLp = new FrameLayout.LayoutParams(
+                            Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.START);
+                    nLp.setMargins(Ui.dp(host, 2), Ui.dp(host, 2), 0, 0);
+                    inner.addView(miniNew, nLp);
                 }
                 thumbWrap.addView(inner, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
                 Ui.clickable(thumbWrap, v -> {
@@ -239,7 +273,8 @@ final class SimpleDetailMediaGallery {
                     }
                     if (i < thumbCards.size()) {
                         thumbCards.get(i).setBackground(Ui.rounded(Color.TRANSPARENT,
-                                active ? ZhihuReviewCardView.zhihuBlue(host) : Color.TRANSPARENT, host, 7));
+                                active ? ZhihuReviewCardView.zhihuBlue(host)
+                                        : (media.get(i).isNew ? Ui.ok(host) : Color.TRANSPARENT), host, 7));
                     }
                 }
             };

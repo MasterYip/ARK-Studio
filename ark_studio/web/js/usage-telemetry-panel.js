@@ -4,7 +4,7 @@
 import { h, clear, copyText, download } from "./dom.js";
 import { t, getLang, hasKey } from "./i18n.js";
 import { icon } from "./icons.js";
-import { confirmDialog, toast } from "./components.js";
+import { confirmDialog, openModal, toast } from "./components.js";
 import {
   KNOWN_UI_SURFACES,
   analyzeTelemetry,
@@ -280,4 +280,20 @@ export function usageTelemetryBlock(ctx = null) {
   window.addEventListener(TELEMETRY_CHANGED, onChanged);
 
   return root;
+}
+
+/**
+ * Opens the local Usage Trajectory analytics & export panel in a modal dialog.
+ * Used as a safe fallback in Simple Mode where Settings › Experimental is hidden.
+ */
+export function openUsageTelemetryModal(ctx = null) {
+  return openModal({
+    title: t("telemetry.panel_title"),
+    wide: true,
+    body: usageTelemetryBlock(ctx),
+    actions: [
+      { spacer: true },
+      { label: t("action.close"), ghost: true },
+    ],
+  });
 }

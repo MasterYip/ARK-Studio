@@ -67,16 +67,11 @@ func (a *App) projectWakeableSessions(projectID, user string) []*sessions.Sessio
 		return nil
 	}
 	var out []*sessions.Session
-	for _, b := range a.Sessions.Brief() {
-		sid := pyjson.Str(b.Value("id"))
-		s, err := a.Sessions.Get(sid)
-		if err != nil {
-			continue
-		}
+	for _, s := range a.Sessions.All() {
 		if a.Sessions.ProjectID(s) != projectID || !a.sessionBelongsToUser(s, user) {
 			continue
 		}
-		if !a.sessionWakeable(sid) {
+		if !a.sessionWakeable(s.ID) {
 			continue
 		}
 		out = append(out, s)
@@ -128,12 +123,8 @@ func (c *reqCtx) peerSessionObjects(p *project.Project, includeStopped bool) []a
 	}
 	selfID := c.agentSelf().Session
 	user := c.actor()
-	for _, b := range c.app.Sessions.Brief() {
-		sid := pyjson.Str(b.Value("id"))
-		s, err := c.app.Sessions.Get(sid)
-		if err != nil {
-			continue
-		}
+	for _, s := range c.app.Sessions.All() {
+		sid := s.ID
 		if c.app.Sessions.ProjectID(s) != p.ID() || !c.app.sessionBelongsToUser(s, user) {
 			continue
 		}
@@ -145,15 +136,16 @@ func (c *reqCtx) peerSessionObjects(p *project.Project, includeStopped bool) []a
 		if !active && !wakeable && !includeStopped {
 			continue
 		}
+		meta, status := c.app.Sessions.MetaSnapshot(s)
 		out = append(out, pyjson.NewObject(
 			"id", sid,
-			"title", strOrEmptyAny(b.Value("title")),
-			"status", strOrEmptyAny(b.Value("status")),
+			"title", strOrEmptyAny(meta.Value("title")),
+			"status", status,
 			"wakeable", wakeable,
-			"task_ref", strOrEmptyAny(b.Value("task_ref")),
-			"platform", strOrEmptyAny(b.Value("platform")),
-			"model", strOrEmptyAny(b.Value("model")),
-			"last_activity_at", b.Value("last_activity_at"),
+			"task_ref", strOrEmptyAny(meta.Value("task_ref")),
+			"platform", strOrEmptyAny(meta.Value("platform")),
+			"model", strOrEmptyAny(meta.Value("model")),
+			"last_activity_at", meta.Value("last_activity_at"),
 			"is_self", selfID != "" && sid == selfID,
 		))
 	}
@@ -258,8 +250,8 @@ type peerInboundHop struct {
 
 type peerLimiter struct {
 	mu      sync.Mutex
-	sent    map[string][]time.Time   // senderKey -> timestamps
-	pair    map[string][]time.Time   // senderKey->targetID -> timestamps
+	sent    map[string][]time.Time    // senderKey -> timestamps
+	pair    map[string][]time.Time    // senderKey->targetID -> timestamps
 	inbound map[string]peerInboundHop // targetID -> most recent inbound peer hop
 }
 
@@ -390,6 +382,14 @@ func (c *reqCtx) agentPeerSessionPost(path string, body *pyjson.Object, actor st
 		}
 	}
 	noReply := kind == "fyi" || pyjson.Truthy(body.Value("no_reply"))
+	deliveryMode := strings.ToLower(strings.TrimSpace(strOrEmptyAny(body.Value("delivery_mode"))))
+	if deliveryMode == "" {
+		deliveryMode = "wake"
+	}
+	if deliveryMode != "wake" && deliveryMode != "note" {
+		return true, apiErr(400, "delivery_mode must be wake or note.", "BAD_DELIVERY_MODE")
+	}
+	idempotencyKey := strings.TrimSpace(strOrEmptyAny(body.Value("idempotency_key")))
 
 	self := c.agentSelf()
 	senderSession := self.Session
@@ -417,6 +417,64 @@ func (c *reqCtx) agentPeerSessionPost(path string, body *pyjson.Object, actor st
 	if c.app.Sessions.NudgeExcluded(target) {
 		return true, apiErr(409, "Target session is closed or excluded from wake-ups.", "SESSION_CLOSED")
 	}
+
+	// Idempotency check applies to both wake and note modes before rate-limiting or waking.
+	if idempotencyKey != "" {
+		if prev, dup, ierr := c.app.Sessions.CheckDeliveryIdempotency(targetID, idempotencyKey); ierr == nil && dup {
+			c.ok(pyjson.NewObject(
+				"ok", true,
+				"deduplicated", true,
+				"delivery", pyjson.NewObject(
+					"status", "deduplicated",
+					"delivery_mode", deliveryMode,
+					"idempotency_key", idempotencyKey,
+					"previous", prev,
+					"target_session", targetID,
+					"woken", false,
+				),
+			))
+			return true, nil
+		}
+	}
+
+	// Zero-wakeup note mode: persist on target session without waking or interrupting it.
+	if deliveryMode == "note" {
+		author := senderSession
+		if author == "" {
+			author = agentActor(actor)
+		}
+		noteObj, dup, nerr := c.app.Sessions.AppendNote(targetID, sessions.PendingNote{
+			Author:         author,
+			Kind:           kind,
+			Unit:           unitUID,
+			Body:           text,
+			IdempotencyKey: idempotencyKey,
+		})
+		if nerr != nil {
+			return true, apiErr(409, errText(nerr), "DELIVERY_FAILED")
+		}
+		notes, _ := c.app.Sessions.ListNotes(targetID)
+		c.ok(pyjson.NewObject(
+			"ok", true,
+			"deduplicated", dup,
+			"delivery", pyjson.NewObject(
+				"status", "queued_note",
+				"delivery_mode", "note",
+				"how", "note",
+				"woken", false,
+				"queued_notes", int64(len(notes)),
+				"note", noteObj,
+				"idempotency_key", idempotencyKey,
+				"from_session", senderSession,
+				"target_session", targetID,
+				"target_title", strOrEmptyAny(c.app.Sessions.MetaValue(target, "title")),
+				"kind", kind,
+				"unit", unitUID,
+			),
+		))
+		return true, nil
+	}
+
 	if !c.app.Sessions.IsActive(target) && !c.app.Sessions.Resumable(target) {
 		return true, apiErr(409, "Target session is not active and cannot be resumed.", "SESSION_NOT_WAKEABLE")
 	}
@@ -457,12 +515,19 @@ func (c *reqCtx) agentPeerSessionPost(path string, body *pyjson.Object, actor st
 		}
 		how = "continue"
 	}
+	if idempotencyKey != "" {
+		_ = c.app.Sessions.RecordDeliveryIdempotency(targetID, idempotencyKey, "wake", how)
+	}
 
 	c.ok(pyjson.NewObject(
 		"ok", true,
+		"deduplicated", false,
 		"delivery", pyjson.NewObject(
 			"status", status,
+			"delivery_mode", "wake",
 			"how", how,
+			"woken", true,
+			"idempotency_key", idempotencyKey,
 			"from_session", senderSession,
 			"target_session", targetID,
 			"target_title", strOrEmptyAny(c.app.Sessions.MetaValue(target, "title")),

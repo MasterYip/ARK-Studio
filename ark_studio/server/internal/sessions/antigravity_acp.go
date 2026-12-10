@@ -598,7 +598,7 @@ func (m *Manager) agyACPOpenSession(s *Session, resume bool) {
 	resumeID := strOr(st.Value("resume"))
 	addDirs := stringsOfAny(st.Value("add_dirs"))
 	m.mu.Unlock()
-	params := pyjson.NewObject("cwd", cwd, "mcpServers", []any{})
+	params := pyjson.NewObject("cwd", cwd, "mcpServers", m.acpMCPServers(s))
 	if len(addDirs) > 0 {
 		params.Set("additionalDirectories", strList(addDirs))
 	}

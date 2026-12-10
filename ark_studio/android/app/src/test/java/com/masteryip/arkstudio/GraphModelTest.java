@@ -151,4 +151,16 @@ public class GraphModelTest {
             assertTrue(s.right > s.left);
         }
     }
+
+    @Test
+    public void filtersMixedCjkAsciiMultiTermQuery() throws Exception {
+        JSONArray nodes =
+                new JSONArray()
+                        .put(unit(1, "T-522", "task", "2026-12-09").put("title", "含最新 APK vc83 构建"))
+                        .put(unit(2, "T-523", "task", "2026-12-09").put("title", "最新文档整理"));
+        GraphModel g = new GraphModel(new JSONObject().put("nodes", nodes).put("edges", new JSONArray()), "branch");
+        GraphModel.Scene s = g.layout(GraphModel.Mode.NODE, "最新apk", "", "", "", "", GraphModel.Direction.ALL);
+        assertEquals(1, s.boxes.size());
+        assertTrue(s.byUid.containsKey("T-522"));
+    }
 }

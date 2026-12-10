@@ -1,13 +1,10 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip).
 // SPDX-License-Identifier: AGPL-3.0-only
-// Shared pieces of "Needs you" (Home panel, views/overview.js) and the
-// Research › Review page (views/review.js): the item row, the category
-// filter bar, and the dialogs that accept, send back, decide or comment.
-// The pure parts live in needs-model.js.
-import { h, fmtDate, fmtDateTime, relativeTime, richText, inlineRichText, typesetMath, typeColor, autoGrowTextarea } from "./dom.js"; import { isImeComposing } from "./ime-guard.js"; import { optionMarkdownNodes } from "./inline-md.js";
+// Shared pieces of "Needs you" (Home panel, views/overview.js) and Research › Review (views/review.js); pure parts live in needs-model.js.
+import { h, fmtDate, fmtDateTime, relativeTime, richText, inlineRichText, typesetMath, typeColor, autoGrowTextarea } from "./dom.js"; import { isImeComposing } from "./ime-guard.js"; import { optionMarkdownNodes } from "./inline-md.js"; import { renderClaimChecksBanner } from "./review-claims.js";
 import { t, typeLabel } from "./i18n.js";
 import { keepDraft, dropDraft } from "./drafts.js";
-import { attachImagePaste, textWithImages } from "./image-paste.js";
+import { attachImagePaste } from "./image-paste.js";
 import { icon } from "./icons.js";
 import { agentNameEl, openModal, toast, tWho } from "./components.js";
 import { appendFolded } from "./show-more.js";
@@ -27,10 +24,11 @@ import { FOLD_ACTIONS, getShortcut, matchChord, shortcutLabel } from "./shortcut
 import {
   anchorLabel, anchorUnit, resolveHeadingAnchor, changeSummary, changesText, clockLabel, diffBlocks, keyNumber, noteParts, richNoteParts, reviewCardText,
   isApprovalReview, reviewKindOf, reviewAcceptStatus, reviewSendBackStatus, reviewChipKey, reviewAcceptLabelKey,
-  reviewAcceptTitleKey, reviewAcceptNoteKey, reviewAcceptedToastKey, reviewGroupChipKey,
+  reviewAcceptTitleKey, reviewAcceptNoteKey, reviewAcceptedToastKey, reviewGroupChipKey, reviewOutcomeLabelKey,
 } from "./review-model.js";
 import { authorName, plainExcerpt, replyNotice, replyPayload, threadComments } from "./comments-model.js";
 import { commentBody } from "./comments.js";
+import { openReviewGroupCommentsModal } from "./review-comments.js";
 import { openConversation } from "./agent-messages.js";
 import { revealElement } from "./comment-reveal.js";
 import { currentUsername, displayName } from "./users.js";
@@ -1203,7 +1201,7 @@ function reviewFocus(ctx, item, open) {
 
 function previousRoundLine(prev) {
   if (!prev || (!prev.outcome && !(prev.comments || []).length)) return null;
-  const outcome = prev.outcome ? t(`needs.value.${prev.outcome}`) : "";
+  const outcome = prev.outcome ? t(reviewOutcomeLabelKey(prev.outcome, prev)) : "";
   const comments = (prev.comments || []).slice(-3);
   return h("div", { class: "needs-prev", dataset: { open: String(prev.open || 0) } },
     h("span", { class: "needs-prev-head" },
@@ -1357,7 +1355,7 @@ export function needsEntryCard(ctx, entry, { select = null, lines = null, plus =
 // One compact row per member: uid, the claim, its headline number, the
 // independent review verdict, what changed; clicking opens the member at
 // the first place its note points to.
-function memberTable(ctx, members, { outcome = false } = {}) {
+function memberTable(ctx, members, { outcome = false, reviewKind = "" } = {}) {
   return h("div", { class: "needs-members", role: "table" }, members.map((m) => {
     const anchors = m.review_anchors || m.anchors || [];
     const first = anchors.find((a) => a.ok !== false && a.kind === "heading" && (!a.unit || a.unit === m.uid));
@@ -1371,7 +1369,7 @@ function memberTable(ctx, members, { outcome = false } = {}) {
     return h("div", { class: `needs-member${m.outcome ? ` outcome-${m.outcome}` : ""}`, role: "row", dataset: { unitRef: m.uid }, onclick: onRow },
       h("button", { class: "needs-member-open", type: "button", onclick: open, title: `${m.uid} · ${m.title}` },
         h("span", { class: "needs-uid" }, m.uid),
-        outcome && m.outcome ? h("span", { class: `needs-chip outcome-${m.outcome}` }, t(`needs.value.${m.outcome}`)) : null,
+        outcome && m.outcome ? h("span", { class: `needs-chip outcome-${m.outcome}` }, t(reviewOutcomeLabelKey(m.outcome, m.review_kind || reviewKind))) : null,
         h("span", { class: "needs-member-title" }, m.title)),
       h("span", { class: "needs-member-number", title: number ? t("review_req.key_number") : undefined }, number),
       h("span", { class: "needs-member-verdict", title: m.verdict ? t("review_req.verdict") : undefined }, m.verdict || ""),
@@ -1513,10 +1511,11 @@ function reviewGroupCard(ctx, group) {
       ? h("div", { class: "needs-note" }, h("b", { class: "needs-note-label" }, t("review_req.look_here")),
         h("span", { class: "needs-note-text" }, noteBlock(ctx, group.review_note, "", group.anchors)))
       : h("div", { class: "needs-note missing" }, h("span", { class: "needs-note-label" }, t("review_req.no_note"))),
+    renderClaimChecksBanner(group.claim_checks),
     comments.length ? h("div", { class: "needs-prev" }, comments.slice(-3).map((c) => h("span", {
       class: `needs-prev-item ${c.resolved ? "resolved" : "open"}`, title: `${displayName(authorName(c)) || ""} · ${fmtDateTime(c.created_at)}`,
     }, h("i", null, c.resolved ? "✓" : "●"), " ", stripMd(c.body)))) : null,
-    memberTable(ctx, members, { outcome: true }),
+    memberTable(ctx, members, { outcome: true, reviewKind: stage }),
     h("div", { class: "needs-foot" },
       h("div", { class: "needs-actions" },
         h("button", { class: "btn sm primary", type: "button", disabled: !pending.length,
@@ -1569,32 +1568,10 @@ export function reviewGroupDialog(ctx, group, accept) {
   });
 }
 
-export function reviewGroupComment(ctx, group) {
-  const input = h("textarea", { class: "textarea", style: { minHeight: "72px" }, placeholder: t("needs.comment_placeholder"), "aria-label": t("needs.comment_label"), "data-mentions": "", "data-project": ctx.S.project?.id || "" });
-  attachImagePaste(input, { project: ctx.S.project?.id || "" });
-  const project = ctx.S.project?.id || "";
-  const past = (group.comments || []).slice(-5);
-  openModal({
-    title: t("review_req.group_comment_title", { title: group.title }),
-    body: h("div", null,
-      past.length ? h("div", { class: "needs-history" }, past.map((c) => h("div", { class: `needs-history-item kind-${c.kind}${c.resolved ? " resolved" : ""}` },
-        h("b", null, `${displayName(authorName(c)) || authorName(c)} · ${fmtDate(c.created_at)}`), " ", ...textWithImages(c.body, undefined, { project })))) : null,
-      h("div", { class: "field" }, h("label", null, t("needs.comment_label")), input)),
-    actions: [
-      { label: t("action.cancel"), ghost: true },
-      {
-        label: t("needs.comment_save"), primary: true,
-        onClick: async () => {
-          const text = input.value.trim();
-          if (!text) { toast(t("needs.reason_required"), "err"); input.focus(); return false; }
-          try {
-            await apiFor(ctx).reviewGroupComment(group.id, { body: text });
-            toast(t("needs.commented", { uid: group.id }), "ok");
-          } catch (err) { toast(err.message, "err"); return false; }
-          refreshNeeds(ctx);
-        },
-      },
-    ],
+export function reviewGroupComment(ctx, group, opts = {}) {
+  return openReviewGroupCommentsModal(ctx, group, {
+    ...opts,
+    onRefresh: () => { opts.onRefresh?.(); refreshNeeds(ctx); },
   });
 }
 
@@ -1635,6 +1612,8 @@ export function reviewPanel(ctx, unit) {
       ? h("div", { class: "needs-note" }, h("b", { class: "needs-note-label" }, t("review_req.look_here")),
         h("span", { class: "needs-note-text" }, noteBlock(ctx, info.note, unit.uid, info.anchors)))
       : h("div", { class: "needs-note missing" }, h("span", { class: "needs-note-label" }, t("review_req.no_note"))));
+    const claimsBanner = renderClaimChecksBanner(info.claim_checks);
+    if (claimsBanner) host.append(claimsBanner);
     host.append(h("button", { class: "link review-note-edit", type: "button", onclick: () => editNoteDialog(ctx, unit, info) },
       t("review_req.edit_note")));
     const prev = previousRoundLine(info.previous);
@@ -1725,8 +1704,9 @@ export function refreshBranches(ctx, { force = false } = {}) {
 
 /** Small chips naming lines (Needs you rows; "+name" in grouped lists). */
 export function lineChips(ctx, lines = [], { plus = false } = {}) {
-  if (!lines?.length) return null;
-  return h("span", { class: "needs-lines" }, lines.map((name) => h("button", {
+  const valid = (lines || []).filter((name) => typeof name === "string" && name && !["null", "none", "undefined"].includes(name.toLowerCase()));
+  if (!valid.length) return null;
+  return h("span", { class: "needs-lines" }, valid.map((name) => h("button", {
     // Quiet metadata: the line's last part, the full path in the tooltip.
     class: "needs-line-chip", type: "button", title: `${lineLabel(name)} · ${t("needs.branch.open", { name })}`,
     dataset: { branch: name },

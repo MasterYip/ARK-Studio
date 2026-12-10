@@ -156,6 +156,50 @@ func (m *Manager) rulesReminder(h *Hooks, s *Session, preset, projectRef *pyjson
 	return head + "\n" + rules
 }
 
+// handoffRulesAnchor is a compact rule re-anchor placed inside a switch/fresh
+// handoff prompt so that after changing harnesses (or restarting a fresh thread
+// with a large history snapshot), every harness — including Claude Code whose
+// full session block sits in --append-system-prompt-file — keeps ARK's core
+// rules, approval workflow, and API sync obligations front-of-mind.
+func (m *Manager) handoffRulesAnchor(h *Hooks, s *Session, preset, projectRef *pyjson.Object, actor string) string {
+	if h == nil || h.CoreRules == nil || pyjson.Truthy(preset.Value("demo")) {
+		return ""
+	}
+	pid := strOr(projectRef.Value("id"))
+	if strings.TrimSpace(h.CoreRules(pid, actor)) == "" {
+		return ""
+	}
+	version := ""
+	if h.CoreRulesVersion != nil {
+		version = strings.TrimSpace(h.CoreRulesVersion(pid, actor))
+	}
+	head := "## ARK rules continuity (harness handoff)"
+	if version != "" {
+		head += " · rules " + version
+	}
+	name := strOr(projectRef.Value("name"))
+	return strings.Join([]string{
+		head,
+		"- You are continuing ARK session `" + s.ID + "` in project " + name + " (" + pid + "). All ARK core rules and preferences remain strictly in force across harness switches (see `ARK-SESSION-BLOCK.md` or `GET /api/agent/v1/rules`).",
+		"- Keep all plans, progress, open questions/decisions, and deliverables in ARK — never summarize plans or finished work only in chat.",
+		"- Follow the two-stage review protocol: submit plans with `review_kind: \"approval\"` before execution and deliverables with `review_kind: \"acceptance\"` (using a review group when delivering 2+ units), always with an anchored `review_note`, and check `GET /api/agent/v1/updates` & `GET /api/agent/v1/context` before writing.",
+	}, "\n")
+}
+
+func codexFallbackForResume(resumeID, preamble string) string {
+	if resumeID == "" || strings.TrimSpace(preamble) == "" {
+		return ""
+	}
+	return preamble
+}
+
+func prependFallbackPreamble(isFreshStart bool, preamble, text string) string {
+	if !isFreshStart || preamble == "" || strings.TrimSpace(text) == "" || strings.Contains(text, "ARK SESSION (added by ARK") {
+		return text
+	}
+	return preamble + "\n\n---\n\n" + text
+}
+
 // KickoffMessage is the first message of a session whose start has work to
 // do and that was launched without one.
 const KickoffMessage = "Begin with the Start section of the ARK session block."

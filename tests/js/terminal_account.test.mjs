@@ -27,7 +27,7 @@ test("the personal panel saves only an account name", () => {
   assert.doesNotMatch(src, /type: "password"/);
   assert.doesNotMatch(src, /password:/);
   const settings = web("js/views/settings.js");
-  assert.match(settings, /environment: \[linuxPanel, \.\.\.\(!sessionInfo\.local && sessionInfo\.authenticated \? \[terminalAccountPanel\(\)\]/);
+  assert.match(settings, /environment: !sessionInfo\.local && sessionInfo\.authenticated \? \[terminalAccountPanel\(\)\] : \[\]/);
   const api = web("js/api.js");
   assert.match(api, /terminalAccount: \(\) => request\("\/api\/personal\/terminal-account"/);
   assert.match(api, /saveTerminalAccount: \(body\) => request\("\/api\/personal\/terminal-account", \{ method: "POST"/);

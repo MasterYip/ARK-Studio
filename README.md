@@ -277,18 +277,12 @@ Created and maintained by **[Raymon Yip (MasterYip)](https://github.com/MasterYi
 
 ## Acknowledgements
 
-ARK Studio builds on and adapts ideas, protocols, and libraries from the open-source research and developer community:
+ARK Studio builds on and adapts ideas, protocols, workflows, and libraries from the open-source research and developer community. See **[ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)** for the full single source of truth, verified links, and licenses:
 
-- **Adapted Research Workflows & Skills** (full provenance and license notices in [docs/agents/skills-attribution.md](docs/agents/skills-attribution.md)):
-  - **[RRSI](https://arxiv.org/abs/2609.24972)** (`google-research/rrsi`, Apache-2.0) — *Regularized Recursive Self-Improvement of Agent Harnesses* (Xia et al., 2026), adapted for ARK's regularized harness-search skill.
-  - **agent-team-workflow** (MIT) — goal manifests, worktree isolation, and independent reviewer gates adapted for ARK task units.
-  - **academic-design-workflow** (MIT) — semantic theme tokens and figure/artifact quality gates adapted for ARK's design workflow.
-- **Coding Agent Harnesses & CLI Ecosystems**:
-  - Inspired by and integrated with **Claude Code**, **Codex CLI**, **Gemini CLI**, **DeepSeek Harness (DSH)**, **OpenCode**, **Cursor Agent**, and **Antigravity CLI**.
-- **Core Frameworks & Libraries**:
-  - **Server & Desktop**: [Go](https://go.dev/), [modernc.org/sqlite](https://gitlab.com/cznic/sqlite), [Tauri](https://tauri.app/), and optional [cloudflared](https://github.com/cloudflare/cloudflared) tunneling.
-  - **Web & Visualization** (vendored locally in `ark_studio/web/vendor/`): [Marked](https://github.com/markedjs/marked), [DOMPurify](https://github.com/cure53/DOMPurify), [KaTeX](https://katex.org/), [Mermaid](https://github.com/mermaid-js/mermaid), [Three.js](https://github.com/mrdoob/three.js), [xterm.js](https://github.com/xtermjs/xterm.js), [d3-quadtree](https://github.com/d3/d3-quadtree), and [jsdiff](https://github.com/kpdecker/jsdiff).
-  - **Android**: [AndroidX](https://developer.android.com/jetpack/androidx) and [zxing-android-embedded](https://github.com/journeyapps/zxing-android-embedded).
+- **Design Inspiration & Related Work**: Cordis, Paseo, Drover, Danus (fact-graph mathematical reasoning), Obsidian, LabWeft (RoboParty), DS-Bot, Visual Studio Code (Workbench layout), and Lucide (icon geometry).
+- **Agent Harnesses & Protocols**: Claude Code, OpenAI Codex CLI, Antigravity CLI (`agy`), Gemini CLI, DeepSeek Harness (`dsh`), OpenCode, Cursor Agent, ACP, and MCP.
+- **Adapted Skills & Author Prior Work**: `agent-team-workflow` (author Raymon Yip's prior repository), RRSI (`google-research/rrsi`), `academic-design-workflow`, and `gpu_server_probe` (full provenance in [docs/agents/skills-attribution.md](docs/agents/skills-attribution.md)).
+- **Core Open-Source Dependencies**: Go, `modernc.org/sqlite`, Tauri, `cloudflared`, vendored web libraries (`ark_studio/web/vendor/`: Marked, DOMPurify, KaTeX, Mermaid, Three.js, xterm.js, d3-quadtree, jsdiff), AndroidX, and `zxing-android-embedded`.
 
 ## License
 

@@ -128,15 +128,23 @@ func envKey(k string) string {
 	return k
 }
 
-// withAccountEnv removes the account's Unset keys from env, then sets its
-// variables.
+// withAccountEnv removes the account's Unset keys from env (except keys
+// explicitly preserved, e.g. a user's personal API keys during fallback), then
+// sets its variables.
 func withAccountEnv(env []string, l *modelaccounts.Launch) []string {
 	if l == nil {
 		return env
 	}
+	preserve := map[string]bool{}
+	for _, k := range l.PreserveKeys {
+		preserve[envKey(k)] = true
+	}
 	drop := map[string]bool{}
 	for _, k := range l.Unset {
-		drop[envKey(k)] = true
+		ek := envKey(k)
+		if !preserve[ek] {
+			drop[ek] = true
+		}
 	}
 	for _, kv := range l.Env {
 		drop[envKey(kv[0])] = true
@@ -152,6 +160,35 @@ func withAccountEnv(env []string, l *modelaccounts.Launch) []string {
 		out = append(out, kv[0]+"="+kv[1])
 	}
 	return out
+}
+
+// withPersonalPreserved returns l (shallow-copied when modified) with the
+// user's personal secret env keys added to PreserveKeys whenever the account is
+// a fallback (not explicitly chosen on the session) or is itself personal, so
+// withAccountEnv never silently wipes a user's personal API key.
+func (m *Manager) withPersonalPreserved(h *Hooks, s *Session, actor, platform string, l *modelaccounts.Launch) *modelaccounts.Launch {
+	if l == nil {
+		return nil
+	}
+	m.mu.Lock()
+	explicit := s != nil && pyjson.Truthy(s.Meta.Value("model_account_explicit"))
+	m.mu.Unlock()
+	if explicit && l.Scope != modelaccounts.ScopePersonal {
+		return l
+	}
+	override := objOr(AgentOverrides(h, actor).Value(platform))
+	raw, _ := override.Value("personal_env_keys").([]any)
+	if len(raw) == 0 {
+		return l
+	}
+	cp := *l
+	cp.PreserveKeys = append([]string(nil), l.PreserveKeys...)
+	for _, item := range raw {
+		if k, ok := item.(string); ok && strings.TrimSpace(k) != "" {
+			cp.PreserveKeys = append(cp.PreserveKeys, strings.TrimSpace(k))
+		}
+	}
+	return &cp
 }
 
 // withAccountArgs puts a Codex account's arguments after `exec`.

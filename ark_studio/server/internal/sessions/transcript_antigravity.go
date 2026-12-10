@@ -44,6 +44,7 @@ type agyState struct {
 	byConv     map[string]*pyjson.Object // child conversation_id -> invoke_subagent tool item
 	killed     map[string]any            // child conversation_id -> kill timestamp (for ACP late-resolved children)
 	boundTasks map[string]bool           // disk task_ids already correlated to a tool item (ACP step_index != brain step_index)
+	ownedTasks map[*pyjson.Object]bool   // Antigravity-owned tasks for scoped settlement
 	runEpoch   int                       // incremented when an ACP restart resets step_index
 	seenStep  bool
 	afterInit bool
@@ -791,7 +792,7 @@ func (b *transcriptBuilder) agySettleAgents(at any) {
 			continue
 		}
 		task, _ := it.Value("task").(*pyjson.Object)
-		if task == nil || !taskRunning(strOr(task.Value("status"))) {
+		if task == nil || !taskRunning(strOr(task.Value("status"))) || !b.isAgyOwnedItem(it, task) {
 			continue
 		}
 		kind := pytext.Lower(strOr(task.Value("type")))
@@ -1020,54 +1021,14 @@ func (b *transcriptBuilder) antigravityEventLine(line string, at any) bool {
 	}
 	obj, ok := jsonLineObject(text)
 	if !ok {
-		// Cut short by the log line limit: a step or a result.
-		return strings.HasPrefix(text, `{"event":`)
-	}
-	switch pytext.Lower(strOr(obj.Value("event"))) {
-	case "init":
-		b.agySettleAgents(at)
-		if b.agy.seenStep {
-			b.agy.afterInit = true
-		}
-		b.agy.open, b.agy.said = nil, false
-		return true
-	case "step_update":
-		if st, ok := obj.Value("step_update").(*pyjson.Object); ok {
-			b.agyStep(st, at)
-		}
-		return true
-	case "ark_agy_subagent":
-		b.agySubagentEvent(obj, at)
-		return true
-	case "ark_agy_bg_task":
-		applyAgyBgTaskEvent(b, obj, at)
-		return true
-	case "result":
-		res, ok := obj.Value("result").(*pyjson.Object)
-		if !ok {
+		if agyBrokenRe.MatchString(text) || (b.antigravityMode && strings.HasPrefix(text, `{"event":`)) {
+			b.seenAgy = true
+			b.turnHarness = PlatformAntigravity
 			return true
 		}
-		if u, ok := res.Value("usage").(*pyjson.Object); ok {
-			if n := b.agyTurnUsage(strOr(res.Value("conversation_id")), u); n.Len() > 0 && pyjson.Truthy(n.Value("total_tokens")) {
-				b.handleEvents([]*pyjson.Object{usageEvent(n)}, at, "stdout")
-			}
-		}
-		outcome, reason := antigravityResult(res)
-		if outcome == "done" && !b.agy.said {
-			// The answer only in the result (no text steps were seen).
-			if resp := strOr(res.Value("response")); pytext.Strip(resp) != "" {
-				b.agyText(-1, resp, at)
-			}
-		}
-		if outcome == "error" && reason != "interrupted" {
-			b.agyErrorOnce(reason, at)
-		}
-		b.openAssistant, b.agy.open, b.agy.said = nil, nil, false
-		return true
-	case "user", "warning":
-		return true
+		return false
 	}
-	return false
+	return b.antigravityEventObj(obj, at)
 }
 
 // antigravityStderr shows an agy stderr line (antigravityStderrKind).

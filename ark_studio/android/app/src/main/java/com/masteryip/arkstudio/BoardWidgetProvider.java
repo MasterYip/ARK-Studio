@@ -471,7 +471,7 @@ public class BoardWidgetProvider extends AppWidgetProvider {
 
         rv.setTextViewText(R.id.widget_needs_val, snap.signedIn ? String.valueOf(snap.needsTotal) : "—");
         rv.setTextViewText(R.id.widget_agents_val, snap.signedIn
-                ? (snap.agentsRunning > 0 ? snap.agentsRunning + c.getString(R.string.widget_run_suffix) : String.valueOf(snap.agentsTotal))
+                ? (snap.agentsRunning > 0 ? snap.agentsRunning + c.getString(R.string.widget_run_suffix) : "0")
                 : "—");
         rv.setTextViewText(R.id.widget_gpu_val, snap.signedIn ? snap.gpuValue : "—");
         rv.setTextViewText(R.id.widget_devices_val, snap.signedIn ? formatDevices(snap) : "—");
@@ -525,7 +525,7 @@ public class BoardWidgetProvider extends AppWidgetProvider {
                 ? c.getString(R.string.widget_kpi_needs_short) + "·" + snap.needsUnread + c.getString(R.string.widget_new_suffix)
                 : c.getString(R.string.widget_kpi_needs_short));
         rv.setTextViewText(R.id.widget_agents_val, snap.signedIn
-                ? (snap.agentsRunning > 0 ? String.valueOf(snap.agentsRunning) : String.valueOf(snap.agentsTotal))
+                ? String.valueOf(snap.agentsRunning)
                 : "—");
         rv.setTextViewText(R.id.widget_gpu_val, snap.signedIn ? snap.gpuValue : "—");
         rv.setTextViewText(R.id.widget_devices_val, snap.signedIn ? formatDevices(snap) : "—");
@@ -589,7 +589,7 @@ public class BoardWidgetProvider extends AppWidgetProvider {
     private static void bindKpiStrip(Context c, RemoteViews rv, BoardWidgetModel.Snapshot snap) {
         String needsVal = snap.signedIn ? String.valueOf(snap.needsTotal) : "—";
         String agentsVal = snap.signedIn
-                ? (snap.agentsRunning > 0 ? String.valueOf(snap.agentsRunning) : String.valueOf(snap.agentsTotal))
+                ? String.valueOf(snap.agentsRunning)
                 : "—";
         String gpuVal = snap.signedIn ? snap.gpuValue : "—";
         String devicesVal = snap.signedIn ? formatDevices(snap) : "—";
@@ -825,7 +825,6 @@ public class BoardWidgetProvider extends AppWidgetProvider {
         // Row 2: Agent state summary + top agent
         rv.setTextViewText(R.id.widget_v5_lbl_agents, c.getString(R.string.widget_kpi_agents_short));
         String agStats = c.getString(R.string.widget_sessions_meta, snap.agentsRunning, snap.agentsWaiting)
-                + (snap.agentsErrored > 0 ? " · " + snap.agentsErrored + "!" : "")
                 + " / " + Math.max(snap.agentsTotal, snap.agentsRunning + snap.agentsWaiting);
         rv.setTextViewText(R.id.widget_v5_agents, agStats);
         if (!snap.topAgents.isEmpty()) {
@@ -995,8 +994,9 @@ public class BoardWidgetProvider extends AppWidgetProvider {
             String tok = top.tokens > 0 ? " · " + HomePulseModel.fmtTokens(top.tokens) : "";
             return (top.title.isEmpty() ? top.id : top.title) + tok;
         }
-        return c.getString(R.string.widget_footer_agents,
-                snap.agentsRunning, snap.agentsWaiting, snap.agentsErrored);
+        return (snap.agentsRunning > 0 || snap.agentsWaiting > 0)
+                ? c.getString(R.string.widget_sessions_meta, snap.agentsRunning, snap.agentsWaiting)
+                : c.getString(R.string.widget_agents_idle);
     }
 
     private static String buildCompactGpuFooter(Context c, BoardWidgetModel.Snapshot snap) {

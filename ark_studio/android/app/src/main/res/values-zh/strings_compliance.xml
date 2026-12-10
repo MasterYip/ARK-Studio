@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (c) 2026 Raymon Yip (MasterYip).
+  SPDX-License-Identifier: AGPL-3.0-only
+-->
+<resources>
+    <string name="privacy_consent_title">隐私政策与服务协议</string>
+    <string name="privacy_consent_body">欢迎使用 ARK Studio。在开始使用前，请仔细阅读我们的《隐私政策》与《服务协议》：\n\n• 自托管优先：ARK Studio 仅连接您主动配对或登录的服务器，不包含任何第三方广告、统计或跨应用追踪 SDK。\n• 按需申请权限：相机权限仅在您主动扫描配对二维码时申请；通知权限仅用于工作区任务与消息提醒，可随时关闭。\n• 本地加密存储：服务器访问令牌仅加密保存在本机，您可随时在「关于与合规」中撤回同意并清除全部本地数据。</string>
+    <string name="privacy_consent_agree">同意并继续</string>
+    <string name="privacy_consent_decline">不同意并退出</string>
+    <string name="privacy_consent_view_privacy">查看《隐私政策》</string>
+    <string name="privacy_consent_view_terms">查看《服务协议》</string>
+
+    <string name="about_privacy_policy">隐私政策</string>
+    <string name="about_terms_of_service">服务协议</string>
+    <string name="about_icp_filing">工信部 App 备案号</string>
+    <string name="about_icp_pending">备案办理中</string>
+    <string name="about_channel_label">分发渠道</string>
+    <string name="about_channel_store">应用商店版</string>
+    <string name="about_channel_direct">直装发行版</string>
+
+    <string name="about_data_summary_title">个人信息收集与权限说明</string>
+    <string name="about_data_summary_body">• 收集清单：服务器地址、登录用户名与设备会话令牌仅加密保存于本机，用于连接您自托管的 ARK 服务端。\n• 相机权限：仅在您主动扫码配对服务器时调用，不上传或留存影像。\n• 通知权限：可选开启，用于接收任务与消息提醒。\n• 第三方 SDK 清单：未接入任何广告、归因或行为统计 SDK；仅内置 AndroidX 基础库与本地 ZXing 二维码识别组件。</string>
+    <string name="about_data_deletion_title">账号与本地数据管理</string>
+    <string name="about_data_deletion_body">您的项目与会话数据存储于您自托管的 ARK 服务端。清除本地数据将退出本机所有服务器、删除加密令牌与本地缓存，并撤回隐私政策同意状态。</string>
+    <string name="about_clear_local_data">清除本地数据并撤回同意</string>
+    <string name="about_clear_confirm_title">清除全部本地数据？</string>
+    <string name="about_clear_confirm_body">此操作将移除本机保存的所有服务器配置、令牌、缓存并撤回隐私同意状态，不会删除您自托管服务器上的数据。</string>
+    <string name="about_clear_confirm_action">确认清除并退出</string>
+    <string name="about_clear_done">已清除全部本地数据。</string>
+    <string name="about_store_updates_hint">应用商店版本请通过对应应用市场获取版本更新。</string>
+</resources>

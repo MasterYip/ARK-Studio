@@ -42,8 +42,14 @@ type process struct {
 func (p *process) running() bool { return !p.exited.Load() }
 
 func (p *process) pid() int {
+	if p == nil {
+		return 0
+	}
 	if p.relay != nil {
 		return p.childPID
+	}
+	if p.cmd == nil || p.cmd.Process == nil {
+		return 0
 	}
 	return p.cmd.Process.Pid
 }
@@ -232,6 +238,7 @@ func (m *Manager) handleLine(s *Session, name string, raw []byte) {
 			func() {
 				defer func() { _ = recover() }()
 				m.observeNativeID(s, line)
+				m.observeStreamRateLimits(s, line)
 			}()
 		}
 		if after != nil {
@@ -294,6 +301,7 @@ func (m *Manager) handleLine(s *Session, name string, raw []byte) {
 			defer func() { _ = recover() }()
 			m.observeOutputLine(s, text)
 			m.observeCodexExecStall(s, text) // codex_stall.go
+			m.observeStreamRateLimits(s, text)
 		}()
 		func() {
 			defer func() { _ = recover() }()
@@ -504,7 +512,7 @@ func (m *Manager) finish(s *Session, code *int) {
 		m.mu.Unlock()
 		return
 	}
-	s.codexWait, s.codexRetry = nil, nil
+	s.codexWait, s.codexRetry, s.codexFallbackPreamble = nil, nil, ""
 	s.agyACPWait, s.agyACPRetry = nil, nil
 	s.dsh.streamRetry, s.dsh.initialPrompt = nil, ""
 	m.expirePendingLocked(s, "the process ended before a decision")

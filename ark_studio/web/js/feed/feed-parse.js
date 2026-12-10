@@ -277,6 +277,7 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     setupStates: isSetup && Array.isArray(item.states) ? item.states.filter((x) => typeof x === "string") : [],
     setupResources: isSetup && Array.isArray(item.resources) ? item.resources.filter((x) => typeof x === "string") : [],
     setupChangeCount: isSetup ? (Number(item.change_count) || 0) : 0,
+    claimChecks: item.claim_checks || null,
     rawItem: item,
   };
 }
@@ -360,6 +361,7 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
             }
             if (!parsed.authorSessionId) parsed.authorSessionId = extractSubmitterSessionId(needsRec);
             if (!parsed.authorSessionProjectId) parsed.authorSessionProjectId = extractSubmitterSessionProject(needsRec);
+            if (!parsed.claimChecks && needsRec.claim_checks) parsed.claimChecks = needsRec.claim_checks;
             parsed.rawItem = { ...needsRec, ...(parsed.rawItem || {}), media: needsRec.media || parsed.rawItem?.media };
           }
           if (parsed.isAutoGroup && Array.isArray(parsed.members) && parsed.members.length > 1) {
@@ -516,6 +518,7 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
               memberMediaTotal,
               parsed.media.length,
             );
+            if (!parsed.claimChecks && needsRec.claim_checks) parsed.claimChecks = needsRec.claim_checks;
             parsed.rawItem = {
               ...needsRec,
               ...(parsed.rawItem || {}),
@@ -524,6 +527,7 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
               review_note: needsRec.review_note ?? parsed.rawItem?.review_note,
               comments: needsRec.comments ?? parsed.rawItem?.comments,
               review_kind: needsRec.review_kind ?? parsed.rawItem?.review_kind,
+              claim_checks: parsed.claimChecks ?? needsRec.claim_checks ?? parsed.rawItem?.claim_checks,
             };
           }
         }
@@ -550,6 +554,7 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
             isAutoGroup: Boolean(winner.isAutoGroup || loser.isAutoGroup),
             members: (winner.members?.length ? winner.members : loser.members) || [],
             branches: [...new Set([...(winner.branches || []), ...(loser.branches || [])])],
+            claimChecks: winner.claimChecks || loser.claimChecks || null,
           });
         }
       }
@@ -712,6 +717,7 @@ export function parseProjectFallbackFeed({
       media: mergedMedia,
       mediaCount: Math.max(winner.mediaCount || 0, loser.mediaCount || 0, mergedMedia?.length || 0),
       commentCount: Math.max(winner.commentCount || 0, loser.commentCount || 0),
+      claimChecks: winner.claimChecks || loser.claimChecks || null,
     });
   };
 

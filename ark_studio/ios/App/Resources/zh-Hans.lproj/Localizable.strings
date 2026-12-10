@@ -1,0 +1,85 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+"privacy_consent_title" = "隐私政策与服务协议";
+"privacy_consent_body" = "欢迎使用 ARK Studio。在开始使用前，请先阅读我们的《隐私政策》和《服务协议》。\n\n• 自托管优先：ARK Studio 仅连接您主动配对或登录的服务器，我们不运营中心化追踪或广告服务器。\n• 按需申请权限：仅在您主动扫描配对二维码时申请相机权限；仅在连接局域网服务器时使用本地网络权限。\n• 本地加密存储：服务器访问令牌仅加密保存在本机 iOS 钥匙串（不跨设备同步）。您可随时在“关于与合规”中一键清除本地数据并撤回同意。";
+"privacy_consent_declined_body" = "ARK Studio 需要您同意《隐私政策》和《服务协议》后方可连接服务器。当前未收集或传输任何数据。";
+"privacy_consent_review_again" = "重新查看隐私政策与服务协议";
+"privacy_consent_agree" = "同意并继续";
+"privacy_consent_decline" = "不同意";
+"privacy_consent_view_privacy" = "查看《隐私政策》";
+"privacy_consent_view_terms" = "查看《服务协议》";
+
+"servers_section_title" = "已保存的服务器";
+"servers_empty_title" = "连接到您的 ARK 服务器";
+"servers_empty_body" = "扫描 ARK Studio 桌面端/网页端的配对二维码，或手动输入您的自托管服务器地址进行登录。";
+
+"action_scan_qr" = "扫码配对";
+"action_manual_login" = "手动登录";
+"action_sign_in" = "登录";
+"action_sign_out" = "退出并移除";
+"action_relink" = "重新关联隧道";
+"action_verify_relink" = "验证并关联";
+"action_open_workspace" = "打开工作区";
+"action_servers" = "服务器";
+"action_cancel" = "取消";
+"action_continue" = "继续";
+"action_continue_anyway" = "仍要继续";
+"action_done" = "完成";
+"action_open_settings" = "前往系统设置";
+
+"login_server_section" = "服务器地址";
+"login_account_section" = "账号信息";
+"login_username" = "用户名";
+"login_password" = "密码";
+"login_read_only" = "只读会话";
+
+"relink_section_title" = "新的 Quick Tunnel 地址或短码";
+"relink_section_footer" = "在迁移设备令牌前，ARK Studio 会使用已固定的 P-256 公钥验证新地址的身份签名。";
+
+"tunnel_confirm_nav_title" = "在电脑端确认";
+"tunnel_confirm_title" = "核对配对验证码";
+"tunnel_confirm_body" = "请在您的 ARK Studio 服务器端核对以下 6 位验证码并确认，以完成经由 Cloudflare Tunnel 的配对。";
+"tunnel_confirm_waiting" = "正在等待电脑端确认…";
+
+"qr_scanner_hint" = "请将摄像头对准 ARK 配对或重连二维码";
+"qr_permission_requesting" = "正在请求相机权限…";
+"qr_permission_denied_title" = "需要相机权限";
+"qr_permission_denied_body" = "请在系统设置中开启相机权限以扫描配对二维码，或者改用手动粘贴配对链接。";
+"qr_paste_link_instead" = "改用粘贴配对链接";
+"qr_paste_short" = "粘贴";
+"qr_paste_section_title" = "配对或重连链接";
+"qr_paste_section_footer" = "粘贴 ARK 二维码链接（含 #pair=… 或 #relink=…）即可免扫码连接。";
+
+"insecure_http_title" = "未加密的连接";
+"insecure_http_body" = "%@ 在公网环境下使用明文 HTTP，账号凭证与令牌将以明文传输。仅在您信任当前网络时继续。";
+
+"about_title" = "关于与合规";
+"about_version_label" = "版本";
+"about_channel_label" = "分发渠道";
+"about_channel_store" = "App Store";
+"about_icp_filing" = "工信部 App 备案号";
+"about_icp_pending" = "工信部 App 备案办理中";
+"about_store_updates_hint" = "App Store 版本的更新由 App Store 统一管理。";
+"about_legal_section" = "法务文档";
+"about_privacy_policy" = "隐私政策";
+"about_terms_of_service" = "服务协议";
+"about_data_summary_title" = "个人信息与权限清单";
+"about_data_summary_body" = "• 个人信息：服务器地址、账号用户名、固定 P-256 服务器公钥与设备会话令牌仅加密保存在本机 iOS 钥匙串（仅限本设备），用于连接您指定的自托管 ARK 服务器。\n• 相机权限：仅在您主动扫描配对二维码时申请。\n• 本地网络权限：仅用于连接局域网内的自托管服务器。\n• 第三方 SDK：无。完全基于 Apple 系统原生框架（SwiftUI、CryptoKit、AVFoundation、WebKit、Security）构建，不含任何广告、统计或跨应用追踪 SDK。";
+"about_data_deletion_title" = "账号与本地数据";
+"about_data_deletion_body" = "您的工作区业务数据保存在您自己的 ARK 服务器上。清除本地数据会删除本机所有已保存服务器、钥匙串令牌与网页缓存，并撤回隐私同意。";
+"about_clear_local_data" = "清除本地数据并撤回同意";
+"about_clear_confirm_title" = "确认清除所有本地数据？";
+"about_clear_confirm_body" = "此操作将移除本机保存的所有服务器、登录令牌、缓存页面及隐私同意记录，不会影响您自托管 ARK 服务器上的数据。";
+"about_clear_confirm_action" = "清除并退出";
+
+"error_title" = "连接错误";
+"error_invalid_qr" = "该二维码不包含有效的 ARK 服务器地址。";
+"error_invalid_server_url" = "请输入有效的 http(s) 服务器地址或 Quick Tunnel 短码。";
+"error_no_pinned_identity" = "该服务器未保存加密身份公钥，请重新扫码配对。";
+"error_relink_wrong_server" = "该重连二维码属于另一台 ARK 服务器。";
+"error_relink_server_not_found" = "未找到与该重连二维码匹配的已保存服务器。";
+"error_identity_check_failed" = "服务器身份签名验证失败（%@），出于安全考虑未发送设备令牌。";
+"error_session_expired" = "您的设备会话已过期或被撤销，请重新登录。";

@@ -240,34 +240,27 @@ type pulseNeedsDetail struct {
 	repliesTotal, repliesUnread       int64
 	assignedTotal, assignedUnread     int64
 	agentTotal, agentUnread           int64
-	hasCardMetrics                    bool
-	hasAgentMetrics                   bool
+	hasCardMetrics, hasAgentMetrics   bool
 	proj                              *project.Project
+	snap                              *boardSessionSnap
 }
 
 // projectWaitingSessionStates mirrors myboard.go's boardSessions logic so
 // Home's "@ 智能体" pill and Agent Activity widget agree 100% with Needs You.
-func (c *reqCtx) projectWaitingSessionStates(projectID, user string, now time.Time) map[string]string {
+func (c *reqCtx) projectWaitingSessionStates(projectID, user string, now time.Time, snap *boardSessionSnap) map[string]string {
 	states := map[string]string{}
 	if c.app.Sessions == nil || projectID == "" {
 		return states
 	}
 	auth := c.app.Auth() != nil
-	seen := map[string]string{}
-	prefs := org.SessionNotifyPrefs{Done: true, Error: true, Waiting: true, DoneUnread: false, ShowDoneUnread: false}
-	if c.app.Org != nil {
-		if s, p, err := c.app.Org.SessionSeen(c.ctx, user); err == nil {
-			seen = s
-			prefs = p
-		}
-	}
+	seen, prefs, finishes, alerts := c.resolveBoardSessionSnap(user, snap)
 	unseen := map[string]sessions.Finish{}
-	for _, f := range filterFinishesByPrefs(unseenFinishes(c.app.Sessions.Finishes(), projectID, user, auth, seen), prefs) {
+	for _, f := range filterFinishesByPrefs(unseenFinishes(finishes, projectID, user, auth, seen), prefs) {
 		if finishWithin(f, now, boardSessionDays*24*time.Hour) {
 			unseen[f.ID] = f
 		}
 	}
-	for _, a := range c.app.Sessions.Alerts() {
+	for _, a := range alerts {
 		if a.ProjectID != projectID {
 			continue
 		}
@@ -366,17 +359,8 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 	assignedU := det.assignedUnread
 
 	// 2. Agents pulse & 60-min time-token monitoring buckets (root-session rollup).
-	waitingStates := c.projectWaitingSessionStates(projectID, user, now)
-	var sessList []*pyjson.Object
-	if c.app.Sessions != nil {
-		for _, item := range c.app.Sessions.Brief() {
-			proj, _ := item.Value("project").(*pyjson.Object)
-			if proj == nil || pyjson.Str(proj.Value("id")) != projectID {
-				continue
-			}
-			sessList = append(sessList, item)
-		}
-	}
+	waitingStates := c.projectWaitingSessionStates(projectID, user, now, det.snap)
+	sessList := c.projectSessionsFromSnap(projectID, det.snap)
 	byID := make(map[string]*pyjson.Object, len(sessList))
 	for _, s := range sessList {
 		if sid := pyjson.Str(s.Value("id")); sid != "" {
@@ -900,7 +884,7 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 	if c.app.gpu() != nil {
 		if list, err := c.app.gpu().QueueListWithActive(projectID, 50); err == nil && list != nil {
 			if jobs, ok := list.Value("jobs").([]any); ok {
-				var runningObjs, queuedObjs, failedObjs []*pyjson.Object
+				var runningObjs, queuedObjs []*pyjson.Object
 				var qRun, qQue, qFail int64
 				for _, raw := range jobs {
 					j, ok := raw.(*pyjson.Object)
@@ -919,8 +903,7 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 						qQue++
 						queuedObjs = append(queuedObjs, j)
 					case "failed", "error", "errored":
-						qFail++
-						failedObjs = append(failedObjs, j)
+						qFail++ // counted in gpu.failed; never shown in gpu.items
 					}
 				}
 				gpuRunning, gpuQueued, gpuFailed = qRun, qQue, qFail
@@ -1021,18 +1004,6 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 						st = "queued"
 					}
 					gpuItems = append(gpuItems, toJobItem(j, st))
-				}
-				if len(gpuItems) == 0 {
-					for _, j := range failedObjs {
-						if len(gpuItems) >= 3 {
-							break
-						}
-						st := strings.ToLower(pyjson.Str(j.Value("status")))
-						if st == "" {
-							st = "errored"
-						}
-						gpuItems = append(gpuItems, toJobItem(j, st))
-					}
 				}
 			}
 		}

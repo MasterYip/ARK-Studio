@@ -10,6 +10,7 @@ import { icon } from "../icons.js";
 import { t, hasKey } from "../i18n.js";
 import { api, projectApi } from "../api.js";
 import { mergeHistory, needsOutcomeTags } from "../needs-model.js";
+import { reviewOutcomeLabelKey } from "../review-model.js";
 import { extractUnitsArray } from "./feed-bookmarks-view.js";
 
 const HISTORY_FILTERS = ["all", "review", "decision", "assigned", "reply"];
@@ -20,6 +21,10 @@ const MULTI_PROJECT_LIMIT = 60;
 function outcomeLabel(entry) {
   const key = entry?.outcome || entry?.state || "";
   if (!key) return "";
+  if (entry?.kind === "review" && key === "accepted") {
+    const rk = reviewOutcomeLabelKey(key, entry);
+    if (rk === "needs.value.approved" && hasKey(rk)) return t(rk);
+  }
   const candidates = [
     `history.outcome.${key}`,
     `needs.outcome.${key}`,

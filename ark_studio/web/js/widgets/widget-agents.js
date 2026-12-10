@@ -13,7 +13,7 @@ import {
   agentStateLabel, fmtCount, openDeckMenu, renderDeckMoreButton,
   statusDotClass, svgEl, variantSwitcher,
 } from "./widget-shared.js";
-import { buildAgentItemMenuItems } from "./widget-menus.js";
+import { buildAgentBoardMenuItems, buildAgentItemMenuItems } from "./widget-menus.js";
 import {
   attachCurveHover, buildAxisGridElements, buildCurveCanvas, createTruePixelSvgBox,
   makeCurveWindowPill,

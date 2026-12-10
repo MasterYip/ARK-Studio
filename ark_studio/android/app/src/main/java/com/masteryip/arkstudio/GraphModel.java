@@ -5,6 +5,8 @@
 
 package com.masteryip.arkstudio;
 
+import com.masteryip.arkstudio.model.search.FuzzyTextSearch;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -228,7 +230,7 @@ final class GraphModel {
     Scene layout(Mode mode, String query, String type, String status, String relation,
             String focus, Direction direction, boolean positionNodes) {
         Scene s = new Scene(mode);
-        String match = query.trim().toLowerCase(Locale.ROOT);
+        String match = query == null ? "" : query.trim();
         Set<String> neighbors = new HashSet<>();
         boolean scoped = direction != Direction.ALL && nodes.containsKey(focus);
         if (scoped) {
@@ -245,7 +247,7 @@ final class GraphModel {
             if (mode == Mode.GANTT && n.scheduledStart.isEmpty()) continue;
             if ((!type.isEmpty() && !type.equals(n.type))
                     || (!status.isEmpty() && !status.equals(n.status))
-                    || !n.searchable.contains(match)
+                    || (!match.isEmpty() && !FuzzyTextSearch.matchesGraphSearch(n.searchable, match))
                     || (scoped && !neighbors.contains(n.uid))) continue;
             Box b = new Box(n);
             s.boxes.add(b);

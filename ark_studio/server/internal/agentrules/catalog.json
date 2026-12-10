@@ -236,6 +236,22 @@
         "en": "Handle subtasks directly in this session without spawning parallel sub-agents unless I explicitly ask.",
         "zh": "除非我明确要求，否则直接在当前会话中处理子任务，不启动并行子代理。"
       }
+    },
+    {
+      "id": "taskspace-git-sync", "kind": "preference", "scope": "both", "order": 235, "default": true,
+      "title": {"en": "Periodic Git sync for task spaces", "zh": "任务空间定期 Git 同步"},
+      "params": [
+        {"id": "sync_days", "default": "3", "max": 16,
+         "label": {"en": "Sync interval (days)", "zh": "同步间隔（天）"}}
+      ],
+      "text": {
+        "en": "Periodic task-space Git sync: when the project's task space (from GET /api/agent/v1/setup/paths) is a Git repository with a configured remote, check the time since its last commit (`git log -1 --format=%ct`). If at least {{sync_days}} days have passed since the last commit (or no commit exists yet) and there are uncommitted changes or unpushed commits, run `scripts/taskspace.py check` if present (never commit secrets or oversized binaries), commit the task-space changes if dirty, then `git pull --rebase` and push to its configured remote (never force-push). This is my standing approval for these periodic task-space pushes where the setup policy says push: ask (not where it says deny). Report any check, conflict, or push failure in the task body instead of retrying silently. When the last commit is newer than {{sync_days}} days, skip periodic committing unless I ask.",
+        "zh": "任务空间定期 Git 同步：当项目的任务空间（来自 GET /api/agent/v1/setup/paths）是配置了远程的 Git 仓库时，检查距离上一次提交的时间（`git log -1 --format=%ct`）。若距离上一次提交已满 {{sync_days}} 天（或尚无提交）且存在未提交改动或未推送提交，若存在 `scripts/taskspace.py` 先运行 `scripts/taskspace.py check`（绝不提交密钥或超限二进制文件），工作区有改动时提交任务空间改动，再执行 `git pull --rebase` 并推送到已配置的远程（绝不强制推送）。这是我对任务空间定期同步推送的长期批准，适用于配置策略为 push: ask 的情况（策略为 deny 时不适用）。检查失败、冲突或推送失败写进任务正文，不要默默重试。距离上次提交不足 {{sync_days}} 天时，除非我明确要求，否则跳过定期提交。"
+      },
+      "off_text": {
+        "en": "Do not commit or push task-space Git repositories on a periodic schedule unless I ask.",
+        "zh": "除非我明确要求，否则不要按定期策略自动提交或推送任务空间 Git 仓库。"
+      }
     }
   ]
 }

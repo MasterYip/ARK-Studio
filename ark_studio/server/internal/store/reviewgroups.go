@@ -540,13 +540,6 @@ func (s *Store) DecideReviewGroup(ctx context.Context, ref string, data *pyjson.
 	return s.ReviewGroup(ctx, ref)
 }
 
-func orEmptyString(v any) any {
-	if v == nil {
-		return ""
-	}
-	return v
-}
-
 // decideMember records one member's outcome: the member row, a closed
 // review round on the unit (the baseline of its next review), the status
 // change of a unit in review, the sent_back comment and an activity row on
@@ -570,26 +563,32 @@ func (s *Store) decideMember(w *wtx, g, m sqlitedb.Row, outcome, note, author, a
 		}
 	}
 	reviewKind := normalizeReviewKind(g.Str("kind"))
+	if row.Str("status") == "review" {
+		// T-0542 / AUD-09: the group's kind is authoritative for the open round.
+		// Without this, an acceptance group's send-back on an approval round is
+		// recorded as "accepted" by updateUnitTx (which reads the round kind),
+		// and a legacy unit with no round is mislabeled in the other direction.
+		if err := setOpenReviewRoundKind(ctx, q, unitID, reviewKind, actor, now, row); err != nil {
+			return err
+		}
+	}
 	if row.Str("status") == "review" || (reviewKind == ReviewKindApproval && outcome == "accepted" && row.Str("status") == "open") {
 		status := "done"
 		if reviewKind == ReviewKindApproval {
+			status = "active"
 			if outcome == "sent-back" {
 				status = "open"
-			} else {
-				status = "active"
 			}
 		} else if outcome == "sent-back" {
 			status = "active"
 		}
-		saved := w.units
-		savedSkip := w.skipOwnerAction
+		saved, savedSkip := w.units, w.skipOwnerAction
 		w.skipOwnerAction = true
 		_, err := s.updateUnitTx(w, unitID, pyjson.NewObject("status", status), actor, who, "Save text")
-		w.skipOwnerAction = savedSkip
+		w.skipOwnerAction, w.units = savedSkip, saved
 		if err != nil {
 			return err
 		}
-		w.units = saved
 	} else {
 		// Not in review itself: record the decision as a closed round.
 		if err := ensureReviewTables(ctx, q); err != nil {

@@ -608,16 +608,16 @@ public final class BoardWidgetModel {
 
             List<AgentRow> rows = new ArrayList<>();
             for (HomePulseModel.AgentItem item : pulse.agents.items) {
-                if (item == null) continue;
+                if (item == null || !HomeBoardCompactFormat.isRunningAgentState(item.state)) continue;
                 long[] sBuckets = findSessionBuckets(pulse.tokenSeries, item.id, item.title);
                 rows.add(new AgentRow(item.id, item.title, item.state, item.provider,
                         item.tokens, item.colorIndex, sBuckets));
                 if (rows.size() >= MAX_WIDGET_AGENTS) break;
             }
-            // Fallback to tokenSeries.sessions when agents.items is empty
+            // Fallback to tokenSeries.sessions when agents.items has no running agents
             if (rows.isEmpty()) {
                 for (HomePulseModel.TokenSessionSeries s : pulse.tokenSeries.sessions) {
-                    if (s == null) continue;
+                    if (s == null || !HomeBoardCompactFormat.isRunningAgentState(s.state)) continue;
                     rows.add(new AgentRow(s.id, s.title, s.state, "",
                             s.tokens1h > 0 ? s.tokens1h : s.totalTokens,
                             s.colorIndex,
@@ -1059,7 +1059,7 @@ public final class BoardWidgetModel {
         if (out.isEmpty() && pulse != null) {
             for (HomePulseModel.AgentItem a : pulse.agents.items) {
                 if (a == null) continue;
-                if ("waiting".equals(a.state) || "error".equals(a.state) || "errored".equals(a.state)) {
+                if ("waiting".equals(a.state)) {
                     String sub = (a.provider.isEmpty() ? "" : a.provider + " · ")
                             + (a.tokens > 0 ? HomePulseModel.fmtTokens(a.tokens) : a.state);
                     String ref = !a.id.isEmpty() ? a.id : a.taskRef;
@@ -1090,6 +1090,8 @@ public final class BoardWidgetModel {
             String uid;
             String targetType;
             if (isSession) {
+                if (HomeBoardCompactFormat.isFailedState(o.optString("state", ""))
+                        || HomeBoardCompactFormat.isFailedState(o.optString("status", ""))) continue;
                 uid = firstNonEmpty(o.optString("session_id", ""), o.optString("run_id", ""),
                         o.optString("id", ""), o.optString("uid", ""));
                 targetType = uid.isEmpty() ? "" : "session";

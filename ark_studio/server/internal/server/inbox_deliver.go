@@ -122,6 +122,22 @@ func (a *App) inboxSessionsFor(ctx context.Context, user, projectID string) []in
 	return out
 }
 
+// inboxFindSessionForHandoff resolves an explicit session id for a task
+// handoff. Unlike the suggestion list it accepts a manually stopped session
+// (the person explicitly asked to continue that one); ContinueSession reopens
+// it. Ownership and project are still enforced.
+func (a *App) inboxFindSessionForHandoff(ctx context.Context, user, projectID, id string) (inboxSession, bool) {
+	if !sessions.IDRe.MatchString(id) {
+		return inboxSession{}, false
+	}
+	for _, c := range a.Sessions.Candidates(projectID) {
+		if c.ID == id && a.inboxOwnSession(c.Owner, user) {
+			return inboxSession{Candidate: c}, true
+		}
+	}
+	return inboxSession{}, false
+}
+
 // inboxFindSession is one of the person's candidate sessions of a project.
 func (a *App) inboxFindSession(ctx context.Context, user, projectID, id string) (inboxSession, bool) {
 	if !sessions.IDRe.MatchString(id) {

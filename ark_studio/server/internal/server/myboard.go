@@ -36,6 +36,7 @@ package server
 // query unless fresh=1 (the board asks fresh after an action).
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sort"
@@ -66,10 +67,17 @@ type boardCacheEntry struct {
 	body *pyjson.Object
 }
 
+type boardFlight struct {
+	done chan struct{}
+	body *pyjson.Object
+	err  error
+}
+
 var boardCache = struct {
-	mu      sync.Mutex
-	entries map[string]boardCacheEntry
-}{entries: map[string]boardCacheEntry{}}
+	mu       sync.Mutex
+	entries  map[string]boardCacheEntry
+	inflight map[string]*boardFlight
+}{entries: map[string]boardCacheEntry{}, inflight: map[string]*boardFlight{}}
 
 func boardCached(key string, now time.Time) *pyjson.Object {
 	boardCache.mu.Lock()
@@ -78,6 +86,33 @@ func boardCached(key string, now time.Time) *pyjson.Object {
 		return e.body
 	}
 	return nil
+}
+
+func boardBeginFlight(key string) (*boardFlight, bool) {
+	boardCache.mu.Lock()
+	defer boardCache.mu.Unlock()
+	if f, ok := boardCache.inflight[key]; ok {
+		return f, false
+	}
+	f := &boardFlight{done: make(chan struct{})}
+	boardCache.inflight[key] = f
+	return f, true
+}
+
+func boardEndFlight(key string, f *boardFlight, body *pyjson.Object, err error) {
+	boardCache.mu.Lock()
+	if boardCache.inflight[key] == f {
+		delete(boardCache.inflight, key)
+	}
+	if err == nil && body != nil {
+		if len(boardCache.entries) > 256 {
+			boardCache.entries = map[string]boardCacheEntry{}
+		}
+		boardCache.entries[key] = boardCacheEntry{at: clock.Now().UTC(), body: body}
+	}
+	f.body, f.err = body, err
+	close(f.done)
+	boardCache.mu.Unlock()
 }
 
 func boardStore(key string, now time.Time, body *pyjson.Object) {
@@ -271,26 +306,18 @@ func (c *reqCtx) sessionPreview(id string) *pyjson.Object {
 }
 
 // boardSessions adds the person's sessions that wait for them.
-func (c *reqCtx) boardSessions(byID map[string]*boardProject, user string, auth bool, now time.Time) error {
+func (c *reqCtx) boardSessions(byID map[string]*boardProject, user string, auth bool, now time.Time, snap *boardSessionSnap) error {
 	if c.app.Sessions == nil {
 		return nil
 	}
-	seen := map[string]string{}
-	prefs := org.SessionNotifyPrefs{Done: true, Error: true, Waiting: true, DoneUnread: false, ShowDoneUnread: false}
-	if c.app.Org != nil {
-		var err error
-		if seen, prefs, err = c.app.Org.SessionSeen(c.ctx, user); err != nil {
-			return err
-		}
-	}
-	all := c.app.Sessions.Finishes()
+	seen, prefs, all, alerts := c.resolveBoardSessionSnap(user, snap)
 	unseen := map[string]sessions.Finish{}
 	for _, f := range filterFinishesByPrefs(unseenFinishes(all, "", user, auth, seen), prefs) {
 		if finishWithin(f, now, boardSessionDays*24*time.Hour) {
 			unseen[f.ID] = f
 		}
 	}
-	for _, a := range c.app.Sessions.Alerts() {
+	for _, a := range alerts {
 		ip, ok := byID[a.ProjectID]
 		if !ok || (auth && !sameActor(a.Owner, user)) {
 			continue
@@ -464,15 +491,63 @@ func (c *reqCtx) getMeBoard() error {
 	pw := parsePulseWindow(c.query.First("pulse_window", "")).Label
 	now := clock.Now().UTC()
 	key := strings.ToLower(user) + "\x00" + only + "\x00" + pw
+	var flight *boardFlight
 	if c.query.First("fresh", "") == "" {
 		if body := boardCached(key, now); body != nil {
 			c.ok(body)
 			return nil
 		}
+		var leader bool
+		flight, leader = boardBeginFlight(key)
+		if !leader {
+			select {
+			case <-flight.done:
+				if flight.err != nil {
+					return flight.err
+				}
+				c.ok(flight.body)
+				return nil
+			case <-c.ctx.Done():
+				return c.ctx.Err()
+			}
+		}
 	}
-	projects, scope, err := c.notifyProjects()
+	var body *pyjson.Object
+	var err error
+	if flight != nil {
+		// Detach leader context so one client navigating away cannot poison
+		// coalesced followers, and guarantee flight cleanup even on panic.
+		savedCtx := c.ctx
+		buildCtx, cancel := context.WithTimeout(context.WithoutCancel(savedCtx), 20*time.Second)
+		c.ctx = buildCtx
+		finished := false
+		defer func() {
+			cancel()
+			c.ctx = savedCtx
+			if !finished {
+				boardEndFlight(key, flight, nil, apiErr(500, "Board build aborted unexpectedly.", "BOARD_BUILD_ABORTED"))
+			}
+		}()
+		body, err = c.buildMeBoard(user, auth, only, now)
+		finished = true
+		boardEndFlight(key, flight, body, err)
+	} else {
+		body, err = c.buildMeBoard(user, auth, only, now)
+		if err == nil {
+			boardStore(key, clock.Now().UTC(), body)
+		}
+	}
 	if err != nil {
 		return err
+	}
+	c.ok(body)
+	return nil
+}
+
+func (c *reqCtx) buildMeBoard(user string, auth bool, only string, now time.Time) (*pyjson.Object, error) {
+	projects, scope, err := c.notifyProjects()
+	if err != nil {
+		return nil, err
 	}
 	var list []*boardProject
 	byID := map[string]*boardProject{}
@@ -485,12 +560,12 @@ func (c *reqCtx) getMeBoard() error {
 		byID[p.id] = ip
 	}
 	if only != "" && len(list) == 0 {
-		return apiErr(404, "Project not found or not shared with you.", "PROJECT_NOT_FOUND")
+		return nil, apiErr(404, "Project not found or not shared with you.", "PROJECT_NOT_FOUND")
 	}
 	if c.app.Org != nil {
 		seen, err := c.app.Org.ReviewSeen(c.ctx, user)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		others := c.app.Org.HighlightOthers(c.ctx, user)
 		jobs := make(chan *boardProject)
@@ -529,14 +604,16 @@ func (c *reqCtx) getMeBoard() error {
 		wg.Wait()
 		for _, ip := range list {
 			c.labelBoard(ip)
+			c.attachBoardClaimChecks(ip)
 		}
 	} else {
 		for _, ip := range list {
 			c.boardSetup(ip)
 		}
 	}
-	if err := c.boardSessions(byID, user, auth, now); err != nil {
-		return err
+	snap := c.captureBoardSessionSnap(user)
+	if err := c.boardSessions(byID, user, auth, now, snap); err != nil {
+		return nil, err
 	}
 	pulses := map[string]*pyjson.Object{}
 	for _, ip := range list {
@@ -546,7 +623,11 @@ func (c *reqCtx) getMeBoard() error {
 				gpuOv = c.app.gpu().OverviewFor(gsc, ip.p.id)
 			}
 		}
-		det := pulseNeedsDetail{hasCardMetrics: true, hasAgentMetrics: true}
+		det := pulseNeedsDetail{
+			hasCardMetrics:  true,
+			hasAgentMetrics: true,
+			snap:            snap,
+		}
 		for _, raw := range ip.groups["review"] {
 			o, ok := raw.(*pyjson.Object)
 			if !ok {
@@ -621,18 +702,69 @@ func (c *reqCtx) getMeBoard() error {
 		}
 		out = append(out, entry)
 	}
-	sessionPrefs := org.SessionNotifyPrefs{Done: true, Error: true, Waiting: true, DoneUnread: false, ShowDoneUnread: false}
-	if c.app.Org != nil {
-		if _, p, err := c.app.Org.SessionSeen(c.ctx, user); err == nil {
-			sessionPrefs = p
-		}
-	}
 	body := pyjson.NewObject("generated_at", store.MarkTimeOf(now), "scope", scope, "projects", out,
 		"totals", pyjson.NewObject("total", int64(total), "new", int64(fresh)),
-		"session_prefs", pyjson.NewObject("done_unread", sessionPrefs.DoneUnread, "show_done_unread", sessionPrefs.ShowDoneUnread))
-	boardStore(key, now, body)
-	c.ok(body)
-	return nil
+		"session_prefs", pyjson.NewObject("done_unread", snap.prefs.DoneUnread, "show_done_unread", snap.prefs.ShowDoneUnread))
+	return body, nil
+}
+
+// boardSessionSnap holds the session brief/alerts/finishes/seen snapshot
+// captured once per /api/me/board request so N projects do not repeat Brief().
+type boardSessionSnap struct {
+	allSessions []*pyjson.Object
+	seen        map[string]string
+	prefs       org.SessionNotifyPrefs
+	finishes    []sessions.Finish
+	alerts      []sessions.Alert
+}
+
+func (c *reqCtx) captureBoardSessionSnap(user string) *boardSessionSnap {
+	s := &boardSessionSnap{
+		seen:  map[string]string{},
+		prefs: org.SessionNotifyPrefs{Done: true, Error: true, Waiting: true, DoneUnread: false, ShowDoneUnread: false},
+	}
+	if c.app.Org != nil {
+		if seen, prefs, err := c.app.Org.SessionSeen(c.ctx, user); err == nil {
+			s.seen, s.prefs = seen, prefs
+		}
+	}
+	if c.app.Sessions != nil {
+		s.allSessions = c.app.Sessions.Brief()
+		s.finishes = c.app.Sessions.Finishes()
+		s.alerts = c.app.Sessions.Alerts()
+	}
+	return s
+}
+
+func (c *reqCtx) resolveBoardSessionSnap(user string, snap *boardSessionSnap) (map[string]string, org.SessionNotifyPrefs, []sessions.Finish, []sessions.Alert) {
+	if snap != nil {
+		return snap.seen, snap.prefs, snap.finishes, snap.alerts
+	}
+	seen := map[string]string{}
+	prefs := org.SessionNotifyPrefs{Done: true, Error: true, Waiting: true, DoneUnread: false, ShowDoneUnread: false}
+	if c.app.Org != nil {
+		if s, p, err := c.app.Org.SessionSeen(c.ctx, user); err == nil {
+			seen, prefs = s, p
+		}
+	}
+	return seen, prefs, c.app.Sessions.Finishes(), c.app.Sessions.Alerts()
+}
+
+func (c *reqCtx) projectSessionsFromSnap(projectID string, snap *boardSessionSnap) []*pyjson.Object {
+	var all []*pyjson.Object
+	if snap != nil {
+		all = snap.allSessions
+	} else if c.app.Sessions != nil {
+		all = c.app.Sessions.Brief()
+	}
+	var out []*pyjson.Object
+	for _, item := range all {
+		proj, _ := item.Value("project").(*pyjson.Object)
+		if proj != nil && pyjson.Str(proj.Value("id")) == projectID {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // excerptTail keeps the end of a long text ("…" + the last n runes): an

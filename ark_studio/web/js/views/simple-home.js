@@ -4,7 +4,8 @@
 // Combines Zhihu-style Reading Feed (with inline "阅读全文/收起" + floating Comments/Attachments
 // modal + visual media strip), Hot List, and Xiaohongshu Multi-Column Waterfall,
 // with full NeedsYou interactive actions and Property Inspector Drawer via ctx.openUnit.
-import { h, clear, relativeTime, fmtDateTime, richText, typesetMath } from "../dom.js"; import { isImeComposing, trackImeComposition } from "../ime-guard.js"; import { optionMarkdownNodes } from "../inline-md.js";
+import { h, clear, relativeTime, fmtDateTime, richText, typesetMath } from "../dom.js";
+import { updateCardCommentButtonInCard } from "./simple-home-comments.js"; import { isImeComposing, trackImeComposition } from "../ime-guard.js"; import { optionMarkdownNodes } from "../inline-md.js";
 import { t, hasKey, getLang } from "../i18n.js";
 import { icon } from "../icons.js";
 import { api, apiFor, projectApi, projectRequest, authenticatedUrl, syncState } from "../api.js";
@@ -21,9 +22,9 @@ import { attachVideoPreview } from "../video-preview.js";
 import { openConversation } from "../agent-messages.js";
 import { revealComment } from "../comment-reveal.js";
 import { replyPayload } from "../comments-model.js";
-import { commentsSection } from "../comments.js";
+import { commentsSection } from "../comments.js"; import { reviewGroupCommentsSection } from "../review-comments.js";
 import { mediaKinds } from "../node-model.js";
-import { reviewAcceptLabelKey, reviewAcceptStatus, reviewSendBackStatus, reviewAcceptedToastKey } from "../review-model.js";
+import { reviewAcceptLabelKey, reviewAcceptStatus, reviewSendBackStatus, reviewAcceptedToastKey } from "../review-model.js"; import { createClaimChecksCompact } from "../review-claims.js";
 import { createMarkerStarButton } from "../marker-actions.js"; import { openSubmitterSession, extractSubmitterSessionId, extractSubmitterSessionProject } from "../submitter-session.js";
 import {
   NEEDS_CHANGED, REVIEW_SEEN, acceptUnit, sendBackUnit, decideUnit, commentUnit,
@@ -212,9 +213,9 @@ const MODAL_SORT_STORAGE_KEY = "ark.simpleFeed.modalSort.v1";
 
 function loadModalSort() {
   try {
-    return localStorage.getItem(MODAL_SORT_STORAGE_KEY) === "latest" ? "latest" : "default";
+    return localStorage.getItem(MODAL_SORT_STORAGE_KEY) === "default" ? "default" : "latest";
   } catch {
-    return "default";
+    return "latest";
   }
 }
 
@@ -1853,7 +1854,7 @@ export function renderSimpleHome(ctx, ov, {
       return [
         mkBtn(t(reviewAcceptLabelKey(item.rawItem)), () => reviewGroupDialog(pCtx, item.rawItem, true), { primary: true, iconName: "check", action: "accept" }),
         mkBtn(t("needs.send_back"), () => reviewGroupDialog(pCtx, item.rawItem, false), { iconName: "arrowLeft", action: "send-back" }),
-        compact ? null : mkBtn(commentLbl, () => reviewGroupComment(pCtx, item.rawItem), { iconName: "message", action: "comment" }),
+        compact ? null : mkBtn(commentLbl, () => (onOpenModal ? onOpenModal("comments") : reviewGroupComment(pCtx, item.rawItem)), { iconName: "message", action: "comment" }),
       ].filter(Boolean);
     }
 
@@ -2452,7 +2453,7 @@ export function renderSimpleHome(ctx, ov, {
 
   /** Renders media & file previews (images, videos, and extension badges for non-media files) as a clean horizontal strip. */
   const renderVisualMediaStrip = (item, mediaList) => {
-    const list = Array.isArray(mediaList) ? mediaList.filter(Boolean) : [];
+    const list = sortMediaAttachments(Array.isArray(mediaList) ? mediaList.filter(Boolean) : [], "latest");
     if (!list.length) return null;
     const strip = h("div", { class: "sf-media-strip", "data-sf-media-strip": "1" },
       ...list.map((m, idx) => renderMediaThumb(item, list, m, idx, 0, "sf-strip-item")));
@@ -2463,31 +2464,7 @@ export function renderSimpleHome(ctx, ov, {
   const updateCardCommentButton = (item, cnt) => {
     const cards = matchingCardsFor(item);
     if (!cards.length) return;
-    const nextTitle = cnt > 0 ? t("simple_feed.comments_n", { n: cnt }) : t("simple_feed.modal.tab_comments");
-    for (const cardEl of cards) {
-      const btn = cardEl.querySelector('[data-sf-action="open-comments"]');
-      if (!btn) continue;
-      if (btn.classList.contains("sf-meta-link-btn")) {
-        const lbl = btn.querySelector(".sf-meta-link-lbl");
-        if (lbl) lbl.textContent = nextTitle;
-        btn.title = nextTitle;
-        btn.setAttribute("aria-label", nextTitle);
-        continue;
-      }
-      btn.classList.toggle("is-empty", cnt <= 0);
-      btn.title = nextTitle;
-      btn.setAttribute("aria-label", nextTitle);
-      let cntEl = btn.querySelector(".sf-util-cnt");
-      if (cnt > 0) {
-        if (!cntEl) {
-          cntEl = h("span", { class: "sf-util-cnt" });
-          btn.appendChild(cntEl);
-        }
-        cntEl.textContent = String(cnt);
-      } else {
-        cntEl?.remove();
-      }
-    }
+    for (const cardEl of cards) updateCardCommentButtonInCard(cardEl, cnt);
   };
 
   /** Unified Research-Lines composer embedded in Reading & Waterfall card footers. */
@@ -2770,11 +2747,13 @@ export function renderSimpleHome(ctx, ov, {
 
   /** Zhihu-style centered floating modal with dual tabs: Comments & Attachments. */
   const openCommentsAttachmentsModal = (item, { initialTab = "comments", focusCommentId = null } = {}) => {
-    if (!item?.unitUid) return;
+    const groupId = item?.targetKind === "review_group" ? (item.reviewGroupId || item.rawItem?.id || "") : "";
+    if (!item?.unitUid && !groupId) return;
     document.querySelector(".sf-ca-backdrop")?.__sfCaClose?.();
     const pCtx = targetCtxFor(item);
     const cachedKey = `${item.projectId || currentProjectId}\n${item.unitUid}`;
-    let loadedUnit = unitDetailCache.get(cachedKey) || null;
+    let loadedUnit = item.unitUid ? (unitDetailCache.get(cachedKey) || null) : null;
+    let loadedGroup = groupId ? (item.rawItem || { id: groupId, title: item.title || groupId, comments: [] }) : null;
     let activeTab = initialTab === "attachments" ? "attachments" : "comments";
     let pendingFocusCommentId = focusCommentId ?? (item.kind === "comment" ? item.replyId : null);
     let modalSort = loadModalSort();
@@ -2793,9 +2772,10 @@ export function renderSimpleHome(ctx, ov, {
       return Array.isArray(item.media) ? item.media : [];
     };
 
-    const getCommentCount = () => (Array.isArray(loadedUnit?.comments)
-      ? loadedUnit.comments.length
-      : (Number(item.commentCount) || 0));
+    const getCommentCount = () => {
+      const list = groupId ? loadedGroup?.comments : loadedUnit?.comments;
+      return Array.isArray(list) ? list.length : (Number(item.commentCount) || 0);
+    };
 
     const commentsCntEl = h("span", { class: "sf-ca-tab-cnt" }, String(getCommentCount()));
     const attachCntEl = h("span", { class: "sf-ca-tab-cnt" }, String(getMediaList().length));
@@ -2871,7 +2851,7 @@ export function renderSimpleHome(ctx, ov, {
       bodyEl.classList.remove("is-comments");
       clear(bodyEl);
       const media = sortMediaAttachments(getMediaList(), modalSort);
-      if (!loadedUnit && !loadErr && !media.length) {
+      if (!groupId && !loadedUnit && !loadErr && !media.length) {
         bodyEl.appendChild(h("div", { class: "sf-ca-loading muted" }, icon("refresh", "sm"), t("action.loading")));
         return;
       }
@@ -2949,28 +2929,25 @@ export function renderSimpleHome(ctx, ov, {
     const renderCommentsPane = () => {
       bodyEl.classList.add("is-comments");
       clear(bodyEl);
-      if (!loadedUnit && !loadErr) {
-        bodyEl.appendChild(h("div", { class: "sf-ca-loading muted" }, icon("refresh", "sm"), t("action.loading")));
-        return;
+      if (groupId) {
+        bodyEl.appendChild(reviewGroupCommentsSection(pCtx, loadedGroup, {
+          heading: "h4", hideHeading: true, foldThreads: false, sort: modalSort, className: "sf-ca-comments-sec",
+          onChange: (fresh) => { if (item.rawItem) item.rawItem.comments = fresh; item.commentCount = fresh.length; syncCounts(); syncCardCommentLabel(fresh.length); },
+        }));
+      } else {
+        if (!loadedUnit && !loadErr) {
+          bodyEl.appendChild(h("div", { class: "sf-ca-loading muted" }, icon("refresh", "sm"), t("action.loading")));
+          return;
+        }
+        if (!loadedUnit) {
+          bodyEl.appendChild(h("div", { class: "sf-ca-empty muted" }, loadErr || t("comments.empty")));
+          return;
+        }
+        bodyEl.appendChild(commentsSection(loadedUnit, {
+          heading: "h4", hideHeading: true, foldThreads: false, sort: modalSort, className: "sf-ca-comments-sec", ctx: pCtx,
+          onChange: (fresh) => { loadedUnit.comments = fresh; item.commentCount = fresh.length; syncCounts(); syncCardCommentLabel(fresh.length); },
+        }));
       }
-      if (!loadedUnit) {
-        bodyEl.appendChild(h("div", { class: "sf-ca-empty muted" }, loadErr || t("comments.empty")));
-        return;
-      }
-      bodyEl.appendChild(commentsSection(loadedUnit, {
-        heading: "h4",
-        hideHeading: true,
-        foldThreads: false,
-        sort: modalSort,
-        className: "sf-ca-comments-sec",
-        ctx: pCtx,
-        onChange: (fresh) => {
-          loadedUnit.comments = fresh;
-          item.commentCount = fresh.length;
-          syncCounts();
-          syncCardCommentLabel(fresh.length);
-        },
-      }));
       if (pendingFocusCommentId != null) {
         const targetId = pendingFocusCommentId;
         pendingFocusCommentId = null;
@@ -3026,7 +3003,7 @@ export function renderSimpleHome(ctx, ov, {
       h("div", { class: "sf-ca-tabs", role: "tablist" }, tabCommentsBtn, tabAttachmentsBtn),
       h("div", { class: "sf-ca-head-right" },
         sortToggle,
-        item.unitUid ? h("code", { class: "sf-uid sf-ca-uid", title: item.title || item.unitUid }, item.unitUid) : null,
+        (item.unitUid || groupId) ? h("code", { class: "sf-uid sf-ca-uid", title: item.title || item.unitUid || groupId }, item.unitUid || groupId) : null,
         closeBtn)),
     item.title ? h("div", { class: "sf-ca-subhead", title: item.title }, item.title) : null,
     bodyEl);
@@ -3042,7 +3019,13 @@ export function renderSimpleHome(ctx, ov, {
     document.addEventListener("keydown", onKey);
     renderModalBody();
 
-    if (loadedUnit) {
+    if (groupId) {
+      apiFor(pCtx).reviewGroup?.(groupId)?.then((data) => {
+        if (closed || !data?.review) return;
+        loadedGroup = data.review; if (item.rawItem) Object.assign(item.rawItem, data.review);
+        item.commentCount = getCommentCount(); updateCardCommentButton(item, item.commentCount); renderModalBody();
+      }).catch(() => {});
+    } else if (loadedUnit) {
       const nextMediaCnt = getMediaList().length;
       const nextCommentCnt = getCommentCount();
       item.mediaCount = nextMediaCnt;
@@ -3146,7 +3129,7 @@ export function renderSimpleHome(ctx, ov, {
         h("div", { class: "sf-card-foot" },
           h("div", { class: "sf-card-meta" },
             h("span", { class: "sf-heat" }, t("simple_feed.heat_value", { n: heat })),
-            item.unitUid && item.commentCount > 0 ? h("button", {
+            (item.unitUid || item.reviewGroupId) && item.commentCount > 0 ? h("button", {
               type: "button",
               class: "ghost-btn xs sf-meta-link-btn",
               dataset: { sfAction: "open-comments" },
@@ -3451,10 +3434,8 @@ export function renderSimpleHome(ctx, ov, {
       }
     };
 
-    const openModal = (tab = "comments") => {
-      if (!canExpand) return;
-      openCommentsAttachmentsModal(item, { initialTab: tab });
-    };
+    const canOpenModal = Boolean(item.unitUid || (isGroup && (item.reviewGroupId || item.rawItem?.id)));
+    const openModal = (tab = "comments") => { if (canOpenModal) openCommentsAttachmentsModal(item, { initialTab: tab }); };
 
     const noteProject = item.projectId && item.projectId !== currentProjectId ? item.projectId : "";
     const reviewNoteTextEl = (item.kind === "acceptance" || item.kind === "approval" || item.kind === "delivery" || isGroup) && item.reviewNote
@@ -3619,6 +3600,7 @@ export function renderSimpleHome(ctx, ov, {
       ? item.branches.slice(0, 2).map((b) => h("span", { class: "sf-branch-chip", title: b }, b))
       : [];
 
+    const claimWidget = createClaimChecksCompact(item.claimChecks || item.rawItem?.claim_checks);
     const topMetaRow = h("div", { class: "sf-card-top" },
       h("div", { class: "sf-card-top-left" },
         item.unread ? h("i", { class: "sf-unread-dot" }) : null,
@@ -3626,6 +3608,7 @@ export function renderSimpleHome(ctx, ov, {
         h("span", { class: `sf-kind-pill ${KIND_TONE[item.kind] || ""}${isSetup ? " is-setup" : ""}`.trim() },
           isSetup ? icon("shield", "xs") : null,
           kindLabel(item)),
+        claimWidget?.pill || null,
         nodeStatusChip,
         ...setupLayerBadges(item),
         importanceBadge(item),
@@ -3648,13 +3631,14 @@ export function renderSimpleHome(ctx, ov, {
       h("div", { class: "sf-card-body" },
         h("div", { class: "sf-card-main" },
           topMetaRow,
+          claimWidget?.detail || null,
           h("h3", { class: "sf-card-title" }, highlightSearchText(displayItemTitle(item), highlightQuery)),
           reviewNoteEl,
           bodySlot)),
       h("div", { class: `sf-card-foot ${expanded ? "is-sticky" : ""}`.trim() },
         composer?.el || null,
         h("div", { class: `sf-card-actions${composer ? "" : " is-right"}` },
-          ...buildCardActions(item, card, { compact: false, onOpenModal: item.unitUid ? openModal : null, composer }),
+          ...buildCardActions(item, card, { compact: false, onOpenModal: canOpenModal ? openModal : null, composer }),
           cardUtilsEl,
           collapseBtn)));
     return card;
@@ -3705,7 +3689,7 @@ export function renderSimpleHome(ctx, ov, {
       onclick: (e) => { if (!e.target.closest("button, a, textarea, input")) openItem(item); },
       onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === card) { e.preventDefault(); openItem(item); } },
     }), item);
-    const wfOpenModal = item.unitUid ? (tab) => openCommentsAttachmentsModal(item, { initialTab: tab }) : null;
+    const wfOpenModal = (item.unitUid || (isGroup && (item.reviewGroupId || item.rawItem?.id))) ? (tab) => openCommentsAttachmentsModal(item, { initialTab: tab }) : null;
     const wfComposer = Boolean(item.unitUid) ? buildCardComposer(item, { compact: true }) : null;
     const wfActions = buildCardActions(item, card, {
       compact: true,
@@ -3739,11 +3723,13 @@ export function renderSimpleHome(ctx, ov, {
           : null)
       : null;
 
+    const wfClaimWidget = createClaimChecksCompact(item.claimChecks || item.rawItem?.claim_checks, { compact: true });
     const wfBody = h("div", { class: "sf-wf-body" },
       h("div", { class: "sf-card-badges" },
         cover ? h("span", { class: `sf-kind-pill ${KIND_TONE[item.kind] || ""}${isSetup ? " is-setup" : ""}`.trim() },
           isSetup ? icon("shield", "xs") : null,
           kindLabel(item)) : null,
+        wfClaimWidget?.pill || null,
         wfStatusChip,
         ...setupLayerBadges(item),
         importanceBadge(item),
@@ -3751,6 +3737,7 @@ export function renderSimpleHome(ctx, ov, {
         wfMembers.length > 1 ? h("span", { class: "sf-round-pill" }, t("simple_feed.group_members_n", { n: wfMembers.length })) : null,
         !projectScoped && item.projectName ? h("span", { class: "sf-proj-tag" }, `#${item.projectName}`) : null),
       h("h3", { class: "sf-wf-title" }, highlightSearchText(displayItemTitle(item), highlightQuery)),
+      wfClaimWidget?.detail || null,
       wfMembersEl);
     if (item.kind === "decision" && item.unitUid && wfComposer) {
       const wfOptHost = h("div", { class: "sf-decision-options-slot" });

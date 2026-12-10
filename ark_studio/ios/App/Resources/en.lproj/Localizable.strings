@@ -1,0 +1,85 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+"privacy_consent_title" = "Privacy Policy & Terms";
+"privacy_consent_body" = "Welcome to ARK Studio. Before you begin, please review our Privacy Policy and Terms of Service.\n\n• Self-hosted first: ARK Studio only connects to servers you explicitly pair or sign in to. We do not run central tracking or advertising servers.\n• On-demand permissions: Camera is requested only when scanning a pairing QR code; Local Network is used only when connecting to LAN servers.\n• Local security: Server tokens are encrypted in iOS Keychain on this device only. You can clear all local data or withdraw consent at any time in About & Legal.";
+"privacy_consent_declined_body" = "ARK Studio requires your agreement to the Privacy Policy and Terms of Service before connecting to any server. No data has been collected or transmitted.";
+"privacy_consent_review_again" = "Review Privacy Policy & Terms";
+"privacy_consent_agree" = "Agree & Continue";
+"privacy_consent_decline" = "Disagree";
+"privacy_consent_view_privacy" = "Read Privacy Policy";
+"privacy_consent_view_terms" = "Read Terms of Service";
+
+"servers_section_title" = "Saved Servers";
+"servers_empty_title" = "Connect to Your ARK Server";
+"servers_empty_body" = "Scan a pairing QR code from ARK Studio Desktop/Web or enter your self-hosted server address to sign in.";
+
+"action_scan_qr" = "Scan QR";
+"action_manual_login" = "Sign In Manually";
+"action_sign_in" = "Sign In";
+"action_sign_out" = "Sign Out";
+"action_relink" = "Re-link Tunnel";
+"action_verify_relink" = "Verify & Re-link";
+"action_open_workspace" = "Open Workspace";
+"action_servers" = "Servers";
+"action_cancel" = "Cancel";
+"action_continue" = "Continue";
+"action_continue_anyway" = "Continue Anyway";
+"action_done" = "Done";
+"action_open_settings" = "Open Settings";
+
+"login_server_section" = "Server Address";
+"login_account_section" = "Account";
+"login_username" = "Username";
+"login_password" = "Password";
+"login_read_only" = "Read-only session";
+
+"relink_section_title" = "New Quick Tunnel Address or Short Code";
+"relink_section_footer" = "ARK Studio verifies the new URL against this server's pinned P-256 key before moving your token.";
+
+"tunnel_confirm_nav_title" = "Confirm on Computer";
+"tunnel_confirm_title" = "Verify Pairing Code";
+"tunnel_confirm_body" = "Confirm that this 6-digit code matches the prompt on your ARK Studio server to finish pairing through Cloudflare Tunnel.";
+"tunnel_confirm_waiting" = "Waiting for confirmation…";
+
+"qr_scanner_hint" = "Point the camera at an ARK pairing or re-link QR code";
+"qr_permission_requesting" = "Requesting camera access…";
+"qr_permission_denied_title" = "Camera Access Needed";
+"qr_permission_denied_body" = "Enable Camera access in Settings to scan ARK pairing QR codes, or paste the pairing link instead.";
+"qr_paste_link_instead" = "Paste Pairing Link Instead";
+"qr_paste_short" = "Paste";
+"qr_paste_section_title" = "Pairing or Re-link URL";
+"qr_paste_section_footer" = "Paste an ARK QR link (#pair=… or #relink=…) to connect without the camera.";
+
+"insecure_http_title" = "Unencrypted Connection";
+"insecure_http_body" = "%@ uses plain HTTP over a public network. Credentials and tokens would travel unencrypted. Continue only if you trust this network.";
+
+"about_title" = "About & Legal";
+"about_version_label" = "Version";
+"about_channel_label" = "Distribution";
+"about_channel_store" = "App Store";
+"about_icp_filing" = "MIIT App ICP Filing";
+"about_icp_pending" = "Pending MIIT App Filing";
+"about_store_updates_hint" = "Updates for this App Store edition are managed through the App Store.";
+"about_legal_section" = "Legal Documents";
+"about_privacy_policy" = "Privacy Policy";
+"about_terms_of_service" = "Terms of Service";
+"about_data_summary_title" = "Privacy & Permissions Summary";
+"about_data_summary_body" = "• Personal Data: Server address, account username, pinned P-256 server key, and device session token are stored locally in iOS Keychain (ThisDeviceOnly) to connect to your self-hosted ARK server.\n• Camera: Requested on demand only when scanning a pairing QR code.\n• Local Network: Used only to reach self-hosted LAN servers.\n• Third-Party SDKs: None. Built exclusively with Apple system frameworks (SwiftUI, CryptoKit, AVFoundation, WebKit, Security).";
+"about_data_deletion_title" = "Account & Local Data";
+"about_data_deletion_body" = "Your workspace data lives on your own ARK server. Clearing local data removes all saved servers, Keychain tokens, WebView cookies/caches, and revokes privacy consent on this device.";
+"about_clear_local_data" = "Clear local data & withdraw consent";
+"about_clear_confirm_title" = "Clear all local data?";
+"about_clear_confirm_body" = "This removes all saved servers, tokens, cached pages, and privacy consent on this device. Your self-hosted ARK server data is not affected.";
+"about_clear_confirm_action" = "Clear & Sign Out";
+
+"error_title" = "Connection Error";
+"error_invalid_qr" = "This QR code does not contain a valid ARK server URL.";
+"error_invalid_server_url" = "Please enter a valid http(s) server URL or quick-tunnel short code.";
+"error_no_pinned_identity" = "This server does not have a pinned cryptographic identity. Please pair again.";
+"error_relink_wrong_server" = "This re-link QR belongs to a different ARK server.";
+"error_relink_server_not_found" = "No saved server matches this re-link QR code.";
+"error_identity_check_failed" = "Server identity verification failed (%@). Your token was not sent.";
+"error_session_expired" = "Your session has expired or was revoked. Please sign in again.";

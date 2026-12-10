@@ -114,13 +114,18 @@ type Account struct {
 	Proxy string `json:"proxy,omitempty"`
 	// Models: extra model ids the launch dialog offers with this account
 	// (a relay's models it does not list, or a subscription's new ones).
-	Models      []string `json:"models,omitempty"`
-	AllMembers  bool     `json:"all_members"`
-	Members     []string `json:"members,omitempty"`
-	AllProjects bool     `json:"all_projects"`
-	Projects    []string `json:"projects,omitempty"`
-	CreatedAt   string   `json:"created_at,omitempty"`
-	CreatedBy   string   `json:"created_by,omitempty"`
+	Models       []string `json:"models,omitempty"`
+	Scope        string   `json:"scope,omitempty"`
+	OwnerUserID  string   `json:"owner_user_id,omitempty"`
+	ProjectID    string   `json:"project_id,omitempty"`
+	APIKeySealed string   `json:"api_key_sealed,omitempty"`
+	APIKeyHint   string   `json:"api_key_hint,omitempty"`
+	AllMembers   bool     `json:"all_members"`
+	Members      []string `json:"members,omitempty"`
+	AllProjects  bool     `json:"all_projects"`
+	Projects     []string `json:"projects,omitempty"`
+	CreatedAt    string   `json:"created_at,omitempty"`
+	CreatedBy    string   `json:"created_by,omitempty"`
 }
 
 // Subscription reports an account that signs in (its own folder).
@@ -134,6 +139,10 @@ type Data struct {
 	// ServerDefaults: harness -> account id used when neither the launch
 	// nor the project names one ("" / missing = the server's own setup).
 	ServerDefaults map[string]string `json:"server_defaults,omitempty"`
+	// PersonalDefaults: owner user id -> harness -> personal account id.
+	PersonalDefaults map[string]map[string]string `json:"personal_defaults,omitempty"`
+	// PersonalPrefer: owner user id -> whether personal defaults beat project defaults.
+	PersonalPrefer map[string]bool `json:"personal_prefer,omitempty"`
 	// Proxy is the default proxy of every account without its own.
 	Proxy string `json:"proxy,omitempty"`
 	// ServerProxies: harness -> the proxy of the server's own setup's
@@ -200,6 +209,7 @@ func (d *Data) Forget(id string) {
 		p.Order, p.Exclude = without(p.Order, id), without(p.Exclude, id)
 		d.Switching[h] = p
 	}
+	d.forgetPersonal(id)
 }
 
 func without(list []string, id string) []string {
@@ -345,17 +355,24 @@ func Normalize(a Account) (Account, error) {
 		return a, err
 	}
 	a.Proxy = proxy
+	a, err = normalizeScope(a)
+	if err != nil {
+		return a, err
+	}
 	switch a.Method {
 	case MethodSubscription:
-		a.KeyEnv, a.BaseURL, a.KeyKind = "", "", ""
+		a.KeyEnv, a.BaseURL, a.KeyKind, a.APIKeySealed, a.APIKeyHint = "", "", "", "", ""
 	case MethodAPIKey:
 		a.KeyEnv = strings.TrimSpace(a.KeyEnv)
-		if !envRe.MatchString(a.KeyEnv) {
-			return a, errf(400, "MODEL_ACCOUNT_KEY_ENV",
-				"Enter the name of the environment variable that holds the key (letters, digits and _), not the key itself.")
-		}
-		if strings.HasPrefix(strings.ToUpper(a.KeyEnv), "ARK_") {
-			return a, errf(400, "MODEL_ACCOUNT_KEY_ENV", "ARK's own variables cannot hold a model key.")
+		a.APIKeySealed = strings.TrimSpace(a.APIKeySealed)
+		if a.APIKeySealed == "" || a.KeyEnv != "" {
+			if !envRe.MatchString(a.KeyEnv) {
+				return a, errf(400, "MODEL_ACCOUNT_KEY_ENV",
+					"Enter the name of the environment variable that holds the key (letters, digits and _), not the key itself.")
+			}
+			if strings.HasPrefix(strings.ToUpper(a.KeyEnv), "ARK_") {
+				return a, errf(400, "MODEL_ACCOUNT_KEY_ENV", "ARK's own variables cannot hold a model key.")
+			}
 		}
 		base, err := CheckBaseURL(a.BaseURL)
 		if err != nil {
@@ -415,18 +432,7 @@ func CleanModels(in []string) []string {
 // admins may use every account in the projects it is open to.  local: a
 // server without sign-in (the person at the computer).
 func Allowed(a Account, user, projectID string, admin, local bool) bool {
-	if local {
-		return true
-	}
-	member := a.AllMembers || admin
-	for _, m := range a.Members {
-		member = member || strings.EqualFold(m, user)
-	}
-	project := a.AllProjects
-	for _, p := range a.Projects {
-		project = project || p == projectID
-	}
-	return member && project
+	return AllowedFor(a, user, user, projectID, admin, local)
 }
 
 // Root is where account folders live: <private dir>/model-accounts (tests
@@ -662,7 +668,8 @@ func (l Login) Ready(a Account) bool {
 // LoginOf reads the account's state.  getenv is os.Getenv (tests replace it).
 func LoginOf(root string, a Account, getenv func(string) string) Login {
 	if !a.Subscription() {
-		return Login{KeyEnv: a.KeyEnv, KeySet: strings.TrimSpace(getenv(a.KeyEnv)) != "", BaseURL: a.BaseURL}
+		keySet := strings.TrimSpace(a.APIKeySealed) != "" || (a.KeyEnv != "" && strings.TrimSpace(getenv(a.KeyEnv)) != "")
+		return Login{KeyEnv: a.KeyEnv, KeySet: keySet, BaseURL: a.BaseURL}
 	}
 	dir := AccountDir(root, a)
 	if dir == "" {
@@ -759,6 +766,8 @@ func (a Account) Public() *pyjson.Object {
 		projects = append(projects, p)
 	}
 	return pyjson.NewObject("id", a.ID, "label", a.Label, "harness", a.Harness, "method", a.Method,
+		"scope", a.EffectiveScope(), "owner_user_id", a.OwnerUserID, "project_id", a.ProjectID,
+		"has_api_key", a.APIKeySealed != "", "api_key_hint", a.APIKeyHint,
 		"key_env", a.KeyEnv, "base_url", a.BaseURL, "key_kind", a.KeyKind, "config_dir", a.ConfigDir,
 		"imported", a.ConfigDir != "", "proxy", a.Proxy, "models", anyList(a.Models),
 		"all_members", a.AllMembers, "members", members, "all_projects", a.AllProjects, "projects", projects,
@@ -785,6 +794,8 @@ func (a Account) Option(l Login, isolated bool) *pyjson.Object {
 		reason = "key_missing"
 	}
 	out := pyjson.NewObject("id", a.ID, "label", a.Label, "harness", a.Harness, "method", a.Method,
+		"scope", a.EffectiveScope(), "owner_user_id", a.OwnerUserID, "project_id", a.ProjectID,
+		"has_api_key", a.APIKeySealed != "", "api_key_hint", a.APIKeyHint,
 		"ready", ready, "reason", reason, "kind", Kind(a, l), "base_url", l.BaseURLOf(a), "provider", l.Provider)
 	if a.Subscription() && !l.APIKey() {
 		out.Set("email", l.Email).Set("plan", l.Plan)
@@ -801,12 +812,15 @@ func (a Account) Option(l Login, isolated bool) *pyjson.Object {
 
 // Launch is what a session process gets from its account.
 type Launch struct {
-	ID, Label, Harness, Method string
-	Subscription               bool
+	ID, Label, Harness, Method, Scope string
+	Subscription                      bool
 	// Unset are removed from the session's environment first (keys of
 	// another sign-in that would win over the account's).
 	Unset []string
-	Env   [][2]string
+	// PreserveKeys are env keys (e.g., personal API keys) that Unset must
+	// not wipe unless explicitly replaced by Env.
+	PreserveKeys []string
+	Env          [][2]string
 	// Args go after `codex exec` (Codex provider settings).
 	Args []string
 	// ConfigDir is the account folder (CODEX_HOME / CLAUDE_CONFIG_DIR) of
@@ -864,7 +878,7 @@ func LaunchFor(root string, a Account, proxy string, isolated bool, getenv func(
 }
 
 func launchFor(root string, a Account, isolated bool, getenv func(string) string) (*Launch, error) {
-	l := &Launch{ID: a.ID, Label: a.Label, Harness: a.Harness, Method: a.Method, Subscription: a.Subscription()}
+	l := &Launch{ID: a.ID, Label: a.Label, Harness: a.Harness, Method: a.Method, Scope: a.EffectiveScope(), Subscription: a.Subscription()}
 	if a.Harness == HarnessAntigravity { // its folder is an argument (antigravity.go)
 		if a.Subscription() && isolated {
 			return nil, ErrIsolated(a)
@@ -892,7 +906,10 @@ func launchFor(root string, a Account, isolated bool, getenv func(string) string
 		}
 		return l, nil
 	}
-	value := strings.TrimSpace(getenv(a.KeyEnv))
+	value, err := ResolveAPIKey(a, getenv)
+	if err != nil {
+		return nil, err
+	}
 	if value == "" {
 		return nil, errf(409, "MODEL_ACCOUNT_KEY_MISSING",
 			"The key variable %s of %s is not set on the server.", a.KeyEnv, a.Label)
@@ -901,8 +918,12 @@ func launchFor(root string, a Account, isolated bool, getenv func(string) string
 		// The provider entry of a config.toml, given as -c overrides: the
 		// session keeps its own Codex home (history, profiles) and nothing
 		// is written where an isolated account could not read it.
+		envKey := a.KeyEnv
+		if envKey == "" {
+			envKey = a.KeyTarget()
+		}
 		l.Unset = append(l.Unset, codexKeyEnvs...)
-		l.Env = append(l.Env, [2]string{a.KeyEnv, value})
+		l.Env = append(l.Env, [2]string{envKey, value})
 		base := a.BaseURL
 		if base == "" {
 			base = DefaultOpenAIBase
@@ -913,7 +934,7 @@ func launchFor(root string, a Account, isolated bool, getenv func(string) string
 			"-c", "model_provider=" + tomlString(pid),
 			"-c", prefix + "name=" + tomlString(a.Label),
 			"-c", prefix + "base_url=" + tomlString(base),
-			"-c", prefix + "env_key=" + tomlString(a.KeyEnv),
+			"-c", prefix + "env_key=" + tomlString(envKey),
 			"-c", prefix + "wire_api=" + tomlString("responses"),
 		}
 		return l, nil
@@ -924,7 +945,7 @@ func launchFor(root string, a Account, isolated bool, getenv func(string) string
 	}
 	l.Unset = append(l.Unset, spec.KeyEnvs...)
 	name := a.KeyTarget()
-	if a.KeyEnv != name {
+	if a.KeyEnv != "" && a.KeyEnv != name {
 		l.Unset = append(l.Unset, a.KeyEnv) // passed on under the name the CLI reads
 	}
 	l.Env = append(l.Env, [2]string{name, value})
@@ -959,58 +980,3 @@ func QuotaExhausted(text string) bool {
 
 // Now is the clock of CreatedAt (tests replace it).
 var Now = func() time.Time { return time.Now().UTC() }
-
-// ---------------------------------------------------------------- login
-
-// Login modes of a Codex account: "device" (a code to enter on another
-// device, `codex login --device-auth`; works on a remote server) or
-// "browser" (`codex login`, which opens a page that calls back to this
-// computer).  Claude Code always shows a link and asks for the code.
-const (
-	LoginDevice  = "device"
-	LoginBrowser = "browser"
-)
-
-// LoginCommand is the sign-in of a subscription account: the CLI's
-// arguments (after the program, which is the harness), the environment to
-// add and the variables to remove (other sign-ins that would win).
-func LoginCommand(a Account, dir, mode, proxy string) (args, env, unset []string, err error) {
-	if !a.Subscription() {
-		return nil, nil, nil, errf(400, "MODEL_ACCOUNT_METHOD", "Only subscription accounts sign in.")
-	}
-	spec, ok := SpecOf(a.Harness)
-	if !ok || !spec.Subscription {
-		return nil, nil, nil, errHarness()
-	}
-	if spec.HomeEnv != "" {
-		env = []string{spec.HomeEnv + "=" + dir}
-	}
-	unset = append([]string(nil), spec.KeyEnvs...)
-	switch a.Harness {
-	case HarnessCodex:
-		args = []string{"login", "--device-auth"}
-		if mode == LoginBrowser {
-			args = []string{"login"}
-		}
-	case HarnessClaude:
-		args = []string{"/login"}
-	case HarnessGemini:
-		// Gemini CLI has no login command: its first start asks for the
-		// Google sign-in.  NO_BROWSER prints the link and reads the
-		// authorization code from the terminal.
-		args = nil
-		env = append(env, "NO_BROWSER=true", "GEMINI_DEFAULT_AUTH_TYPE="+geminiAuthGoogle, "GEMINI_CLI_TRUST_WORKSPACE=true")
-	case HarnessOpenCode:
-		args = []string{"auth", "login"}
-	case HarnessAntigravity:
-		var more []string
-		args, more, unset = AntigravityLoginCommand(dir, headlessServer())
-		env = append(env, more...)
-	}
-	pu, pe := proxyEnv(proxy, a.Proxy == ProxyDirect)
-	unset = append(unset, pu...)
-	for _, kv := range pe {
-		env = append(env, kv[0]+"="+kv[1])
-	}
-	return args, env, unset, nil
-}

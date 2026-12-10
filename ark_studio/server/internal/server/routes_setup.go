@@ -93,10 +93,7 @@ func (c *reqCtx) setupViewerFromPerm(perm, host, source string) *setup.Viewer {
 		if scope == "" {
 			scope = "read"
 		}
-		capRank, ok := org.PermissionRank[scope]
-		if !ok {
-			capRank = 1
-		}
+		capRank := org.TokenSetupRank(scope)
 		rank = min(rank, capRank)
 		kind = "personal"
 	} else if c.app.Auth() == nil {

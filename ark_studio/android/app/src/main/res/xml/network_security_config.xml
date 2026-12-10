@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (c) 2026 Raymon Yip (MasterYip).
+  SPDX-License-Identifier: AGPL-3.0-only
+
+  ARK Studio connects to user-selected self-hosted servers (including LAN IPs
+  and local SSH tunnels such as http://192.168.0.10:8890 or http://127.0.0.1).
+  Android network-security-config domain-config only matches DNS hostnames and
+  cannot express private IPv4/IPv6 CIDR blocks, so cleartext remains enabled in
+  base-config while the app warns users before sending credentials over plain
+  HTTP outside private networks and trusts only system root CAs.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

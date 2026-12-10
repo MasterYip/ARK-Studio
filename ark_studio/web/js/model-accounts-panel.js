@@ -324,9 +324,9 @@ function limitsLine(limits) {
   const lines = rateLimitLines(limits, { t, when });
   if (!lines.length) return null;
   return h("span", { class: "account-limits", "data-model-account-limits": "", title: t("model_accounts.limits.title", { time: limits.at ? when(limits.at) : "" }) },
-    icon("clock", "sm"), h("span", null, lines.join(" · ")));
+    icon("clock", "sm"), h("span", null, lines.join(" · ")),
+    limits.live_stream ? h("span", { class: "quota-live-badge", "data-quota-live-stream": "" }, t("model_accounts.limits.live")) : null);
 }
-
 function kindChip(kind, harness = "") {
   const text = kindLabel(kind, t, harness);
   if (!text) return null;

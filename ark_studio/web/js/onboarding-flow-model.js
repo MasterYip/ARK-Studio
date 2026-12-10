@@ -125,6 +125,9 @@ export function computeOnboardingFlow({
       autoStep: "done",
       stepIndex: PHASE1_STEPS.length,
       steps: PHASE1_STEPS.map((id) => ({ id, done: true, active: false, reachable: false })),
+      visibleSteps: PHASE1_STEPS.map((id, idx) => ({ id, index: idx, done: true, active: false, reachable: false })),
+      visibleStepNumber: PHASE1_STEPS.length,
+      visibleStepTotal: PHASE1_STEPS.length,
       availableSteps: [],
       canGoBack: false,
       prevStep: null,
@@ -178,6 +181,13 @@ export function computeOnboardingFlow({
     };
   });
 
+  const visibleSteps = steps
+    .filter((s) => s.id !== "ark_config" || includeArkConfig)
+    .map((s, idx) => ({ ...s, index: idx }));
+  const visibleStepIdx = visibleSteps.findIndex((s) => s.id === step);
+  const visibleStepNumber = visibleStepIdx >= 0 ? visibleStepIdx + 1 : 0;
+  const visibleStepTotal = visibleSteps.length;
+
   return {
     locked: true,
     phase: "setup",
@@ -185,6 +195,9 @@ export function computeOnboardingFlow({
     autoStep,
     stepIndex,
     steps,
+    visibleSteps,
+    visibleStepNumber,
+    visibleStepTotal,
     availableSteps,
     canGoBack: Boolean(prevStep),
     prevStep,

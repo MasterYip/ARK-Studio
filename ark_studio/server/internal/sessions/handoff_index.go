@@ -94,6 +94,10 @@ func historyMessageText(raw []byte, depth int) (string, string) {
 			}
 			return e.Role, textContent(e.Content)
 		}
+	case "final", "text":
+		if e.Text != "" {
+			return "assistant", e.Text
+		}
 	}
 	if e.Event == "result" && len(e.Result) > 0 {
 		var r struct{ Response string }

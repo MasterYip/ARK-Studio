@@ -15,7 +15,7 @@ export function mapPage(ctx, content) {
         h("p", { class: "page-sub" }, t("map.subtitle"))),
       h("div", { class: "head-actions" },
         h("button", { class: "ghost-btn", onclick: () => ctx.openAssistant() }, icon("check", "sm"), t("assistant.title")),
-        h("button", { class: "primary-btn", disabled: ctx.readOnly || undefined, onclick: () => ctx.openCreate({ type: "claim" }) }, icon("plus", "sm"), newTypeLabel("claim")))),
+        h("button", { class: "primary-btn", "data-telemetry": "action:create:new", "data-telemetry-variant": "claim", disabled: ctx.readOnly || undefined, onclick: () => ctx.openCreate({ type: "claim" }) }, icon("plus", "sm"), newTypeLabel("claim")))),
     h("div", { class: "toolbar" },
       viewToggle(S.view, [["graph", t("view.graph"), "graph"], ["list", t("view.list"), "list"], ["gantt", t("view.gantt"), "gantt"]], (v) => {
         if (v === "gantt") ctx.setView("gantt"); else ctx.setView(v);

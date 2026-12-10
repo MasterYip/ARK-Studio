@@ -6,6 +6,49 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.3.9] - 2026-12-10
+
+### Changed
+
+- **Agent sessions no longer use member Linux accounts (`T-0558`)**: the `LinuxAccount` launch hook is empty, launch/feed/launch-state no longer check Linux accounts, the Admin assignment UI is removed, and an upgraded `session_linux_isolation=1` is reset to off. Members configure their own coding-agent accounts instead; terminal shells keep their separate Linux-account link.
+
+### Fixed
+
+- Cards no longer show the literal word `null` when a media/date/assignee field arrives as the string `null`/`None`/`undefined`; those values are treated as empty (`T-0560`).
+
+## [2.3.8] - 2026-12-10
+
+### Security
+
+- **Release-blocking audit fixes (`T-0542`, `F-0115`)**:
+  - Public export now passes: `ACKNOWLEDGEMENTS.md` hosts are allowlisted; the approval-backfill script no longer embeds a maintainer path and uses WAL-safe SQLite backups with `BEGIN IMMEDIATE` re-verification.
+  - Personal model accounts are pinned to personal scope/owner; `key_env` is rejected so a member cannot exfiltrate server environment variables through a custom `base_url`.
+  - Existing organizations migrate to explicit Linux session isolation; an assigned Linux account is enforced even when the org-wide default is off.
+  - `settings:write` no longer grants project writes; `admin`-scoped personal tokens can only be minted by an organization admin.
+  - Review groups now make their kind authoritative for the open round, so an acceptance send-back on an approval round is no longer recorded as accepted.
+  - Queue-mode steer and `interrupting` turns no longer write into stdin; Token Curve legend menus and inline comment buttons are fixed.
+
+### Performance
+
+- **Board / Busy / transcript caching (`T-0540`, `X-0033`)**:
+  - 14-project My Board p50 dropped from 2,250.9 ms to 24.1 ms; 8-way burst from 3,381.1 ms to 79.1 ms.
+  - `/api/agent/v1/updates` 147.2 ms → ~1–2 ms; `/api/agent/v1/context` 287.8 ms → ~2 ms in the isolated benchmark (production cold-cache ~40–50 ms).
+  - Added `TestPerfRatchet` ceilings and wired them into `verify_consistency.sh` so regressions fail the gate.
+
+### Added
+
+- **DS-Bot high-value adoptions (`T-0518`)**: delivery claim verification, read-only Side Ask for running sessions, generic ACP engine registry with passive quota refresh, native `ark-server mcp` tools with `expected_hash`/offset pagination, and zero-wakeup notes with idempotency keys.
+- **Android vc86 (`T-0537`)**: streaming performance, session-style Assistant timeline, multi-term fuzzy search, 3D map exit, newest-first media galleries and the store/direct distribution flavors with privacy/ICP metadata (`T-0523`).
+- **Android post-2.3.7 audit fixes (`T-0548`)**: P1/P2 mobile defects (streaming, search, media, board, scroll) plus a 4-layer monotonic APK performance ratchet and anti-jank/loop gate guards (`vc87`).
+- **Promo video v16 sources and tools** under `misc/promo-video` (`T-0278`).
+
+### Fixed
+
+- GPU panel no longer accumulates failed jobs; failed tasks only count in `gpu.failed`/health, while running and queued jobs stay visible (`T-0551`).
+- Image preview right-click menu now paints above the lightbox overlay, restoring Copy image / Copy link / Download / Save as (`T-0555`).
+- An explicitly chosen stopped session can be continued by task handoff again; the suggestion list still offers only open/recent sessions (`T-0552`).
+- Session-token tests now match the non-expiring `sessionTokenTTL=0` behavior.
+
 ## [2.3.7] - 2026-12-08
 
 ### Changed

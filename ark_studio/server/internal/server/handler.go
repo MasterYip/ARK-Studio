@@ -157,7 +157,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = c.doGet()
 	case http.MethodPost:
 		err = c.doPost()
-	case http.MethodPatch, http.MethodDelete:
+	case http.MethodPatch, http.MethodPut, http.MethodDelete:
 		err = c.doPatchDelete()
 	case http.MethodOptions:
 		c.doOptions()

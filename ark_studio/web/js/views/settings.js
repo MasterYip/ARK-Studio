@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip).
 // SPDX-License-Identifier: AGPL-3.0-only
 import { sessionNoticesPanel, systemNotificationsPanel } from "../session-notices-panel.js";
+import { SESSION_STEER_MODES, sessionSteerMode, writeSessionSteerMode } from "../session-steer-pref.js";
 import { h, clear, fmtDate, relativeTime, copyText } from "../dom.js";
 import { t, hasKey, localizeServer } from "../i18n.js";
 
@@ -39,6 +40,7 @@ import { foldSection } from "../fold-section.js";
 import { settingsViewKey } from "../settings-sync-model.js";
 import { renderSkillsPanel } from "../skills-panel.js";
 import { renderProvidersPanel, renderWorktreesPanel } from "../providers-panel.js";
+import { renderACPEnginesSection } from "../acp-engines-panel.js";
 import { renderAdminPanel } from "../admin-panel.js";
 import { renderMembersPanel, renderInviteSignupSetting } from "../invites.js";
 import { canManageInvites } from "../invites-model.js";
@@ -77,6 +79,7 @@ import {
   personalAssistantFieldState, personalAssistantKeyState, projectAssistantFieldState,
 } from "../assistant-inherit-model.js";
 import { projectModelAccountsPanel } from "../model-accounts-panel.js";
+import { personalModelAccountsPanel } from "../personal-model-accounts-panel.js";
 import { markerSettingsPanel } from "./settings-markers.js";
 import { linesPanel, schedulesPanel } from "./settings-lines.js";
 import { appearancePanel } from "../appearance-panel.js";
@@ -90,7 +93,7 @@ import { userBadge } from "../users.js";
 import { cachePanel } from "../cache-panel.js";
 import { pluginsPanel } from "../plugins-panel.js";
 import { projectStoragePanel } from "../project-storage-panel.js";
-import { aboutOverviewCard, aboutUpdateBlock, appOverviewCard, appSettingsPanel, settingsScopeLine } from "../about.js";
+import { aboutAcknowledgements, aboutOverviewCard, aboutUpdateBlock, appOverviewCard, appSettingsPanel, settingsScopeLine } from "../about.js";
 import { createLocalWorkerSettingsPanel } from "../remote-worker-card.js";
 import { setupHealthCard } from "./setup-health.js";
 import { inDesktopApp } from "../desktop-update-model.js";
@@ -2854,98 +2857,6 @@ export function renderSettings(host, ctx) {
         h("span", null, t("settings.account_switch_hint")))
       : null);
 
-  // -------------------------------------------------- personal Linux account
-  const linuxState = { data: null, loading: false };
-  const linuxSelect = h("select", { class: "select" });
-  const linuxStatus = h("span", { class: "settings-status" });
-  const linuxNote = h("div", { class: "settings-footnote" });
-  const linuxTest = h("button", { class: "ghost-btn sm", type: "button", disabled: true },
-    icon("check", "sm"), t("settings.linux_test"));
-  function renderLinuxAccount() {
-    const data = linuxState.data || {};
-    const capability = data.capability || {};
-    const assigned = data.assigned || [];
-    clear(linuxSelect);
-    for (const account of assigned) {
-      linuxSelect.append(h("option", {
-        value: account, selected: account === data.selected,
-      }, account));
-    }
-    linuxTest.disabled = !assigned.length;
-    linuxSelect.disabled = !assigned.length;
-    clear(linuxStatus);
-    clear(linuxNote);
-    linuxStatus.append(h("span", {
-      class: `pill ${data.selected ? "ok" : "warn"}`.trim(),
-    }, data.selected ? data.selected : t("settings.linux_not_selected")));
-    if (capability.linux === false) {
-      linuxNote.append(icon("info", "sm"), h("span", null,
-        h("b", null, t("common.sentence_lead", { text: t("settings.linux_only") })),
-        t("settings.linux_capability_hint")));
-    } else if (!assigned.length) {
-      linuxNote.append(icon("info", "sm"), h("span", null,
-        t("settings.linux_no_assignment")));
-    } else {
-      linuxNote.append(icon("shield", "sm"), h("span", null,
-        h("b", null, t("common.sentence_lead", { text: t("settings.linux_selected_hint") })),
-        t("settings.linux_sudo_hint")));
-    }
-  }
-  async function loadLinuxAccount() {
-    try {
-      const response = await api.personalEnvironment();
-      linuxState.data = response.settings || {};
-    } catch (err) {
-      linuxState.data = {};
-      ctx.toast(err.message, "err");
-    }
-    renderLinuxAccount();
-  }
-  async function saveLinuxAccount() {
-    try {
-      const response = await api.savePersonalEnvironment({
-        linux_account: linuxSelect.value || "",
-      });
-      linuxState.data = response.settings || linuxState.data;
-      renderLinuxAccount();
-      ctx.toast(t("settings.linux_saved"), "ok");
-      return true;
-    } catch (err) { ctx.toast(err.message, "err"); return false; }
-  }
-  linuxTest.addEventListener("click", async () => {
-    linuxTest.disabled = true;
-    try {
-      const result = await api.savePersonalEnvironment({
-        test: true, linux_account: linuxSelect.value || "",
-      });
-      const tested = result.settings || result;
-      ctx.toast(`${t("settings.linux_test_ok")} · ${tested.account}` +
-        (tested.home ? ` · ${tested.home}` : ""), "ok");
-    } catch (err) {
-      ctx.toast(`${t("settings.linux_test_failed")}: ${err.message}`, "err");
-    } finally {
-      linuxTest.disabled = !(linuxState.data?.assigned || []).length;
-    }
-  });
-  const linuxPanel = h("section", { class: "panel settings-panel" },
-    h("div", { class: "panel-head" },
-      h("h3", null, t("settings.linux_account")),
-      h("div", { class: "panel-head-actions" }, linuxStatus,
-        h("button", {
-          class: "ghost-btn sm", type: "button",
-          onclick: () => loadLinuxAccount(),
-        }, icon("refresh", "sm"), t("admin.refresh")))),
-    h("div", { class: "settings-list" },
-      h("div", { class: "settings-row" },
-        h("div", { class: "settings-row-main" },
-          h("div", { class: "settings-row-title" }, t("settings.linux_account")),
-          h("div", { class: "settings-row-desc" }, t("settings.linux_hint"))),
-        h("div", { class: "settings-row-control" }, linuxSelect, linuxTest))),
-    linuxNote);
-  registerSave("environment", { section: "environment", label: t("settings.linux_account"),
-    save: saveLinuxAccount, discard: () => renderLinuxAccount(), root: linuxSelect });
-  loadLinuxAccount();
-
   const adminPanel = isOrgAdmin ? renderAdminPanel(ctx) : null;
 
   const deleteProjectName = h("input", {
@@ -3396,12 +3307,13 @@ export function renderSettings(host, ctx) {
       build ? [h("dt", null, t("about.build")), h("dd", null, h("code", null, build))] : null),
     aboutUpdateBlock(),
     aboutAffiliations(),
+    aboutAcknowledgements(aboutLink),
     h("div", { class: "settings-about-links" },
       aboutLink(t("about.repository"), "/ARK-Studio", "git"),
       aboutLink(t("about.latest_release"), "/ARK-Studio/releases/latest", "download"),
       aboutLink(t("about.documentation"), "/ARK-Studio/blob/main/docs/README.md", "book"),
       aboutLink(t("about.issues"), "/ARK-Studio/issues", "message"),
-      aboutLink(t("about.attribution"), "/ARK-Studio/blob/main/docs/agents/skills-attribution.md", "info")));
+      aboutLink(t("about.attribution"), "/ARK-Studio/blob/main/ACKNOWLEDGEMENTS.md", "info")));
 
   // Stored agent session transcripts are opt-in per download (docs/guide/project-export.md).
   // In the app the click goes through download-link.js (save dialog, progress).
@@ -3818,10 +3730,35 @@ export function renderSettings(host, ctx) {
             h("b", null, t(`tasks.launcher.access_${mode}_title`)),
             h("small", null, t(`tasks.launcher.access_${mode}_line`))));
       }));
+    const steerStatus = h("span", { class: "settings-status" });
+    const steerGroupName = `settings-session-steer-${Date.now()}`;
+    let currentSteer = sessionSteerMode();
+    const steerInputs = new Map();
+    const steerChoices = h("div", { class: "launch-access", role: "radiogroup", "aria-label": t("settings.session_defaults.steer_label") },
+      ...SESSION_STEER_MODES.map((mode) => {
+        const radio = h("input", {
+          type: "radio", name: steerGroupName, value: mode, checked: mode === currentSteer,
+          "data-session-steer-mode": mode,
+          onchange: () => {
+            if (!radio.checked) return;
+            currentSteer = writeSessionSteerMode(mode);
+            steerStatus.textContent = t("toast.saved");
+          },
+        });
+        steerInputs.set(mode, radio);
+        return h("label", { class: "launch-access-option" },
+          radio,
+          h("span", null,
+            h("b", null, t(`settings.session_defaults.steer_${mode}_title`)),
+            h("small", null, t(`settings.session_defaults.steer_${mode}_hint`))));
+      }));
     return h("section", { class: "panel settings-panel", "data-session-defaults": "" },
       h("div", { class: "panel-head" }, h("h3", null, t("settings.session_defaults.title")), status),
       h("p", { class: "settings-lead" }, t("settings.session_defaults.lead")),
-      choices);
+      choices,
+      h("div", { class: "panel-head", style: "margin-top:16px" }, h("h4", null, t("settings.session_defaults.steer_title")), steerStatus),
+      h("p", { class: "settings-lead" }, t("settings.session_defaults.steer_lead")),
+      steerChoices);
   }
 
   const projectOnly = (panels) => (hasProject ? panels : []);
@@ -3838,7 +3775,8 @@ export function renderSettings(host, ctx) {
     profile: profilePanels,
     account: [accountPanel],
     // Own Linux account for terminals: servers with sign-in only.
-    environment: [linuxPanel, ...(!sessionInfo.local && sessionInfo.authenticated ? [terminalAccountPanel()] : [])],
+    environment: !sessionInfo.local && sessionInfo.authenticated ? [terminalAccountPanel()] : [],
+    personalAgents: [personalModelAccountsPanel(ctx), personalAgentsPanel],
     display: [appearancePanel(ctx.S.session?.user || "local")],
     uiTheme: [personalPaletteEditor.panel],
     homeFilter: projectOnly([homeFilterPanel(ctx)]),
@@ -3864,7 +3802,6 @@ export function renderSettings(host, ctx) {
     skills: projectOnly([skillsPanel]),
     worktrees: projectOnly([worktreesPanel]),
     assistant: projectOnly([assistantPanel]),
-    personalAgents: projectOnly([personalAgentsPanel]),
     sessionDefaults: projectOnly([sessionDefaultsPanel()]),
     localWorker: projectOnly([createLocalWorkerSettingsPanel({ api, copyText, toast: ctx.toast })]),
     personalAgentRules: projectOnly([agentRulesPanel(ctx, "personal")]),
@@ -3899,7 +3836,7 @@ export function renderSettings(host, ctx) {
         }
       },
     })]),
-    providers: operator([providersPanel]),
+    providers: operator([providersPanel, renderACPEnginesSection()]),
     gpu: operator([gpuPanel]),
     tunnel: operator([tunnelSection]),
     // Remote access: a local ARK (or the desktop app) becomes a small server.
@@ -3915,6 +3852,7 @@ export function renderSettings(host, ctx) {
   const tabMeta = {
     common: { label: t("settings.tab.common"), icon: "home", hint: t("settings.tab.common_hint") },
     profile: { label: t("settings.tab.profile"), icon: "user", hint: t("settings.tab.profile_hint") },
+    personalAgents: { label: t("settings.personal_agents"), icon: "cpu", hint: t("settings.personal_agents_tab_hint") },
     display: { label: t("settings.tab.display"), icon: "sun", hint: t("settings.tab.display_hint") },
     notifications: { label: t("settings.tab.notifications"), icon: "inbox", hint: t("settings.tab.notifications_hint") },
     projects: { label: t("settings.tab.projects"), icon: "folder", hint: t("settings.tab.projects_hint") },

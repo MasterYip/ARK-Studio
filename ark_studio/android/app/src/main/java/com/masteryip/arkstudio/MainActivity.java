@@ -42,6 +42,7 @@ import com.masteryip.arkstudio.data.ServerUrl;
 import com.masteryip.arkstudio.data.SessionStatus;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.platform.Notifications;
+import com.masteryip.arkstudio.platform.PrivacyConsent;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
@@ -121,6 +122,10 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         createdNightPref = ThemeGuard.savedNightMode(this);
         createdNightMask = ThemeGuard.currentNightMask(this);
+        PrivacyConsent.gateLaunch(this, () -> continueOnCreate(savedInstanceState));
+    }
+
+    private void continueOnCreate(Bundle savedInstanceState) {
         Notifications.sync(this);
         Notifications.checkSoon(this);
         com.masteryip.arkstudio.update.UpdateWorker.sync(this);

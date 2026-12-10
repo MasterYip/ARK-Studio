@@ -424,7 +424,7 @@ func (s *Store) createUnitIn(ctx context.Context, outer *wtx, data *pyjson.Objec
 			return 0, err
 		}
 	}
-	needs := needsTransition("", typeName, status, false)
+	needs := needsTransition("", typeName, status, false, "")
 	if needs != "" {
 		tags = append(tags, needsNS+":"+needs)
 	}
@@ -664,12 +664,9 @@ func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string
 		if err := refuseMoved(row); err != nil { // move.go
 			return err
 		}
-		// A text editor can condition a field change on its last observed value.
-		// Keep the comparison and write in this transaction.
-		for _, field := range []string{"title", "body"} {
-			if expected, ok := patch.Get("expected_" + field); ok && patch.Has(field) && expected != row.Str(field) {
-				return ErrUnitTextConflict
-			}
+		// Optimistic concurrency guards (expected_title, expected_body, expected_hash).
+		if err := checkUnitOptimisticLock(patch, row); err != nil {
+			return err
 		}
 		unitID = row.Int("id")
 		w.units = []int64{unitID}
@@ -735,7 +732,15 @@ func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string
 			return err
 		}
 		typeName, status, importance := pick(tags, "type"), pick(tags, "status"), pick(tags, "importance")
-		needs := needsTransition(oldNeeds, typeName, status, row.Int("archived") != 0)
+		prevReviewKind := ReviewKindAcceptance
+		if oldNeeds == "review" && status != "review" {
+			if k, _, err := openRoundKind(ctx, q, unitID); err != nil {
+				return err
+			} else if k != "" {
+				prevReviewKind = k
+			}
+		}
+		needs := needsTransition(oldNeeds, typeName, status, row.Int("archived") != 0, prevReviewKind)
 		if needs != "" {
 			tags = append(tags, needsNS+":"+needs)
 		}
@@ -868,14 +873,6 @@ func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string
 		if err := writeTags(ctx, q, unitID, tags); err != nil {
 			return err
 		}
-		prevReviewKind := ReviewKindAcceptance
-		if oldNeeds == "review" && needs != "review" {
-			if k, _, err := openRoundKind(ctx, q, unitID); err != nil {
-				return err
-			} else if k != "" {
-				prevReviewKind = k
-			}
-		}
 		if err := reviewTransition(w, unitID, oldNeeds, needs, body, actor, reviewNote, reviewKind); err != nil {
 			return err
 		}
@@ -885,11 +882,7 @@ func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string
 			case oldNeeds == "review" && needs == "accepted":
 				ownerAction = "accepted"
 			case oldNeeds == "review" && needs == "sent-back":
-				if prevReviewKind == ReviewKindApproval && status == "active" {
-					ownerAction = "accepted"
-				} else {
-					ownerAction = "sent_back"
-				}
+				ownerAction = "sent_back"
 			case oldNeeds == "decision" && needs == "decided":
 				ownerAction = "decided"
 			}
@@ -968,7 +961,7 @@ func syncNeeds(w *wtx, row sqlitedb.Row, archived bool, actor string) error {
 		return err
 	}
 	old := needsOf(tags)
-	next := needsTransition(old, row.Str("type"), row.Str("status"), archived)
+	next := needsTransition(old, row.Str("type"), row.Str("status"), archived, "")
 	if next == old {
 		return nil
 	}

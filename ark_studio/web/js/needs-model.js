@@ -982,7 +982,7 @@ export function historyFromUnit(unit = {}) {
   const value = needsValueOf(unit.tags);
   return {
     kind: unit.type === "decision" ? "decision" : "review", key: `u:${unit.uid}`, uid: unit.uid, title: unit.title || "",
-    type: unit.type || "", state: value, at: unit.updated_at || "", who: unit.assignee_effective || unit.assignee || "",
+    type: unit.type || "", status: unit.status || "", review_kind: unit.review_kind || "", state: value, at: unit.updated_at || "", who: unit.assignee_effective || unit.assignee || "",
     assignee_effective: unit.assignee_effective || unit.assignee || "",
     branches: (unit.tags || []).filter((tag) => typeof tag === "string" && tag.startsWith("branch:")).map((tag) => tag.slice(7)),
   };

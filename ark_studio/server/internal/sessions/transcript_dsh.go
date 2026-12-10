@@ -178,6 +178,8 @@ func (b *transcriptBuilder) dshEventLine(line string, at any) bool {
 		if !dshBrokenRe.MatchString(text) {
 			return false
 		}
+		b.seenDsh = true
+		b.turnHarness = "dsh"
 		if m := dshBrokenCallIDRe.FindStringSubmatch(text); m != nil {
 			if tool := b.tools["dsh-"+m[1]]; tool != nil && tool.Value("status") == "running" &&
 				strings.Contains(text, `"tool_result"`) {
@@ -186,18 +188,32 @@ func (b *transcriptBuilder) dshEventLine(line string, at any) bool {
 		}
 		return true
 	}
+	return b.dshEventObj(obj, at)
+}
+
+func (b *transcriptBuilder) dshEventObj(obj *pyjson.Object, at any) bool {
+	inDSHTurn := b.turnHarness == "dsh" || (b.turnHarness == "" && b.dshMode)
 	switch pytext.Lower(strOr(obj.Value("type"))) {
 	case "session":
-		if !obj.Has("sessionId") && !obj.Has("cwd") && !pyjson.Truthy(obj.Value("truncated")) {
+		if !obj.Has("sessionId") && !(inDSHTurn && (obj.Has("cwd") || pyjson.Truthy(obj.Value("truncated")))) {
 			return false
 		}
+		b.seenDsh = true
+		b.turnHarness = "dsh"
 		b.dshResetOpen()
 		b.openAssistant = nil
 		return true
 	case "status":
 		if !obj.Has("phase") {
-			return pyjson.Truthy(obj.Value("truncated"))
+			if pyjson.Truthy(obj.Value("truncated")) && (inDSHTurn || b.seenDsh) {
+				b.seenDsh = true
+				b.turnHarness = "dsh"
+				return true
+			}
+			return false
 		}
+		b.seenDsh = true
+		b.turnHarness = "dsh"
 		switch pytext.Lower(pytext.Strip(strOr(obj.Value("phase")))) {
 		case "turn_start", "step_start":
 			b.dshResetOpen()
@@ -211,16 +227,26 @@ func (b *transcriptBuilder) dshEventLine(line string, at any) bool {
 		}
 		return true
 	case "thinking":
+		if !obj.Has("text") || !inDSHTurn {
+			return false
+		}
+		b.seenDsh = true
+		b.turnHarness = "dsh"
 		b.dshResetOpen()
 		if txt := pytext.Strip(strOr(obj.Value("text"))); txt != "" {
 			b.addNotice(txt, at, "reasoning", "stdout")
 		}
 		return true
 	case "text":
+		if obj.Has("role") || obj.Has("message") || obj.Has("uuid") || obj.Has("session_id") {
+			return false
+		}
 		if !obj.Has("text") {
 			if !pyjson.Truthy(obj.Value("truncated")) {
 				return false
 			}
+			b.seenDsh = true
+			b.turnHarness = "dsh"
 			placeholder := "(output too long; see the raw log)"
 			if open := b.dsh.open; open != nil && b.openAssistant == open {
 				b.dshText("\n"+placeholder, true, at)
@@ -229,17 +255,23 @@ func (b *transcriptBuilder) dshEventLine(line string, at any) bool {
 			}
 			return true
 		}
+		b.seenDsh = true
+		b.turnHarness = "dsh"
 		b.dshText(strOr(obj.Value("text")), pyjson.Truthy(obj.Value("truncated")), at)
 		return true
 	case "tool_call":
-		if !obj.Has("callId") && !obj.Has("tool") {
-			if !pyjson.Truthy(obj.Value("truncated")) {
+		if !obj.Has("callId") {
+			if !pyjson.Truthy(obj.Value("truncated")) || obj.Has("id") || obj.Has("name") || obj.Has("tool_call_id") {
 				return false
 			}
+			b.seenDsh = true
+			b.turnHarness = "dsh"
 			b.dshResetOpen()
 			b.addNotice("(tool call too long; see the raw log)", at, "info", "stdout")
 			return true
 		}
+		b.seenDsh = true
+		b.turnHarness = "dsh"
 		b.dshResetOpen()
 		name := strOr(or(obj.Value("tool"), obj.Value("name")))
 		if name == "" {
@@ -254,22 +286,31 @@ func (b *transcriptBuilder) dshEventLine(line string, at any) bool {
 			"input", input, "status", "running", "at", at, "source", "stdout"))
 		return true
 	case "tool_result":
-		if !obj.Has("callId") && !obj.Has("result") {
-			if !pyjson.Truthy(obj.Value("truncated")) {
+		if !obj.Has("callId") {
+			if obj.Has("tool_id") || obj.Has("id") || obj.Has("tool_use_id") || obj.Has("tool_call_id") {
 				return false
 			}
-			b.dshResetOpen()
-			b.openAssistant = nil
-			for i := len(b.items) - 1; i >= 0; i-- {
-				c := b.items[i]
-				if c.Value("type") == "tool" && c.Value("status") == "running" {
-					c.Set("status", "ok").Set("output", "(output too long; see the raw log)").Set("completed_at", at)
-					return true
+			if pyjson.Truthy(obj.Value("truncated")) {
+				b.seenDsh = true
+				b.turnHarness = "dsh"
+				b.dshResetOpen()
+				b.openAssistant = nil
+				for i := len(b.items) - 1; i >= 0; i-- {
+					c := b.items[i]
+					if c.Value("type") == "tool" && c.Value("status") == "running" && strings.HasPrefix(strOr(c.Value("id")), "dsh-") {
+						c.Set("status", "ok").Set("output", "(output too long; see the raw log)").Set("completed_at", at)
+						return true
+					}
 				}
+				b.addNotice("(tool result too long; see the raw log)", at, "info", "stdout")
+				return true
 			}
-			b.addNotice("(tool result too long; see the raw log)", at, "info", "stdout")
-			return true
+			if !inDSHTurn || !obj.Has("result") {
+				return false
+			}
 		}
+		b.seenDsh = true
+		b.turnHarness = "dsh"
 		b.dshResetOpen()
 		callID := strOr(or(obj.Value("callId"), obj.Value("id")))
 		status := toolStatus(obj.Value("status"), "ok")
@@ -292,6 +333,11 @@ func (b *transcriptBuilder) dshEventLine(line string, at any) bool {
 			"output", output, "status", status, "at", at))
 		return true
 	case "error":
+		if obj.Has("severity") || obj.Has("will_retry") || !inDSHTurn {
+			return false
+		}
+		b.seenDsh = true
+		b.turnHarness = "dsh"
 		b.dshResetOpen()
 		msg := pytext.Strip(strOr(or(obj.Value("message"), obj.Value("text"))))
 		if msg != "" {
@@ -301,12 +347,16 @@ func (b *transcriptBuilder) dshEventLine(line string, at any) bool {
 	case "final":
 		if !obj.Has("sessionId") && !obj.Has("reason") && !obj.Has("text") {
 			if pyjson.Truthy(obj.Value("truncated")) {
+				b.seenDsh = true
+				b.turnHarness = "dsh"
 				b.openAssistant = nil
 				b.dshResetOpen()
 				return true
 			}
 			return false
 		}
+		b.seenDsh = true
+		b.turnHarness = "dsh"
 		finalText := strings.ReplaceAll(strOr(obj.Value("text")), "\r\n", "\n")
 		trimmedFinal := pytext.Strip(finalText)
 		trimmedLast := pytext.Strip(b.dsh.lastText)

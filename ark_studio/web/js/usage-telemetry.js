@@ -20,6 +20,8 @@ export { TELEMETRY_CHANGED };
 let initialized = false;
 let uiModeGetter = () => "full";
 let activeVisit = null; // { target, enteredAt, activeSince, dwellMs }
+let lastUiModeActionTs = 0;
+const HISTORY_PATCHED = Symbol.for("ark.usageTelemetry.historyPatched");
 
 function defaultStorage() {
   try {
@@ -129,9 +131,8 @@ function resumeActiveVisit(now = Date.now()) {
  * Flushes accumulated dwell_ms of the currently active route visit into storage
  * without duplicating the visit entry.
  */
-export function flushCurrentRouteDwell({ finalize = false, storage = defaultStorage() } = {}) {
+export function flushCurrentRouteDwell({ finalize = false, storage = defaultStorage(), now = Date.now() } = {}) {
   if (!activeVisit) return;
-  const now = Date.now();
   const wasActive = activeVisit.activeSince !== null;
   pauseActiveVisit(now);
 
@@ -152,22 +153,24 @@ export function flushCurrentRouteDwell({ finalize = false, storage = defaultStor
 
   if (finalize) {
     activeVisit = null;
-  } else if (wasActive && typeof document !== "undefined" && !document.hidden) {
+  } else if (wasActive && (typeof document === "undefined" || !document.hidden)) {
     resumeActiveVisit(now);
   }
 }
 
-function startRouteVisit(hash = typeof location !== "undefined" ? location.hash : "") {
-  if (!isTelemetryEnabled()) return;
+export function syncTelemetryRoute(
+  hash = typeof location !== "undefined" ? location.hash : "",
+  { storage = defaultStorage(), now = Date.now() } = {},
+) {
+  if (!isTelemetryEnabled(storage)) return false;
   const routeId = sanitizeRouteId(hash);
   const target = `route:${routeId}`;
-  if (activeVisit && activeVisit.target === target) return;
+  if (activeVisit && activeVisit.target === target) return false;
 
   if (activeVisit) {
-    flushCurrentRouteDwell({ finalize: true });
+    flushCurrentRouteDwell({ finalize: true, storage, now });
   }
 
-  const now = Date.now();
   const hidden = typeof document !== "undefined" && Boolean(document.hidden);
   activeVisit = {
     target,
@@ -176,7 +179,7 @@ function startRouteVisit(hash = typeof location !== "undefined" ? location.hash 
     dwellMs: 0,
   };
 
-  const next = appendTelemetryEvent(getTelemetryEvents(), {
+  const next = appendTelemetryEvent(getTelemetryEvents(storage), {
     ts: now,
     kind: "route_view",
     target,
@@ -184,8 +187,13 @@ function startRouteVisit(hash = typeof location !== "undefined" ? location.hash 
     viewport: currentViewport(),
     ui_mode: currentUiMode(),
   }, TELEMETRY_MAX_EVENTS);
-  saveTelemetryEvents(next);
+  saveTelemetryEvents(next, storage);
   dispatchTelemetryChanged({ reason: "route", target });
+  return true;
+}
+
+function startRouteVisit(hash = typeof location !== "undefined" ? location.hash : "") {
+  syncTelemetryRoute(hash);
 }
 
 export function setTelemetryEnabled(enabled, storage = defaultStorage()) {
@@ -293,18 +301,69 @@ export function resolveClickTelemetry(element) {
     return { target: "action:needs:bulk_accept", variant: "" };
   }
 
-  // 7. Home monitor widget variant switcher
+  // 6b. Simple Feed interactive controls (Phase 0 T-0511)
+  const sfAction = element.closest("[data-sf-action]");
+  if (sfAction) {
+    const code = String(sfAction.dataset?.sfAction || "").trim().toLowerCase();
+    if (code === "accept") return { target: "action:needs:accept", variant: "simple_feed" };
+    if (code === "send-back" || code === "send_back") return { target: "action:needs:send_back", variant: "simple_feed" };
+    if (code === "decide") return { target: "action:needs:decide", variant: "simple_feed" };
+    if (code === "reply" || code === "comment") return { target: "action:needs:reply", variant: "simple_feed" };
+    if (code === "mark-read" || code === "mark_read") return { target: "action:feed:mark_read", variant: "" };
+    if (code === "open-comments") return { target: "action:feed:open_comments", variant: "" };
+    if (code === "open-attachments") return { target: "action:feed:open_attachments", variant: "" };
+    if (code === "toggle-marker") return { target: "action:feed:toggle_bookmark", variant: "" };
+    if (code) return { target: "action:feed:action", variant: cleanSlug(code) };
+  }
+
+  if (element.closest(".sf-card-title, .sf-wf-title, .sf-hot-title")) {
+    return { target: "action:feed:open_detail", variant: "" };
+  }
+
+  const sfChannel = element.closest("[data-sf-channel]");
+  if (sfChannel) {
+    return {
+      target: "action:feed:channel",
+      variant: cleanSlug(sfChannel.dataset?.sfChannel || ""),
+    };
+  }
+
+  // Match interactive layout switch buttons only (never the outer .sf-feed-region container).
+  const sfLayout = element.closest("button[data-sf-layout], .sf-layout-btn[data-sf-layout]");
+  if (sfLayout) {
+    return {
+      target: "action:feed:layout",
+      variant: cleanSlug(sfLayout.dataset?.sfLayout || ""),
+    };
+  }
+
+  if (element.closest("[data-sf-ai-toggle]")) {
+    return { target: "action:feed:ai_search_toggle", variant: "" };
+  }
+
+  const sfFilterBtn = element.closest("[data-sf-filter-dd] button, .sf-filter-dd-btn");
+  if (sfFilterBtn) {
+    const sfFilterWrap = sfFilterBtn.closest("[data-sf-filter-dd]");
+    return {
+      target: "action:feed:filter",
+      variant: cleanSlug(sfFilterWrap?.dataset?.sfFilterDd || sfFilterBtn.dataset?.sfFilterDd || ""),
+    };
+  }
+
+  // 7. Home monitor widget variant switcher (ignore already-active duplicate clicks)
   const hwVar = element.closest(".hw-mode-btn, .hw-var-btn");
   if (hwVar) {
+    if (hwVar.classList?.contains("is-active")) return null;
     return {
       target: "action:widget:switch_variant",
       variant: cleanSlug(hwVar.dataset?.variant || hwVar.dataset?.mode || ""),
     };
   }
 
-  // 8. Home monitor widget curve group switcher
+  // 8. Home monitor widget curve group switcher (ignore already-active duplicate clicks)
   const hwSub = element.closest(".hw-sub-btn, .hw-cg-btn");
   if (hwSub) {
+    if (hwSub.classList?.contains("is-active")) return null;
     return {
       target: "action:widget:curve_group",
       variant: cleanSlug(hwSub.dataset?.curveGroup || hwSub.dataset?.group || ""),
@@ -320,21 +379,42 @@ export function resolveClickTelemetry(element) {
     };
   }
 
-  // 10. Workbench activity bar tabs
+  // 10. Workbench activity bar tabs (split footer About / Settings / Account from workspace tabs)
   const wbAct = element.closest(".wb-act");
   if (wbAct) {
+    const inFoot = Boolean(wbAct.closest(".wb-activity-foot"))
+      || Boolean(wbAct.classList?.contains("wb-foot-btn"))
+      || Boolean(wbAct.classList?.contains("about-act-btn"))
+      || Boolean(wbAct.classList?.contains("account-btn"))
+      || wbAct.dataset?.aboutButton !== undefined;
+    if (inFoot) {
+      if (wbAct.classList?.contains("about-act-btn") || wbAct.dataset?.aboutButton !== undefined) {
+        return { target: "action:nav:about", variant: "" };
+      }
+      if (wbAct.classList?.contains("account-btn")) {
+        return { target: "action:nav:account", variant: "" };
+      }
+      if (cleanSlug(wbAct.dataset?.workspace || "") === "settings") {
+        return { target: "action:nav:settings", variant: "" };
+      }
+    }
     return {
       target: "action:wb:activity_tab",
       variant: cleanSlug(wbAct.dataset?.workspace || wbAct.dataset?.viewIcon || wbAct.dataset?.view || ""),
     };
   }
 
-  // 11. UI mode switch (Simple vs Full)
-  const uiModeBtn = element.closest(".ui-mode-settings-card, [data-ui-mode-option], [data-ui-mode-pick]");
+  // 11. UI mode switch (Simple vs Full, incl. Settings footer link)
+  const uiModeBtn = element.closest(".ui-mode-settings-card, .settings-simple-switch, [data-ui-mode-option], [data-ui-mode-pick]");
   if (uiModeBtn) {
+    const modeSlug = cleanSlug(
+      uiModeBtn.dataset?.uiModeOption
+      || uiModeBtn.dataset?.uiMode
+      || (uiModeBtn.classList?.contains("settings-simple-switch") ? "full" : ""),
+    );
     return {
       target: "action:ui_mode:switch",
-      variant: cleanSlug(uiModeBtn.dataset?.uiModeOption || uiModeBtn.dataset?.uiMode || ""),
+      variant: modeSlug,
     };
   }
 
@@ -369,6 +449,36 @@ export function initUsageTelemetry({ getUiMode } = {}) {
     startRouteVisit(location.hash);
   });
 
+  window.addEventListener("popstate", () => {
+    if (!isTelemetryEnabled()) return;
+    startRouteVisit(location.hash);
+  });
+
+  // Patch history.pushState / replaceState once so SPA tab switches that update
+  // the hash without firing hashchange still settle dwell_ms and log route_view.
+  if (typeof history !== "undefined" && !history[HISTORY_PATCHED]) {
+    try {
+      for (const method of ["pushState", "replaceState"]) {
+        const orig = history[method];
+        if (typeof orig !== "function") continue;
+        history[method] = function patchedHistoryState(...args) {
+          const out = orig.apply(this, args);
+          try {
+            if (isTelemetryEnabled()) startRouteVisit(location.hash);
+          } catch { /* never interfere with navigation */ }
+          return out;
+        };
+      }
+      history[HISTORY_PATCHED] = true;
+    } catch { /* read-only history in restricted environments */ }
+  }
+
+  window.addEventListener("ark:ui-mode-changed", (event) => {
+    if (!isTelemetryEnabled()) return;
+    if (Date.now() - lastUiModeActionTs < 250) return;
+    recordTelemetryAction("action:ui_mode:switch", cleanSlug(event?.detail?.mode || ""));
+  });
+
   document.addEventListener("visibilitychange", () => {
     if (!isTelemetryEnabled() || !activeVisit) return;
     if (document.hidden) {
@@ -387,6 +497,7 @@ export function initUsageTelemetry({ getUiMode } = {}) {
     if (!isTelemetryEnabled()) return;
     const hit = resolveClickTelemetry(event.target);
     if (!hit) return;
+    if (hit.target === "action:ui_mode:switch") lastUiModeActionTs = Date.now();
     recordTelemetryAction(hit.target, hit.variant);
   }, { passive: true, capture: true });
 

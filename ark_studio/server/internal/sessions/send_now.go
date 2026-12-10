@@ -140,6 +140,7 @@ func (m *Manager) SendSteerNow(h *Hooks, id, steerID, actor string) (*pyjson.Obj
 	followup := pyjson.Truthy(s.Meta.Value("followup"))
 	m.mu.Unlock()
 	entries := m.steerEntries(s, media) // the images pasted with it
+	text, _ = m.ConsumePendingNotes(s, text)
 	display := text + contextMarker(entries)
 	mode := "next_turn"
 	if m.IsActive(s) && m.isCodexApp(s) {

@@ -89,11 +89,15 @@ public final class Accounts {
     private static synchronized String deviceId(Context c, SharedPreferences prefs) {
         if (deviceId != null) return deviceId;
         String raw = null;
-        try {
-            raw = Settings.Secure.getString(c.getApplicationContext().getContentResolver(),
-                    Settings.Secure.ANDROID_ID);
-        } catch (RuntimeException unavailable) {
-            // fall back to the install id
+        // App-store builds use a random per-install UUID rather than reading ANDROID_ID
+        // so store compliance scans and Google Play Data Safety report zero hardware IDs.
+        if (!BuildConfig.STORE_BUILD) {
+            try {
+                raw = Settings.Secure.getString(c.getApplicationContext().getContentResolver(),
+                        Settings.Secure.ANDROID_ID);
+            } catch (RuntimeException unavailable) {
+                // fall back to the install id
+            }
         }
         if (!DeviceId.usable(raw)) {
             raw = prefs.getString(KEY_INSTALL_ID, null);
@@ -400,6 +404,37 @@ public final class Accounts {
         } catch (RuntimeException noWebView) {
             // nothing to clear
         }
+    }
+
+    /**
+     * Clears all locally saved servers, encrypted device tokens, WebView cookies,
+     * caches, and background notification polling. Used when withdrawing privacy
+     * consent or resetting local device state.
+     */
+    public static void clearAllLocalData(Context c) {
+        Context app = c.getApplicationContext();
+        Notifications.cancelPolling(app);
+        HomePreview.clear(app);
+        ArkClient.clearReadCache();
+        try {
+            List<AccountSession> saved = SecureStorage.vault(app).listAll();
+            for (AccountSession session : saved) {
+                if (session != null && session.serverUrl != null) {
+                    SecureStorage.vault(app).remove(session.serverUrl);
+                    clearWebCookie(session.serverUrl);
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            CookieManager cookies = CookieManager.getInstance();
+            cookies.removeAllCookies(null);
+            cookies.flush();
+        } catch (RuntimeException ignored) {
+        }
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply();
+        invalidateSessionCache();
+        deviceId = null;
     }
 
     public static String deviceName() {

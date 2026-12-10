@@ -162,30 +162,36 @@ func TestGPUJobWakesTheSessionThatQueuedIt(t *testing.T) {
 	})
 	waitUntil(t, "rest", func() bool { return m.MetaValue(s1, "turn_state") == "waiting" })
 
-	// Busy: queued until the turn ends; then the server restarts.
+	// Running turn on a live-steer Claude Code stream session: ARK delivers
+	// job completion directly mid-turn rather than waiting until turn end; a
+	// restarted nudger still resumes from the persisted cursor without losing
+	// updates or duplicating delivered ones.
 	if _, err := m.SendInput(nil, s1.ID, "slow turn", nil); err != nil {
 		t.Fatal(err)
 	}
 	j2 := w.submit(t, "eval", s1.ID)
 	w.finish(t, "0")
-	if got := n.Tick(ctx); len(got) != 0 {
-		t.Fatalf("injected during a running turn: %v", got)
-	}
-	restarted := &sessionnudge.Nudger{D: w.app.NudgeDeps()}
-	if got := restarted.Tick(ctx); len(got) != 0 {
-		t.Fatalf("injected during a running turn after the restart: %v", got)
-	}
-	waitUntil(t, "the slow turn ends", func() bool { return m.MetaValue(s1, "turn_state") == "waiting" })
-	if got := restarted.Tick(ctx); len(got) != 1 || got[0] != s1.ID {
-		t.Fatalf("job from the running turn lost: %v", got)
+	if got := n.Tick(ctx); len(got) != 1 || got[0] != s1.ID {
+		t.Fatalf("running live-steer session did not receive direct job wake: %v", got)
 	}
 	waitUntil(t, "the second job", func() bool {
 		return strings.Contains(stdoutOf(t, w.app, s1.ID), `GPU job `+j2+` "eval" completed on a (exit 0)`)
 	})
 	waitUntil(t, "rest", func() bool { return m.MetaValue(s1, "turn_state") == "waiting" })
+	restarted := &sessionnudge.Nudger{D: w.app.NudgeDeps()}
 	if got := restarted.Tick(ctx); len(got) != 0 {
 		t.Fatalf("delivered twice: %v", got)
 	}
+	j3 := w.submit(t, "eval-after-restart", s1.ID)
+	w.finish(t, "0")
+	restarted2 := &sessionnudge.Nudger{D: w.app.NudgeDeps()}
+	if got := restarted2.Tick(ctx); len(got) != 1 || got[0] != s1.ID {
+		t.Fatalf("job from before restart lost: %v", got)
+	}
+	waitUntil(t, "the third job", func() bool {
+		return strings.Contains(stdoutOf(t, w.app, s1.ID), `GPU job `+j3+` "eval-after-restart" completed on a (exit 0)`)
+	})
+	waitUntil(t, "rest after third job", func() bool { return m.MetaValue(s1, "turn_state") == "waiting" })
 	if out := stdoutOf(t, w.app, s2.ID); strings.Contains(out, "GPU job") || strings.Contains(out, "ARK UPDATE") {
 		t.Fatalf("another session heard of the job:\n%s", out)
 	}

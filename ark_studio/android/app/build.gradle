@@ -5,21 +5,79 @@
 
 plugins { id 'com.android.application' }
 
+def arkCompileSdk = project.hasProperty('arkCompileSdk')
+        ? project.property('arkCompileSdk').toString().toInteger()
+        : 33
+def arkTargetSdk = project.hasProperty('arkTargetSdk')
+        ? project.property('arkTargetSdk').toString().toInteger()
+        : arkCompileSdk
+def arkPrivacyUrl = project.hasProperty('arkPrivacyPolicyUrl')
+        ? project.property('arkPrivacyPolicyUrl').toString()
+        : 'https://masteryip.github.io/ark-studio-site/privacy/'
+def arkTermsUrl = project.hasProperty('arkTermsUrl')
+        ? project.property('arkTermsUrl').toString()
+        : 'https://masteryip.github.io/ark-studio-site/terms/'
+def arkIcpFiling = project.hasProperty('arkIcpFiling')
+        ? project.property('arkIcpFiling').toString().trim()
+        : ''
+def arkStoreMinify = project.hasProperty('arkStoreMinify')
+        ? project.property('arkStoreMinify').toString().toBoolean()
+        : false
+
+def escapeBuildConfig = { String v ->
+    '"' + v.replace('\\', '\\\\').replace('"', '\\"') + '"'
+}
+
 android {
     namespace 'com.masteryip.arkstudio'
-    compileSdk 33
+    compileSdk arkCompileSdk
 
     defaultConfig {
         applicationId 'com.masteryip.arkstudio'
         minSdk 26
-        targetSdk 33
-        versionCode 80
-        versionName '2.3.7'
+        targetSdk arkTargetSdk
+        versionCode 88
+        versionName '2.3.9'
         // The app ships English and Chinese; keep library strings to the same languages.
         resourceConfigurations += ['en', 'zh']
+        buildConfigField 'String', 'PRIVACY_POLICY_URL', escapeBuildConfig(arkPrivacyUrl)
+        buildConfigField 'String', 'TERMS_URL', escapeBuildConfig(arkTermsUrl)
+        buildConfigField 'String', 'ICP_FILING_NUMBER', escapeBuildConfig(arkIcpFiling)
     }
+
+    flavorDimensions 'distribution'
+    productFlavors {
+        // GitHub Release / server /download APK distribution (includes in-app APK updater).
+        direct {
+            dimension 'distribution'
+            buildConfigField 'boolean', 'STORE_BUILD', 'false'
+            buildConfigField 'boolean', 'REQUIRE_PRIVACY_CONSENT', 'false'
+        }
+        // Google Play & China Android app store distribution:
+        // * Removes REQUEST_INSTALL_PACKAGES and all in-app APK install code.
+        // * Enables first-launch Privacy Policy & Terms consent gate.
+        store {
+            dimension 'distribution'
+            buildConfigField 'boolean', 'STORE_BUILD', 'true'
+            buildConfigField 'boolean', 'REQUIRE_PRIVACY_CONSENT', 'true'
+        }
+    }
+
+    signingConfigs {
+        def releaseKeystore = System.getenv('ARK_ANDROID_RELEASE_KEYSTORE')
+        if (releaseKeystore) {
+            release {
+                storeFile file(releaseKeystore)
+                storePassword System.getenv('ARK_ANDROID_RELEASE_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ARK_ANDROID_RELEASE_KEY_ALIAS')
+                keyPassword System.getenv('ARK_ANDROID_RELEASE_KEY_PASSWORD')
+                        ?: System.getenv('ARK_ANDROID_RELEASE_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
     buildTypes {
-        // The release workflow publishes assembleDebug. Install field-test builds alongside it.
+        // The direct release workflow publishes assembleDirectDebug. Install field-test builds alongside it.
         preview {
             initWith debug
             applicationIdSuffix '.preview'
@@ -27,8 +85,12 @@ android {
             matchingFallbacks = ['debug']
         }
         release {
-            minifyEnabled false
+            minifyEnabled arkStoreMinify
+            shrinkResources arkStoreMinify
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signingConfigs.findByName('release') != null) {
+                signingConfig signingConfigs.release
+            }
         }
     }
     compileOptions {

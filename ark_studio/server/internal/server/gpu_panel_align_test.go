@@ -172,8 +172,8 @@ func TestRuntimePulseErroredGPUJobsAndNoActiveTruncation(t *testing.T) {
 		t.Fatalf("pulse.gpu.failed = %v, want 1", gp["failed"])
 	}
 	items, _ := gp["items"].([]any)
-	if len(items) != 1 {
-		t.Fatalf("pulse.gpu.items = %v, want 1 errored job", items)
+	if len(items) != 0 {
+		t.Fatalf("pulse.gpu.items = %v, want no failed job in the panel", items)
 	}
 
 	// 2) Submit a running job, then 55 newer queued/canceled jobs — verify running job is never truncated by Limit:50!

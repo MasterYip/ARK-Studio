@@ -239,6 +239,7 @@ func (c *reqCtx) getProject() error {
 		if err != nil {
 			return nil, err
 		}
+		c.attachNeedsYouClaimChecks(p, payload)
 		summary, err := p.Summary()
 		if err != nil {
 			return nil, err
@@ -534,7 +535,7 @@ func (c *reqCtx) doPatchDelete() error {
 	if handled, err := dispatch(c, writeProfileRoutes, path); handled {
 		return err
 	}
-	if c.r.Method == "PATCH" {
+	if c.r.Method == "PATCH" || c.r.Method == "PUT" {
 		body, err := c.readJSON()
 		if err != nil {
 			return err

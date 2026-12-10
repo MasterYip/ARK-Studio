@@ -253,9 +253,12 @@ func init() {
 		// Go only (routes_modelaccounts.go: model accounts, D-0064).
 		exact(modelAccountsPath, (*reqCtx).modelAccountsGet),
 		exact(projectModelAccountsPath, (*reqCtx).projectModelAccountsGet),
+		exact(personalModelAccountsPath, (*reqCtx).personalModelAccountsGet),
 		match(reModelAccountSocket, (*reqCtx).modelAccountLoginSocket),
 		// Go only (routes_prompts.go: the Home prompt library).
 		exact(promptsPath, (*reqCtx).prompts),
+		// Go only (routes_acp_engines.go; ids in GoOnlyRoutes): Declarative Generic ACP registry.
+		exact(acpEnginesPath, (*reqCtx).acpEnginesGet),
 		sub((*reqCtx).providersGet,
 			PortedRoute{"exact:/api/providers", "GET,HEAD"},
 			PortedRoute{"exact:/api/worktrees", "GET,HEAD"}),
@@ -263,6 +266,8 @@ func init() {
 		exact(chatapi.ChatAttachPath, (*reqCtx).chatAttach),
 		// Go only (session_notices.go; ids in GoOnlyRoutes).
 		exact(sessionNoticesPath, (*reqCtx).getSessionNotices),
+		// Go only (routes_sessions_sideask.go; ids in GoOnlyRoutes): Side Chat & Zero-Wakeup Notes.
+		when(isSessionSideAskOrNoteGetPath, (*reqCtx).sessionSideAskOrNoteGet),
 		prefix("/api/agent-sessions", (*reqCtx).sessionsGet, sessionsPorted...),
 		sub((*reqCtx).sessionContextsGet, sessionContextsPorted...),
 		when(isWorkspacePath, (*reqCtx).workspaceGet, workspacePorted...),
@@ -328,6 +333,7 @@ func init() {
 		match(reModelAccountLogin, (*reqCtx).modelAccountLoginPost),
 		match(reModelAccount, (*reqCtx).modelAccountPost),
 		exact(projectModelAccountsPath, (*reqCtx).projectModelAccountsPost),
+		exact(personalModelAccountsPath, (*reqCtx).personalModelAccountsCreate),
 		// Go only (routes_schedules.go).
 		exact(schedulesPath, func(c *reqCtx) error { return c.schedulesPost(c.body) }),
 		exact(branchRenamePath, func(c *reqCtx) error { return c.branchRenamePost(c.body) }),
@@ -347,6 +353,8 @@ func init() {
 		match(reMobilePairPermission, func(c *reqCtx, m []string) error { return c.mobilePairPermission(m[1], c.body) }),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.servicesPost(path, c.body, c.writer) }),
 		when(isWorkspacePath, func(c *reqCtx, path string) error { return c.workspacePost(path, c.body) }),
+		// Go only (routes_acp_engines.go; ids in GoOnlyRoutes): Declarative Generic ACP registry.
+		exact(acpEnginesPath, (*reqCtx).acpEnginesPost),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.providersPost(path, c.body) },
 			PortedRoute{"exact:/api/providers/refresh", "POST"},
 			PortedRoute{"exact:/api/worktrees/create", "POST"},
@@ -355,6 +363,8 @@ func init() {
 		exact(sessionNoticesPath, (*reqCtx).postSessionNotices),
 		// Go only (projectmedia.go; ids in GoOnlyRoutes).
 		exact(projectMediaUploadPath, func(c *reqCtx) error { return c.projectMediaUpload(c.body, c.writer) }),
+		// Go only (routes_sessions_sideask.go; ids in GoOnlyRoutes): Side Chat & Zero-Wakeup Notes.
+		when(isSessionSideAskOrNotePostPath, (*reqCtx).sessionSideAskOrNotePost),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.sessionsPost(path, c.body, c.writer) }),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.sessionContextsPost(path, c.body) }),
 		prefix("/api/agent/v1/", func(c *reqCtx, path string) error {
@@ -390,6 +400,8 @@ func init() {
 
 	writeProfileRoutes = []route{profile}
 	patchBeforeProject = []route{
+		exact(personalModelAccountsPath, (*reqCtx).personalModelAccountsSettingsPatch),
+		match(rePersonalModelAccount, (*reqCtx).personalModelAccountPatch),
 		exact(serverSettingsAssistantPath, (*reqCtx).serverSettingsAssistantPatch),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.orgPatch(path, c.body) },
 			PortedRoute{`regex:^/api/org/users/([^/]+)$`, "PATCH"},
@@ -414,6 +426,7 @@ func init() {
 		exact("/api/mobile/session", (*reqCtx).mobileDelete, PortedRoute{"exact:/api/mobile/session", "DELETE"}),
 	}
 	deleteBeforeProject = []route{
+		match(rePersonalModelAccount, (*reqCtx).personalModelAccountDelete),
 		match(reInboxTokenDel, (*reqCtx).inboxTokenDelete), // Go only (routes_inbox.go)
 		sub((*reqCtx).orgDelete),
 		exact("/api/project", func(c *reqCtx) error {
@@ -428,10 +441,14 @@ func init() {
 		match(reTerminal, func(c *reqCtx, m []string) error { return c.terminalDelete(m[1]) },
 			PortedRoute{`regex:^/api/workspace/terminals/([^/]+)$`, "DELETE"}),
 		exact("/api/chat", (*reqCtx).deleteChat, PortedRoute{"exact:/api/chat", "DELETE"}),
+		// Go only (routes_sessions_sideask.go; ids in GoOnlyRoutes): Side Chat & Zero-Wakeup Notes.
+		when(isSessionSideAskOrNoteDeletePath, (*reqCtx).sessionSideAskOrNoteDelete),
 		sub((*reqCtx).sessionsDelete,
 			PortedRoute{`regex:^/api/agent-sessions/([^/]+)$`, "DELETE"},
 			PortedRoute{`regex:^/api/agent-sessions/([^/]+)/steer/([^/]+)$`, "DELETE"}),
 		sub((*reqCtx).sessionContextsDelete, PortedRoute{"fullmatch:/api/session-contexts/([^/]+)", "DELETE"}),
+		// Go only (routes_acp_engines.go; ids in GoOnlyRoutes).
+		match(reACPEngineDelete, func(c *reqCtx, m []string) error { return c.acpEngineDelete(m[1]) }),
 		// Go only (routes_trash.go; ids in GoOnlyRoutes).
 		exact(trashPath, (*reqCtx).trashEmpty),
 		match(reTrashUnit, (*reqCtx).trashPurge),

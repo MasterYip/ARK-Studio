@@ -1,0 +1,12 @@
+{
+  "description": "Performance ratchet ceilings for multi-project My Board, Brief/Busy caching, and core agent endpoints (T-0540). Calibrated against v2.3.2-v2.3.7 historical baselines (me_board_fresh ~25ms, 8x burst ~235ms->79ms, updates ~1ms). Tighten ceilings as performance improves; never loosen without explicit approval.",
+  "ceilings_ms": {
+    "sessions_busy_warm_avg_ms": 5,
+    "sessions_proctree_10x_cached_ms": 150,
+    "me_board_fresh_14proj_p50_ms": 150,
+    "me_board_8x_burst_wall_ms": 220,
+    "agent_updates_p50_ms": 25,
+    "agent_sessions_p50_ms": 25,
+    "agent_context_p50_ms": 80
+  }
+}

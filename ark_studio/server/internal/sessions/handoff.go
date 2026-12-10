@@ -7,6 +7,7 @@ package sessions
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,7 +22,15 @@ import (
 	"arkstudio/go/internal/secretredact"
 )
 
-const handoffPageSize = 24 * 1024
+const (
+	handoffPageSize        = 24 * 1024
+	maxHandoffBytes        = 4 * 1024 * 1024  // hard cap on handoff snapshot size (4 MiB)
+	maxHandoffInherited    = 2 * 1024 * 1024  // max inherited handoff-fork.txt portion
+	maxHandoffHeadBytes    = 256 * 1024       // head window kept when bounding a large stream
+	maxHandoffStderrBytes  = 256 * 1024       // stderr budget when streams exceed total cap
+	maxHandoffContextBytes = 512 * 1024       // context.jsonl budget when streams exceed total cap
+	maxHandoffTailScan     = 12 * 1024 * 1024 // max tail bytes scanned when skipping noise in huge logs
+)
 
 // Most stream events contain no credentials. Run the more costly, complete
 // redactor only on lines containing one of its possible prefixes.
@@ -147,9 +156,10 @@ func (m *Manager) handoffAt(source *Session, dest string, point *forkPoint) (str
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
+	var inheritedBytes int64
 	inherited, err := os.Open(filepath.Join(source.Folder, "handoff-fork.txt"))
 	if err == nil {
-		_, err = io.Copy(tmp, inherited)
+		inheritedBytes, err = copyBoundedInherited(tmp, inherited, maxHandoffInherited)
 		inherited.Close()
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -181,29 +191,31 @@ func (m *Manager) handoffAt(source *Session, dest string, point *forkPoint) (str
 		return text
 	}
 	fmt.Fprintf(w, "\n## Session %s (%s)\nInitial request:\n%s\n", source.ID, platform, clean(prompt))
+	remainingBudget := max(int64(maxHandoffBytes)-inheritedBytes, int64(1024*1024))
+	budgets := allocateHandoffStreamBudgets(streams, remainingBudget)
 	media := map[string]string{}
+	streamNames := []string{"stdout", "stderr", "attachments and full-length events"}
 	for i, stream := range streams {
 		if stream == nil {
 			continue
 		}
-		fmt.Fprintf(w, "\n## Recorded %s (timestamps are shared across streams)\n", []string{"stdout", "stderr", "attachments and full-length events"}[i])
-		r := bufio.NewReader(stream)
-		for {
-			line, err := r.ReadString('\n')
-			if len(line) > 0 && (i != 2 || point == nil || point.includesSupplement(line)) {
-				if i == 0 && source.Folder != dest {
-					collectHandoffMedia(media, line, source.ID)
-				}
-				if _, e := w.WriteString(clean(line)); e != nil {
-					return "", e
-				}
+		fmt.Fprintf(w, "\n## Recorded %s (timestamps are shared across streams)\n", streamNames[i])
+		collect := func(line string) {
+			if i == 0 && source.Folder != dest {
+				collectHandoffMedia(media, line, source.ID)
 			}
-			if err == io.EOF {
-				break
+		}
+		keep := func(line string) bool {
+			if i == 2 && point != nil && !point.includesSupplement(line) {
+				return false
 			}
-			if err != nil {
-				return "", err
+			if i == 0 && handoffNoiseLine(line) {
+				return false
 			}
+			return true
+		}
+		if err := writeBoundedHandoffStream(w, stream, streamNames[i], budgets[i], keep, collect, clean); err != nil {
+			return "", err
 		}
 	}
 	if point != nil {
@@ -297,4 +309,232 @@ func finishHandoff(tmp *os.File, dest, id string) (string, error) {
 		instruction += fmt.Sprintf("There are %d bytes. Use the indexed excerpts, then search or read relevant sections of %q for prior decisions, tools and constraints. Alternatively send X-ARK-Read-Token from ARK_READ_TOKEN to GET $ARK_TASK_API_BASE/session?handoff=%s&offset=<byte offset>; next_offset advances one page.\n", size, workspaceFile, id)
 	}
 	return "## Session handoff\n" + instruction + preview, nil
+}
+
+// handoffNoiseLine reports high-frequency UI progress snapshots (such as
+// Antigravity ark_agy_bg_task polling records) that bloat handoff files without
+// adding conversation context. User input lines are never dropped.
+func handoffNoiseLine(line string) bool {
+	if !strings.Contains(line, "ark_agy_bg_task") {
+		return false
+	}
+	var rec struct {
+		Kind string `json:"kind"`
+		Line string `json:"line"`
+	}
+	if json.Unmarshal([]byte(line), &rec) != nil || rec.Kind == "input" || rec.Line == "" {
+		return false
+	}
+	var inner struct {
+		Event string `json:"event"`
+	}
+	return json.Unmarshal([]byte(rec.Line), &inner) == nil && strings.EqualFold(inner.Event, "ark_agy_bg_task")
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	if maxBytes <= 0 {
+		return ""
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+func truncateHandoffLine(line string, maxBytes int) string {
+	const suffix = " …[truncated]\n"
+	if len(line) <= maxBytes {
+		return line
+	}
+	if maxBytes <= len(suffix) {
+		return truncateUTF8Bytes(line, maxBytes)
+	}
+	return truncateUTF8Bytes(line, maxBytes-len(suffix)) + suffix
+}
+
+func copyBoundedInherited(dst io.Writer, src *os.File, capBytes int64) (int64, error) {
+	fi, err := src.Stat()
+	if err != nil {
+		return 0, err
+	}
+	size := fi.Size()
+	if size <= capBytes {
+		return io.Copy(dst, src)
+	}
+	headBudget := min(int64(128*1024), capBytes/4)
+	r := bufio.NewReader(io.NewSectionReader(src, 0, size))
+	var written int64
+	for written < headBudget {
+		line, err := r.ReadString('\n')
+		if len(line) > 0 {
+			if written+int64(len(line)) > headBudget && written > 0 {
+				break
+			}
+			n, werr := io.WriteString(dst, truncateHandoffLine(line, int(headBudget)))
+			written += int64(n)
+			if werr != nil {
+				return written, werr
+			}
+		}
+		if err == io.EOF {
+			return written, nil
+		}
+		if err != nil {
+			return written, err
+		}
+	}
+	tailBudget := max(capBytes-written-128, int64(64*1024))
+	tailStart := max(written, size-tailBudget)
+	tailReader := bufio.NewReader(io.NewSectionReader(src, tailStart, size-tailStart))
+	if tailStart > written {
+		if discard, err := tailReader.ReadString('\n'); err != nil && err != io.EOF {
+			return written, err
+		} else {
+			tailStart += int64(len(discard))
+		}
+	}
+	omitted := max(tailStart-written, int64(0))
+	n, err := fmt.Fprintf(dst, "\n[... %d bytes of earlier inherited handoff omitted to bound handoff size ...]\n", omitted)
+	written += int64(n)
+	if err != nil {
+		return written, err
+	}
+	copied, err := io.Copy(dst, tailReader)
+	return written + copied, err
+}
+
+func allocateHandoffStreamBudgets(streams []*io.SectionReader, totalBudget int64) [3]int64 {
+	var sizes [3]int64
+	var total int64
+	for i, s := range streams {
+		if i < 3 && s != nil {
+			sizes[i] = s.Size()
+			total += sizes[i]
+		}
+	}
+	if total <= totalBudget {
+		return [3]int64{totalBudget, totalBudget, totalBudget}
+	}
+	b1 := min(sizes[1], int64(maxHandoffStderrBytes))
+	b2 := min(sizes[2], int64(maxHandoffContextBytes))
+	b0 := max(totalBudget-b1-b2, int64(maxHandoffHeadBytes*2))
+	return [3]int64{b0, b1, b2}
+}
+
+func writeBoundedHandoffStream(
+	w *bufio.Writer,
+	stream *io.SectionReader,
+	streamName string,
+	budget int64,
+	keep func(string) bool,
+	collect func(string),
+	clean func(string) string,
+) error {
+	size := stream.Size()
+	if size <= budget {
+		r := bufio.NewReader(stream)
+		for {
+			line, err := r.ReadString('\n')
+			if len(line) > 0 && keep(line) {
+				collect(line)
+				if _, e := w.WriteString(clean(line)); e != nil {
+					return e
+				}
+			}
+			if err == io.EOF {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+
+	headBudget := min(int64(maxHandoffHeadBytes), budget/4)
+	r := bufio.NewReader(io.NewSectionReader(stream, 0, size))
+	var headOffset, headWritten int64
+	for headWritten < headBudget {
+		line, err := r.ReadString('\n')
+		if len(line) > 0 {
+			if !keep(line) {
+				headOffset += int64(len(line))
+			} else {
+				cleaned := clean(line)
+				if headWritten+int64(len(cleaned)) > headBudget {
+					if headWritten == 0 {
+						collect(line)
+						cleaned = truncateHandoffLine(cleaned, int(headBudget))
+						if _, e := w.WriteString(cleaned); e != nil {
+							return e
+						}
+						headWritten += int64(len(cleaned))
+						headOffset += int64(len(line))
+					}
+					break
+				}
+				collect(line)
+				if _, e := w.WriteString(cleaned); e != nil {
+					return e
+				}
+				headWritten += int64(len(cleaned))
+				headOffset += int64(len(line))
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	tailBudget := max(budget-headWritten, int64(64*1024))
+	scanStart := max(headOffset, size-int64(maxHandoffTailScan))
+	tailReader := bufio.NewReader(io.NewSectionReader(stream, scanStart, size-scanStart))
+	if scanStart > headOffset {
+		discard, err := tailReader.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return err
+		}
+		scanStart += int64(len(discard))
+	}
+	var tailLines []string
+	var tailBytes int64
+	for {
+		line, err := tailReader.ReadString('\n')
+		if len(line) > 0 && keep(line) {
+			collect(line)
+			if int64(len(line)) > tailBudget {
+				line = truncateHandoffLine(line, int(tailBudget))
+			}
+			tailLines = append(tailLines, line)
+			tailBytes += int64(len(line))
+			for tailBytes > tailBudget && len(tailLines) > 1 {
+				tailBytes -= int64(len(tailLines[0]))
+				tailLines = tailLines[1:]
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+	}
+	omitted := max(size-headOffset-tailBytes, int64(0))
+	if omitted > 0 {
+		if _, err := fmt.Fprintf(w, "\n[... %d bytes of earlier %s omitted to bound handoff size ...]\n", omitted, streamName); err != nil {
+			return err
+		}
+	}
+	for _, line := range tailLines {
+		if _, err := w.WriteString(truncateHandoffLine(clean(line), int(tailBudget))); err != nil {
+			return err
+		}
+	}
+	return nil
 }

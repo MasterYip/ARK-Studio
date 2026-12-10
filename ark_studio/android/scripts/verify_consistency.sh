@@ -2,14 +2,16 @@
 # Copyright (c) 2026 Raymon Yip (MasterYip).
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Full Android consistency & QA verification suite (aligned with T-0328 / T-0454).
-# Runs 6 gates in sequence:
+# Full Android consistency & QA verification suite (aligned with T-0328 / T-0454 / T-0548).
+# Runs 7 gates in sequence:
 #   1. Copyright / SPDX header coverage check (owned source files)
-#   2. Gradle JVM unit tests + architecture guard ratchets (preview + debug)
-#   3. Android Lint (preview + debug, 0 errors)
-#   4. APK builds (assemblePreview + assembleDebug)
-#   5. Playwright force-renderer & resources tests (if Node + Playwright available)
-#   6. Public-export safety audit (when export audit script is available in private repo)
+#   2. Gradle JVM unit tests + architecture & performance ratchets (direct + store)
+#   3. Android Lint (directPreview + directDebug + storeDebug, 0 errors)
+#   4. APK builds (assembleDirectPreview + assembleDirectDebug + assembleStoreDebug)
+#      + store merged-manifest compliance check (no REQUEST_INSTALL_PACKAGES)
+#   5. APK performance ratchet guard (static hazards, layouts, APK/DEX/asset payload)
+#   6. Playwright force-renderer & resources tests (if Node + Playwright available)
+#   7. Public-export safety audit (when export audit script is available in private repo)
 
 set -euo pipefail
 
@@ -30,23 +32,35 @@ echo "[ARK Android Consistency Suite] Root: ${ANDROID_DIR}"
 echo "============================================================"
 
 echo ""
-echo "[Gate 1/6] Checking Copyright & SPDX headers..."
+echo "[Gate 1/7] Checking Copyright & SPDX headers..."
 python3 "${SCRIPT_DIR}/apply_license_headers.py" --check --root "${ANDROID_DIR}"
 
 echo ""
-echo "[Gate 2/6] Running Gradle JVM unit tests + architecture guards (preview & debug)..."
-(cd "${ANDROID_DIR}" && gradle ${GRADLE_FLAGS} :app:testPreviewUnitTest :app:testDebugUnitTest)
+echo "[Gate 2/7] Running Gradle JVM unit tests + architecture & performance ratchets (direct & store)..."
+(cd "${ANDROID_DIR}" && gradle ${GRADLE_FLAGS} :app:testDirectPreviewUnitTest :app:testDirectDebugUnitTest :app:testStoreDebugUnitTest)
 
 echo ""
-echo "[Gate 3/6] Running Android Lint (preview & debug)..."
-(cd "${ANDROID_DIR}" && gradle ${GRADLE_FLAGS} :app:lintPreview :app:lintDebug)
+echo "[Gate 3/7] Running Android Lint (direct & store)..."
+(cd "${ANDROID_DIR}" && gradle ${GRADLE_FLAGS} :app:lintDirectPreview :app:lintDirectDebug :app:lintStoreDebug)
 
 echo ""
-echo "[Gate 4/6] Building Preview & Debug APKs..."
-(cd "${ANDROID_DIR}" && gradle ${GRADLE_FLAGS} :app:assemblePreview :app:assembleDebug)
+echo "[Gate 4/7] Building Direct & Store APKs + checking store manifest compliance..."
+(cd "${ANDROID_DIR}" && gradle ${GRADLE_FLAGS} :app:assembleDirectPreview :app:assembleDirectDebug :app:assembleStoreDebug)
+STORE_MANIFEST="${ANDROID_DIR}/app/build/intermediates/merged_manifests/storeDebug/AndroidManifest.xml"
+if [[ -f "${STORE_MANIFEST}" ]]; then
+    if grep -qE "REQUEST_INSTALL_PACKAGES|InstallReceiver" "${STORE_MANIFEST}"; then
+        echo "[FAIL] Store merged manifest still contains REQUEST_INSTALL_PACKAGES or InstallReceiver!" >&2
+        exit 1
+    fi
+    echo "[PASS] Store merged manifest verified free of REQUEST_INSTALL_PACKAGES and InstallReceiver."
+fi
 
 echo ""
-echo "[Gate 5/6] Running Playwright force-renderer tests..."
+echo "[Gate 5/7] Running Android APK performance ratchet guard (static, layouts, APK/DEX/assets)..."
+python3 "${SCRIPT_DIR}/perf_ratchet.py" --check
+
+echo ""
+echo "[Gate 6/7] Running Playwright force-renderer tests..."
 if command -v node >/dev/null 2>&1; then
     (
         cd "${ANDROID_DIR}/force-renderer"
@@ -62,7 +76,7 @@ else
 fi
 
 echo ""
-echo "[Gate 6/6] Running public-export safety audit on ark_studio/android/..."
+echo "[Gate 7/7] Running public-export safety audit on ark_studio/android/..."
 PUBLISH_SCRIPT="${ARK_PUBLIC_EXPORT_AUDIT_SCRIPT:-}"
 if [[ ! -f "${PUBLISH_SCRIPT}" ]]; then
     echo "[SKIP] Export audit script not present in this checkout."
@@ -77,6 +91,7 @@ src_root = Path(sys.argv[1])
 dst_root = Path(sys.argv[2])
 skip_dirs = {".gradle", "build", "node_modules", "__pycache__", ".git"}
 skip_rel = {"app/build"}
+skip_root_files = {"local.properties"}
 
 count = 0
 for root, dirs, files in os.walk(src_root):
@@ -87,6 +102,8 @@ for root, dirs, files in os.walk(src_root):
         and ((d if rel_dir == "." else f"{rel_dir}/{d}") not in skip_rel)
     ]
     for fn in files:
+        if rel_dir == "." and fn in skip_root_files:
+            continue
         src = Path(root) / fn
         rel = src.relative_to(src_root)
         dst = dst_root / rel
@@ -100,5 +117,5 @@ fi
 
 echo ""
 echo "============================================================"
-echo "[PASS] All 6 Android consistency gates succeeded!"
+echo "[PASS] All 7 Android consistency & performance gates succeeded!"
 echo "============================================================"

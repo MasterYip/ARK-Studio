@@ -221,6 +221,20 @@ test("T-0446: allows navigating back through completed steps and forward again w
   assert.equal(remote.step, "create_project");
   assert.equal(remote.canGoBack, true);
   assert.equal(remote.prevStep, "language");
+  assert.equal(remote.visibleStepTotal, 3);
+  assert.equal(remote.visibleStepNumber, 1);
+  assert.deepEqual(remote.visibleSteps.map((s) => s.id), ["create_project", "setup_project", "start_team"]);
+
+  const remoteSetup = computeOnboardingFlow({
+    uiMode: "simple",
+    langChosen: true,
+    arkStatus: null,
+    project: freshProj,
+    setupState: { layers: { project: { state: "unset" } } },
+  });
+  assert.equal(remoteSetup.step, "setup_project");
+  assert.equal(remoteSetup.visibleStepTotal, 3);
+  assert.equal(remoteSetup.visibleStepNumber, 2);
 
   // Cannot jump ahead past autoStep.
   const blockedForward = computeOnboardingFlow({ uiMode: "simple", langChosen: true, arkStatus: arkReady, project: { id: "ark-demo", demo: true }, viewStep: "start_team" });
@@ -243,13 +257,25 @@ test("T-0446: onboarding lock hides actual workbench sidebars, avoids spurious s
   assert.match(appJs, /addEventListener\("ark:onboarding-lock"/);
   assert.match(appJs, /setImmersiveMode\(S\.tab === "myboard" \|\| S\.tab === "home" \|\| onboardingLocked\)/);
 
-  for (const k of ["onboard.wt.back", "onboard.wt.next", "onboard.wt.step.jump_title", "onboard.wt.ark.skip", "onboard.wt.ark.skip_note"]) {
+  for (const k of [
+    "onboard.wt.back", "onboard.wt.next", "onboard.wt.step.jump_title",
+    "onboard.wt.ark.skip", "onboard.wt.ark.skip_note",
+    "onboard.wt.paste_single", "onboard.wt.paste_single_sub",
+    "onboard.wt.copied_now_paste", "onboard.wt.copied_auto_wait",
+    "onboard.wt.setup.prepare_hint",
+  ]) {
     assert.ok(typeof ZH[k] === "string" && ZH[k].length > 0, `missing ZH ${k}`);
     assert.ok(typeof EN[k] === "string" && EN[k].length > 0, `missing EN ${k}`);
   }
   const wtJs = fs.readFileSync(path.join(root, "ark_studio/web/js/views/onboarding-walkthrough.js"), "utf8");
   assert.match(wtJs, /class:\s*"btn onboard-wt-skip-btn"/);
   assert.match(wtJs, /"data-wt-skip-ark":\s*"1"/);
+  assert.match(wtJs, /"data-wt-setup-hint":\s*"1"/);
+  assert.ok(!wtJs.includes("onboard-wt-callout-num"), "callout must be a single unified step without numbered blue dots");
+  assert.match(appCss, /\.onboard-wt-title\s*\{[^}]*font-size:\s*var\(--fs-page\)/);
+  assert.match(appCss, /\.onboard-wt-callout-title\s*\{[^}]*font-size:\s*var\(--fs-heading\)/);
+  assert.match(appCss, /\.onboard-wt-callout-sub\s*\{[^}]*font-size:\s*var\(--fs-ui\)/);
+  assert.match(appCss, /\.onboard-wt-setup-hint\s*\{[^}]*font-size:\s*var\(--fs-xs\)/);
   const onboardJs = fs.readFileSync(path.join(root, "ark_studio/web/js/views/onboarding.js"), "utf8");
   assert.match(onboardJs, /if \(offerArkConfig\(arkStatus\)\) cards\.appendChild\(card\(arkConfigEntry\(arkStatus\.mode\)/);
 });

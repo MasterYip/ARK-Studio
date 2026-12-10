@@ -1647,3 +1647,20 @@ test("T-0376: EN/ZH i18n parity for cross-owner action notice keys", async () =>
     assert.ok(en[k].trim().length > 0, `empty en key ${k}`);
   }
 });
+
+test("media attachments default to newest-first across Home strip, modal, inspector, and Go store hydrate", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../..");
+  const simpleHome = fs.readFileSync(path.join(root, "ark_studio/web/js/views/simple-home.js"), "utf8");
+  const inspector = fs.readFileSync(path.join(root, "ark_studio/web/js/inspector.js"), "utf8");
+  const hydrate = fs.readFileSync(path.join(root, "ark_studio/server/internal/store/hydrate.go"), "utf8");
+  const reviewrounds = fs.readFileSync(path.join(root, "ark_studio/server/internal/store/reviewrounds.go"), "utf8");
+
+  assert.match(simpleHome, /localStorage\.getItem\(MODAL_SORT_STORAGE_KEY\)\s*===\s*"default"\s*\?\s*"default"\s*:\s*"latest"/);
+  assert.match(simpleHome, /renderVisualMediaStrip\s*=\s*\(item,\s*mediaList\)\s*=>\s*\{\s*const list = sortMediaAttachments\(/);
+  assert.match(inspector, /const orderMediaLatest = /);
+  assert.match(hydrate, /FROM unit_media WHERE unit_id IN \(\{marks\}\) ORDER BY created_at DESC, id DESC/);
+  assert.match(hydrate, /FROM unit_media WHERE unit_id IN \("\+live\+"\) ORDER BY unit_id, created_at DESC, id DESC/);
+  assert.match(reviewrounds, /FROM unit_media WHERE unit_id=\? AND id>\? ORDER BY created_at DESC, id DESC/);
+});

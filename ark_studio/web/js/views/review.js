@@ -20,7 +20,7 @@ import {
   NEEDS_CHANGED, applyToEach, needsProjectKey, countBubbleEl, needsNewKeys, refreshNeedsNew, refreshAssigned,
   needsFilterBar, needsFilterFor, saveNeedsFilter, stripMd, markNoticesRead, clearNotices,
 } from "../needs-ui.js";
-import { reviewAcceptStatus, reviewSendBackStatus } from "../review-model.js";
+import { reviewAcceptStatus, reviewOutcomeLabelKey, reviewSendBackStatus } from "../review-model.js";
 import { assigneeChip } from "../assignee.js";
 
 // The selection survives redraws (a filter change, an accept elsewhere) but
@@ -320,7 +320,7 @@ function historyView(page, ctx) {
 
 function historyRow(ctx, e) {
   const outcome = e.kind === "decision" || e.kind === "review";
-  const stateLabel = outcome ? (e.state ? t(`needs.value.${e.state}`) : "") : t(`review.hstate.${e.state}`);
+  const stateLabel = outcome ? (e.state ? t(e.kind === "review" ? reviewOutcomeLabelKey(e.state, e) : `needs.value.${e.state}`) : "") : t(`review.hstate.${e.state}`);
   const whoName = e.whoRow ? agentNameEl(ctx, e.whoName, e.whoRow) : e.whoName;
   const who = outcome ? null
     : tWho(e.kind === "assigned" ? "mb.assigned_by" : e.sub === "mention" ? "mb.mention_by" : "mb.reply_by", whoName);

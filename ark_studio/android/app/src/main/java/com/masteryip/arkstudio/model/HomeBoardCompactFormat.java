@@ -81,6 +81,98 @@ public final class HomeBoardCompactFormat {
                 || "active".equals(s);
     }
 
+    /** Returns {@code true} only for actively executing GPU job states (excludes queued/failed/finished). */
+    public static boolean isRunningGpuJobState(String state) {
+        if (state == null) return false;
+        String s = state.trim().toLowerCase(Locale.ROOT);
+        return "running".equals(s)
+                || "starting".equals(s)
+                || "active".equals(s)
+                || "in_progress".equals(s);
+    }
+
+    /** Filters GPU jobs down to only currently running jobs. */
+    public static List<HomePulseModel.GpuJob> filterRunningGpuJobs(HomePulseModel.GpuSummary gp) {
+        if (gp == null || gp.items.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<HomePulseModel.GpuJob> out = new ArrayList<>();
+        for (HomePulseModel.GpuJob job : gp.items) {
+            if (job != null && isRunningGpuJobState(job.state)) {
+                out.add(job);
+            }
+        }
+        return out;
+    }
+
+    /** Returns {@code true} only for actively running agent states (excludes failed/idle/waiting/finished). */
+    public static boolean isRunningAgentState(String state) {
+        if (state == null) return false;
+        String s = state.trim().toLowerCase(Locale.ROOT);
+        return "running".equals(s)
+                || "working".equals(s)
+                || "starting".equals(s)
+                || "active".equals(s)
+                || "in_progress".equals(s);
+    }
+
+    /** Filters agent items down to only currently running agents. */
+    public static List<HomePulseModel.AgentItem> filterRunningAgents(HomePulseModel.AgentsSummary ag) {
+        if (ag == null || ag.items.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<HomePulseModel.AgentItem> out = new ArrayList<>();
+        for (HomePulseModel.AgentItem item : ag.items) {
+            if (item != null && isRunningAgentState(item.state)) {
+                out.add(item);
+            }
+        }
+        return out;
+    }
+
+    /** Filters token-series sessions down to only currently running agent sessions. */
+    public static List<HomePulseModel.TokenSessionSeries> filterRunningTokenSessions(
+            HomePulseModel.TokenSeries ts) {
+        if (ts == null || ts.sessions.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<HomePulseModel.TokenSessionSeries> out = new ArrayList<>();
+        for (HomePulseModel.TokenSessionSeries s : ts.sessions) {
+            if (s != null && isRunningAgentState(s.state)) {
+                out.add(s);
+            }
+        }
+        return out;
+    }
+
+    /** Returns a filtered {@link HomePulseModel.TokenSeries} retaining only running agent sessions. */
+    public static HomePulseModel.TokenSeries filterRunningTokenSeries(HomePulseModel.TokenSeries ts) {
+        if (ts == null) return new HomePulseModel.TokenSeries(60, 5, new long[0], Collections.emptyList());
+        List<HomePulseModel.TokenSessionSeries> running = filterRunningTokenSessions(ts);
+        if (running.size() == ts.sessions.size()) return ts;
+        int len = ts.buckets.length;
+        for (HomePulseModel.TokenSessionSeries s : running) {
+            if (s.buckets.length > len) len = s.buckets.length;
+        }
+        long[] sum = new long[len];
+        for (HomePulseModel.TokenSessionSeries s : running) {
+            for (int i = 0; i < s.buckets.length; i++) sum[i] += s.buckets[i];
+        }
+        return new HomePulseModel.TokenSeries(ts.windowMin, ts.bucketMin, sum, running);
+    }
+
+    /** Returns {@code true} for terminal error/failure states. */
+    public static boolean isFailedState(String state) {
+        if (state == null) return false;
+        String s = state.trim().toLowerCase(Locale.ROOT);
+        return "error".equals(s)
+                || "errored".equals(s)
+                || "failed".equals(s)
+                || "timeout".equals(s)
+                || "killed".equals(s)
+                || "aborted".equals(s);
+    }
+
     private static boolean isServerOccupiedByCurrentTasks(
             HomePulseModel.GpuServer srv,
             Set<String> activeJobServers) {
@@ -103,11 +195,7 @@ public final class HomeBoardCompactFormat {
             boolean zh) {
         StringBuilder sb = new StringBuilder();
         if (ag != null) {
-            if (ag.errored > 0) {
-                sb.append(ag.errored).append(zh ? " 错" : " err");
-            }
             if (ag.running > 0) {
-                if (sb.length() > 0) sb.append(" · ");
                 sb.append(ag.running).append(zh ? " 跑" : " run");
             }
             if (ag.waiting > 0) {

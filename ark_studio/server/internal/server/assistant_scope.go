@@ -40,11 +40,9 @@ func (c *reqCtx) assistantRole(projectID string) (string, error) {
 	}
 	if c.token != nil {
 		scope := pyjson.Str(c.token.row.Get("scope"))
-		if _, ok := org.PermissionRank[scope]; !ok {
-			scope = "read"
-		}
-		if org.PermissionRank[perm] > org.PermissionRank[scope] {
-			perm = scope
+		cap := org.TokenProjectCap(scope)
+		if org.PermissionRank[perm] > cap {
+			perm = org.TokenPermissionName(cap)
 		}
 	}
 	return perm, nil

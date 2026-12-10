@@ -316,16 +316,17 @@ func TestClaudeStreamSession(t *testing.T) {
 	}
 	waitFor(t, "second turn", func() bool { return strings.Contains(logText(m, s), "echo: second") })
 	waitFor(t, "waiting again", func() bool { return metaOf(m, s, "turn_state") == "waiting" })
-	// A slow turn: Enter queues, "Send now" injects into the running turn.
+	// A slow turn: default Steer injects immediately into the running turn,
+	// while explicit Queue mode queues until the turn ends (and SendSteerNow still works).
 	if _, err := m.Steer(nil, s.ID, "slow work", nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "slow turn", func() bool { return strings.Contains(logText(m, s), "echo: slow work") })
-	queued, err := m.Steer(nil, s.ID, "after the turn", nil)
+	queued, err := m.SteerWithOptions(nil, s.ID, "after the turn", nil, SteerOptions{Queue: true})
 	if err != nil || queued.Value("steer").(*pyjson.Object).Value("status") != "queued" {
-		t.Fatalf("Enter during a turn queues: %v %v", queued, err)
+		t.Fatalf("explicit queue mode during a turn queues: %v %v", queued, err)
 	}
-	now, err := m.Steer(nil, s.ID, "right now", nil)
+	now, err := m.SteerWithOptions(nil, s.ID, "right now", nil, SteerOptions{Queue: true})
 	if err != nil {
 		t.Fatal(err)
 	}

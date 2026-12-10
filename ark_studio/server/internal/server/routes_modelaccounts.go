@@ -187,8 +187,7 @@ func usagePublic(u *sessions.AccountUsage) *pyjson.Object {
 		"output_tokens", u.OutputTokens, "total_tokens", u.Total, "last_used", u.LastUsed, "rate_limits", limits)
 }
 
-// accountRateLimits is the newest usage-limit snapshot of an account: from
-// its sessions' logs, or (Codex subscription) its own session files.
+// accountRateLimits is the newest usage-limit snapshot of an account.
 func accountRateLimits(root string, a modelaccounts.Account, u *sessions.AccountUsage) any {
 	var best *pyjson.Object
 	if u != nil {
@@ -202,7 +201,7 @@ func accountRateLimits(root string, a modelaccounts.Account, u *sessions.Account
 			}
 		}
 	}
-	if best == nil {
+	if best = modelaccounts.NewestQuotaLimits(best, modelaccounts.QuotaKey(a.Harness, a.ID)); best == nil {
 		return nil
 	}
 	return best
@@ -237,13 +236,13 @@ func (c *reqCtx) defaultSetups(d modelaccounts.Data, usage map[string]*sessions.
 		item := pyjson.NewObject("harness", harness, "login", lp, "key_envs", keys,
 			"config_dir", providers.DefaultConfigDir(harness, pyos.Home()),
 			"problem", modelaccounts.Newest(sessionProblem, modelaccounts.NotedProblem(sessions.ServerUsageKey(harness))).Public())
+		var rl *pyjson.Object
 		if harness == modelaccounts.HarnessCodex {
-			if rl := providers.CodexHomeRateLimits(providers.CodexHome(pyos.Home())); rl != nil {
-				item.Set("rate_limits", rl)
-			}
-		} else if u := usage[sessions.ServerUsageKey(harness)]; u != nil && u.RateLimits != nil {
-			item.Set("rate_limits", u.RateLimits)
+			rl = providers.CodexHomeRateLimits(providers.CodexHome(pyos.Home()))
+		} else if u := usage[sessions.ServerUsageKey(harness)]; u != nil {
+			rl = u.RateLimits
 		}
+		if rl = modelaccounts.NewestQuotaLimits(rl, modelaccounts.QuotaKey(harness, "")); rl != nil { item.Set("rate_limits", rl) }
 		if harness == modelaccounts.HarnessAntigravity && login.SignedIn() {
 			proxy, direct := serverProxy(d, harness)
 			q := quotaOf(harness, "", "", proxy, direct)
@@ -277,6 +276,9 @@ func (c *reqCtx) modelAccountsPayload() (*pyjson.Object, error) {
 	root := modelaccounts.Root()
 	accounts := []any{}
 	for _, a := range d.Accounts {
+		if a.EffectiveScope() == modelaccounts.ScopePersonal {
+			continue
+		}
 		login := modelaccounts.LoginOf(root, a, modelAccountEnv)
 		ml, ok := modelaccounts.CachedModels(a)
 		if !ok {
@@ -389,6 +391,8 @@ func accountFromBody(a modelaccounts.Account, body *pyjson.Object) modelaccounts
 	str("base_url", &a.BaseURL)
 	str("key_kind", &a.KeyKind)
 	str("proxy", &a.Proxy)
+	str("scope", &a.Scope)
+	str("project_id", &a.ProjectID)
 	if v, ok := body.Get("all_members"); ok {
 		a.AllMembers = pyBoolArg(v)
 	}
@@ -676,7 +680,7 @@ func setServerDefaults(d *modelaccounts.Data, wanted *pyjson.Object) error {
 			delete(d.ServerDefaults, h)
 			continue
 		}
-		if a, ok := d.Find(id); !ok || a.Harness != h {
+		if a, ok := d.Find(id); !ok || a.Harness != h || a.EffectiveScope() == modelaccounts.ScopePersonal {
 			return &modelaccounts.Error{Message: "That account cannot be the default.", Status: 400, Code: "MODEL_ACCOUNT_DEFAULT"}
 		}
 		if d.ServerDefaults == nil {
@@ -881,15 +885,7 @@ func (c *reqCtx) projectIDForAccounts() string {
 // usableAccounts are the accounts user may use in projectID on harness
 // ("" = every harness).
 func (c *reqCtx) usableAccounts(d modelaccounts.Data, user, projectID, harness string) []modelaccounts.Account {
-	admin := c.app.orgAdmin(c.ctx, user)
-	local := c.app.Auth() == nil
-	var out []modelaccounts.Account
-	for _, a := range d.Accounts {
-		if (harness == "" || a.Harness == harness) && modelaccounts.Allowed(a, user, projectID, admin, local) {
-			out = append(out, a)
-		}
-	}
-	return out
+	return c.usableAccountsFor(d, user, projectID, harness)
 }
 
 // modelAccountLaunch is Hooks.ModelAccount.
@@ -910,36 +906,24 @@ func (c *reqCtx) modelAccountLaunch(actor, platform, id string, isolated bool) (
 		return nil, &modelaccounts.Error{Message: a.Label + " is an account for " + a.Harness + ", not " + platform + ".",
 			Status: 400, Code: "MODEL_ACCOUNT_PLATFORM"}
 	}
-	if !modelaccounts.Allowed(a, actor, c.projectIDForAccounts(), c.app.orgAdmin(c.ctx, actor), c.app.Auth() == nil) {
+	if !modelaccounts.AllowedFor(a, c.personalOwnerID(actor), actor, c.projectIDForAccounts(), c.app.orgAdmin(c.ctx, actor), c.app.Auth() == nil) {
 		return nil, &modelaccounts.Error{Message: "You may not use the model account " + a.Label + " in this project.",
 			Status: 403, Code: "MODEL_ACCOUNT_FORBIDDEN"}
+	}
+	// Personal accounts may only use their sealed key.  A legacy row that still
+	// names a server environment variable must never reach ResolveAPIKey /
+	// os.Getenv, which would hand that secret to the account's base_url (AUD-04
+	// defense in depth).
+	if a.EffectiveScope() == modelaccounts.ScopePersonal && strings.TrimSpace(a.KeyEnv) != "" {
+		return nil, &modelaccounts.Error{Message: "This personal model account names a server environment variable, which personal accounts cannot use. Replace it with an API key.",
+			Status: 409, Code: "MODEL_ACCOUNT_KEY_ENV_PERSONAL"}
 	}
 	return modelaccounts.LaunchFor(modelaccounts.Root(), a, modelaccounts.EffectiveProxy(d, a), isolated, modelAccountEnv)
 }
 
-// modelAccountDefault is Hooks.ModelAccountDefault: the project's default
-// account for platform, else the server-wide one, when actor may use it
-// (modelaccounts.AccountServer when the project chose the server's own
-// setup).
+// modelAccountDefault is Hooks.ModelAccountDefault.
 func (c *reqCtx) modelAccountDefault(actor, platform string) string {
-	if actor == "" {
-		actor = c.actor()
-	}
-	d, err := c.app.modelAccountStore().Load(c.ctx)
-	if err != nil {
-		return ""
-	}
-	pid := c.projectIDForAccounts()
-	id := d.DefaultFor(pid, platform)
-	if id == modelaccounts.AccountServer {
-		return id
-	}
-	for _, a := range c.usableAccounts(d, actor, pid, platform) {
-		if a.ID == id {
-			return id
-		}
-	}
-	return ""
+	return c.resolveModelAccountDefault(actor, platform)
 }
 
 // modelAccountOptions is Hooks.ModelAccountOptions.

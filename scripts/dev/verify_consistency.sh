@@ -58,6 +58,8 @@ echo "[Gate 3/6] Go Backend Vet & Race Tests (incl. Real-App Integration Smoke)"
     # Pre-deploy fast gate: real-App cross-package integration tests (no mocked core wiring).
     go test -race -run "TestSessionTokenSurvivesTurnFinishInspectAndRestartUntilClosed|TestSessionTokenRevokedOnDeleteEvent|TestTurnInspectEndToEndPreservesTokenAndUpdatesNotices|TestEndedSessionAgentTokensRevokedAtStart|TestAssistantAgentSessionMobileCrossProject|TestWorkerRoutesLoopbackServerAgentInMultiUserMode|TestServiceWorkerIsPublicWhenSignedOut|TestStaticAssetMarksStaleBuildVersion" ./internal/server
   fi
+  # Performance ratchet (non-race wall-clock ceilings + Busy/proctree cache guards, T-0540).
+  go test -run "TestPerfRatchet" ./internal/sessions ./internal/server
 )
 
 echo ""

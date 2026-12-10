@@ -1423,8 +1423,8 @@ function renderStatus() {
       title: t("telemetry.rec_title"),
       "aria-label": t("telemetry.rec_title"),
       onclick: () => {
-        if (appCtx?.openSettingsAt) appCtx.openSettingsAt("experimental");
-        else location.hash = "#/settings/experimental";
+        if (document.documentElement?.dataset?.uiMode === "simple") import("./usage-telemetry-panel.js").then(({ openUsageTelemetryModal }) => openUsageTelemetryModal(appCtx));
+        else if (appCtx?.openSettingsAt) appCtx.openSettingsAt("experimental"); else location.hash = "#/settings/experimental";
       },
     },
       h("span", { class: "wb-rec-dot", "aria-hidden": "true" }),
@@ -1434,7 +1434,7 @@ function renderStatus() {
   for (const name of CONTAINERS) {
     const state = containerState(name);
     toggles.appendChild(h("button", {
-      class: `wb-status-toggle ${state.shown ? "on" : ""}`.trim(), type: "button",
+      class: `wb-status-toggle ${state.shown ? "on" : ""}`.trim(), type: "button", "data-layout": name,
       title: state.available ? t("workbench.toggle_container", { place: containerLabel(name) }) : t("workbench.container_empty", { place: containerLabel(name) }),
       "aria-pressed": state.shown ? "true" : "false", "aria-disabled": state.available ? undefined : "true",
       onclick: () => { if (state.available) toggleWorkbenchContainer(name); },

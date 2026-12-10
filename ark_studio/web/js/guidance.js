@@ -5,7 +5,7 @@ import { t, hasKey, getLang } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
 import {
-  guidanceStepsForMode, guidanceFinish, guidanceKey, readGuidance, saveGuidance,
+  guidanceStepsForMode, guidanceFinish, guidanceKey, readGuidance, saveGuidance, isPhase2Suppressed,
 } from "./guidance-model.js";
 import { tutorialTopic } from "./home-model.js";
 import { getUiMode, UI_MODE_CHANGED } from "./ui-mode.js";
@@ -22,7 +22,7 @@ export function mountGuidance(ctx) {
   const activeMode = () => getUiMode(ctx.S.session?.user);
   const currentSteps = () => guidanceStepsForMode(activeMode());
   let state = readGuidance(storage, key, activeMode());
-  let root = null, coach = null, spotlight = null, spotlightTag = null, next = null, feedback = null;
+  let root = null, coach = null, spotlight = null, spotlightTag = null, next = null, openTabBtn = null, feedback = null;
   let timer = null, step = 0;
   let previousFocus = null, invitation = null;
   let pending = false;
@@ -31,6 +31,11 @@ export function mountGuidance(ctx) {
   const isPhase1Locked = () => Boolean(
     typeof document !== "undefined" && document.documentElement?.dataset?.onboardingLock === "1",
   );
+  const isSuppressed = () => isPhase2Suppressed({
+    onboardingLock: isPhase1Locked(),
+    hasWalkthrough: Boolean(typeof document !== "undefined" && document.querySelector("[data-onboarding-walkthrough]")),
+    hasWelcome: Boolean(typeof document !== "undefined" && document.querySelector(".welcome-layer")),
+  });
 
   const save = (status) => { state = saveGuidance(storage, key, { status, step }, activeMode()); };
   const button = (label, symbol, action, className = "btn") => h("button", {
@@ -48,7 +53,7 @@ export function mountGuidance(ctx) {
     ctx.navigateWorkspace(item.workspace);
   }
 
-  function close(status = "paused") {
+  function close(status = "paused", { allowInvite = true } = {}) {
     if (!root) return;
     save(status);
     clearInterval(timer);
@@ -58,7 +63,15 @@ export function mountGuidance(ctx) {
     root.remove();
     root = null;
     if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
-    if (status === "paused") invite();
+    if (status === "paused" && allowInvite && !isSuppressed()) invite();
+  }
+
+  function suppressForPhase1() {
+    if (invitation) {
+      invitation.remove();
+      invitation = null;
+    }
+    if (root) close("paused", { allowInvite: false });
   }
 
   function onKey(event) {
@@ -70,9 +83,10 @@ export function mountGuidance(ctx) {
 
   function invite() {
     invitation?.remove();
+    invitation = null;
     // Unified guidance: while Phase 1 setup walkthrough is active (or Welcome
     // modal is open in Full mode), never stack a second corner invitation.
-    if (isPhase1Locked() || document.querySelector(".welcome-layer, [data-onboarding-walkthrough]")) return;
+    if (isSuppressed()) return;
     const mode = activeMode();
     const resume = state.status === "paused";
     const welcomeKey = mode === "simple" ? "tour.loop.welcome.simple" : "tour.loop.welcome";
@@ -147,9 +161,18 @@ export function mountGuidance(ctx) {
 
   function tick() {
     if (!root) return;
+    if (isSuppressed()) {
+      suppressForPhase1();
+      return;
+    }
     const target = visibleTarget();
     next.disabled = !target;
-    feedback.textContent = t(target ? "tour.explore" : "tour.return_hint");
+    if (openTabBtn) {
+      openTabBtn.hidden = Boolean(target);
+      openTabBtn.className = target ? "btn ghost" : "btn primary";
+    }
+    feedback.hidden = Boolean(target);
+    feedback.textContent = target ? "" : t("tour.return_hint");
     spotlight.hidden = !target;
     if (spotlightTag) spotlightTag.hidden = !target;
     if (!target) return;
@@ -201,13 +224,15 @@ export function mountGuidance(ctx) {
       );
     }
     clear(coach);
-    feedback = h("p", { class: "guidance-feedback", role: "status", "aria-live": "polite" }, t("tour.explore"));
+    feedback = h("p", { class: "guidance-feedback", role: "status", "aria-live": "polite", hidden: true });
     const last = step === steps.length - 1;
     const finish = guidanceFinish(ctx.S.project) === "tutorial-topic" ? "tour.finish_tutorial" : "tour.finish";
     next = button(t(last ? finish : "tour.next"),
       "arrowRight", () => advance(), "btn primary");
     next.dataset.tourNext = "";
     next.disabled = true;
+    openTabBtn = button(t("tour.open_tab"), "external", () => openStepTarget(item), "btn ghost");
+    openTabBtn.hidden = true;
     const back = tool(t("tour.back"), "arrowLeft", async () => {
       if (step > 0 && (!ctx.canStartGuidance || await ctx.canStartGuidance())) { step--; renderStep(); }
     });
@@ -225,7 +250,7 @@ export function mountGuidance(ctx) {
         class: `guidance-dot ${idx < step ? "is-done" : idx === step ? "is-active" : ""}`.trim(),
         dataset: { stepId: s.id },
       })));
-    coach.append(
+    const coachNodes = [
       h("div", { class: "guidance-coach-head" },
         h("div", { class: "guidance-coach-meta" },
           h("span", { class: "guidance-mode-pill" }, t(`ui_mode.badge.${mode}`)),
@@ -235,14 +260,17 @@ export function mountGuidance(ctx) {
       h("progress", { max: steps.length, value: step + 1, "aria-label": t("tour.title") }),
       h("h2", { id: "guidance-heading" }, t(`tour.loop.${item.id}.title`, { n: step + 1 })),
       h("p", { class: "guidance-task" }, t(bodyKey)),
-      tips.length
-        ? h("ul", { class: "guidance-tips" },
-          ...tips.map((tip) => h("li", null, icon("check", "xs"), h("span", null, tip))))
-        : null,
+    ];
+    if (tips.length) {
+      coachNodes.push(h("ul", { class: "guidance-tips" },
+        ...tips.map((tip) => h("li", null, icon("check", "xs"), h("span", null, tip)))));
+    }
+    coachNodes.push(
       feedback,
       h("div", { class: "guidance-actions" }, back,
-        button(t("tour.open_tab"), "external", () => openStepTarget(item), "btn ghost"),
+        openTabBtn,
         next));
+    coach.append(...coachNodes);
     tick();
     coach.focus({ preventScroll: true });
   }
@@ -277,12 +305,21 @@ export function mountGuidance(ctx) {
 
   async function start({ restart = false } = {}) {
     if (pending) return;
+    if (isSuppressed()) {
+      suppressForPhase1();
+      return;
+    }
     pending = true;
     // Leave dirty Editor buffers open until the user saves them.
     try {
       if (ctx.canStartGuidance && !await ctx.canStartGuidance()) return;
-      if (root) close("paused");
+      if (isSuppressed()) {
+        suppressForPhase1();
+        return;
+      }
+      if (root) close("paused", { allowInvite: false });
       invitation?.remove();
+      invitation = null;
       const steps = currentSteps();
       step = restart || state.status !== "paused" ? 0 : Math.min(state.step, steps.length - 1);
       previousFocus = document.activeElement;
@@ -294,12 +331,20 @@ export function mountGuidance(ctx) {
       document.body.appendChild(root);
       document.addEventListener("keydown", onKey, true);
       renderStep();
+      if (!root) return;
       timer = setInterval(tick, 200);
     } finally { pending = false; }
   }
 
   if (typeof window !== "undefined") {
+    window.addEventListener("ark:onboarding-lock", (event) => {
+      if (event?.detail?.locked || isSuppressed()) suppressForPhase1();
+    });
     window.addEventListener(UI_MODE_CHANGED, () => {
+      if (isSuppressed()) {
+        suppressForPhase1();
+        return;
+      }
       if (root) {
         const steps = currentSteps();
         step = Math.max(0, Math.min(steps.length - 1, step));

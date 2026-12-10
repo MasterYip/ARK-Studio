@@ -107,16 +107,31 @@ public final class SimpleFeedModel {
         public final String caption;
         public final boolean isVideo;
         public final String posterUrl;
+        public final long mediaId;
+        public final String createdAt;
+        public final boolean isNew;
 
         public MediaRef(String url, String caption, boolean isVideo) {
             this(url, caption, isVideo, "");
         }
 
         public MediaRef(String url, String caption, boolean isVideo, String posterUrl) {
+            this(url, caption, isVideo, posterUrl, FeedMediaExtractor.parseMediaIdFromUrl(url), "", false);
+        }
+
+        public MediaRef(String url, String caption, boolean isVideo, String posterUrl,
+                        long mediaId, String createdAt, boolean isNew) {
             this.url = url == null ? "" : url.trim();
             this.caption = caption == null ? "" : caption.trim();
             this.isVideo = isVideo;
             this.posterUrl = posterUrl == null ? "" : posterUrl.trim();
+            this.mediaId = mediaId > 0L ? mediaId : FeedMediaExtractor.parseMediaIdFromUrl(this.url);
+            this.createdAt = createdAt == null ? "" : createdAt.trim();
+            this.isNew = isNew;
+        }
+
+        public MediaRef withNew(boolean isNew) {
+            return isNew == this.isNew ? this : new MediaRef(url, caption, isVideo, posterUrl, mediaId, createdAt, isNew);
         }
     }
 
@@ -202,6 +217,10 @@ public final class SimpleFeedModel {
         public final String effectiveAssignee;
         public final JSONObject rawItem;
         public final JSONObject rawProject;
+        /** T-0497 remote search metadata (set on copies from {@code /api/units?q=}). */
+        public String remoteMatchedQuery = "";
+        public boolean serverMatch;
+        public int serverRank = -1;
 
         public FeedItem(
                 String uid,
@@ -469,6 +488,17 @@ public final class SimpleFeedModel {
                     nextComments, nextRound, nextImportance,
                     blocked || rich.blocked, overdue || rich.overdue,
                     nextPending, nextReviewKind, nextAssignee, nextRaw, rawProject);
+        }
+
+        public FeedItem withServerMatch(String query, int rank) {
+            FeedItem c = new FeedItem(uid, targetKind, unitUid, sessionId, reviewGroupId, projectId,
+                    projectName, title, reviewNote, bodyText, excerpt, kind, rawBoardKind, unitType,
+                    status, unread, mediaUrls, authorLabel, updatedAt, commentCount, round, importance,
+                    blocked, overdue, pendingCount, reviewKind, effectiveAssignee, rawItem, rawProject);
+            c.remoteMatchedQuery = query == null ? "" : query.trim();
+            c.serverMatch = true;
+            c.serverRank = rank;
+            return c;
         }
     }
 
@@ -1591,11 +1621,11 @@ public final class SimpleFeedModel {
             String feedScope,
             String currentUser) {
         if (items == null || items.isEmpty()) return Collections.emptyList();
+        String rawQuery = searchQuery == null ? "" : searchQuery.trim();
+        if (!rawQuery.isEmpty()) return FeedRankingAndSearch.filterAndSortSearch(items, rawQuery, nowMs);
         boolean filterProjects = selectedProjectIds != null && !selectedProjectIds.isEmpty();
         boolean filterAssignees = selectedAssignees != null && !selectedAssignees.isEmpty();
         String ch = (channel == null || channel.isEmpty()) ? FILTER_RECOMMEND : channel.toLowerCase(Locale.ROOT);
-        String needle = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
-        boolean searching = !needle.isEmpty();
         String scope = (feedScope == null || feedScope.isEmpty()) ? FEED_SCOPE_PENDING : feedScope.toLowerCase(Locale.ROOT);
         boolean isHomeChannel = FILTER_ALL.equals(ch)
                 || FILTER_HOT.equals(ch)
@@ -1606,11 +1636,6 @@ public final class SimpleFeedModel {
         List<FeedItem> out = new ArrayList<>();
         for (FeedItem it : items) {
             if (it == null) continue;
-            if (searching) {
-                if (smartQueryScore(it, needle) <= 0) continue;
-                out.add(it);
-                continue;
-            }
             if (filterProjects && !selectedProjectIds.contains(it.projectId)) continue;
             if (filterAssignees && !matchesAssignees(it, selectedAssignees, currentUser)) continue;
             if (isHomeChannel) {
@@ -1631,15 +1656,7 @@ public final class SimpleFeedModel {
             }
             out.add(it);
         }
-        if (searching) {
-            out.sort((a, b) -> {
-                int cmpRel = Integer.compare(smartQueryScore(b, needle), smartQueryScore(a, needle));
-                if (cmpRel != 0) return cmpRel;
-                int cmpTs = Long.compare(parseTimestampMs(b.updatedAt), parseTimestampMs(a.updatedAt));
-                if (cmpTs != 0) return cmpTs;
-                return a.uid.compareTo(b.uid);
-            });
-        } else if (FILTER_HOT.equals(ch)) {
+        if (FILTER_HOT.equals(ch)) {
             sortForHotList(out, nowMs);
         } else if (FILTER_RECOMMEND.equals(ch)) {
             sortForRecommend(out, nowMs);

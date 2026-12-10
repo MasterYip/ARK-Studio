@@ -118,6 +118,7 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	if err := checkPrompt("the message", text); err != nil {
 		return nil, err
 	}
+	text, _ = m.ConsumePendingNotes(s, text)
 	if m.IsActive(s) {
 		// Values equal to the session's own are not a change.
 		m.mu.Lock()
@@ -219,7 +220,9 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	if isNoneOrEmpty(accessIn) {
 		accessIn = s.Meta.Value("access_mode")
 	}
-	newEffort := strOr(s.Meta.Value("effort"))
+	prevModel := pytext.Strip(strOr(s.Meta.Value("model")))
+	prevEffort := pytext.Strip(strOr(s.Meta.Value("effort")))
+	newEffort := prevEffort
 	if switching || o.Effort != nil {
 		newEffort = limit(pytext.Strip(strOr(o.Effort)), 40)
 	}
@@ -227,7 +230,7 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	if modelIn == nil {
 		modelIn = ""
 		if !switching {
-			modelIn = or(s.Meta.Value("model"), "")
+			modelIn = prevModel
 		}
 	}
 	newModel := limit(pytext.Strip(pyjson.Str(modelIn)), 80)
@@ -235,9 +238,15 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	awaitingFirst := pyjson.Truthy(s.Meta.Value("awaiting_first"))
 	needsHandoff := switching || accountSwitched || (workerChanged && !awaitingFirst) || o.Fresh || (!o.Resume && pyjson.Truthy(s.Meta.Value("provider_switched")))
 	m.mu.Unlock()
+	if switching && newModel != "" && newModel == prevModel && !m.presetSupportsModel(preset, newModel) {
+		newModel = ""
+	}
 	newAccess, err := m.validatePermissionMode(accessIn, preset)
 	if err != nil {
 		return nil, err
+	}
+	if switching && newEffort != "" && newEffort == prevEffort && m.checkEffort(preset, newModel, newEffort) != nil {
+		newEffort = ""
 	}
 	if err := m.checkEffort(preset, newModel, newEffort); err != nil {
 		return nil, err
@@ -289,7 +298,15 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 		}
 		prompt = pytext.Strip(prompt)
 		if needsHandoff {
-			prompt = handoff + "\n\n## Next user message\n" + prompt
+			m.mu.Lock()
+			projSnap := objOr(deepCopy(s.Meta.Value("project")))
+			m.mu.Unlock()
+			anchor := m.handoffRulesAnchor(h, s, preset, projSnap, actor)
+			if anchor != "" {
+				prompt = handoff + "\n\n" + anchor + "\n\n## Next user message\n" + prompt
+			} else {
+				prompt = handoff + "\n\n## Next user message\n" + prompt
+			}
 		}
 	} else if awaitingFirst {
 		prompt = text
@@ -361,6 +378,9 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	meta := s.Meta
 	for _, entry := range queueEntries {
 		entry.Set("status", "delivered").Set("delivered_at", NowISO()).Set("channel", "continue").Set("error", "")
+	}
+	if needsHandoff {
+		meta.Set("fresh_handoff", true)
 	}
 	if switching || accountSwitched {
 		if switching {
@@ -457,6 +477,8 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 		return nil, err
 	}
 	m.mu.Lock()
+	s.Meta.Delete("provider_switched")
+	s.Meta.Delete("fresh_handoff")
 	s.Meta.Set("continued_at", NowISO())
 	m.saveLocked(s)
 	m.mu.Unlock()

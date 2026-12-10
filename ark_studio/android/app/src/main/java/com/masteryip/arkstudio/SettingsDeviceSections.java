@@ -367,6 +367,30 @@ final class SettingsDeviceSections {
                 GITHUB + "/issues",
                 true,
                 () -> SettingsUi.openExternalUrl(a, GITHUB + "/issues"));
+        SettingsUi.selectRow(
+                a,
+                linksCard,
+                a.getString(R.string.about_privacy_policy),
+                BuildConfig.PRIVACY_POLICY_URL,
+                true,
+                () -> SettingsUi.openExternalUrl(a, BuildConfig.PRIVACY_POLICY_URL));
+        SettingsUi.selectRow(
+                a,
+                linksCard,
+                a.getString(R.string.about_terms_of_service),
+                BuildConfig.TERMS_URL,
+                true,
+                () -> SettingsUi.openExternalUrl(a, BuildConfig.TERMS_URL));
+        if (BuildConfig.ICP_FILING_NUMBER != null && !BuildConfig.ICP_FILING_NUMBER.trim().isEmpty()) {
+            String icp = BuildConfig.ICP_FILING_NUMBER.trim();
+            SettingsUi.selectRow(
+                    a,
+                    linksCard,
+                    a.getString(R.string.about_icp_filing),
+                    icp,
+                    true,
+                    () -> SettingsUi.openExternalUrl(a, "https://beian.miit.gov.cn/"));
+        }
 
         LinearLayout affilCard =
                 SettingsUi.sectionCard(a, a.getString(R.string.setp_about_affiliations), null);

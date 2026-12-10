@@ -27,38 +27,50 @@ import { displayName, userAvatar, userName } from "./users.js";
  *   frame, `onChange(comments)` after a write, `ctx` to refresh Home counts.
  */
 export function commentsSection(unit, {
-  heading = "h4", className = "link-section", onChange = null, ctx = null, review = null, hideHeading = false, foldThreads = true, sort = "default",
+  heading = "h4", className = "link-section", onChange = null, ctx = null, review = null, hideHeading = false, foldThreads = true, sort = "default", adapter = null,
 } = {}) {
   const client = apiFor(ctx);
+  const project = adapter?.project ?? (ctx?.projectId || ctx?.S?.project?.id || unit?.project_id || "");
+  const targetId = adapter?.id ?? unit.id;
+  const targetRef = adapter?.ref ?? unit.uid ?? targetId;
+  const draftKey = adapter?.draftKey ?? `comment:${targetId}`;
+  const pasteOpts = adapter?.pasteOpts ?? (project ? { unit: unit.id, project } : { unit: unit.id });
+  const canReply = adapter?.canReply ?? true;
+  const canResolve = adapter?.canResolve ?? true;
+  const addComment = adapter?.addComment ?? (async (payload) => (await client.addComment(unit.id, payload))?.comments || []);
+  const resolveComment = adapter?.resolveComment ?? (async (commentId, resolved) => (await client.resolveComment(unit.id, commentId, resolved))?.comments || []);
+  const syncNeeds = adapter?.syncNeeds ?? (() => {
+    // Home "Needs you" shows unresolved counts; keep them in step without
+    // redrawing the page under the open panel.
+    if (ctx?.applyProject && (ctx.S?.needsYou || []).some((item) => item.id === unit.id)) {
+      client.project().then((data) => ctx.applyProject(data, { render: false })).catch(() => {});
+    }
+  });
   let comments = Array.isArray(unit.comments) ? unit.comments : [];
   const count = h("span", { class: "count comments-count" });
   const openBadge = h("span", { class: "comments-open-badge" });
   const list = h("div", { class: "comments-list" });
   const input = h("textarea", {
-    class: "textarea comments-input", rows: "2", "data-project": ctx?.projectId || unit?.project_id || "",
+    class: "textarea comments-input", rows: "2", "data-mentions": "", "data-project": project,
     placeholder: t("comments.placeholder"), "aria-label": t("comments.add"),
   });
-  keepDraft(input, `comment:${unit.id}`);
-  attachImagePaste(input, { unit: unit.id });
+  keepDraft(input, draftKey);
+  attachImagePaste(input, pasteOpts);
   const addBtn = h("button", { class: "btn sm primary", type: "button", dataset: { commentAction: "add" } }, icon("message", "sm"), t("comments.add"));
 
   const changed = (fresh, { notifyEvent = true } = {}) => {
     comments = fresh;
     unit.comments = fresh;
     paint();
-    onChange?.(fresh);
+    onChange?.(fresh, { notifyEvent });
     if (notifyEvent && typeof window !== "undefined") {
       try {
         window.dispatchEvent(new CustomEvent("ark:comments-changed", {
-          detail: { uid: unit.uid, id: unit.id, comments: fresh, origin: "ui" },
+          detail: { uid: targetRef, id: targetId, comments: fresh, origin: "ui" },
         }));
       } catch { /* non-browser */ }
     }
-    // Home "Needs you" shows unresolved counts; keep them in step without
-    // redrawing the page under the open panel.
-    if (ctx?.applyProject && (ctx.S?.needsYou || []).some((item) => item.id === unit.id)) {
-      client.project().then((data) => ctx.applyProject(data, { render: false })).catch(() => {});
-    }
+    if (notifyEvent) syncNeeds(fresh);
   };
 
   const submit = async () => {
@@ -66,10 +78,10 @@ export function commentsSection(unit, {
     if (!text) { input.focus(); return; }
     addBtn.disabled = true;
     try {
-      const data = await client.addComment(unit.id, { body: text, kind: "comment" });
+      const fresh = await addComment({ body: text, kind: "comment" });
       dropDraft(input);
       input.value = "";
-      changed(data.comments || []);
+      changed(Array.isArray(fresh) ? fresh : []);
       toast(t("comments.added"), "ok");
     } catch (err) {
       toast(err.message, "err");
@@ -91,11 +103,11 @@ export function commentsSection(unit, {
     closeReply();
     const who = commentAuthorLabel(comment);
     const area = h("textarea", {
-      class: "textarea comments-input comment-reply-input", rows: "2", "data-project": ctx?.projectId || unit?.project_id || "",
+      class: "textarea comments-input comment-reply-input", rows: "2", "data-mentions": "", "data-project": project,
       placeholder: t("comments.reply_placeholder", { name: who }), "aria-label": t("comments.reply_to", { name: who }),
     });
-    keepDraft(area, `reply:${unit.id}:${comment.id}`);
-    attachImagePaste(area, { unit: unit.id });
+    keepDraft(area, `reply:${targetId}:${comment.id}`);
+    attachImagePaste(area, pasteOpts);
     const send = h("button", { class: "btn sm primary", type: "button", dataset: { commentAction: "send-reply" } },
       icon("send", "sm"), t("comments.reply_send"));
     const cancel = h("button", { class: "btn sm ghost", type: "button", onclick: closeReply }, t("action.cancel"));
@@ -104,10 +116,10 @@ export function commentsSection(unit, {
       if (!payload) { area.focus(); return; }
       send.disabled = true;
       try {
-        const data = await client.addComment(unit.id, payload);
+        const fresh = await addComment(payload);
         dropDraft(area);
         replying = null;
-        changed(data.comments || []);
+        changed(Array.isArray(fresh) ? fresh : []);
         toast(t("comments.replied"), "ok");
       } catch (err) {
         toast(err.message, "err");
@@ -134,8 +146,8 @@ export function commentsSection(unit, {
   const toggle = async (comment, button) => {
     button.disabled = true;
     try {
-      const data = await client.resolveComment(unit.id, comment.id, !comment.resolved);
-      changed(data.comments || []);
+      const fresh = await resolveComment(comment.id, !comment.resolved);
+      changed(Array.isArray(fresh) ? fresh : []);
     } catch (err) {
       toast(err.message, "err");
       button.disabled = false;
@@ -146,8 +158,9 @@ export function commentsSection(unit, {
     const who = authorKind(comment);
     const open = who === "user" && !comment.resolved;
     const name = authorName(comment);
-    const resolveBtn = who === "user" ? h("button", {
+    const resolveBtn = (canResolve && who === "user") ? h("button", {
       class: "btn sm ghost comment-resolve", type: "button",
+      dataset: { commentAction: comment.resolved ? "reopen" : "resolve" },
       title: comment.resolved ? t("comments.reopen_hint") : t("comments.resolve_hint"),
       onclick: (event) => toggle(comment, event.currentTarget),
     }, icon(comment.resolved ? "refresh" : "check", "sm"), comment.resolved ? t("comments.reopen") : t("comments.resolve")) : null;
@@ -168,7 +181,7 @@ export function commentsSection(unit, {
         } catch (err) { toast(err.message, "err"); button.disabled = false; }
       },
     }, icon("eye", "sm"), t("needs.replies.mark_unread")) : null;
-    const replyBtn = threadEl ? h("button", {
+    const replyBtn = (canReply && threadEl) ? h("button", {
       class: "btn sm ghost comment-reply", type: "button", title: t("comments.reply_hint_title"),
       dataset: { commentAction: "reply" },
       onclick: () => openReply(comment, threadEl),
@@ -188,7 +201,7 @@ export function commentsSection(unit, {
         comment.resolved ? h("span", { class: "comment-state", title: fmtDateTime(comment.resolved_at) }, t("comments.resolved")) : null,
         h("time", { class: "comment-time", title: fmtDateTime(comment.created_at) }, relativeTime(comment.created_at)),
         unreadBtn, replyBtn, resolveBtn),
-      commentBody(comment.body));
+      commentBody(comment.body, project ? { project } : {}));
   };
 
   let sectionCollapsed = false;
@@ -371,7 +384,7 @@ export function commentsSection(unit, {
     applyComposerHeight(computeDockedComposerHeight({ startHeight: cur, deltaY, minHeight, maxHeight }));
   });
 
-  const section = h("section", { class: `${className} comments-section`.trim(), dataset: { unitRef: unit.uid } },
+  const section = h("section", { class: `${className} comments-section`.trim(), dataset: { unitRef: targetRef } },
     hideHeading ? null : h("div", { class: "comments-head-row" },
       h(heading, null, t("comments.title"), count, openBadge),
       collapseBtn),

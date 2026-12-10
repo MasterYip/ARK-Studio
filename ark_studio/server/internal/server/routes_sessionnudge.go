@@ -45,10 +45,9 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 	return sessionnudge.Deps{
 		Sessions: func() []sessionnudge.Session {
 			var out []sessionnudge.Session
-			for _, b := range a.Sessions.Brief() {
-				status := pyjson.Str(b.Value("status"))
-				s, err := a.Sessions.Get(pyjson.Str(b.Value("id")))
-				if err != nil || a.Sessions.NudgeExcluded(s) {
+			for _, s := range a.Sessions.All() {
+				meta, status := a.Sessions.MetaSnapshot(s)
+				if a.Sessions.NudgeExcluded(s) {
 					continue // ended or closed by a person: ARK leaves it alone
 				}
 				if a.projectArchivedID(context.Background(), a.Sessions.ProjectID(s)) {
@@ -58,7 +57,7 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 				switch status {
 				case "idle", "running":
 				case "stopped": // finished one-shot runs, recent and natively resumable
-					last, err := time.Parse(time.RFC3339, pyjson.Str(b.Value("last_activity_at")))
+					last, err := time.Parse(time.RFC3339, pyjson.Str(meta.Value("last_activity_at")))
 					stopped = err == nil && time.Since(last) < nudgeResumeWindow && a.Sessions.Resumable(s)
 					if !stopped {
 						continue
@@ -78,6 +77,7 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 					User:          owner,
 					Idle:          status == "idle",
 					Accepts:       true,
+					LiveSteer:     status == "running" && a.Sessions.CanLiveSteer(s),
 					Stopped:       stopped,
 					Watching:      watching,
 				})

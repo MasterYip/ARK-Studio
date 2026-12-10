@@ -464,10 +464,10 @@ func agyToolKeyFromTaskID(taskID string) string {
 }
 
 // attachAgyTask returns the task record for (taskID, toolID), attaching it to
-// the matching tool item if present (and dropping any earlier orphan task item
-// that referred to the same record).
+// the matching tool item if present (dropping any earlier orphan task item).
 func attachAgyTask(b *transcriptBuilder, taskID, toolID string, started any) *pyjson.Object {
 	task := b.taskFor(taskID, toolID, started)
+	b.markAgyTask(task)
 	if toolID != "" {
 		if tool := b.tools[toolID]; tool != nil && tool.Value("task") == nil {
 			tool.Set("task", task)

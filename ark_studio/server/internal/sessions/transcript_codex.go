@@ -427,7 +427,8 @@ func (b *transcriptBuilder) codexStopAgents(at any, terminals bool) {
 		switch {
 		case task.Value("subagent_type") == "Codex sub-agent":
 			task.Set("status", "stopped").Set("reason", "interrupted").Set("turn_stopped", true)
-		case terminals && pyjson.Truthy(task.Value("background")):
+		case terminals && pyjson.Truthy(task.Value("background")) &&
+			(strings.HasPrefix(strOr(it.Value("id")), "codex-") || strings.HasPrefix(strOr(task.Value("id")), "codex-")):
 			task.Set("status", "stopped").Set("reason", "the turn ended")
 		default:
 			continue
@@ -585,6 +586,8 @@ func (b *transcriptBuilder) codexEventLine(line string, at any) bool {
 	obj, ok := jsonLineObject(text)
 	if !ok {
 		if codexBrokenRe.MatchString(text) {
+			b.seenCodex = true
+			b.turnHarness = "codex"
 			// Cut short by the log line limit: close the block it belongs to.
 			if m := codexBrokenIDRe.FindStringSubmatch(text); m != nil {
 				if tool := b.tools["codex-"+m[1]]; tool != nil && tool.Value("status") == "running" {
@@ -595,22 +598,40 @@ func (b *transcriptBuilder) codexEventLine(line string, at any) bool {
 		}
 		return false
 	}
+	return b.codexEventObj(obj, at)
+}
+
+func (b *transcriptBuilder) codexEventObj(obj *pyjson.Object, at any) bool {
 	etype := pytext.Lower(strOr(obj.Value("type")))
 	switch etype {
 	case "thread.started":
+		b.seenCodex = true
+		b.turnHarness = "codex"
+		b.codexDone, b.codexSpeaker, b.codexUsageNumber = false, "", false
 		b.codexSettle(at) // a new Codex process: the last one's work ended with it
 		return true
 	case "turn.started":
+		b.seenCodex = true
+		b.turnHarness = "codex"
+		b.codexDone, b.codexSpeaker, b.codexUsageNumber = false, "", false
 		return true
 	case "token_count": // rate limits (model accounts read them; codex_app_events.go)
+		b.seenCodex = true
+		b.turnHarness = "codex"
 		return true
 	case "turn.interrupted":
+		b.seenCodex = true
+		b.turnHarness = "codex"
 		b.codexStopAgents(at, false) // app server: sub-agents end with the turn unless they report more
 		return true
 	case "session.ended": // the app server ended: its sub-agents and background terminals with it
+		b.seenCodex = true
+		b.turnHarness = "codex"
 		b.codexSettle(at)
 		return true
 	case "turn.completed":
+		b.seenCodex = true
+		b.turnHarness = "codex"
 		if !pyjson.Truthy(obj.Value("app")) {
 			b.codexTurnEnded(at, "the turn ended")
 		} else {
@@ -621,6 +642,8 @@ func (b *transcriptBuilder) codexEventLine(line string, at any) bool {
 		}
 		return true
 	case "turn.failed":
+		b.seenCodex = true
+		b.turnHarness = "codex"
 		if !pyjson.Truthy(obj.Value("app")) {
 			b.codexTurnEnded(at, "the turn ended")
 		} else {
@@ -636,6 +659,13 @@ func (b *transcriptBuilder) codexEventLine(line string, at any) bool {
 		b.addError(msg, at, "stdout")
 		return true
 	case "item.started", "item.updated", "item.completed":
+		if !obj.Has("item") && !pyjson.Truthy(obj.Value("parent_tool_use_id")) {
+			return false
+		}
+		b.seenCodex = true
+		if b.turnHarness != "generic" {
+			b.turnHarness = "codex"
+		}
 		if b.agent == "" && pyjson.Truthy(obj.Value("parent_tool_use_id")) {
 			b.codexAgentActive(strOr(obj.Value("parent_tool_use_id")), etype == "item.started")
 			return true // a sub-agent's item: shown in its own tab (codex_app.go)
@@ -645,11 +675,19 @@ func (b *transcriptBuilder) codexEventLine(line string, at any) bool {
 		}
 		return true
 	case "error":
-		if !b.codexMode {
+		if obj.Has("severity") {
 			return false
 		}
 		msg := strOr(obj.Value("message"))
-		if pyjson.Truthy(obj.Value("will_retry")) || strings.Contains(strings.ToLower(msg), "reconnecting") {
+		reconnecting := strings.Contains(strings.ToLower(msg), "reconnecting")
+		if !obj.Has("will_retry") && b.turnHarness != "codex" && !(b.turnHarness == "" && b.codexMode) && !(b.seenCodex && reconnecting) {
+			return false
+		}
+		b.seenCodex = true
+		if b.turnHarness == "" {
+			b.turnHarness = "codex"
+		}
+		if pyjson.Truthy(obj.Value("will_retry")) || reconnecting {
 			b.codexWarning(msg, at)
 		} else {
 			b.addError(msg, at, "stdout")

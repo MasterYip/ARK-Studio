@@ -16,12 +16,9 @@ import {
 import {
   CURVE_SMOOTH_CHANGED, DEVICE_ALIASES_CHANGED, PULSE_WINDOW_CHANGED,
   deckStorageKey, detectMobileDeck, detectTouchCurve, fmtCount, getCurveWindow, notifyToast,
-  openDeckMenu, persistDeviceAliasServer, renderActionWidget, rhythmKey,
+  openDeckMenu, persistDeviceAliasServer, renderActionWidget, rhythmKey, serverJSON,
   setCurveWindow, showDeviceRenameModal, storageKey,
 } from "./widgets/widget-shared.js";
-import {
-  buildAgentBoardMenuItems, buildDevicesBoardMenuItems, buildGpuBoardMenuItems,
-} from "./widgets/widget-menus.js";
 import { renderAgentsWidget } from "./widgets/widget-agents.js";
 import { renderDevicesWidget, renderGpuWidget } from "./widgets/widget-gpu-devices.js";
 

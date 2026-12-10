@@ -968,10 +968,13 @@ type transcriptBuilder struct {
 	codexOpen                                               []string                  // Codex commands started and not completed, oldest first
 	geminiMode                                              bool                      // Gemini CLI stream-json (transcript_gemini.go)
 	geminiOpen                                              *pyjson.Object            // the assistant message Gemini's text pieces join
+	geminiTasks                                             map[*pyjson.Object]bool   // Gemini-owned tasks for scoped settlement
 	antigravityMode                                         bool                      // Antigravity CLI stream-json (transcript_antigravity.go)
 	agy                                                     agyState
 	dshMode                                                 bool // DSH headless --json (transcript_dsh.go)
 	dsh                                                     dshTranscriptState
+	turnHarness                                             string // harness detected in the current turn (reset on input)
+	seenClaude, seenCodex, seenAgy, seenGemini, seenDsh     bool
 }
 
 func (b *transcriptBuilder) nextID(prefix string) string {
@@ -1246,13 +1249,6 @@ func newTranscriptBuilder(in TranscriptInput) *transcriptBuilder {
 
 // feed adds log rows to the transcript.
 func (b *transcriptBuilder) feed(combined []transcriptRow) {
-	reasoningStream := b.reasoningStream
-	codexMode := b.codexMode
-	codexSpeaker := b.codexSpeaker
-	codexUsageNumber, codexDone := b.codexUsageNumber, b.codexDone
-	defer func() {
-		b.reasoningStream, b.codexSpeaker, b.codexUsageNumber, b.codexDone = reasoningStream, codexSpeaker, codexUsageNumber, codexDone
-	}()
 	for _, r := range combined {
 		if b.forkPoints != nil {
 			b.forkPrev = b.forkCursor
@@ -1273,95 +1269,22 @@ func (b *transcriptBuilder) feed(combined []transcriptRow) {
 			continue
 		}
 		if r.entry.Value("kind") == "input" {
-			reasoningStream = false
-			b.dshResetOpen()
+			b.resetTurnState()
 			b.addMessage("user", stripInputMarker(line), at, "stdin", false)
 			continue
 		}
-		if r.stream == "stderr" && codexMode {
-			if codexNoise(line) {
-				continue
-			}
-			marker := pytext.Strip(line)
-			low := pytext.Lower(marker)
-			switch {
-			case codexDone:
-				continue
-			case codexUsageNumber && reMatches(codexNumberRe, marker):
-				codexUsageNumber, codexDone = false, true
-				continue
-			case low == "tokens used":
-				codexUsageNumber = true
-				continue
-			case low == "user":
-				codexSpeaker = "user"
-				continue
-			case low == "codex":
-				codexSpeaker = "codex"
-				continue
-			case reMatches(codexHeaderRe, line):
-				continue
-			case reMatches(codexErrorRe, line):
-				b.addError(line, at, "stderr")
-				continue
-			case strings.HasPrefix(low, "warning:") || strings.HasPrefix(low, "thinking:") || strings.HasPrefix(low, "reasoning:"):
-				b.addNotice(line, at, "reasoning", "stderr")
-				continue
-			case codexSpeaker == "user":
-				continue
-			case codexSpeaker == "codex":
-				b.addMessage("assistant", line, at, "stderr", true)
-			default:
-				b.addNotice(line, at, "info", "stderr")
-			}
-			continue
-		}
-		if r.stream == "stderr" && b.geminiMode {
-			b.geminiStderr(line, at)
-			continue
-		}
-		if r.stream == "stderr" && b.antigravityMode {
-			b.antigravityStderr(line, at)
-			continue
-		}
-		if r.stream == "stderr" && b.dshMode {
-			b.dshStderr(line, at, &reasoningStream)
-			continue
-		}
 		if r.stream == "stderr" {
-			if reMatches(reasoningMarkerRe, line) {
-				reasoningStream = true
-				continue
-			}
-			if reasoningStream {
-				m, s, ok := reSearch(dshEventRe, line)
-				if ok && !reasoningTypes[pytext.Lower(reGroup(m, s, 1))] {
-					reasoningStream = false
-				} else {
-					b.addNotice(line, at, "reasoning", "stderr")
-					continue
-				}
-			}
-			b.genericStderr(line, at)
+			b.handleStderr(line, at)
 			continue
 		}
-		reasoningStream = false
-		if b.geminiMode && b.geminiEventLine(line, at) {
-			continue
-		}
-		if b.antigravityMode && b.antigravityEventLine(line, at) {
-			continue
-		}
-		if b.dshMode && b.dshEventLine(line, at) {
-			continue
-		}
-		if b.codexEventLine(line, at) {
-			continue
-		}
-		if b.claudeStreamLine(line, at) {
+		b.reasoningStream = false
+		if b.platformEventLine(line, at) {
 			continue
 		}
 		if events := eventsFromLine(line); len(events) > 0 {
+			if b.turnHarness == "" {
+				b.turnHarness = "generic"
+			}
 			b.handleEvents(events, at, "stdout")
 		} else {
 			b.addMessage("assistant", line, at, "stdout", true)
@@ -1373,9 +1296,7 @@ func (b *transcriptBuilder) feed(combined []transcriptRow) {
 // be fed more rows afterwards (the session transcript cache does).
 func (b *transcriptBuilder) finalize(in TranscriptInput) *pyjson.Object {
 	active := (in.Status == "starting" || in.Status == "running" || in.Status == "idle" || in.Status == "stopping") && !in.Waiting
-	if b.codexMode && (in.Status == "stopped" || in.Status == "errored") {
-		b.codexSettle(nil) // transcript_codex.go
-	}
+	b.settleFinishedHarnesses(in)
 	b.forkPrefix = nil
 	keepN, keepItems, keepOpen := b.n, len(b.items), b.openAssistant
 	defer func() { b.n, b.items, b.openAssistant = keepN, b.items[:keepItems], keepOpen }()

@@ -38,6 +38,9 @@ func (c *reqCtx) personalAgentPathAllowed(path string) bool {
 	if path == "/api/agent-sessions" && c.r.Method == "POST" {
 		return true
 	}
+	if isPersonalModelAccountsPath(path) {
+		return true
+	}
 	get := c.r.Method == "GET" || c.r.Method == "HEAD"
 	return get && (path == "/api/export" || mediaRawRoute.MatchString(path))
 }
@@ -81,6 +84,15 @@ func (c *reqCtx) authSession() (*auth.Session, error) {
 // guardPublicAuth is Handler._guard_public_auth.
 func (c *reqCtx) guardPublicAuth() error {
 	if bound, err := c.bindPersonalToken(); bound || err != nil {
+		if err != nil {
+			return err
+		}
+		if err := c.rejectPersonalModelAccountAgentTokens(); err != nil {
+			return err
+		}
+		return nil
+	}
+	if err := c.rejectPersonalModelAccountAgentTokens(); err != nil {
 		return err
 	}
 	if c.app.Auth() == nil {
@@ -131,7 +143,7 @@ func (c *reqCtx) guardProjectScope() error {
 	if !strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/api/task-agent/") {
 		return nil
 	}
-	if globalAPIPaths[path] || isGlobalGPUAdminPath(path) {
+	if globalAPIPaths[path] || isGlobalGPUAdminPath(path) || isPersonalModelAccountsPath(path) {
 		return nil
 	}
 	// Go-only desktop-link routes check their own access (routes_desktop.go).
@@ -439,10 +451,7 @@ func (c *reqCtx) require(level string) (*project.Project, error) {
 	}
 	if c.token != nil {
 		scope := pyjson.Str(c.token.row.Get("scope"))
-		cap, ok := org.PermissionRank[scope]
-		if !ok {
-			cap = 1
-		}
+		cap := org.TokenProjectCap(scope)
 		if org.PermissionRank[level] > cap {
 			return nil, apiErr(403, fmt.Sprintf("This agent token has %s scope; the action needs %s access.", scope, level), "AGENT_TOKEN_SCOPE")
 		}

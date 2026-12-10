@@ -194,7 +194,9 @@ func needsPending(typeName, status string, archived bool) string {
 }
 
 // needsTransition is tags.needs_transition ("" = None).
-func needsTransition(current, typeName, status string, archived bool) string {
+// For plan approval rounds (reviewKind == ReviewKindApproval), moving from
+// review to active approves the plan ("accepted") rather than sending it back.
+func needsTransition(current, typeName, status string, archived bool, reviewKind string) string {
 	if p := needsPending(typeName, status, archived); p != "" {
 		return p
 	}
@@ -211,6 +213,9 @@ func needsTransition(current, typeName, status string, archived bool) string {
 		return "decided"
 	}
 	if current == "review" {
+		if reviewKind == ReviewKindApproval && status == "active" {
+			return "accepted"
+		}
 		return "sent-back"
 	}
 	return "dismissed"

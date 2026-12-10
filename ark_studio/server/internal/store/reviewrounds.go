@@ -650,7 +650,7 @@ func previousRound(prev *sqlitedb.Row, since any, comments []sqlitedb.Row) *pyjs
 	out := pyjson.NewObject("comments", list, "open", open)
 	if prev != nil {
 		out.Set("round", prev.Get("round")).Set("outcome", prev.Get("outcome")).Set("closed_at", prev.Get("closed_at")).
-			Set("closed_by", prev.Get("closed_by")).Set("note", prev.Get("note"))
+			Set("closed_by", prev.Get("closed_by")).Set("note", prev.Get("note")).Set("review_kind", normalizeReviewKind(prev.Str("kind")))
 	} else {
 		out.Set("round", nil).Set("outcome", nil).Set("closed_at", nil).Set("closed_by", nil).Set("note", "")
 	}
@@ -885,7 +885,7 @@ func (s *Store) ReviewInfo(ctx context.Context, ref string) (*pyjson.Object, err
 			return nil
 		}
 		d := reviewDiff(st.baseBody, row.Str("body"))
-		mrows, err := sqlitedb.Query(ctx, q, "SELECT * FROM unit_media WHERE unit_id=? AND id>? ORDER BY id", id, st.mediaFrom())
+		mrows, err := sqlitedb.Query(ctx, q, "SELECT * FROM unit_media WHERE unit_id=? AND id>? ORDER BY created_at DESC, id DESC", id, st.mediaFrom())
 		if err != nil {
 			return err
 		}

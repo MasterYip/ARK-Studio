@@ -105,8 +105,9 @@ func TestDefaultsCompose(t *testing.T) {
 		"\"YYYY-MM-DD HH:MM UTC · what ran",
 		"P5. One delivery, one review",
 		"P6. Parallelize independent work",
+		"P7. Periodic task-space Git sync",
 		"SELF-CHECK before every reply to me",
-		"P1-P6?",
+		"P1-P7?",
 	} {
 		if !strings.Contains(en, want) {
 			t.Fatalf("missing %q in\n%s", want, en)
@@ -301,6 +302,72 @@ func TestGitPushRule(t *testing.T) {
 	}
 	for _, bad := range []map[string]string{{"git_branches": "release"}, {"git_repos": "a b"}, {"git_remote": "x\ny"}} {
 		if err := c.Validate("project", Settings{Rules: map[string]RuleSetting{"git-push": {Params: bad}}}); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+}
+
+func TestTaskspaceGitSyncRule(t *testing.T) {
+	c := mustCatalog(t)
+	base := c.Compose(Settings{}, Settings{})
+	en := strings.Join(base.Lines.EN, "\n")
+	zh := strings.Join(base.Lines.ZH, "\n")
+	for _, want := range []string{
+		"P7. Periodic task-space Git sync:",
+		"at least 3 days have passed since the last commit",
+		"scripts/taskspace.py check",
+		"git pull --rebase",
+		"never force-push",
+		"standing approval",
+	} {
+		if !strings.Contains(en, want) {
+			t.Fatalf("default EN missing %q in\n%s", want, en)
+		}
+	}
+	if !strings.Contains(zh, "已满 3 天") || !strings.Contains(zh, "不足 3 天") {
+		t.Fatalf("default ZH missing 3-day wording:\n%s", zh)
+	}
+	var e Effective
+	for _, x := range base.Rules {
+		if x.ID == "taskspace-git-sync" {
+			e = x
+		}
+	}
+	if !e.Enabled || e.Source != "default" || e.Params["sync_days"] != "3" {
+		t.Fatalf("unexpected default effective rule: %+v", e)
+	}
+	// Personal changes interval to 5 days; project overrides to 7 days.
+	personal := Settings{Rules: map[string]RuleSetting{"taskspace-git-sync": {Params: map[string]string{"sync_days": "5"}}}}
+	project := Settings{Rules: map[string]RuleSetting{"taskspace-git-sync": {Params: map[string]string{"sync_days": "7"}}}}
+	got := c.Compose(project, personal)
+	if got.Version == base.Version {
+		t.Fatal("version did not change on interval override")
+	}
+	if !strings.Contains(strings.Join(got.Lines.EN, "\n"), "at least 7 days have passed") {
+		t.Fatalf("project interval override failed:\n%s", strings.Join(got.Lines.EN, "\n"))
+	}
+	if !strings.Contains(strings.Join(got.Lines.ZH, "\n"), "已满 7 天") {
+		t.Fatalf("project ZH interval override failed:\n%s", strings.Join(got.Lines.ZH, "\n"))
+	}
+	// Turning it off switches to explicit off_text.
+	off := Settings{Rules: map[string]RuleSetting{"taskspace-git-sync": {Enabled: on(false)}}}
+	gotOff := c.Compose(off, personal)
+	enOff := strings.Join(gotOff.Lines.EN, "\n")
+	zhOff := strings.Join(gotOff.Lines.ZH, "\n")
+	if !strings.Contains(enOff, "Do not commit or push task-space Git repositories on a periodic schedule") {
+		t.Fatalf("expected off_text in EN:\n%s", enOff)
+	}
+	if !strings.Contains(zhOff, "不要按定期策略自动提交或推送任务空间 Git 仓库") {
+		t.Fatalf("expected off_text in ZH:\n%s", zhOff)
+	}
+	// Both scopes accept valid settings and reject invalid params.
+	for _, scope := range []string{"project", "personal"} {
+		if err := c.Validate(scope, project); err != nil {
+			t.Fatalf("%s: %v", scope, err)
+		}
+	}
+	for _, bad := range []map[string]string{{"sync_days": "3\n7"}, {"sync_days": "12345678901234567"}} {
+		if err := c.Validate("project", Settings{Rules: map[string]RuleSetting{"taskspace-git-sync": {Params: bad}}}); err == nil {
 			t.Fatalf("accepted %v", bad)
 		}
 	}

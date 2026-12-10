@@ -115,9 +115,11 @@ func RefreshModels(d Data, a Account, getenv func(string) string) ModelList {
 	if !ListsModels(a) {
 		return ModelList{}
 	}
-	key := strings.TrimSpace(getenv(a.KeyEnv))
+	key, err := ResolveAPIKey(a, getenv)
 	ml := ModelList{At: Now().Format(time.RFC3339), key: modelsKey(a)}
-	if key == "" {
+	if err != nil {
+		ml.Error = err.Error()
+	} else if key == "" {
 		ml.Error = "The key variable " + a.KeyEnv + " is not set on the server."
 	} else {
 		ml.Models, ml.Error = discover(a, key, EffectiveProxy(d, a), a.Proxy == ProxyDirect)

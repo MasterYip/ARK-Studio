@@ -58,7 +58,7 @@ public final class ChatStreamRecovery {
      * events) return {@code false}.
      */
     public static boolean isRecoverableStreamDrop(ApiException ex) {
-        if (ex == null) return false;
+        if (ex == null || "STREAM_CANCELLED".equals(ex.getCode())) return false;
         return ex.isNetwork()
                 || ApiException.TUNNEL_DOWN.equals(ex.getCode())
                 || "STREAM_INTERRUPTED".equals(ex.getCode());
@@ -99,6 +99,10 @@ public final class ChatStreamRecovery {
             }
             if (onEvent != null) onEvent.accept(ev);
         };
+
+        if (shouldAbort != null && shouldAbort.getAsBoolean()) {
+            return new Result(new JSONObject(), false, false, accepted.get(), streamIdRef.get());
+        }
 
         ApiException drop;
         try {

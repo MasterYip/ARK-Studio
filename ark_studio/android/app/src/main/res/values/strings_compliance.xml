@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (c) 2026 Raymon Yip (MasterYip).
+  SPDX-License-Identifier: AGPL-3.0-only
+-->
+<resources>
+    <string name="privacy_consent_title">Privacy Policy &amp; Terms</string>
+    <string name="privacy_consent_body">Welcome to ARK Studio. Before you begin, please review our Privacy Policy and Terms of Service.\n\n• Self-hosted first: ARK Studio only connects to servers you explicitly pair or sign in to. We do not run central tracking or advertising servers.\n• On-demand permissions: Camera is requested only when scanning a pairing QR code; Notifications are optional for workspace alerts.\n• Local security: Server tokens are encrypted locally on your device. You can clear all local data or withdraw consent at any time in About &amp; Legal.</string>
+    <string name="privacy_consent_agree">Agree &amp; Continue</string>
+    <string name="privacy_consent_decline">Disagree &amp; Exit</string>
+    <string name="privacy_consent_view_privacy">Read Privacy Policy</string>
+    <string name="privacy_consent_view_terms">Read Terms of Service</string>
+
+    <string name="about_privacy_policy">Privacy Policy</string>
+    <string name="about_terms_of_service">Terms of Service</string>
+    <string name="about_icp_filing">MIIT App ICP Filing</string>
+    <string name="about_icp_pending">Pending MIIT App Filing</string>
+    <string name="about_channel_label">Distribution</string>
+    <string name="about_channel_store">App Store</string>
+    <string name="about_channel_direct">Direct Release</string>
+
+    <string name="about_data_summary_title">Privacy &amp; Permissions Summary</string>
+    <string name="about_data_summary_body">• Personal Data: Server address, account username, and device session token are stored locally (encrypted) to connect to your self-hosted ARK server.\n• Camera: Used only when you actively scan a pairing QR code.\n• Notifications: Optional alerts for unread runs and messages.\n• Third-Party SDKs: No advertising, analytics, or cross-app tracking SDKs. Uses AndroidX and ZXing QR scanner locally.</string>
+    <string name="about_data_deletion_title">Account &amp; Local Data</string>
+    <string name="about_data_deletion_body">Your workspace data lives on your own ARK server. Clearing local data signs out all saved servers on this phone, deletes local encrypted tokens and caches, and revokes privacy consent.</string>
+    <string name="about_clear_local_data">Clear local data &amp; withdraw consent</string>
+    <string name="about_clear_confirm_title">Clear all local data?</string>
+    <string name="about_clear_confirm_body">This removes all saved servers, tokens, cached pages, and privacy consent on this device. Your self-hosted ARK server data is not affected.</string>
+    <string name="about_clear_confirm_action">Clear &amp; Sign Out</string>
+    <string name="about_clear_done">Local data cleared.</string>
+    <string name="about_store_updates_hint">Updates for this App Store edition are managed through your app store.</string>
+</resources>

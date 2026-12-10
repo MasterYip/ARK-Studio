@@ -28,12 +28,14 @@ import (
 
 var (
 	reUnitReview        = pyRe(`^/api/units/([^/]+)/review$`, false)
+	reUnitClaimChecks   = pyRe(`^/api/units/([^/]+)/claim-checks$`, false)
 	reReviews           = pyRe(`^/api/reviews$`, false)
 	reReview            = pyRe(`^/api/reviews/([^/]+)$`, false)
 	reReviewDecide      = pyRe(`^/api/reviews/([^/]+)/decide$`, false)
 	reReviewComments    = pyRe(`^/api/reviews/([^/]+)/comments$`, false)
 	reReviewResolve     = pyRe(`^/api/reviews/([^/]+)/comments/(\d+)/resolve$`, false)
 	reAgentUnitReview   = pyRe(`^/api/agent/v1/units/([^/]+)/review$`, false)
+	reAgentUnitClaims   = pyRe(`^/api/agent/v1/units/([^/]+)/claim-checks$`, false)
 	reAgentReviews      = pyRe(`^/api/agent/v1/reviews$`, false)
 	reAgentReview       = pyRe(`^/api/agent/v1/reviews/([^/]+)$`, false)
 	reAgentReviewCmts   = pyRe(`^/api/agent/v1/reviews/([^/]+)/comments$`, false)
@@ -43,12 +45,14 @@ var (
 // reviewRoutesGoOnly are the Go-only ids of this file (GoOnlyRoutes).
 var reviewRoutesGoOnly = []PortedRoute{
 	{`goonly:regex:^/api/units/([^/]+)/review$`, "GET,HEAD"},
+	{`goonly:regex:^/api/units/([^/]+)/claim-checks$`, "GET,HEAD"},
 	{`goonly:regex:^/api/reviews$`, "GET,HEAD,POST"},
 	{`goonly:regex:^/api/reviews/([^/]+)$`, "GET,HEAD,POST"},
 	{`goonly:regex:^/api/reviews/([^/]+)/decide$`, "POST"},
 	{`goonly:regex:^/api/reviews/([^/]+)/comments$`, "POST"},
 	{`goonly:regex:^/api/reviews/([^/]+)/comments/(\d+)/resolve$`, "POST"},
 	{`goonly:regex:^/api/agent/v1/units/([^/]+)/review$`, "GET,HEAD"},
+	{`goonly:regex:^/api/agent/v1/units/([^/]+)/claim-checks$`, "GET,HEAD"},
 	{`goonly:regex:^/api/agent/v1/reviews$`, "GET,HEAD,POST"},
 	{`goonly:regex:^/api/agent/v1/reviews/([^/]+)$`, "GET,HEAD,POST"},
 	{`goonly:regex:^/api/agent/v1/reviews/([^/]+)/comments$`, "POST"},
@@ -56,7 +60,8 @@ var reviewRoutesGoOnly = []PortedRoute{
 }
 
 func reviewsGetPath(path string) bool {
-	return reUnitReview.MatchString(path) || reReviews.MatchString(path) || reReview.MatchString(path)
+	return reUnitReview.MatchString(path) || reUnitClaimChecks.MatchString(path) ||
+		reReviews.MatchString(path) || reReview.MatchString(path)
 }
 
 // reviewsGet answers the GET routes of the web API.
@@ -65,25 +70,40 @@ func (c *reqCtx) reviewsGet(path string) error {
 	if err != nil {
 		return err
 	}
-	return c.reviewsRead(p.Store, path, reUnitReview, reReviews, reReview)
+	return c.reviewsRead(p, path, reUnitReview, reUnitClaimChecks, reReviews, reReview)
 }
 
-func (c *reqCtx) reviewsRead(s *store.Store, path string, unitRe, listRe, oneRe interface {
+func (c *reqCtx) reviewsRead(p *project.Project, path string, unitRe, claimsRe, listRe, oneRe interface {
 	FindStringSubmatch(string) []string
 }) error {
+	s := p.Store
 	var out *pyjson.Object
 	var err error
 	if m := unitRe.FindStringSubmatch(path); m != nil {
-		out, err = s.ReviewInfo(c.ctx, m[1])
+		if out, err = s.ReviewInfo(c.ctx, m[1]); err == nil {
+			c.attachUnitClaimChecks(p, m[1], out)
+		}
+	} else if m := claimsRe.FindStringSubmatch(path); m != nil {
+		note := firstOrEmpty(c.query["review_note"])
+		var rep *pyjson.Object
+		if rep, err = s.VerifyUnitClaims(c.ctx, m[1], note, c.claimCheckOptions(p)); err == nil {
+			out = pyjson.NewObject("uid", m[1], "claim_checks", rep)
+		}
 	} else if m := listRe.FindStringSubmatch(path); m != nil {
 		status := firstOrEmpty(c.query["status"])
 		var groups []any
 		if groups, err = s.ReviewGroups(c.ctx, status); err == nil {
+			for _, raw := range groups {
+				if g, ok := raw.(*pyjson.Object); ok {
+					c.attachGroupClaimChecks(p, g)
+				}
+			}
 			out = pyjson.NewObject("reviews", groups)
 		}
 	} else if m := oneRe.FindStringSubmatch(path); m != nil {
 		var g *pyjson.Object
 		if g, err = s.ReviewGroup(c.ctx, m[1]); err == nil {
+			c.attachGroupClaimChecks(p, g)
 			out = pyjson.NewObject("review", g)
 		}
 	} else {
@@ -171,10 +191,11 @@ func (c *reqCtx) reviewReply(g *pyjson.Object, err error) error {
 // agentReviewsGet answers the agent API's review GET routes (handled false
 // for other paths).
 func (c *reqCtx) agentReviewsGet(p *project.Project, path string) (bool, error) {
-	if !reAgentUnitReview.MatchString(path) && !reAgentReviews.MatchString(path) && !reAgentReview.MatchString(path) {
+	if !reAgentUnitReview.MatchString(path) && !reAgentUnitClaims.MatchString(path) &&
+		!reAgentReviews.MatchString(path) && !reAgentReview.MatchString(path) {
 		return false, nil
 	}
-	return true, c.reviewsRead(p.Store, path, reAgentUnitReview, reAgentReviews, reAgentReview)
+	return true, c.reviewsRead(p, path, reAgentUnitReview, reAgentUnitClaims, reAgentReviews, reAgentReview)
 }
 
 // agentReviewsPost answers the agent API's review POST routes.

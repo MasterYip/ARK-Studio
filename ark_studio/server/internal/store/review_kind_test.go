@@ -72,6 +72,12 @@ func TestReviewKindSingleUnitLifecycle(t *testing.T) {
 	if _, has := u.Get("review_kind"); has {
 		t.Fatalf("active unit should not carry review_kind, got %v", u.Value("review_kind"))
 	}
+	assertUnitNeedsTag(t, u, "accepted")
+	info, err = st.ReviewInfo(ctx, tOpen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLastRoundOutcome(t, info, ReviewKindApproval, "accepted")
 
 	// Stage 2: Submit delivery for acceptance (default when omitted).
 	patch(t, st, tOpen, pyjson.NewObject(
@@ -82,6 +88,9 @@ func TestReviewKindSingleUnitLifecycle(t *testing.T) {
 	it = needsItem(t, st, tOpen)
 	if it == nil || it.Value("review_round") != int64(2) || it.Value("review_kind") != ReviewKindAcceptance {
 		t.Fatalf("round 2 default acceptance: %v", it)
+	}
+	if prev, _ := it.Value("review_prev").(*pyjson.Object); prev == nil || prev.Value("outcome") != "accepted" || prev.Value("review_kind") != ReviewKindApproval {
+		t.Fatalf("round 2 review_prev = %v, want approval/accepted", it.Value("review_prev"))
 	}
 
 	// Can also flip review_kind while already in review.
@@ -297,4 +306,208 @@ func TestLegacyReviewTablesAutoMigrateKindColumn(t *testing.T) {
 	if !hasKind {
 		t.Fatal("review_groups missing migrated kind column")
 	}
+}
+
+func assertUnitNeedsTag(t *testing.T, u *pyjson.Object, want string) {
+	t.Helper()
+	var tags []string
+	switch raw := u.Value("tags").(type) {
+	case []string:
+		tags = raw
+	case []any:
+		for _, item := range raw {
+			if s, ok := item.(string); ok {
+				tags = append(tags, s)
+			}
+		}
+	}
+	got := ""
+	for _, s := range tags {
+		if strings.HasPrefix(s, "needs:") {
+			if got != "" {
+				t.Fatalf("multiple needs: tags on unit %v: %v", u.Value("uid"), tags)
+			}
+			got = strings.TrimPrefix(s, "needs:")
+		}
+	}
+	if got != want {
+		t.Fatalf("unit %v needs tag = %q, want %q (tags=%v)", u.Value("uid"), got, want, tags)
+	}
+}
+
+func assertLastRoundOutcome(t *testing.T, info *pyjson.Object, wantKind, wantOutcome string) {
+	t.Helper()
+	rounds, _ := info.Value("rounds").([]any)
+	if len(rounds) == 0 {
+		t.Fatalf("ReviewInfo has no rounds: %v", info)
+	}
+	last, _ := rounds[len(rounds)-1].(*pyjson.Object)
+	if last == nil {
+		t.Fatalf("last round not an object: %v", rounds[len(rounds)-1])
+	}
+	if last.Value("review_kind") != wantKind || last.Value("outcome") != wantOutcome {
+		t.Fatalf("last round = (kind=%v, outcome=%v), want (%s, %s)", last.Value("review_kind"), last.Value("outcome"), wantKind, wantOutcome)
+	}
+}
+
+func assertLastNeedsActivity(t *testing.T, u *pyjson.Object, wantFrom, wantTo string) {
+	t.Helper()
+	acts, _ := u.Value("activity").([]any)
+	for _, a := range acts {
+		ao, _ := a.(*pyjson.Object)
+		if ao == nil || ao.Value("action") != "unit.needs" {
+			continue
+		}
+		detail, _ := ao.Value("detail").(*pyjson.Object)
+		if detail == nil {
+			t.Fatalf("unit.needs activity missing detail: %v", ao)
+		}
+		if detail.Value("from") != wantFrom || detail.Value("to") != wantTo {
+			t.Fatalf("latest unit.needs activity = (%v -> %v), want (%s -> %s)", detail.Value("from"), detail.Value("to"), wantFrom, wantTo)
+		}
+		return
+	}
+	t.Fatalf("no unit.needs activity found on unit %v", u.Value("uid"))
+}
+
+// TestReviewKindTransitionOutcomes covers all 4 dual-stage review transitions
+// (approval approve/send-back, acceptance accept/send-back) for unit tags,
+// review_rounds history outcome, and unit.needs activity logs (T-0528).
+func TestReviewKindTransitionOutcomes(t *testing.T) {
+	ctx := context.Background()
+	st := reviewStore(t)
+	agent := "agent:local/dev"
+	human := "human:ui"
+
+	cases := []struct {
+		name        string
+		reviewKind  string
+		target      string
+		wantOutcome string
+	}{
+		{"approval_approve", ReviewKindApproval, "active", "accepted"},
+		{"approval_send_back", ReviewKindApproval, "open", "sent-back"},
+		{"acceptance_accept", ReviewKindAcceptance, "done", "accepted"},
+		{"acceptance_send_back", ReviewKindAcceptance, "active", "sent-back"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			uid := mkUnit(t, st, pyjson.NewObject(
+				"type", "task", "title", tc.name, "status", "review",
+				"review_kind", tc.reviewKind, "body", "# Spec\ncontent",
+				"review_note", "Inspect [Spec](#spec).",
+			), agent)
+
+			patch(t, st, uid, pyjson.NewObject("status", tc.target), human)
+
+			u, err := st.GetUnit(ctx, uid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if u.Value("status") != tc.target {
+				t.Fatalf("status = %v, want %s", u.Value("status"), tc.target)
+			}
+			assertUnitNeedsTag(t, u, tc.wantOutcome)
+			assertLastNeedsActivity(t, u, "review", tc.wantOutcome)
+
+			info, err := st.ReviewInfo(ctx, uid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertLastRoundOutcome(t, info, tc.reviewKind, tc.wantOutcome)
+		})
+	}
+
+	// Approval group member approved -> active gets needs:accepted and round outcome accepted,
+	// while sent-back approval group member -> open gets needs:sent-back and round outcome sent-back.
+	tApprove := mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Group approve", "status", "review",
+		"body", "# Plan\nA", "review_note", "Check [Plan](#plan)."), agent) // default acceptance round overridden by approval group
+	tBack := mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Group send back", "status", "review",
+		"review_kind", "approval", "body", "# Plan\nB", "review_note", "Check [Plan](#plan)."), agent)
+	g, err := st.CreateReviewGroup(ctx, pyjson.NewObject(
+		"title", "Approval group outcomes",
+		"review_kind", "approval",
+		"review_note", "Check [A]("+tApprove+"#plan) and [B]("+tBack+"#plan).",
+		"members", []any{tApprove, tBack},
+	), agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := pyjson.Str(g.Value("id"))
+	if _, err := st.DecideReviewGroup(ctx, ref, pyjson.NewObject(
+		"action", "accept",
+		"note", "Fix B scope",
+		"members", pyjson.NewObject(tBack, "send_back"),
+	), "owner", human, Who{}); err != nil {
+		t.Fatal(err)
+	}
+
+	uApprove, _ := st.GetUnit(ctx, tApprove)
+	assertUnitNeedsTag(t, uApprove, "accepted")
+	assertLastNeedsActivity(t, uApprove, "review", "accepted")
+	infoApprove, err := st.ReviewInfo(ctx, tApprove)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLastRoundOutcome(t, infoApprove, ReviewKindApproval, "accepted")
+
+	uBack, _ := st.GetUnit(ctx, tBack)
+	assertUnitNeedsTag(t, uBack, "sent-back")
+	assertLastNeedsActivity(t, uBack, "review", "sent-back")
+	infoBack, err := st.ReviewInfo(ctx, tBack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLastRoundOutcome(t, infoBack, ReviewKindApproval, "sent-back")
+}
+
+func TestReviewGroupAcceptanceSendBackOnApprovalRound(t *testing.T) {
+	ctx := context.Background()
+	st := reviewStore(t)
+	agent := "agent:local/planner"
+	human := "human:ui"
+
+	// A unit waiting in an approval round, decided inside an acceptance group.
+	u := mkUnit(t, st, pyjson.NewObject(
+		"type", "task", "title", "Plan awaiting approval", "status", "review",
+		"review_kind", "approval", "body", "# Plan\nstep 1",
+		"review_note", "Approve [Plan](#plan).",
+	), agent)
+	u2 := mkUnit(t, st, pyjson.NewObject(
+		"type", "task", "title", "Second plan awaiting approval", "status", "review",
+		"review_kind", "approval", "body", "# Plan\nstep 1",
+		"review_note", "Approve [Plan](#plan).",
+	), agent)
+	g, err := st.CreateReviewGroup(ctx, pyjson.NewObject(
+		"title", "Acceptance delivery sent back",
+		"review_note", "Check [Plan]("+u+"#plan) and [Plan]("+u2+"#plan).",
+		"members", []any{u, u2},
+	), agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := pyjson.Str(g.Value("id"))
+	if g.Value("review_kind") != ReviewKindAcceptance {
+		t.Fatalf("group kind = %v, want acceptance", g.Value("review_kind"))
+	}
+	if _, err := st.DecideReviewGroup(ctx, ref, pyjson.NewObject(
+		"action", "accept", "note", "needs one more test",
+		"members", pyjson.NewObject(u, "send_back", u2, "accept"),
+	), "owner", human, Who{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetUnit(ctx, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Value("status") != "active" {
+		t.Fatalf("sent-back unit status = %v, want active", got.Value("status"))
+	}
+	assertUnitNeedsTag(t, got, "sent-back")
+	info, err := st.ReviewInfo(ctx, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLastRoundOutcome(t, info, ReviewKindAcceptance, "sent-back")
 }

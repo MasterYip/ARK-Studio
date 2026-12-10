@@ -224,7 +224,7 @@ function checklistPanel(ctx, ov) {
   const hasIdea = (Number(ctx.S.stats?.by_type?.question) || 0) + (Number(ctx.S.stats?.by_type?.idea) || 0) > 0;
   const demoProj = (ctx.S.projects || []).find((p) => p?.demo) || null;
   const actions = {
-    idea_team: () => h("button", { class: "btn sm", type: "button", onclick: () => (hasIdea ? focus(".start-panel") : ctx.openCreate({ type: "idea" })) }, icon(hasIdea ? "copy" : "plus", "sm"), t(hasIdea ? "home.start.idea_team.start_action" : "home.start.idea_team.action")),
+    idea_team: () => h("button", { class: "btn sm", type: "button", "data-telemetry": hasIdea ? undefined : "action:create:new", "data-telemetry-variant": hasIdea ? undefined : "idea", onclick: () => (hasIdea ? focus(".start-panel") : ctx.openCreate({ type: "idea" })) }, icon(hasIdea ? "copy" : "plus", "sm"), t(hasIdea ? "home.start.idea_team.start_action" : "home.start.idea_team.action")),
     review_first: () => h("button", { class: "btn sm", type: "button", onclick: () => focus(".needs-panel, .sf-feed-shell") }, t("home.start.review_first.action")),
     tutorial: () => h("button", { class: "btn sm ghost", type: "button", onclick: () => { markMilestone("tutorial"); if (demoProj && ctx.switchProject) ctx.switchProject(demoProj); else ctx.refresh?.(); } }, t("home.start.tutorial.action")),
     assistant: () => h("button", { class: "btn sm ghost", type: "button", onclick: () => { markMilestone("assistant"); if (ctx.openAssistantSidebar) ctx.openAssistantSidebar(); else ctx.navigate("chat"); } }, t("home.start.assistant.action")),
@@ -373,7 +373,7 @@ function heroCard(ctx, ov, { starterPanel = null, simpleMode = false, pulseOpen 
         starterBtn,
         simpleMode ? null : h("button", { class: "ghost-btn hero-secondary", type: "button", title: t("overview.edit"), "aria-label": t("overview.edit"), onclick: () => editProject(ctx) },
           icon("edit", "sm"), h("span", { class: "hero-btn-label" }, t("overview.edit"))),
-        h("button", { class: "ghost-btn hero-secondary", type: "button", title: t("ideas.capture"), "aria-label": t("ideas.capture"), onclick: () => ctx.openCreate({ type: "idea" }) }, icon("bulb", "sm"), h("span", { class: "hero-btn-label" }, t("ideas.capture"))),
+        h("button", { class: "ghost-btn hero-secondary", type: "button", "data-telemetry": "action:create:new", "data-telemetry-variant": "idea", title: t("ideas.capture"), "aria-label": t("ideas.capture"), onclick: () => ctx.openCreate({ type: "idea" }) }, icon("bulb", "sm"), h("span", { class: "hero-btn-label" }, t("ideas.capture"))),
         pulseBtn)));
 }
 

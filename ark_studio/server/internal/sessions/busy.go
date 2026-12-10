@@ -28,17 +28,42 @@ type Busy struct {
 	Subagents       int
 	NativeSubagents int
 	Background      int
+	Processes       []LiveBgProcess
 }
 
 // Any reports whether anything runs.
 func (b Busy) Any() bool { return b.Subagents+b.Background > 0 }
 
 func (b Busy) public() *pyjson.Object {
-	return pyjson.NewObject("subagents", int64(b.Subagents), "native_subagents", int64(b.NativeSubagents), "background", int64(b.Background))
+	obj := pyjson.NewObject("subagents", int64(b.Subagents), "native_subagents", int64(b.NativeSubagents), "background", int64(b.Background))
+	if len(b.Processes) > 0 {
+		list := make([]any, 0, len(b.Processes))
+		for _, p := range b.Processes {
+			item := pyjson.NewObject("pid", int64(p.PID), "ppid", int64(p.PPID), "command", p.Command)
+			if p.ElapsedSeconds > 0 {
+				item.Set("elapsed_seconds", p.ElapsedSeconds)
+			}
+			list = append(list, item)
+		}
+		obj.Set("processes", list)
+	}
+	return obj
 }
 
+type busyStats struct {
+	busy                 Busy
+	activeForegroundCmds int
+	inProcessTimers      int
+}
+
+var (
+	inspectProcTree        = inspectSessionProcessTree
+	busyStaleGrace         = 45 * time.Second
+	busySubagentStaleGrace = 5 * time.Minute
+)
+
 // watcherRe matches the ARK update watcher by its command or description.
-var watcherRe = regexp.MustCompile(`(?i)ark[-_ ]?watch|ark[-_ ]?server(?:\.exe)?\s+agent\s+watch|/api/agent/v1/updates|agentwatch|ark_wake`)
+var watcherRe = regexp.MustCompile(`(?i)ark[-_ ]?watch|ark[-_ ]?server(?:\.exe)?["']?\s+agent\s+watch|/api/agent/v1/updates|agentwatch|ark_wake`)
 
 // IsWatcher reports whether a background command is the ARK watcher.
 func IsWatcher(texts ...string) bool {
@@ -62,7 +87,22 @@ func taskRunning(status string) bool {
 // with a task record, the hidden {type: "task"} items, and tool-only running
 // sub-agents / background commands such as Gemini CLI or Antigravity swarm).
 func busyFromItems(items []*pyjson.Object) Busy {
+	return busyStatsFromItems(items).busy
+}
+
+func busyStatsFromItems(items []*pyjson.Object) busyStats {
 	killed := map[string]bool{}
+	settledTasks := map[string]bool{}
+	for _, it := range items {
+		if task, _ := it.Value("task").(*pyjson.Object); task != nil {
+			if tid := strOr(task.Value("id")); tid != "" && !taskRunning(strOr(task.Value("status"))) {
+				settledTasks[tid] = true
+			}
+		}
+	}
+	isSettled := func(id string) bool {
+		return id != "" && (killed[id] || settledTasks[id])
+	}
 	lastKillAllIdx := -1
 	lastZeroListIdx := -1
 	killedRoleIdx := map[string]int{}
@@ -180,24 +220,26 @@ func busyFromItems(items []*pyjson.Object) Busy {
 		}
 		return false
 	}
-	var b Busy
+	var stats busyStats
 	for idx, it := range items {
 		task, _ := it.Value("task").(*pyjson.Object)
 		if task != nil {
-			if !taskRunning(strOr(task.Value("status"))) || killed[strOr(task.Value("id"))] {
+			tid := strOr(task.Value("id"))
+			if !taskRunning(strOr(task.Value("status"))) || isSettled(tid) {
 				continue
 			}
 			agent := isSubagentToolItem(it)
 			if agent {
-				if subSettledByManage(idx, it, strOr(task.Value("id"))) {
+				if subSettledByManage(idx, it, tid) {
 					continue
 				}
-				b.Subagents++
-				b.NativeSubagents++
+				stats.busy.Subagents++
+				stats.busy.NativeSubagents++
 				continue
 			}
 			name := pytext.Lower(strOr(it.Value("name")))
 			if it.Value("type") == "tool" && activityCommandTool[name] && !isBackgroundToolItem(it) {
+				stats.activeForegroundCmds++
 				continue
 			}
 			if bg, hasBg := task.Get("background"); hasBg && !pyjson.Truthy(bg) {
@@ -212,20 +254,26 @@ func busyFromItems(items []*pyjson.Object) Busy {
 			if IsWatcher(command, desc, cmdLine, summary, strOr(task.Value("description"))) {
 				continue
 			}
-			b.Background++
+			stats.busy.Background++
+			if name == "schedule" {
+				stats.inProcessTimers++
+			}
 			continue
 		}
 		// Tool-only running sub-agents or background commands (no attached task object).
 		if it.Value("type") != "tool" {
 			continue
 		}
+		name := pytext.Lower(strOr(it.Value("name")))
+		itemStatus := pytext.Lower(strOr(it.Value("status")))
+		if itemStatus == "running" && activityCommandTool[name] && !isBackgroundToolItem(it) {
+			stats.activeForegroundCmds++
+		}
 		kind := toolActivityKindGo(it)
 		if kind == "" {
 			continue
 		}
-		name := pytext.Lower(strOr(it.Value("name")))
 		in, _ := it.Value("input").(*pyjson.Object)
-		itemStatus := pytext.Lower(strOr(it.Value("status")))
 		if kind == "subagent" {
 			cid := firstString(in, "conversation_id", "conversationId")
 			if cid == "" {
@@ -238,52 +286,56 @@ func busyFromItems(items []*pyjson.Object) Busy {
 			}
 			if isSwarmAdd(name, in) {
 				wid := swarmWorkerTaskID(in, strOr(it.Value("id")))
-				if itemStatus == "error" || killed[wid] {
+				if itemStatus == "error" || isSettled(wid) {
 					continue
 				}
 			} else {
 				if itemStatus == "error" {
 					continue
 				}
-				asyncSub := isBackgroundInput(in) || isAsyncMeta(it)
+				// Do not treat completed tool-only calls as running solely due to
+				// input.run_in_background; require running status or explicit async meta.
+				asyncSub := isAsyncMeta(it)
 				if itemStatus != "running" && !asyncSub {
 					continue
 				}
-				if id := strOr(it.Value("id")); id != "" && killed[id] {
+				if isSettled(strOr(it.Value("id"))) {
 					continue
 				}
 				if meta, _ := it.Value("meta").(*pyjson.Object); meta != nil {
-					if aid := firstString(meta, "agentId", "agent_id", "task_id", "conversationId", "conversation_id"); aid != "" && killed[aid] {
+					if isSettled(firstString(meta, "agentId", "agent_id", "task_id", "conversationId", "conversation_id")) {
 						continue
 					}
 				}
-				if aid := firstString(in, "conversation_id", "conversationId"); aid != "" && killed[aid] {
+				if isSettled(firstString(in, "conversation_id", "conversationId")) {
 					continue
 				}
 			}
-			b.Subagents++
-			b.NativeSubagents++
+			stats.busy.Subagents++
+			stats.busy.NativeSubagents++
 			continue
 		}
 		// kind == "background" without task record
 		if itemStatus == "error" {
 			continue
 		}
-		bgRunning := itemStatus == "running" || isBackgroundInput(in) || isAsyncMeta(it) || name == "schedule" ||
+		// Completed tool-only commands with run_in_background/is_background input
+		// (no task record, no async meta, no live BG output) must never stay stuck.
+		bgRunning := itemStatus == "running" || isAsyncMeta(it) || name == "schedule" ||
 			(activityCommandTool[name] && agyDirectBgOutputRe.MatchString(strings.TrimSpace(strOr(it.Value("output"))))) ||
 			(name == "run_shell_command" && hasGeminiBackgroundPIDs(strOr(it.Value("output"))))
 		if !bgRunning {
 			continue
 		}
-		if id := strOr(it.Value("id")); id != "" && killed[id] {
+		if isSettled(strOr(it.Value("id"))) {
 			continue
 		}
 		if meta, _ := it.Value("meta").(*pyjson.Object); meta != nil {
-			if bid := firstString(meta, "backgroundTaskId", "background_task_id", "shellId", "bash_id", "task_id"); bid != "" && killed[bid] {
+			if isSettled(firstString(meta, "backgroundTaskId", "background_task_id", "shellId", "bash_id", "task_id")) {
 				continue
 			}
 		}
-		if m := agyDirectBgOutputRe.FindStringSubmatch(strings.TrimSpace(strOr(it.Value("output")))); m != nil && killed[strings.TrimRight(m[1], ".,;")] {
+		if m := agyDirectBgOutputRe.FindStringSubmatch(strings.TrimSpace(strOr(it.Value("output")))); m != nil && isSettled(strings.TrimRight(m[1], ".,;")) {
 			continue
 		}
 		var command, desc, cmdLine, summary string
@@ -294,9 +346,12 @@ func busyFromItems(items []*pyjson.Object) Busy {
 		if IsWatcher(command, desc, cmdLine, summary) {
 			continue
 		}
-		b.Background++
+		stats.busy.Background++
+		if name == "schedule" {
+			stats.inProcessTimers++
+		}
 	}
-	return b
+	return stats
 }
 
 // waitingStreamLocked: a live stream-input process between turns.
@@ -321,25 +376,107 @@ func transcriptInputLocked(s *Session) TranscriptInput {
 // the process is gone).  It reads only the log lines appended since the last
 // look, and covers both active turns and waiting stream sessions across all
 // providers so sidebar, Home runtime pulse, and transcript chips agree.
+func parseActivityTime(v any) (time.Time, bool) {
+	if t, ok := parseISO(v); ok {
+		return t, true
+	}
+	s, ok := v.(string)
+	if !ok || s == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
 func (m *Manager) Busy(s *Session) Busy {
 	m.mu.Lock()
 	active := activeProcessLocked(s)
 	in := transcriptInputLocked(s)
+	rootPID := 0
+	if active {
+		rootPID = s.proc.pid()
+	}
+	turnState := pytext.Lower(strOr(s.Meta.Value("turn_state")))
+	lastActivity, hasLastActivity := parseActivityTime(s.Meta.Value("last_activity_at"))
+	if !hasLastActivity {
+		lastActivity, hasLastActivity = parseActivityTime(s.Meta.Value("ended_at"))
+	}
 	m.mu.Unlock()
 	var b Busy
 	if active {
+		var stats busyStats
 		c := m.transcriptCacheFor(s.ID)
 		c.mu.Lock()
 		m.syncCacheLocked(c, s, in, "")
 		if c.b != nil {
-			if strings.EqualFold(in.Platform, PlatformAntigravity) {
-				if m.antigravityReconcileTranscript(s, c.b) {
-					c.last = nil
-				}
+			reconciled := m.maybeReconcileAgyLocked(c, s, in, true)
+			if reconciled {
+				c.last = nil
 			}
-			b = busyFromItems(c.b.items)
+			itemsN := len(c.b.items)
+			if !reconciled && c.busyValid && c.busyOutOff == c.outOff && c.busyErrOff == c.errOff && c.busyItemsN == itemsN {
+				stats = c.busyStats
+			} else {
+				stats = busyStatsFromItems(c.b.items)
+				c.busyStats = stats
+				c.busyOutOff = c.outOff
+				c.busyErrOff = c.errOff
+				c.busyItemsN = itemsN
+				c.busyValid = true
+			}
+			b = stats.busy
 		}
 		c.mu.Unlock()
+
+		waiting := turnState == "waiting"
+		idleAge := time.Duration(0)
+		if waiting && hasLastActivity {
+			idleAge = time.Now().Sub(lastActivity)
+		}
+		staleBgIdle := waiting && hasLastActivity && idleAge > busyStaleGrace
+		staleSubIdle := waiting && hasLastActivity && idleAge > busySubagentStaleGrace
+
+		snap := inspectProcTree(rootPID)
+		if snap.Supported {
+			fg := stats.activeForegroundCmds
+			if waiting {
+				fg = 0
+			}
+			realOSBg := len(snap.Procs) - fg
+			if realOSBg < 0 {
+				realOSBg = 0
+			}
+			if realOSBg > 0 {
+				b.Processes = snap.Procs
+			}
+			structuredNonTimer := b.Background - stats.inProcessTimers
+			if structuredNonTimer < 0 {
+				structuredNonTimer = 0
+			}
+			if realOSBg == 0 && staleBgIdle {
+				structuredNonTimer = 0
+			}
+			bg := realOSBg
+			if structuredNonTimer > bg {
+				bg = structuredNonTimer
+			}
+			b.Background = bg + stats.inProcessTimers
+		} else if staleBgIdle && b.Background > stats.inProcessTimers {
+			b.Background = stats.inProcessTimers
+		}
+
+		if staleSubIdle && b.Background == 0 && b.NativeSubagents > 0 && (!snap.Supported || len(snap.Procs) == 0) {
+			b.Subagents -= b.NativeSubagents
+			if b.Subagents < 0 {
+				b.Subagents = 0
+			}
+			b.NativeSubagents = 0
+		}
+
 		for _, child := range m.all() {
 			if child == s {
 				continue

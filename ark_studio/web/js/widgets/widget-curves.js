@@ -9,7 +9,8 @@ import {
   curveYAxisTicks, fmtTokens, formatBucketTimeRange, selectCurveHighlightPoints,
   sessionSeriesColor,
 } from "../home-widgets-model.js";
-import { detectTouchCurve, openCurveWindowMenu, svgEl } from "./widget-shared.js";
+import { detectTouchCurve, openCurveWindowMenu, openDeckMenu, svgEl } from "./widget-shared.js";
+import { buildAgentItemMenuItems } from "./widget-menus.js";
 
 export function buildAxisGridElements({ w, hgt, pad, yScale, xTicks, showGrid }) {
   const els = [];

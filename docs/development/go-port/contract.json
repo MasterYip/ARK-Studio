@@ -14,7 +14,7 @@
     "HEAD"
    ],
    "function": "_static",
-   "line": 6053,
+   "line": 6056,
    "flags": [],
    "parent": null,
    "query": [],
@@ -38,7 +38,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4134,
+   "line": 4137,
    "flags": [],
    "parent": null,
    "query": [
@@ -69,7 +69,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4139,
+   "line": 4142,
    "flags": [],
    "parent": null,
    "query": [],
@@ -98,7 +98,7 @@
     "HEAD"
    ],
    "function": "_sessions_get",
-   "line": 5027,
+   "line": 5030,
    "flags": [],
    "parent": null,
    "query": [],
@@ -126,7 +126,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5364,
+   "line": 5367,
    "flags": [
     "same-origin",
     "json-body"
@@ -161,7 +161,7 @@
     "HEAD"
    ],
    "function": "_sessions_get",
-   "line": 5025,
+   "line": 5028,
    "flags": [],
    "parent": null,
    "query": [],
@@ -190,7 +190,7 @@
     "HEAD"
    ],
    "function": "_sessions_get",
-   "line": 5020,
+   "line": 5023,
    "flags": [],
    "parent": null,
    "query": [],
@@ -219,7 +219,7 @@
     "HEAD"
    ],
    "function": "_sessions_get",
-   "line": 5030,
+   "line": 5033,
    "flags": [],
    "parent": null,
    "query": [],
@@ -249,7 +249,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 6013,
+   "line": 6016,
    "flags": [
     "same-origin"
    ],
@@ -281,7 +281,7 @@
     "HEAD"
    ],
    "function": "_sessions_get",
-   "line": 5045,
+   "line": 5048,
    "flags": [],
    "parent": null,
    "query": [],
@@ -311,7 +311,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5419,
+   "line": 5422,
    "flags": [
     "same-origin",
     "json-body"
@@ -348,7 +348,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5452,
+   "line": 5455,
    "flags": [
     "same-origin",
     "json-body"
@@ -381,7 +381,7 @@
     "HEAD"
    ],
    "function": "_sessions_get",
-   "line": 5065,
+   "line": 5068,
    "flags": [],
    "parent": null,
    "query": [
@@ -414,7 +414,7 @@
     "HEAD"
    ],
    "function": "_sessions_get",
-   "line": 5057,
+   "line": 5060,
    "flags": [],
    "parent": null,
    "query": [
@@ -447,7 +447,7 @@
     "HEAD"
    ],
    "function": "_sessions_get",
-   "line": 5053,
+   "line": 5056,
    "flags": [],
    "parent": null,
    "query": [
@@ -479,7 +479,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5438,
+   "line": 5441,
    "flags": [
     "same-origin",
     "json-body"
@@ -514,7 +514,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5397,
+   "line": 5400,
    "flags": [
     "same-origin",
     "json-body"
@@ -554,7 +554,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5428,
+   "line": 5431,
    "flags": [
     "same-origin",
     "json-body"
@@ -586,7 +586,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5390,
+   "line": 5393,
    "flags": [
     "same-origin",
     "json-body"
@@ -623,7 +623,7 @@
     "HEAD"
    ],
    "function": "_sessions_get",
-   "line": 5034,
+   "line": 5037,
    "flags": [],
    "parent": null,
    "query": [
@@ -658,7 +658,7 @@
     "HEAD"
    ],
    "function": "_sessions_get",
-   "line": 5049,
+   "line": 5052,
    "flags": [],
    "parent": null,
    "query": [],
@@ -688,7 +688,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5456,
+   "line": 5459,
    "flags": [
     "same-origin",
     "json-body"
@@ -720,7 +720,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5408,
+   "line": 5411,
    "flags": [
     "same-origin",
     "json-body"
@@ -756,7 +756,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5414,
+   "line": 5417,
    "flags": [
     "same-origin",
     "json-body"
@@ -790,7 +790,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 6021,
+   "line": 6024,
    "flags": [
     "same-origin"
    ],
@@ -821,7 +821,7 @@
     "PATCH"
    ],
    "function": "do_PATCH",
-   "line": 5905,
+   "line": 5908,
    "flags": [
     "same-origin",
     "json-body"
@@ -855,7 +855,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5443,
+   "line": 5446,
    "flags": [
     "same-origin",
     "json-body"
@@ -887,7 +887,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5448,
+   "line": 5451,
    "flags": [
     "same-origin",
     "json-body"
@@ -920,7 +920,7 @@
     "HEAD"
    ],
    "function": "_sessions_get",
-   "line": 5041,
+   "line": 5044,
    "flags": [],
    "parent": null,
    "query": [],
@@ -951,7 +951,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4050,
+   "line": 4053,
    "flags": [],
    "parent": null,
    "query": [],
@@ -978,7 +978,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5831,
+   "line": 5834,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1004,7 +1004,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4359,
+   "line": 4362,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1030,7 +1030,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4329,
+   "line": 4332,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1056,7 +1056,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4334,
+   "line": 4337,
    "flags": [],
    "parent": null,
    "query": [
@@ -1083,7 +1083,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5806,
+   "line": 5809,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1107,7 +1107,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4338,
+   "line": 4341,
    "flags": [],
    "parent": null,
    "query": [
@@ -1134,7 +1134,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5809,
+   "line": 5812,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1152,6 +1152,31 @@
    "mobile_device": []
   },
   {
+   "id": "exact:/api/agent/v1/gpu/workflows",
+   "kind": "exact",
+   "pattern": "/api/agent/v1/gpu/workflows",
+   "methods": [
+    "POST"
+   ],
+   "function": "_agent_write",
+   "line": null,
+   "flags": [],
+   "parent": null,
+   "query": [],
+   "body": [],
+   "response": [],
+   "errors": [],
+   "guards": [],
+   "notes": [
+    "manual: Go-only: agent-token GPU workflow DAG (T-0518)"
+   ],
+   "role": "endpoint",
+   "sample": "/api/agent/v1/gpu/workflows",
+   "auth_gate": "session, agent token or personal token",
+   "project_scope": "project read (GET/HEAD) / write (others)",
+   "mobile_device": []
+  },
+  {
    "id": "exact:/api/agent/v1/insights",
    "kind": "exact",
    "pattern": "/api/agent/v1/insights",
@@ -1160,7 +1185,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4383,
+   "line": 4386,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1186,7 +1211,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4356,
+   "line": 4359,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1211,7 +1236,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5827,
+   "line": 5830,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1241,7 +1266,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5835,
+   "line": 5838,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1272,7 +1297,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4332,
+   "line": 4335,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1297,7 +1322,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5833,
+   "line": 5836,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1323,7 +1348,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4361,
+   "line": 4364,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1348,7 +1373,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5815,
+   "line": 5818,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1376,7 +1401,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4341,
+   "line": 4344,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1402,7 +1427,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4347,
+   "line": 4350,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1429,7 +1454,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5791,
+   "line": 5794,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1459,7 +1484,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4389,
+   "line": 4392,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1484,7 +1509,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5813,
+   "line": 5816,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1510,7 +1535,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4385,
+   "line": 4388,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1536,7 +1561,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4387,
+   "line": 4390,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1562,7 +1587,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4367,
+   "line": 4370,
    "flags": [],
    "parent": null,
    "query": [
@@ -1590,7 +1615,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5825,
+   "line": 5828,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1616,7 +1641,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4375,
+   "line": 4378,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1641,7 +1666,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5856,
+   "line": 5859,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1667,7 +1692,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4378,
+   "line": 4381,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1692,7 +1717,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5840,
+   "line": 5843,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1721,7 +1746,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5851,
+   "line": 5854,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1749,7 +1774,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4372,
+   "line": 4375,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1774,7 +1799,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5804,
+   "line": 5807,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1800,7 +1825,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4381,
+   "line": 4384,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1825,7 +1850,7 @@
     "POST"
    ],
    "function": "_agent_write",
-   "line": 5846,
+   "line": 5849,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1854,7 +1879,7 @@
     "HEAD"
    ],
    "function": "_agent_get",
-   "line": 4326,
+   "line": 4329,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1880,7 +1905,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4047,
+   "line": 4050,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1907,7 +1932,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5334,
+   "line": 5337,
    "flags": [
     "same-origin",
     "json-body"
@@ -1937,7 +1962,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5516,
+   "line": 5519,
    "flags": [
     "same-origin",
     "json-body"
@@ -1970,7 +1995,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4037,
+   "line": 4040,
    "flags": [],
    "parent": null,
    "query": [],
@@ -1995,7 +2020,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5495,
+   "line": 5498,
    "flags": [
     "same-origin",
     "json-body"
@@ -2025,7 +2050,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5503,
+   "line": 5506,
    "flags": [
     "same-origin",
     "json-body"
@@ -2057,7 +2082,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4166,
+   "line": 4169,
    "flags": [],
    "parent": null,
    "query": [
@@ -2089,7 +2114,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5518,
+   "line": 5521,
    "flags": [
     "same-origin",
     "json-body"
@@ -2124,7 +2149,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4164,
+   "line": 4167,
    "flags": [],
    "parent": null,
    "query": [],
@@ -2152,7 +2177,7 @@
     "POST"
    ],
    "function": "_handle_auth_post",
-   "line": 3108,
+   "line": 3111,
    "flags": [],
    "parent": null,
    "query": [],
@@ -2182,7 +2207,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4011,
+   "line": 4014,
    "flags": [],
    "parent": null,
    "query": [],
@@ -2208,7 +2233,7 @@
     "HEAD"
    ],
    "function": "_handle_auth_get",
-   "line": 3047,
+   "line": 3050,
    "flags": [],
    "parent": null,
    "query": [],
@@ -2234,7 +2259,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3919,
+   "line": 3922,
    "flags": [],
    "parent": null,
    "query": [],
@@ -2259,7 +2284,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5467,
+   "line": 5470,
    "flags": [
     "same-origin",
     "json-body"
@@ -2291,7 +2316,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5472,
+   "line": 5475,
    "flags": [
     "same-origin",
     "json-body"
@@ -2322,7 +2347,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3839,
+   "line": 3842,
    "flags": [],
    "parent": null,
    "query": [],
@@ -2351,7 +2376,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3948,
+   "line": 3951,
    "flags": [],
    "parent": null,
    "query": [
@@ -2383,7 +2408,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3927,
+   "line": 3930,
    "flags": [],
    "parent": null,
    "query": [
@@ -2413,7 +2438,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 6004,
+   "line": 6007,
    "flags": [
     "same-origin"
    ],
@@ -2442,7 +2467,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5521,
+   "line": 5524,
    "flags": [
     "same-origin",
     "json-body"
@@ -2473,7 +2498,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3929,
+   "line": 3932,
    "flags": [],
    "parent": null,
    "query": [],
@@ -2501,7 +2526,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5173,
+   "line": 5176,
    "flags": [
     "same-origin"
    ],
@@ -2531,7 +2556,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3946,
+   "line": 3949,
    "flags": [],
    "parent": null,
    "query": [],
@@ -2558,7 +2583,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4178,
+   "line": 4181,
    "flags": [],
    "parent": null,
    "query": [
@@ -2598,7 +2623,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4021,
+   "line": 4024,
    "flags": [],
    "parent": null,
    "query": [],
@@ -2626,7 +2651,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5319,
+   "line": 5322,
    "flags": [
     "same-origin",
     "json-body"
@@ -2655,7 +2680,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4024,
+   "line": 4027,
    "flags": [],
    "parent": null,
    "query": [
@@ -2682,7 +2707,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5308,
+   "line": 5311,
    "flags": [
     "same-origin",
     "json-body"
@@ -2709,7 +2734,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4031,
+   "line": 4034,
    "flags": [],
    "parent": null,
    "query": [],
@@ -2734,7 +2759,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5311,
+   "line": 5314,
    "flags": [
     "same-origin",
     "json-body"
@@ -2763,7 +2788,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4034,
+   "line": 4037,
    "flags": [],
    "parent": null,
    "query": [
@@ -2790,7 +2815,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5317,
+   "line": 5320,
    "flags": [
     "same-origin",
     "json-body"
@@ -2819,7 +2844,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4017,
+   "line": 4020,
    "flags": [],
    "parent": null,
    "query": [],
@@ -2845,7 +2870,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4015,
+   "line": 4018,
    "flags": [],
    "parent": null,
    "query": [],
@@ -2871,7 +2896,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4013,
+   "line": 4016,
    "flags": [],
    "parent": null,
    "query": [],
@@ -2889,6 +2914,31 @@
    "mobile_device": []
   },
   {
+   "id": "exact:/api/gpu/workflows",
+   "kind": "exact",
+   "pattern": "/api/gpu/workflows",
+   "methods": [
+    "POST"
+   ],
+   "function": "do_POST",
+   "line": null,
+   "flags": [],
+   "parent": null,
+   "query": [],
+   "body": [],
+   "response": [],
+   "errors": [],
+   "guards": [],
+   "notes": [
+    "manual: Go-only: multi-step GPU workflow DAG (T-0518)"
+   ],
+   "role": "endpoint",
+   "sample": "/api/gpu/workflows",
+   "auth_gate": "session or paired device",
+   "project_scope": "project read (GET/HEAD) / write (others)",
+   "mobile_device": []
+  },
+  {
    "id": "exact:/api/graph",
    "kind": "exact",
    "pattern": "/api/graph",
@@ -2897,7 +2947,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4070,
+   "line": 4073,
    "flags": [],
    "parent": null,
    "query": [
@@ -2930,7 +2980,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4067,
+   "line": 4070,
    "flags": [],
    "parent": null,
    "query": [],
@@ -2957,7 +3007,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4063,
+   "line": 4066,
    "flags": [],
    "parent": null,
    "query": [
@@ -2986,7 +3036,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3832,
+   "line": 3835,
    "flags": [],
    "parent": null,
    "query": [],
@@ -3014,7 +3064,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5524,
+   "line": 5527,
    "flags": [
     "same-origin",
     "json-body"
@@ -3049,7 +3099,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4173,
+   "line": 4176,
    "flags": [],
    "parent": null,
    "query": [
@@ -3082,7 +3132,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4171,
+   "line": 4174,
    "flags": [],
    "parent": null,
    "query": [],
@@ -3111,7 +3161,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4079,
+   "line": 4082,
    "flags": [],
    "parent": null,
    "query": [
@@ -3152,7 +3202,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4077,
+   "line": 4080,
    "flags": [],
    "parent": null,
    "query": [],
@@ -3181,7 +3231,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4110,
+   "line": 4113,
    "flags": [],
    "parent": null,
    "query": [
@@ -3222,7 +3272,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5532,
+   "line": 5535,
    "flags": [
     "same-origin",
     "json-body"
@@ -3258,7 +3308,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4099,
+   "line": 4102,
    "flags": [],
    "parent": null,
    "query": [
@@ -3292,7 +3342,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5484,
+   "line": 5487,
    "flags": [
     "same-origin",
     "json-body"
@@ -3327,7 +3377,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 6026,
+   "line": 6029,
    "flags": [
     "same-origin"
    ],
@@ -3356,7 +3406,7 @@
     "PATCH"
    ],
    "function": "do_PATCH",
-   "line": 5913,
+   "line": 5916,
    "flags": [
     "same-origin",
     "json-body"
@@ -3388,7 +3438,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5127,
+   "line": 5130,
    "flags": [],
    "parent": null,
    "query": [],
@@ -3413,7 +3463,7 @@
     "PATCH"
    ],
    "function": "_handle_profile",
-   "line": 3664,
+   "line": 3667,
    "flags": [
     "no task read token"
    ],
@@ -3445,7 +3495,7 @@
     "POST"
    ],
    "function": "_handle_profile",
-   "line": 3671,
+   "line": 3674,
    "flags": [
     "no task read token"
    ],
@@ -3481,7 +3531,7 @@
     "POST"
    ],
    "function": "_handle_profile",
-   "line": 3692,
+   "line": 3695,
    "flags": [
     "no task read token"
    ],
@@ -3506,7 +3556,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5491,
+   "line": 5494,
    "flags": [
     "same-origin",
     "json-body"
@@ -3541,7 +3591,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 6029,
+   "line": 6032,
    "flags": [
     "same-origin"
    ],
@@ -3570,7 +3620,7 @@
     "PATCH"
    ],
    "function": "do_PATCH",
-   "line": 5910,
+   "line": 5913,
    "flags": [
     "same-origin",
     "json-body"
@@ -3601,7 +3651,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4216,
+   "line": 4219,
    "flags": [],
    "parent": null,
    "query": [
@@ -3631,7 +3681,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5489,
+   "line": 5492,
    "flags": [
     "same-origin",
     "json-body"
@@ -3662,7 +3712,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3972,
+   "line": 3975,
    "flags": [],
    "parent": null,
    "query": [],
@@ -3688,7 +3738,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3974,
+   "line": 3977,
    "flags": [],
    "parent": null,
    "query": [],
@@ -3713,7 +3763,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5301,
+   "line": 5304,
    "flags": [
     "same-origin",
     "json-body"
@@ -3739,7 +3789,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5276,
+   "line": 5279,
    "flags": [
     "same-origin",
     "json-body"
@@ -3767,7 +3817,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5281,
+   "line": 5284,
    "flags": [
     "same-origin",
     "json-body"
@@ -3796,7 +3846,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3977,
+   "line": 3980,
    "flags": [],
    "parent": null,
    "query": [],
@@ -3821,7 +3871,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5306,
+   "line": 5309,
    "flags": [
     "same-origin",
     "json-body"
@@ -3850,7 +3900,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3981,
+   "line": 3984,
    "flags": [],
    "parent": null,
    "query": [],
@@ -3879,7 +3929,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 5951,
+   "line": 5954,
    "flags": [
     "same-origin"
    ],
@@ -3908,7 +3958,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5303,
+   "line": 5306,
    "flags": [
     "same-origin",
     "json-body"
@@ -3939,7 +3989,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3979,
+   "line": 3982,
    "flags": [],
    "parent": null,
    "query": [],
@@ -3967,7 +4017,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5321,
+   "line": 5324,
    "flags": [
     "same-origin",
     "json-body"
@@ -4000,7 +4050,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3850,
+   "line": 3853,
    "flags": [],
    "parent": null,
    "query": [],
@@ -4030,7 +4080,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3850,
+   "line": 3853,
    "flags": [],
    "parent": null,
    "query": [],
@@ -4057,7 +4107,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3860,
+   "line": 3863,
    "flags": [],
    "parent": null,
    "query": [
@@ -4086,7 +4136,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5185,
+   "line": 5188,
    "flags": [
     "same-origin",
     "json-body"
@@ -4117,7 +4167,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3877,
+   "line": 3880,
    "flags": [],
    "parent": null,
    "query": [],
@@ -4144,7 +4194,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5232,
+   "line": 5235,
    "flags": [
     "same-origin",
     "json-body"
@@ -4174,7 +4224,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5241,
+   "line": 5244,
    "flags": [
     "same-origin",
     "json-body"
@@ -4205,7 +4255,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3858,
+   "line": 3861,
    "flags": [],
    "parent": null,
    "query": [],
@@ -4230,7 +4280,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5218,
+   "line": 5221,
    "flags": [
     "same-origin",
     "json-body"
@@ -4260,7 +4310,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 5987,
+   "line": 5990,
    "flags": [
     "same-origin"
    ],
@@ -4289,7 +4339,7 @@
     "PATCH"
    ],
    "function": "do_PATCH",
-   "line": 5888,
+   "line": 5891,
    "flags": [
     "same-origin",
     "json-body"
@@ -4319,7 +4369,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5225,
+   "line": 5228,
    "flags": [
     "same-origin",
     "json-body"
@@ -4349,7 +4399,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 5994,
+   "line": 5997,
    "flags": [
     "same-origin"
    ],
@@ -4379,7 +4429,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3854,
+   "line": 3857,
    "flags": [],
    "parent": null,
    "query": [],
@@ -4406,7 +4456,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5178,
+   "line": 5181,
    "flags": [
     "same-origin",
     "json-body"
@@ -4436,7 +4486,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 5968,
+   "line": 5971,
    "flags": [
     "same-origin"
    ],
@@ -4465,7 +4515,7 @@
     "PATCH"
    ],
    "function": "do_PATCH",
-   "line": 5878,
+   "line": 5881,
    "flags": [
     "same-origin",
     "json-body"
@@ -4498,7 +4548,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3865,
+   "line": 3868,
    "flags": [],
    "parent": null,
    "query": [],
@@ -4527,7 +4577,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5210,
+   "line": 5213,
    "flags": [
     "same-origin",
     "json-body"
@@ -4557,7 +4607,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 5978,
+   "line": 5981,
    "flags": [
     "same-origin"
    ],
@@ -4586,7 +4636,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5199,
+   "line": 5202,
    "flags": [
     "same-origin",
     "json-body"
@@ -4617,7 +4667,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3883,
+   "line": 3886,
    "flags": [],
    "parent": null,
    "query": [],
@@ -4646,7 +4696,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5249,
+   "line": 5252,
    "flags": [
     "same-origin",
     "json-body"
@@ -4678,7 +4728,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 5961,
+   "line": 5964,
    "flags": [
     "same-origin"
    ],
@@ -4710,7 +4760,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3889,
+   "line": 3892,
    "flags": [],
    "parent": null,
    "query": [
@@ -4740,7 +4790,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5255,
+   "line": 5258,
    "flags": [
     "same-origin",
     "json-body"
@@ -4775,7 +4825,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3904,
+   "line": 3907,
    "flags": [],
    "parent": null,
    "query": [],
@@ -4803,7 +4853,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 6001,
+   "line": 6004,
    "flags": [
     "same-origin"
    ],
@@ -4832,7 +4882,7 @@
     "PATCH"
    ],
    "function": "do_PATCH",
-   "line": 5895,
+   "line": 5898,
    "flags": [
     "same-origin",
     "json-body"
@@ -4863,7 +4913,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3917,
+   "line": 3920,
    "flags": [],
    "parent": null,
    "query": [],
@@ -4892,7 +4942,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3906,
+   "line": 3909,
    "flags": [],
    "parent": null,
    "query": [],
@@ -4921,7 +4971,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3925,
+   "line": 3928,
    "flags": [],
    "parent": null,
    "query": [],
@@ -4949,7 +4999,7 @@
     "PATCH"
    ],
    "function": "do_PATCH",
-   "line": 5897,
+   "line": 5900,
    "flags": [
     "same-origin",
     "json-body"
@@ -4980,7 +5030,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3841,
+   "line": 3844,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5008,7 +5058,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5463,
+   "line": 5466,
    "flags": [
     "same-origin",
     "json-body"
@@ -5036,7 +5086,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5465,
+   "line": 5468,
    "flags": [
     "same-origin",
     "json-body"
@@ -5065,7 +5115,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4039,
+   "line": 4042,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5090,7 +5140,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5339,
+   "line": 5342,
    "flags": [
     "same-origin",
     "json-body"
@@ -5121,7 +5171,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3970,
+   "line": 3973,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5146,7 +5196,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5315,
+   "line": 5318,
    "flags": [
     "same-origin",
     "json-body"
@@ -5175,7 +5225,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4019,
+   "line": 4022,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5201,7 +5251,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3943,
+   "line": 3946,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5230,7 +5280,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3931,
+   "line": 3934,
    "flags": [],
    "parent": null,
    "query": [
@@ -5261,7 +5311,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4141,
+   "line": 4144,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5287,7 +5337,7 @@
     "HEAD"
    ],
    "function": "_session_contexts_get",
-   "line": 5001,
+   "line": 5004,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5313,7 +5363,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4141,
+   "line": 4144,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5338,7 +5388,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 6017,
+   "line": 6020,
    "flags": [
     "same-origin"
    ],
@@ -5367,7 +5417,7 @@
     "PATCH"
    ],
    "function": "do_PATCH",
-   "line": 5900,
+   "line": 5903,
    "flags": [
     "same-origin",
     "json-body"
@@ -5397,7 +5447,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5384,
+   "line": 5387,
    "flags": [
     "same-origin",
     "json-body"
@@ -5428,7 +5478,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3902,
+   "line": 3905,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5454,7 +5504,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4043,
+   "line": 4046,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5541,7 +5591,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4045,
+   "line": 4048,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5598,7 +5648,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5337,
+   "line": 5340,
    "flags": [
     "same-origin",
     "json-body"
@@ -5658,7 +5708,7 @@
     "HEAD"
    ],
    "function": "_task_agent_get",
-   "line": 5073,
+   "line": 5076,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5684,7 +5734,7 @@
     "HEAD"
    ],
    "function": "_task_agent_get",
-   "line": 5097,
+   "line": 5100,
    "flags": [],
    "parent": null,
    "query": [
@@ -5711,7 +5761,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5134,
+   "line": 5137,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5744,7 +5794,7 @@
     "HEAD"
    ],
    "function": "_task_agent_get",
-   "line": 5111,
+   "line": 5114,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5771,7 +5821,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5153,
+   "line": 5156,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5803,7 +5853,7 @@
     "HEAD"
    ],
    "function": "_task_agent_get",
-   "line": 5103,
+   "line": 5106,
    "flags": [],
    "parent": null,
    "query": [
@@ -5825,6 +5875,31 @@
    "mobile_device": []
   },
   {
+   "id": "exact:/api/task-agent/v1/gpu/workflows",
+   "kind": "exact",
+   "pattern": "/api/task-agent/v1/gpu/workflows",
+   "methods": [
+    "POST"
+   ],
+   "function": "do_POST",
+   "line": null,
+   "flags": [],
+   "parent": null,
+   "query": [],
+   "body": [],
+   "response": [],
+   "errors": [],
+   "guards": [],
+   "notes": [
+    "manual: Go-only: task-agent GPU workflow DAG (T-0518)"
+   ],
+   "role": "endpoint",
+   "sample": "/api/task-agent/v1/gpu/workflows",
+   "auth_gate": "task-agent read token",
+   "project_scope": "global",
+   "mobile_device": []
+  },
+  {
    "id": "exact:/api/task-agent/v1/links",
    "kind": "exact",
    "pattern": "/api/task-agent/v1/links",
@@ -5833,7 +5908,7 @@
     "HEAD"
    ],
    "function": "_task_agent_get",
-   "line": 5090,
+   "line": 5093,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5859,7 +5934,7 @@
     "HEAD"
    ],
    "function": "_task_agent_get",
-   "line": 5075,
+   "line": 5078,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5885,7 +5960,7 @@
     "HEAD"
    ],
    "function": "_task_agent_get",
-   "line": 5095,
+   "line": 5098,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5911,7 +5986,7 @@
     "HEAD"
    ],
    "function": "_task_agent_get",
-   "line": 5093,
+   "line": 5096,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5937,7 +6012,7 @@
     "HEAD"
    ],
    "function": "_task_agent_get",
-   "line": 5078,
+   "line": 5081,
    "flags": [],
    "parent": null,
    "query": [
@@ -5968,7 +6043,7 @@
     "HEAD"
    ],
    "function": "_task_agent_get",
-   "line": 5085,
+   "line": 5088,
    "flags": [],
    "parent": null,
    "query": [],
@@ -5994,7 +6069,7 @@
     "HEAD"
    ],
    "function": "_task_agent_get",
-   "line": 5088,
+   "line": 5091,
    "flags": [],
    "parent": null,
    "query": [],
@@ -6020,7 +6095,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4143,
+   "line": 4146,
    "flags": [],
    "parent": null,
    "query": [],
@@ -6047,7 +6122,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 5947,
+   "line": 5950,
    "flags": [
     "same-origin"
    ],
@@ -6074,7 +6149,7 @@
     "PATCH"
    ],
    "function": "do_PATCH",
-   "line": 5871,
+   "line": 5874,
    "flags": [
     "same-origin"
    ],
@@ -6101,7 +6176,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5168,
+   "line": 5171,
    "flags": [
     "same-origin"
    ],
@@ -6129,7 +6204,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4131,
+   "line": 4134,
    "flags": [],
    "parent": null,
    "query": [
@@ -6160,7 +6235,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4155,
+   "line": 4158,
    "flags": [],
    "parent": null,
    "query": [],
@@ -6189,7 +6264,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 3953,
+   "line": 3956,
    "flags": [],
    "parent": null,
    "query": [
@@ -6220,7 +6295,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4054,
+   "line": 4057,
    "flags": [],
    "parent": null,
    "query": [
@@ -6252,7 +6327,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5481,
+   "line": 5484,
    "flags": [
     "same-origin",
     "json-body"
@@ -6283,7 +6358,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4150,
+   "line": 4153,
    "flags": [],
    "parent": null,
    "query": [],
@@ -6311,7 +6386,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 6035,
+   "line": 6038,
    "flags": [
     "same-origin"
    ],
@@ -6340,7 +6415,7 @@
     "PATCH"
    ],
    "function": "do_PATCH",
-   "line": 5920,
+   "line": 5923,
    "flags": [
     "same-origin",
     "json-body"
@@ -6370,7 +6445,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5559,
+   "line": 5562,
    "flags": [
     "same-origin",
     "json-body"
@@ -6401,7 +6476,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4153,
+   "line": 4156,
    "flags": [],
    "parent": null,
    "query": [],
@@ -6429,7 +6504,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5543,
+   "line": 5546,
    "flags": [
     "same-origin",
     "json-body"
@@ -6463,7 +6538,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5549,
+   "line": 5552,
    "flags": [
     "same-origin",
     "json-body"
@@ -6496,7 +6571,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4147,
+   "line": 4150,
    "flags": [],
    "parent": null,
    "query": [],
@@ -6524,7 +6599,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5478,
+   "line": 5481,
    "flags": [
     "same-origin",
     "json-body"
@@ -6554,7 +6629,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5565,
+   "line": 5568,
    "flags": [
     "same-origin",
     "json-body"
@@ -6588,7 +6663,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4161,
+   "line": 4164,
    "flags": [],
    "parent": null,
    "query": [
@@ -6618,7 +6693,7 @@
     "PATCH"
    ],
    "function": "do_PATCH",
-   "line": 5916,
+   "line": 5919,
    "flags": [
     "same-origin",
     "json-body"
@@ -6648,7 +6723,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5554,
+   "line": 5557,
    "flags": [
     "same-origin",
     "json-body"
@@ -6681,7 +6756,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 6032,
+   "line": 6035,
    "flags": [
     "same-origin"
    ],
@@ -6710,7 +6785,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5562,
+   "line": 5565,
    "flags": [
     "same-origin",
     "json-body"
@@ -6744,7 +6819,7 @@
     "POST"
    ],
    "function": "_handle_profile",
-   "line": 3648,
+   "line": 3651,
    "flags": [
     "no task read token"
    ],
@@ -6778,7 +6853,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4137,
+   "line": 4140,
    "flags": [],
    "parent": null,
    "query": [],
@@ -6806,7 +6881,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5329,
+   "line": 5332,
    "flags": [
     "same-origin",
     "json-body"
@@ -6840,7 +6915,7 @@
     "HEAD"
    ],
    "function": "_workspace_get",
-   "line": 4715,
+   "line": 4718,
    "flags": [],
    "parent": null,
    "query": [
@@ -6870,7 +6945,7 @@
     "POST"
    ],
    "function": "_workspace_post",
-   "line": 4794,
+   "line": 4797,
    "flags": [],
    "parent": null,
    "query": [],
@@ -6897,7 +6972,7 @@
     "POST"
    ],
    "function": "_workspace_post",
-   "line": 4798,
+   "line": 4801,
    "flags": [],
    "parent": null,
    "query": [],
@@ -6925,7 +7000,7 @@
     "HEAD"
    ],
    "function": "_workspace_get",
-   "line": 4717,
+   "line": 4720,
    "flags": [],
    "parent": null,
    "query": [
@@ -6959,7 +7034,7 @@
     "HEAD"
    ],
    "function": "_workspace_get",
-   "line": 4702,
+   "line": 4705,
    "flags": [],
    "parent": null,
    "query": [
@@ -6991,7 +7066,7 @@
     "POST"
    ],
    "function": "_workspace_post",
-   "line": 4792,
+   "line": 4795,
    "flags": [],
    "parent": null,
    "query": [],
@@ -7019,7 +7094,7 @@
     "HEAD"
    ],
    "function": "_workspace_get",
-   "line": 4689,
+   "line": 4692,
    "flags": [],
    "parent": null,
    "query": [
@@ -7055,7 +7130,7 @@
     "HEAD"
    ],
    "function": "_workspace_get",
-   "line": 4679,
+   "line": 4682,
    "flags": [],
    "parent": null,
    "query": [],
@@ -7084,7 +7159,7 @@
     "HEAD"
    ],
    "function": "_workspace_get",
-   "line": 4707,
+   "line": 4710,
    "flags": [],
    "parent": null,
    "query": [
@@ -7115,7 +7190,7 @@
     "POST"
    ],
    "function": "_workspace_post",
-   "line": 4796,
+   "line": 4799,
    "flags": [],
    "parent": null,
    "query": [],
@@ -7143,7 +7218,7 @@
     "HEAD"
    ],
    "function": "_workspace_get",
-   "line": 4686,
+   "line": 4689,
    "flags": [],
    "parent": null,
    "query": [
@@ -7175,7 +7250,7 @@
     "HEAD"
    ],
    "function": "_workspace_get",
-   "line": 4722,
+   "line": 4725,
    "flags": [],
    "parent": null,
    "query": [],
@@ -7203,7 +7278,7 @@
     "POST"
    ],
    "function": "_workspace_post",
-   "line": 4800,
+   "line": 4803,
    "flags": [],
    "parent": null,
    "query": [],
@@ -7238,7 +7313,7 @@
     "HEAD"
    ],
    "function": "_workspace_get",
-   "line": 4730,
+   "line": 4733,
    "flags": [],
    "parent": null,
    "query": [
@@ -7269,7 +7344,7 @@
     "DELETE"
    ],
    "function": "do_DELETE",
-   "line": 6007,
+   "line": 6010,
    "flags": [
     "same-origin"
    ],
@@ -7301,7 +7376,7 @@
     "POST"
    ],
    "function": "_workspace_post",
-   "line": 4824,
+   "line": 4827,
    "flags": [],
    "parent": null,
    "query": [],
@@ -7328,7 +7403,7 @@
     "POST"
    ],
    "function": "_workspace_post",
-   "line": 4814,
+   "line": 4817,
    "flags": [],
    "parent": null,
    "query": [],
@@ -7358,7 +7433,7 @@
     "POST"
    ],
    "function": "_workspace_post",
-   "line": 4819,
+   "line": 4822,
    "flags": [],
    "parent": null,
    "query": [],
@@ -7388,7 +7463,7 @@
     "HEAD"
    ],
    "function": "_workspace_get",
-   "line": 4725,
+   "line": 4728,
    "flags": [],
    "parent": null,
    "query": [
@@ -7419,7 +7494,7 @@
     "HEAD"
    ],
    "function": "_workspace_get",
-   "line": 4683,
+   "line": 4686,
    "flags": [],
    "parent": null,
    "query": [
@@ -7451,7 +7526,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4137,
+   "line": 4140,
    "flags": [],
    "parent": null,
    "query": [],
@@ -7479,7 +7554,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5329,
+   "line": 5332,
    "flags": [
     "same-origin",
     "json-body"
@@ -7513,7 +7588,7 @@
     "HEAD"
    ],
    "function": "_api_get",
-   "line": 4041,
+   "line": 4044,
    "flags": [],
    "parent": null,
    "query": [],
@@ -7538,7 +7613,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5343,
+   "line": 5346,
    "flags": [
     "same-origin",
     "json-body"
@@ -7569,7 +7644,7 @@
     "POST"
    ],
    "function": "do_POST",
-   "line": 5350,
+   "line": 5353,
    "flags": [
     "same-origin",
     "json-body"
@@ -7605,7 +7680,7 @@
     "HEAD"
    ],
    "function": "do_GET",
-   "line": 3785,
+   "line": 3788,
    "flags": [],
    "parent": null,
    "query": [],
@@ -7735,7 +7810,7 @@
     "HEAD"
    ],
    "function": "_handle_auth_get",
-   "line": 3050,
+   "line": 3053,
    "flags": [],
    "parent": null,
    "query": [
@@ -7789,7 +7864,7 @@
     "HEAD"
    ],
    "function": "_handle_auth_get",
-   "line": 3038,
+   "line": 3041,
    "flags": [],
    "parent": null,
    "query": [],
@@ -7814,7 +7889,7 @@
     "POST"
    ],
    "function": "_handle_auth_post",
-   "line": 3120,
+   "line": 3123,
    "flags": [],
    "parent": null,
    "query": [],
@@ -7868,7 +7943,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 318
+   "line": 320
   },
   {
    "command": "agent context",
@@ -7881,7 +7956,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 319
+   "line": 321
   },
   {
    "command": "demo",
@@ -7894,7 +7969,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 302
+   "line": 304
   },
   {
    "command": "desktop",
@@ -7907,7 +7982,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 260
+   "line": 262
   },
   {
    "command": "desktop",
@@ -7920,7 +7995,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 261
+   "line": 263
   },
   {
    "command": "desktop",
@@ -7933,7 +8008,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 262
+   "line": 264
   },
   {
    "command": "desktop",
@@ -7946,7 +8021,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 263
+   "line": 265
   },
   {
    "command": "desktop",
@@ -7959,7 +8034,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 265
+   "line": 267
   },
   {
    "command": "desktop",
@@ -7972,7 +8047,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 267
+   "line": 269
   },
   {
    "command": "export",
@@ -7985,7 +8060,7 @@
    "choices": null,
    "required": "True",
    "nargs": null,
-   "line": 305
+   "line": 307
   },
   {
    "command": "export",
@@ -7998,7 +8073,7 @@
    "choices": "[\"json\", \"markdown\", \"csv\", \"svg\", \"bundle\"]",
    "required": null,
    "nargs": null,
-   "line": 306
+   "line": 308
   },
   {
    "command": "export",
@@ -8011,7 +8086,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 308
+   "line": 310
   },
   {
    "command": "export",
@@ -8024,7 +8099,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 309
+   "line": 311
   },
   {
    "command": "export",
@@ -8037,7 +8112,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 311
+   "line": 313
   },
   {
    "command": "export",
@@ -8050,7 +8125,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 313
+   "line": 315
   },
   {
    "command": "mobile-tunnel",
@@ -8063,7 +8138,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 284
+   "line": 286
   },
   {
    "command": "mobile-tunnel",
@@ -8076,7 +8151,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 286
+   "line": 288
   },
   {
    "command": "mobile-tunnel",
@@ -8089,7 +8164,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 287
+   "line": 289
   },
   {
    "command": "mobile-tunnel",
@@ -8102,7 +8177,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 289
+   "line": 291
   },
   {
    "command": "mobile-tunnel",
@@ -8115,7 +8190,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 291
+   "line": 293
   },
   {
    "command": "mobile-tunnel",
@@ -8128,7 +8203,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 293
+   "line": 295
   },
   {
    "command": "new",
@@ -8141,7 +8216,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 296
+   "line": 298
   },
   {
    "command": "new",
@@ -8154,7 +8229,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 297
+   "line": 299
   },
   {
    "command": "new",
@@ -8167,7 +8242,7 @@
    "choices": "[\"blank\", \"paper\", \"demo\"]",
    "required": null,
    "nargs": null,
-   "line": 298
+   "line": 300
   },
   {
    "command": "new",
@@ -8180,7 +8255,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 299
+   "line": 301
   },
   {
    "command": "remote",
@@ -8193,7 +8268,7 @@
    "choices": null,
    "required": "True",
    "nargs": null,
-   "line": 271
+   "line": 273
   },
   {
    "command": "remote",
@@ -8206,7 +8281,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 272
+   "line": 274
   },
   {
    "command": "remote",
@@ -8219,7 +8294,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 273
+   "line": 275
   },
   {
    "command": "remote",
@@ -8232,7 +8307,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 274
+   "line": 276
   },
   {
    "command": "remote",
@@ -8245,7 +8320,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 275
+   "line": 277
   },
   {
    "command": "remote",
@@ -8258,7 +8333,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 276
+   "line": 278
   },
   {
    "command": "remote",
@@ -8271,7 +8346,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 277
+   "line": 279
   },
   {
    "command": "remote",
@@ -8284,7 +8359,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 278
+   "line": 280
   },
   {
    "command": "remote",
@@ -8297,7 +8372,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 279
+   "line": 281
   },
   {
    "command": "serve",
@@ -8310,7 +8385,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 216
+   "line": 218
   },
   {
    "command": "serve",
@@ -8323,7 +8398,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 217
+   "line": 219
   },
   {
    "command": "serve",
@@ -8336,7 +8411,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 218
+   "line": 220
   },
   {
    "command": "serve",
@@ -8349,7 +8424,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 219
+   "line": 221
   },
   {
    "command": "serve",
@@ -8362,7 +8437,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 222
+   "line": 224
   },
   {
    "command": "serve",
@@ -8375,7 +8450,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 223
+   "line": 225
   },
   {
    "command": "serve",
@@ -8388,7 +8463,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 224
+   "line": 226
   },
   {
    "command": "serve",
@@ -8401,7 +8476,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 226
+   "line": 228
   },
   {
    "command": "serve",
@@ -8414,7 +8489,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 228
+   "line": 230
   },
   {
    "command": "serve",
@@ -8427,7 +8502,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 230
+   "line": 232
   },
   {
    "command": "serve",
@@ -8440,7 +8515,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 234
+   "line": 236
   },
   {
    "command": "serve",
@@ -8453,7 +8528,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 236
+   "line": 238
   },
   {
    "command": "serve",
@@ -8466,7 +8541,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 239
+   "line": 241
   },
   {
    "command": "serve",
@@ -8479,7 +8554,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 241
+   "line": 243
   },
   {
    "command": "serve",
@@ -8492,7 +8567,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 244
+   "line": 246
   },
   {
    "command": "serve",
@@ -8505,7 +8580,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 248
+   "line": 250
   },
   {
    "command": "serve",
@@ -8518,7 +8593,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 250
+   "line": 252
   },
   {
    "command": "serve",
@@ -8531,7 +8606,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 254
+   "line": 256
   },
   {
    "command": "server-init",
@@ -8544,7 +8619,7 @@
    "choices": null,
    "required": "True",
    "nargs": null,
-   "line": 208
+   "line": 210
   },
   {
    "command": "server-init",
@@ -8557,7 +8632,7 @@
    "choices": null,
    "required": "True",
    "nargs": null,
-   "line": 209
+   "line": 211
   },
   {
    "command": "server-init",
@@ -8570,7 +8645,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 210
+   "line": 212
   },
   {
    "command": "server-init",
@@ -8583,7 +8658,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 211
+   "line": 213
   },
   {
    "command": "server-init",
@@ -8596,7 +8671,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 212
+   "line": 214
   },
   {
    "command": "server-init",
@@ -8609,7 +8684,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 213
+   "line": 215
   },
   {
    "command": "skills brief",
@@ -8622,7 +8697,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 346
+   "line": 348
   },
   {
    "command": "skills render",
@@ -8635,7 +8710,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 333
+   "line": 335
   },
   {
    "command": "skills render",
@@ -8648,7 +8723,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 334
+   "line": 336
   },
   {
    "command": "skills render",
@@ -8661,7 +8736,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 335
+   "line": 337
   },
   {
    "command": "skills render",
@@ -8674,7 +8749,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 337
+   "line": 339
   },
   {
    "command": "skills setup",
@@ -8687,7 +8762,7 @@
    "choices": "[\"state\", \"summary\", \"questions\", \"discover\",\n                                        \"draft\", \"confirm\", \"verify\"]",
    "required": null,
    "nargs": "\"?\"",
-   "line": 350
+   "line": 352
   },
   {
    "command": "skills setup",
@@ -8700,7 +8775,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 353
+   "line": 355
   },
   {
    "command": "skills setup",
@@ -8713,7 +8788,7 @@
    "choices": null,
    "required": null,
    "nargs": "\"*\"",
-   "line": 354
+   "line": 356
   },
   {
    "command": "skills setup",
@@ -8726,7 +8801,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 356
+   "line": 358
   },
   {
    "command": "skills setup",
@@ -8739,7 +8814,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 357
+   "line": 359
   },
   {
    "command": "skills setup",
@@ -8752,7 +8827,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 359
+   "line": 361
   },
   {
    "command": "skills setup",
@@ -8765,7 +8840,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 360
+   "line": 362
   },
   {
    "command": "skills show",
@@ -8778,7 +8853,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 331
+   "line": 333
   },
   {
    "command": "skills validate",
@@ -8791,7 +8866,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 339
+   "line": 341
   },
   {
    "command": "skills validate",
@@ -8804,7 +8879,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 340
+   "line": 342
   },
   {
    "command": "skills validate",
@@ -8817,7 +8892,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 341
+   "line": 343
   },
   {
    "command": "skills validate",
@@ -8830,7 +8905,7 @@
    "choices": null,
    "required": null,
    "nargs": null,
-   "line": 343
+   "line": 345
   }
  ],
  "config_keys": [

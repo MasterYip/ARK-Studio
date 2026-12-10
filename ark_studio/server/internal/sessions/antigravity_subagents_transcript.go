@@ -21,18 +21,37 @@ type agyChildRef struct {
 }
 
 // antigravityChildRef extracts the sub-agent reference of an invoke_subagent
-// call in an Antigravity session's transcript.
+// call in a session's transcript (including historical Antigravity turns after
+// switching to another harness).
 func antigravityChildRef(platform string, call *pyjson.Object) (agyChildRef, bool) {
-	if pytext.Lower(platform) != PlatformAntigravity || call == nil {
+	if call == nil {
 		return agyChildRef{}, false
 	}
+	id := strOr(call.Value("id"))
 	name := pytext.Lower(strOr(call.Value("name")))
 	task, _ := call.Value("task").(*pyjson.Object)
-	isSubagent := name == "invoke_subagent" || name == "subagents" || (task != nil && pytext.Lower(strOr(task.Value("type"))) == "agent")
+	input := objOr(call.Value("input"))
+	// Never hijack sub-agent calls belonging to Codex, Claude, Gemini, or DSH.
+	if name == "spawn_agent" || strings.HasPrefix(id, "codex-") || strings.HasPrefix(id, "toolu_") ||
+		strings.HasPrefix(id, "gemini-") || strings.HasPrefix(id, "dsh-") {
+		return agyChildRef{}, false
+	}
+	if task != nil && strOr(task.Value("subagent_type")) == "Codex sub-agent" {
+		return agyChildRef{}, false
+	}
+	if (name == "agent" || name == "task") && !strings.HasPrefix(id, "agy-") {
+		return agyChildRef{}, false
+	}
+	isAgyPlatform := pytext.Lower(platform) == PlatformAntigravity
+	isAgyID := strings.HasPrefix(id, "agy-")
+	hasAgyRef := input.Has("conversation_id") || input.Has("log_uri") || (task != nil && task.Has("log_uri"))
+	isAgentTask := task != nil && pytext.Lower(strOr(task.Value("type"))) == "agent"
+	isSubagent := name == "invoke_subagent" ||
+		(name == "subagents" && (isAgyPlatform || isAgyID || hasAgyRef)) ||
+		(isAgentTask && (isAgyPlatform || isAgyID || hasAgyRef))
 	if !isSubagent {
 		return agyChildRef{}, false
 	}
-	input := objOr(call.Value("input"))
 	convID := strOr(input.Value("conversation_id"))
 	if convID == "" && task != nil {
 		if tid := strOr(task.Value("id")); nativeIDRe.MatchString(tid) && !strings.HasPrefix(tid, "agy-") {
@@ -48,6 +67,7 @@ func antigravityChildRef(platform string, call *pyjson.Object) (agyChildRef, boo
 
 func (m *Manager) antigravityProcessAlive(s *Session) (bool, time.Time) {
 	m.mu.Lock()
+	platform := pytext.Lower(strOr(s.Meta.Value("platform")))
 	p := s.proc
 	acpSt := agyACPStateLocked(s)
 	procStart := maxRFC3339Time(
@@ -56,7 +76,7 @@ func (m *Manager) antigravityProcessAlive(s *Session) (bool, time.Time) {
 		strOr(s.Meta.Value("resumed_natively_at")),
 	)
 	m.mu.Unlock()
-	if p == nil || !p.running() {
+	if platform != PlatformAntigravity || p == nil || !p.running() {
 		return false, time.Time{}
 	}
 	// In ACP mode the server process stays alive across turn boundaries and
@@ -101,7 +121,11 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 		return false
 	}
 	m.mu.Lock()
-	parentConv := firstNonEmpty(strOr(s.Meta.Value("native_session_id")), s.antigravity.native, strOr(s.Meta.Value("native_id")))
+	platform := pytext.Lower(strOr(s.Meta.Value("platform")))
+	parentConv := s.antigravity.native
+	if platform == PlatformAntigravity {
+		parentConv = firstNonEmpty(strOr(s.Meta.Value("native_session_id")), s.antigravity.native, strOr(s.Meta.Value("native_id")))
+	}
 	m.mu.Unlock()
 	geminiDir := agyGeminiDir()
 	alive, turnAt := m.antigravityProcessAlive(s)
@@ -168,10 +192,7 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 
 		// 1. Recover missing conversation_id / log_uri from parent transcript.jsonl.
 		if ref.convID == "" && ref.logURI == "" {
-			pConv := parentConv
-			if pConv == "" {
-				pConv = agyConvFromToolID(strOr(it.Value("id")))
-			}
+			pConv := firstNonEmpty(agyConvFromToolID(strOr(it.Value("id"))), parentConv)
 			var minCreatedAt time.Time
 			if alive {
 				if callAt, ok := agyParseTime(strOr(it.Value("at"))); ok {
@@ -520,11 +541,13 @@ func (m *Manager) antigravityAgentTranscript(s *Session, agent string, ref agyCh
 	alive, turnAt := m.antigravityProcessAlive(s)
 	if ref.convID == "" && ref.logURI == "" {
 		m.mu.Lock()
-		parentConv := firstNonEmpty(strOr(s.Meta.Value("native_session_id")), s.antigravity.native, strOr(s.Meta.Value("native_id")))
-		m.mu.Unlock()
-		if parentConv == "" {
-			parentConv = agyConvFromToolID(strOr(call.Value("id")))
+		platform := pytext.Lower(strOr(s.Meta.Value("platform")))
+		parentConv := s.antigravity.native
+		if platform == PlatformAntigravity {
+			parentConv = firstNonEmpty(strOr(s.Meta.Value("native_session_id")), s.antigravity.native, strOr(s.Meta.Value("native_id")))
 		}
+		m.mu.Unlock()
+		parentConv = firstNonEmpty(agyConvFromToolID(strOr(call.Value("id"))), parentConv)
 		var minCreatedAt time.Time
 		if alive {
 			if callAt, ok := agyParseTime(strOr(call.Value("at"))); ok {

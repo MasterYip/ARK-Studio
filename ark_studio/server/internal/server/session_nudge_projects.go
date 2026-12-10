@@ -261,12 +261,11 @@ func (a *App) hasWakeableCrossProjectSession(projectID string) bool {
 	if a.Sessions == nil || projectID == "" {
 		return false
 	}
-	for _, b := range a.Sessions.Brief() {
-		sid := pyjson.Str(b.Value("id"))
-		if sid == "" || !a.sessionWakeable(sid) {
+	for _, s := range a.Sessions.All() {
+		if s.ID == "" || !a.sessionWakeable(s.ID) {
 			continue
 		}
-		if s, err := a.Sessions.Get(sid); err == nil && a.Sessions.ProjectID(s) != projectID {
+		if a.Sessions.ProjectID(s) != projectID {
 			return true
 		}
 	}
@@ -274,10 +273,10 @@ func (a *App) hasWakeableCrossProjectSession(projectID string) bool {
 }
 
 // flushCrossProjectNudge runs after an HTTP write commits (handler.go):
-// 1. Records cross-project agent writes into the session's nudge_projects.
-// 2. Backfills nudge_projects when a human acts on a pre-existing deliverable
-//    whose active owner (or explicitly @-mentioned session) is a wakeable
-//    session belonging to another project.
+//  1. Records cross-project agent writes into the session's nudge_projects.
+//  2. Backfills nudge_projects when a human acts on a pre-existing deliverable
+//     whose active owner (or explicitly @-mentioned session) is a wakeable
+//     session belonging to another project.
 func (c *reqCtx) flushCrossProjectNudge() {
 	if len(c.observed) == 0 || c.app == nil || c.app.Sessions == nil {
 		return

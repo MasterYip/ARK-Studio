@@ -69,8 +69,8 @@ registerUserPainter(".assignee-chip[data-assignee]", paintAssigneeChip);
 
 /** Small initials chip for the effective assignee, or null when unassigned. */
 export function assigneeChip(unit) {
-  const name = unit?.assignee_effective || unit?.assignee || "";
-  if (!name) return null;
+  const name = String(unit?.assignee_effective ?? unit?.assignee ?? "").trim();
+  if (!name || ["null", "none", "undefined"].includes(name.toLowerCase())) return null;
   const inherited = !unit.assignee && Boolean(unit.assignee_from);
   const el = h("span", {
     class: `assignee-chip ${inherited ? "inherited" : ""}`.trim(),

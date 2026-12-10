@@ -30,6 +30,7 @@ import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.FeedHeaderScrollState;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.Transcript;
+import com.masteryip.arkstudio.model.search.FeedRankingAndSearch;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.HorizontalStripScrollView;
@@ -405,11 +406,12 @@ final class SimpleFeedPage extends ShellActivity.Page {
                         org.json.JSONArray arr = res == null ? null : res.optJSONArray("items");
                         if (arr == null && res != null) arr = res.optJSONArray("units");
                         JSONObject stubProj = new JSONObject().put("id", pid).put("name", pname);
+                        int rank = 0;
                         for (int i = 0; arr != null && i < arr.length(); i++) {
                             JSONObject u = arr.optJSONObject(i);
                             if (u == null) continue;
                             SimpleFeedModel.FeedItem item = SimpleFeedModel.fromBoardItem(stubProj, u, "unit");
-                            if (item != null) found.add(item);
+                            if (item != null) found.add(item.withServerMatch(query, rank++));
                         }
                     } catch (ApiException err) {
                         if (err.isSignedOut()) throw err;
@@ -1431,7 +1433,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
                 sourceItems = mergeWithExtraNodes(sourceItems, extraAllNodes);
             }
             if (searching && !remoteSearchResults.isEmpty()) {
-                sourceItems = mergeWithExtraNodes(sourceItems, remoteSearchResults);
+                sourceItems = FeedRankingAndSearch.mergeWithRemoteSearch(sourceItems, remoteSearchResults, trimmedQuery);
             }
         }
         List<SimpleFeedModel.FeedItem> badgeSource = UiModeStore.FEED_SCOPE_ALL.equals(feedScope)

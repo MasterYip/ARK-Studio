@@ -5,6 +5,7 @@ package sessions
 import (
 	"math"
 	"sort"
+	"strings"
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/providers"
@@ -274,6 +275,9 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 		"exit_code", meta.Value("exit_code"), "pid", meta.Value("pid"), "error", or(meta.Value("error"), ""),
 		"notice", or(meta.Value("notice"), ""), "project", objOr(meta.Value("project")), "steer_queue", steer,
 		"turn_end", meta.Value("turn_end"), // Go only (finish.go)
+		"pending_notes_count", pendingNotesCountLocked(meta),
+		"side_ask_count", m.SideAskCount(s),
+		"mcp_attached", pyjson.Truthy(meta.Value("mcp_attached")),
 		"capabilities", pyjson.NewObject("followup", followup, "stdin", followup, "steer", true,
 			"steer_channel", channel, "context", true, "access_modes", strList(allowed),
 			"permission_modes", strList(allowed), "supports_approval", supports,
@@ -319,21 +323,11 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 		payload.Set("busy", s.busy.public()) // live running sub-agents or background tasks
 	}
 	if pyjson.Truthy(meta.Value("stream_input")) {
-		// A long-lived Claude Code process: messages go to its stdin at once.
+		// A long-lived stream process (Claude Code stream-json, Codex app server,
+		// Antigravity ACP, DSH stream): messages during a turn steer it directly.
 		payload.Value("capabilities").(*pyjson.Object).Set("stream_input", true).
+			Set("live_steer", true).
 			Set("turn_state", or(meta.Value("turn_state"), ""))
-		if _, ok := meta.Value("codex_app").(*pyjson.Object); ok {
-			// A Codex app server: a message during a turn joins it (codex_app.go).
-			payload.Value("capabilities").(*pyjson.Object).Set("live_steer", true)
-		}
-		if _, ok := meta.Value("antigravity_acp").(*pyjson.Object); ok {
-			// An Antigravity ACP server: a message during a turn steers it (antigravity_acp.go).
-			payload.Value("capabilities").(*pyjson.Object).Set("live_steer", true)
-		}
-		if pyjson.Truthy(meta.Value("dsh_stream")) {
-			// A long-lived DSH stream bridge: a message during a turn steers it (dsh_stream.go).
-			payload.Value("capabilities").(*pyjson.Object).Set("live_steer", true)
-		}
 	}
 	return payload
 }
@@ -431,6 +425,41 @@ func (m *Manager) checkEffort(preset *pyjson.Object, model, effort string) error
 	return nil
 }
 
+// presetSupportsModel reports whether model is explicitly listed among preset's
+// configured models or catalog capabilities.
+func (m *Manager) presetSupportsModel(preset *pyjson.Object, model string) bool {
+	if model == "" {
+		return true
+	}
+	for _, id := range presetStrings(preset, "models") {
+		if strings.EqualFold(id, model) {
+			return true
+		}
+	}
+	if m.Catalog == nil {
+		return false
+	}
+	var caps *pyjson.Object
+	func() {
+		defer func() { _ = recover() }()
+		caps = objOr(m.Catalog.MetadataFor(pyjson.Str(preset.Value("id"))).Value("capabilities"))
+	}()
+	if caps == nil {
+		return false
+	}
+	for _, id := range stringsOf(caps.Value("models")) {
+		if strings.EqualFold(id, model) {
+			return true
+		}
+	}
+	for _, item := range objects(caps.Value("model_options")) {
+		if strings.EqualFold(strOr(item.Value("id")), model) {
+			return true
+		}
+	}
+	return false
+}
+
 func joinComma(items []string) string {
 	out := ""
 	for i, s := range items {
@@ -440,4 +469,20 @@ func joinComma(items []string) string {
 		out += s
 	}
 	return out
+}
+
+// All returns a snapshot slice of all known sessions without computing busy
+// process/transcript stats (lightweight alternative to Brief for callers that
+// only inspect session metadata or liveness).
+func (m *Manager) All() []*Session { return m.all() }
+
+// MetaSnapshot returns a deep copy of a session's metadata and its display
+// status in one lock, for callers that only need list/detail fields and must
+// not pay for Busy()/transcript work (T-0542 / AUD-15).
+func (m *Manager) MetaSnapshot(s *Session) (*pyjson.Object, string) {
+	m.mu.Lock()
+	meta := deepCopy(s.Meta).(*pyjson.Object)
+	m.mu.Unlock()
+	status, _ := m.displayStatus(meta)
+	return meta, status
 }

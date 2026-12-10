@@ -291,7 +291,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         if (a.isFinishing() || a.isDestroyed()) return;
         if (usesSharedGraph() && force == null) {
             attachForceSurface();
-            if (force != null) force.setVisibility(View.VISIBLE);
+            if (force != null) { force.setVisibility(View.VISIBLE); force.setHostActive(pageVisible); }
         }
         if (graph == null && activeTopicRef.isEmpty()) {
             hydrateFromWarmCache(true);
@@ -375,7 +375,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         pageVisible = false;
         super.hide();
         cancelLoadingFallback();
-        if (force != null) force.onPause();
+        if (force != null) { force.setHostActive(false); force.onPause(); }
     }
 
     @Override
@@ -738,7 +738,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                 }
                 attachForceSurface();
                 if (force != null) {
-                    force.setVisibility(View.VISIBLE);
+                    force.setVisibility(View.VISIBLE); force.setHostActive(pageVisible);
                     if (pageVisible) force.onResume();
                 }
                 if (graph != null) {
@@ -746,7 +746,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                 }
             });
         }
-        if (force != null) force.setVisibility(shared ? View.VISIBLE : View.GONE);
+        if (force != null) { force.setVisibility(shared ? View.VISIBLE : View.GONE); force.setHostActive(pageVisible && shared); }
         ganttCanvas.setVisibility(shared ? View.GONE : View.VISIBLE);
         zoomBar.setVisibility(shared ? View.GONE : View.VISIBLE);
         updateFilterBadge();
@@ -1311,6 +1311,10 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
     private void showMoreMenu() {
         ActionSheet.Builder sheet = ActionSheet.with(a)
                 .title(a.getString(R.string.simple_map_more_actions));
+        if (usesSharedGraph() && force != null && force.isThreeOpen()) {
+            sheet.add(ActionSheet.Item.of("exit_3d", a.getString(R.string.simple_map_exit_3d),
+                    R.drawable.ic_web_map, 0, () -> { if (force != null) force.exitThreeD(); }));
+        }
         sheet.add(ActionSheet.Item.of("refresh", a.getString(R.string.graph_refresh),
                 R.drawable.ic_web_refresh, 0, () -> {
                     ArkClient.clearReadCache();

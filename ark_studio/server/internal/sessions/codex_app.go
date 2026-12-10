@@ -253,9 +253,8 @@ func stringsOfAny(v any) []string {
 	return out
 }
 
-// codexAppBegin starts the protocol of a new app-server process: the first
-// message (text and images) waits in meta until the thread is open.
-func (m *Manager) codexAppBegin(s *Session, text string, images []string, resumeID string, thread, turn *pyjson.Object, retry func()) {
+// codexAppBegin starts a new app-server process and queues its first turn.
+func (m *Manager) codexAppBegin(s *Session, text string, images []string, resumeID, preamble string, thread, turn *pyjson.Object, retry func()) {
 	st := pyjson.NewObject("phase", "init", "next_id", int64(1), "pending", pyjson.NewObject(), "thread", "", "turn", "",
 		"resume", resumeID, "thread_params", thread, "turn_params", turn)
 	if pytext.Strip(text) != "" || len(images) > 0 {
@@ -263,7 +262,7 @@ func (m *Manager) codexAppBegin(s *Session, text string, images []string, resume
 	}
 	m.mu.Lock()
 	s.Meta.Set("codex_app", st)
-	s.codexRetry = retry
+	s.codexRetry, s.codexFallbackPreamble = retry, codexFallbackForResume(resumeID, preamble)
 	m.saveLocked(s)
 	p := s.proc
 	m.mu.Unlock()
@@ -611,8 +610,9 @@ func (m *Manager) codexAppResponse(s *Session, obj *pyjson.Object) ([]string, fu
 		_ = m.codexSend(s, pyjson.NewObject("method", "initialized"))
 		m.codexOpenThread(s, true)
 	case "thread/start", "thread/resume":
+		method := strOr(note.Value("method"))
 		if failure != "" {
-			if strOr(note.Value("method")) == "thread/resume" {
+			if method == "thread/resume" {
 				m.codexOpenThread(s, false)
 				return []string{codexLine("type", "item.completed", "item", pyjson.NewObject("type", "error",
 					"message", "Codex could not resume its thread ("+failure+"); the conversation continues in a new thread."))}, nil
@@ -622,10 +622,10 @@ func (m *Manager) codexAppResponse(s *Session, obj *pyjson.Object) ([]string, fu
 		}
 		thread := strOr(objOr(result.Value("thread")).Value("id"))
 		m.mu.Lock()
-		st.Set("thread", thread).Set("phase", "ready")
-		st.Delete("resume")
+		st.Set("thread", thread).Set("phase", "ready").Delete("resume")
 		input, _ := st.Delete("input").(*pyjson.Object)
-		s.codexRetry = nil
+		fallbackPreamble := s.codexFallbackPreamble
+		s.codexRetry, s.codexFallbackPreamble = nil, ""
 		if input == nil {
 			s.Meta.Set("turn_state", "waiting").Set("last_activity_at", NowISO())
 		}
@@ -633,7 +633,7 @@ func (m *Manager) codexAppResponse(s *Session, obj *pyjson.Object) ([]string, fu
 		m.mu.Unlock()
 		lines := []string{codexLine("type", "thread.started", "thread_id", thread)}
 		if input != nil {
-			text, images := strOr(input.Value("text")), stringsOfAny(input.Value("images"))
+			text, images := prependFallbackPreamble(method == "thread/start", fallbackPreamble, strOr(input.Value("text"))), stringsOfAny(input.Value("images"))
 			return lines, func() {
 				if err := m.codexStartTurn(s, text, images, "", false); err != nil {
 					m.appendEvent(s, "stdout", codexErrorLine("Codex: "+err.Error()), "")

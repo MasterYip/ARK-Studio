@@ -24,11 +24,13 @@ android {
         }
     }
     sourceSets {
-        main {
+        // Only the 'direct' flavor ships the in-app APK updater (REQUEST_INSTALL_PACKAGES).
+        // The 'store' flavor uses app/src/store/ About & compliance stubs with zero install code.
+        direct {
             java.srcDirs += '../shared/update/java'
             res.srcDirs += '../shared/update/res'
         }
-        test {
+        testDirect {
             java.srcDirs += '../shared/update/test'
         }
     }

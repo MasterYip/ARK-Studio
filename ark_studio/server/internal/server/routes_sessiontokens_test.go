@@ -62,14 +62,11 @@ func TestSessionAgentTokens(t *testing.T) {
 		}
 		createdStr, _ := obj.Value("created_at").(string)
 		expiresStr, _ := obj.Value("expires_at").(string)
-		createdAt, err1 := time.Parse(time.RFC3339, createdStr)
-		expiresAt, err2 := time.Parse(time.RFC3339, expiresStr)
-		if err1 != nil || err2 != nil {
-			t.Fatalf("parse timestamps: %v %v", err1, err2)
+		if _, err := time.Parse(time.RFC3339, createdStr); err != nil {
+			t.Fatalf("parse created_at: %v", err)
 		}
-		diff := expiresAt.Sub(createdAt)
-		if diff < 179*24*time.Hour || diff > 181*24*time.Hour {
-			t.Fatalf("expected ~180d (6-month) session token TTL, got %v", diff)
+		if expiresStr != "" {
+			t.Fatalf("session token should not expire (sessionTokenTTL=0), got expires_at=%q", expiresStr)
 		}
 		foundExpiry = true
 	}

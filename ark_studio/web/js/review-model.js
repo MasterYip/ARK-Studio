@@ -346,7 +346,7 @@ export function reviewCardText(item = {}, tr = (key) => key) {
     focus: item.review_note ? "" : (item.review_focus || item.excerpt_plain || ""),
     prev: hasPrev
       ? [prev.round ? tr("review_req.prev_round", { n: prev.round }) : tr("review_req.prev_feedback"),
-        prev.outcome ? tr(`needs.value.${prev.outcome}`) : ""].filter(Boolean).join(" · ")
+        prev.outcome ? tr(reviewOutcomeLabelKey(prev.outcome, prev)) : ""].filter(Boolean).join(" · ")
       : "",
     open: hasPrev ? (prev.comments || []).filter((c) => !c.resolved).length : 0,
     changes: changesText(item.review_changes, item.review_base, tr),
@@ -406,4 +406,13 @@ export function reviewAcceptedToastKey(item) {
 /** i18n key for a review group's stage chip ("Approval group" vs "Acceptance group"). */
 export function reviewGroupChipKey(group) {
   return isApprovalReview(group) ? "review_req.group_approval" : "review_req.group_acceptance";
+}
+
+/** i18n key for a review round/member/history outcome ("Approved" vs "Accepted" for approval rounds). */
+export function reviewOutcomeLabelKey(outcome, itemOrKind) {
+  const kind = typeof itemOrKind === "string"
+    ? itemOrKind.trim().toLowerCase()
+    : (isApprovalReview(itemOrKind) || (outcome === "accepted" && itemOrKind?.status === "active") ? "approval" : "acceptance");
+  if (outcome === "accepted" && kind === "approval") return "needs.value.approved";
+  return outcome ? `needs.value.${outcome}` : "";
 }

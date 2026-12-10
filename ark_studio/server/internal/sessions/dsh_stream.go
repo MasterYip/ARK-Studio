@@ -134,7 +134,7 @@ func dshStreamFrame(kind, text string) string {
 
 // dshStreamBegin configures fallback and initial prompt dispatch for a newly
 // launched DSH stream process.
-func (m *Manager) dshStreamBegin(s *Session, prompt string, pending []*pyjson.Object, reminder string, retry func()) {
+func (m *Manager) dshStreamBegin(s *Session, prompt string, pending []*pyjson.Object, resumeID, reminder string, retry func()) {
 	payload := composeMessage(prompt, pending)
 	m.mu.Lock()
 	ready := dshStreamReadyLocked(s)
@@ -144,15 +144,17 @@ func (m *Manager) dshStreamBegin(s *Session, prompt string, pending []*pyjson.Ob
 	s.dsh.rulesReminder = reminder
 	s.dsh.promptsSent = 0
 	s.dsh.rulesFrom = 1
+	if resumeID != "" || pytext.Strip(payload) == "" {
+		s.dsh.rulesFrom = 0
+	}
 	if pytext.Strip(payload) != "" {
 		s.dsh.initialPrompt = payload
 	}
 	p := s.proc
 	initial := ""
 	if ready && s.dsh.initialPrompt != "" {
-		initial = s.dsh.initialPrompt
+		initial = dshStreamWithReminderLocked(s, s.dsh.initialPrompt, false)
 		s.dsh.initialPrompt = ""
-		s.dsh.promptsSent++
 	}
 	if s.dsh.initialPrompt == "" && initial == "" {
 		s.Meta.Set("turn_state", "waiting")
@@ -365,7 +367,7 @@ func (m *Manager) observeDSHStreamSession(s *Session) {
 	s.dsh.initialPrompt = ""
 	p := s.proc
 	if initial != "" {
-		s.dsh.promptsSent++
+		initial = dshStreamWithReminderLocked(s, initial, false)
 		s.Meta.Set("turn_state", "running")
 	} else if strOr(s.Meta.Value("turn_state")) != "running" {
 		s.Meta.Set("turn_state", "waiting")

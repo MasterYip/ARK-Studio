@@ -246,28 +246,39 @@ export function createPaintScheduler({ paint, visible = () => true, interval = P
 
 // ------------------------------------------------------------ composer keys
 /**
- * What a key press in a session composer does.  While a turn runs, Enter
- * queues the message and Ctrl+Enter (Cmd+Enter) sends it now; otherwise both
- * send.  Shift+Enter is a new line; IME composition is left alone.
- * Returns "newline" | "queue" | "now" | "send" | null.
+ * What a key press in a session composer does. While a turn runs:
+ *   - For live-steer sessions with steerMode="immediate" (default), Enter and
+ *     Ctrl/Cmd+Enter both send immediately ("now").
+ *   - With steerMode="queue" (or for non-live-steer sessions), Enter queues
+ *     ("queue") and Ctrl/Cmd+Enter sends now ("now").
+ * When no turn is running, both send ("send"). Shift+Enter is a new line; IME
+ * composition is left alone. Returns "newline" | "queue" | "now" | "send" | null.
  */
-export function composerKeyAction(event = {}, { running = false, imeState = null, now = null } = {}) {
+export function composerKeyAction(event = {}, { running = false, liveSteer = false, steerMode = "immediate", imeState = null, now = null } = {}) {
   const ts = typeof now === "function" ? now() : (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
   const ime = Boolean(event.isComposing || event.keyCode === 229 || event.which === 229 || imeState?.composing || (imeState?.endedAt > 0 && ts - imeState.endedAt < 60));
   if (event.key !== "Enter" || ime) return null;
   if (event.shiftKey) return "newline";
   const mod = Boolean(event.ctrlKey || event.metaKey);
   if (!running) return "send";
-  return mod ? "now" : "queue";
+  if (mod) return "now";
+  return liveSteer && steerMode !== "queue" ? "now" : "queue";
 }
 
 /**
- * Composer hint key: "running" (Enter queues, Ctrl+Enter sends now), "steer"
- * (a Codex app server takes a message into the running turn) or "idle".
+ * Composer hint key: "steer" (Enter sends directly into the running turn),
+ * "running" (Enter queues, Ctrl+Enter sends now), or "idle".
  */
-export function composerHintKey(running, session = null) {
-  if (running && session?.capabilities?.live_steer) return "session.composer.keys_steer";
+export function composerHintKey(running, session = null, steerMode = "immediate") {
+  if (running && session?.capabilities?.live_steer && steerMode !== "queue") return "session.composer.keys_steer";
   return running ? "session.composer.keys_running" : "session.composer.keys_idle";
+}
+
+/** Composer placeholder key for the session workspace composer. */
+export function composerPlaceholderKey(mode, session = null, steerMode = "immediate") {
+  if (mode?.mode !== "steer") return "tasks.thread.work_with";
+  if (turnRunning(session) && session?.capabilities?.live_steer && steerMode === "queue") return "tasks.thread.queue_placeholder";
+  return mode.channel === "stdin" ? "tasks.thread.steer_placeholder" : "tasks.thread.queue_placeholder";
 }
 
 /** How "send now" reaches a running agent: "inject" into its input, or "interrupt" the turn. */

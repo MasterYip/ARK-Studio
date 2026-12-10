@@ -41,4 +41,6 @@
     <string name="sw_custom_model">自定义模型…</string>
     <string name="sw_custom_model_hint">输入模型 ID</string>
     <string name="sw_effort_unsupported">不支持</string>
+    <string name="sw_error_summary">共 %1$d 行 · %2$d 字符</string>
+    <string name="sw_error_truncated">仅展示前 %1$d 字符，点按复制获取完整内容。</string>
 </resources>

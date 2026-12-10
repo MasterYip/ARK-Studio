@@ -51,8 +51,8 @@ func TestClaudeStreamQueuedSteerKeepsImage(t *testing.T) {
 	}
 	waitFor(t, "slow turn", func() bool { return strings.Contains(logText(m, s), "echo: slow work") })
 
-	// An image only while the turn runs: it waits for the next turn.
-	queued, err := m.Steer(nil, s.ID, "", steerImage())
+	// An image only while the turn runs with explicit Queue: it waits for the next turn.
+	queued, err := m.SteerWithOptions(nil, s.ID, "", steerImage(), SteerOptions{Queue: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestClaudeStreamSendNowKeepsImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "slow turn", func() bool { return strings.Contains(logText(m, s), "echo: slow work") })
-	queued, err := m.Steer(nil, s.ID, "", steerImage())
+	queued, err := m.SteerWithOptions(nil, s.ID, "", steerImage(), SteerOptions{Queue: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestSendSteerNowStoppedSessionKeepsImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "slow turn", func() bool { return strings.Contains(logText(m, s), "echo: slow work") })
-	queued, err := m.Steer(nil, s.ID, "", steerImage())
+	queued, err := m.SteerWithOptions(nil, s.ID, "", steerImage(), SteerOptions{Queue: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,10 +229,10 @@ func TestContinueSessionMergesQueuedSteerMedia(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "slow turn", func() bool { return strings.Contains(logText(m, s), "echo: slow work") })
-	if _, err := m.Steer(nil, s.ID, "first queued", steerImage()); err != nil {
+	if _, err := m.SteerWithOptions(nil, s.ID, "first queued", steerImage(), SteerOptions{Queue: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Steer(nil, s.ID, "second queued", steerImage()); err != nil {
+	if _, err := m.SteerWithOptions(nil, s.ID, "second queued", steerImage(), SteerOptions{Queue: true}); err != nil {
 		t.Fatal(err)
 	}
 	killSession(m, s)

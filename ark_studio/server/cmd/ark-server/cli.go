@@ -130,6 +130,8 @@ func run(argv []string) int {
 			return workerCommand(argv[1:], stdout, stderr)
 		case "demo-agent": // the echo preset's agent (arkstudio/demo_agent.py)
 			return demoagent.Main(argv[1:], os.Stdin, os.Stdout, os.Stderr)
+		case "mcp": // Go only: stdio MCP server exposing typed ARK tools to CLI agents
+			return mcpCommand(argv[1:], os.Stdin, stdout, stderr)
 		case "agent": // Go only: `agent watch` (cli_agentwatch.go); `agent context` is the Python parser's
 			if len(argv) > 1 && argv[1] == "watch" {
 				return agentWatch(argv[2:], stdout, stderr)

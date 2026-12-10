@@ -330,11 +330,13 @@ func (c *reqCtx) resolveAgents(summary *pyjson.Object, username string) (*pyjson
 				env.Set(text, value)
 			}
 		}
+		personalEnvKeys := []any{}
 		if se := secretEnv[id]; se != nil {
 			for _, name := range se.Keys() {
 				if !has(name) {
 					envNames = append(envNames, name)
 				}
+				personalEnvKeys = append(personalEnvKeys, name)
 				env.Set(name, se.Value(name))
 			}
 		}
@@ -349,8 +351,7 @@ func (c *reqCtx) resolveAgents(summary *pyjson.Object, username string) (*pyjson
 		if enabled {
 			disabledBy = ""
 		}
-		presetsOut.Set(id, pyjson.NewObject("command", command, "env", env, "enabled", enabled, "command_source", source,
-			"disabled_by", disabledBy))
+		presetsOut.Set(id, pyjson.NewObject("command", command, "env", env, "personal_env_keys", personalEnvKeys, "enabled", enabled, "command_source", source, "disabled_by", disabledBy))
 		credential := "none"
 		if secretEnv[id] != nil && secretEnv[id].Len() > 0 {
 			credential = "personal"
@@ -878,8 +879,9 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 		if err := feed(g[1]); err != nil {
 			return true, err
 		}
-		res, err := m.Steer(h, g[1], bodyText(body, "text", "message"), body.Value("context"))
-		if err != nil || !pyjson.Truthy(body.Value("now")) {
+		wantNow := pyjson.Truthy(body.Value("now"))
+		res, err := m.SteerWithOptions(h, g[1], bodyText(body, "text", "message"), body.Value("context"), sessions.SteerOptions{Queue: !wantNow && (pyjson.Truthy(body.Value("queue")) || strings.EqualFold(pytext.Strip(strOrEmpty(body.Value("mode"))), "queue") || (body.Has("immediate") && !pyjson.Truthy(body.Value("immediate"))))})
+		if err != nil || !wantNow {
 			return true, c.okErr(res, err)
 		}
 		// Ctrl+Enter: the new message skips the queue.

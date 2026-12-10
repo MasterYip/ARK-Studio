@@ -78,6 +78,9 @@
     <string name="about_af_hit">哈尔滨工业大学</string>
     <string name="about_af_sii">上海创智学院</string>
     <string name="about_af_sftr">SFTR</string>
+    <string name="about_acknowledgements">致谢与灵感来源</string>
+    <string name="about_acknowledgements_summary">设计灵感汲取自 Cordis、Paseo、Drover、Danus、Obsidian、LabWeft、DS-Bot、VS Code 与 Lucide；集成主流智能体 Harness 与 ACP/MCP 协议，适配作者既有工作与研究技能，并基于开源基础库构建。</string>
+    <string name="about_acknowledgements_link">查看完整致谢清单（ACKNOWLEDGEMENTS.md） ›</string>
     <string name="about_install_perm_label">安装未知应用权限</string>
     <string name="about_install_perm_granted">已授权</string>
     <string name="about_install_perm_needed">未授权</string>
@@ -87,7 +90,7 @@
     <string name="about_link_releases">最新版本</string>
     <string name="about_link_docs">项目文档</string>
     <string name="about_link_issues">反馈问题</string>
-    <string name="about_link_attribution">第三方致谢</string>
+    <string name="about_link_attribution">开源致谢</string>
     <string name="about_copy_diag">复制诊断版本信息</string>
     <string name="about_diag_copied">已复制版本与诊断信息</string>
     <string name="about_open_release_notes">更新日志</string>

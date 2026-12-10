@@ -107,7 +107,7 @@ export function renderTasks(host, ctx) {
         // Advanced: ARK starts and supervises the process; the recommended
         // path is the user's own agent (Home prompt), so New task leads.
         h("button", { class: "ghost-btn", "data-launch-agent": "", title: t("tasks.launch_hint"), onclick: () => openLaunchSession(ctx) }, icon("play", "sm"), t("tasks.launch")),
-        h("button", { class: "primary-btn", onclick: () => ctx.openCreate({ type: "task", status: "open" }) }, icon("plus", "sm"), t("tasks.add")))),
+        h("button", { class: "primary-btn", "data-telemetry": "action:create:new", "data-telemetry-variant": "task", onclick: () => ctx.openCreate({ type: "task", status: "open" }) }, icon("plus", "sm"), t("tasks.add")))),
     S.taskView === "sessions" ? sessionsView(ctx, S, tasks) :
       S.taskView === "gpu" ? gpuResourcesPanel(ctx, S, tasks) :
       S.taskView === "resources" ? resourcesGraphPanel(ctx) :

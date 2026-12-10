@@ -50,7 +50,7 @@ func TestBusyAndActivityParityAllProviders(t *testing.T) {
 		pyjson.NewObject("id", "g-2", "type", "tool", "name", "generalist", "status", "ok",
 			"input", pyjson.NewObject("prompt", "Refactor")),
 		// Gemini CLI background shell command (running)
-		pyjson.NewObject("id", "g-3", "type", "tool", "name", "run_shell_command", "status", "ok",
+		pyjson.NewObject("id", "g-3", "type", "tool", "name", "run_shell_command", "status", "running",
 			"input", pyjson.NewObject("command", "npm run dev", "is_background", true)),
 		// Gemini CLI foreground shell command with "(none)" Background PIDs -> NOT background
 		pyjson.NewObject("id", "g-4", "type", "tool", "name", "run_shell_command", "status", "ok",

@@ -267,9 +267,48 @@ public final class ArkClient {
         return request(method, path, body, null);
     }
 
+    /**
+     * Cancellable transport handle for long-lived streaming HTTP requests (T-0548).
+     * Calling {@link #cancel()} marks the stream cancelled and immediately invokes
+     * {@link HttpURLConnection#disconnect()} on any active socket so blocked reads unblock.
+     */
+    public static final class StreamCancelHandle {
+        private volatile boolean cancelled;
+        private volatile HttpURLConnection activeConnection;
+
+        public boolean isCancelled() {
+            return cancelled;
+        }
+
+        void attach(HttpURLConnection conn) {
+            activeConnection = conn;
+            if (cancelled && conn != null) {
+                try { conn.disconnect(); } catch (Throwable ignored) {}
+            }
+        }
+
+        void detach(HttpURLConnection conn) {
+            if (activeConnection == conn) activeConnection = null;
+        }
+
+        public void cancel() {
+            cancelled = true;
+            HttpURLConnection conn = activeConnection;
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
     /** The server persists the exchange before emitting the terminal done event. */
     public JSONObject chatStream(JSONObject body, java.util.function.Consumer<JSONObject> onEvent) throws ApiException {
-        return request("POST", "/api/chat/stream", body, onEvent);
+        return chatStream(body, onEvent, null);
+    }
+
+    /** Cancellable variant of {@link #chatStream(JSONObject, java.util.function.Consumer)}. */
+    public JSONObject chatStream(JSONObject body, java.util.function.Consumer<JSONObject> onEvent,
+                                 StreamCancelHandle cancel) throws ApiException {
+        return request("POST", "/api/chat/stream", body, onEvent, true, cancel);
     }
 
     /**
@@ -277,9 +316,15 @@ public final class ArkClient {
      * Emits terminal {@code done} if completed during attach, or {@code idle} if no run is active.
      */
     public JSONObject chatAttachStream(String streamId, java.util.function.Consumer<JSONObject> onEvent) throws ApiException {
+        return chatAttachStream(streamId, onEvent, null);
+    }
+
+    /** Cancellable variant of {@link #chatAttachStream(String, java.util.function.Consumer)}. */
+    public JSONObject chatAttachStream(String streamId, java.util.function.Consumer<JSONObject> onEvent,
+                                       StreamCancelHandle cancel) throws ApiException {
         String id = streamId == null ? "" : streamId.trim();
         String path = id.isEmpty() ? "/api/chat/stream" : "/api/chat/stream?stream_id=" + enc(id);
-        return request("GET", path, null, onEvent, false);
+        return request("GET", path, null, onEvent, false, cancel);
     }
 
     /** Requests server-side cancellation of the active Assistant run (T-0397/T-0415). */
@@ -299,10 +344,24 @@ public final class ArkClient {
 
     static JSONObject readChatStream(InputStream stream, java.util.function.Consumer<JSONObject> onEvent)
             throws IOException, ApiException {
+        return readChatStream(stream, onEvent, null);
+    }
+
+    static JSONObject readChatStream(InputStream stream, java.util.function.Consumer<JSONObject> onEvent,
+                                     StreamCancelHandle cancel)
+            throws IOException, ApiException {
         try (java.io.BufferedReader reader = new java.io.BufferedReader(
                 new java.io.InputStreamReader(stream, StandardCharsets.UTF_8))) {
             String line;
-            while ((line = reader.readLine()) != null) {
+            while (true) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new ApiException(0, "STREAM_CANCELLED", "Stream cancelled");
+                }
+                line = reader.readLine();
+                if (line == null) break;
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new ApiException(0, "STREAM_CANCELLED", "Stream cancelled");
+                }
                 if (line.trim().isEmpty()) continue;
                 JSONObject event = parse(line);
                 if (event == null) throw new ApiException(-1, "INVALID_STREAM", "Invalid assistant response");
@@ -325,6 +384,9 @@ public final class ArkClient {
                         if (onEvent != null) onEvent.accept(event);
                 }
             }
+            if (cancel != null && cancel.isCancelled()) {
+                throw new ApiException(0, "STREAM_CANCELLED", "Stream cancelled");
+            }
             throw new ApiException(-1, "STREAM_INTERRUPTED", "The assistant response was interrupted");
         }
     }
@@ -332,16 +394,32 @@ public final class ArkClient {
     private JSONObject request(String method, String path, JSONObject body,
                                java.util.function.Consumer<JSONObject> onEvent) throws ApiException {
         boolean mutation = !("GET".equals(method) || "HEAD".equals(method));
-        return request(method, path, body, onEvent, mutation);
+        return request(method, path, body, onEvent, mutation, null);
     }
 
     private JSONObject request(String method, String path, JSONObject body,
                                java.util.function.Consumer<JSONObject> onEvent,
                                boolean invalidateCache) throws ApiException {
+        return request(method, path, body, onEvent, invalidateCache, null);
+    }
+
+    private JSONObject request(String method, String path, JSONObject body,
+                               java.util.function.Consumer<JSONObject> onEvent,
+                               boolean invalidateCache,
+                               StreamCancelHandle cancel) throws ApiException {
+        if (cancel != null && cancel.isCancelled()) {
+            throw new ApiException(0, "STREAM_CANCELLED", "Stream cancelled");
+        }
         if (invalidateCache) clearReadCache();
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(url(path)).openConnection();
+            if (cancel != null) {
+                cancel.attach(connection);
+                if (cancel.isCancelled()) {
+                    throw new ApiException(0, "STREAM_CANCELLED", "Stream cancelled");
+                }
+            }
             connection.setConnectTimeout(connectTimeoutMs);
             connection.setReadTimeout(readTimeoutMs);
             connection.setInstanceFollowRedirects(false);
@@ -367,7 +445,7 @@ public final class ArkClient {
             int status = connection.getResponseCode();
             InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
             if (onEvent != null && status >= 200 && status < 300 && stream != null)
-                return readChatStream(stream, onEvent);
+                return readChatStream(stream, onEvent, cancel);
             String text = stream == null ? "" : readAll(stream);
             if (status >= 300 && status < 400) {
                 // The login gate redirects browsers; for the API it means "sign in".
@@ -386,10 +464,14 @@ public final class ArkClient {
             if (failed.getStatus() == 401 || failed.getStatus() == 403 || "MOBILE_PROJECT_CHANGED".equals(failed.getCode())) clearReadCache();
             throw failed;
         } catch (IOException failed) {
+            if (cancel != null && cancel.isCancelled()) {
+                throw new ApiException(0, "STREAM_CANCELLED", "Stream cancelled", 0, failed);
+            }
             throw new ApiException(0, ApiException.NETWORK,
                     failed.getMessage() == null ? failed.getClass().getSimpleName() : failed.getMessage(),
                     0, failed);
         } finally {
+            if (cancel != null) cancel.detach(connection);
             if (invalidateCache) clearReadCache();
             if (connection != null) connection.disconnect();
         }

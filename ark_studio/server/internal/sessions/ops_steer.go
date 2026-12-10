@@ -248,8 +248,41 @@ func (m *Manager) steerEntries(s *Session, ctx []any) []*pyjson.Object {
 	return out
 }
 
-// Steer is SessionManager.steer.
+// SteerOptions customizes how Steer delivers a message to an active session.
+type SteerOptions struct {
+	// Queue forces the message into the session's steer_queue to wait until the
+	// running turn ends, even for stream sessions that support immediate live steer.
+	Queue bool
+}
+
+// CanLiveSteer reports whether s is currently running and can accept an
+// immediate mid-turn message without interrupting or restarting the turn.
+func (m *Manager) CanLiveSteer(s *Session) bool {
+	if s == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.isActiveLocked(s) {
+		return false
+	}
+	if isStream(s) {
+		return s.Meta.Value("turn_state") != "interrupting"
+	}
+	return pyjson.Truthy(s.Meta.Value("followup"))
+}
+
+// Steer is SessionManager.steer (delivers immediately by default when the
+// session supports mid-turn live steer).
 func (m *Manager) Steer(h *Hooks, id, text string, context any) (*pyjson.Object, error) {
+	return m.SteerWithOptions(h, id, text, context, SteerOptions{})
+}
+
+// SteerWithOptions sends a steer message to a running session. By default
+// stream sessions (Claude Code stream-json, Codex app server, Antigravity ACP,
+// DSH stream) receive the message immediately mid-turn; set opts.Queue to true
+// to queue it in steer_queue until the current turn ends.
+func (m *Manager) SteerWithOptions(h *Hooks, id, text string, context any, opts SteerOptions) (*pyjson.Object, error) {
 	text = WithoutPastedTokens(text) // preamble.go: the session has its own token
 	s, err := m.Get(id)
 	if err != nil {
@@ -278,11 +311,23 @@ func (m *Manager) Steer(h *Hooks, id, text string, context any) (*pyjson.Object,
 	codexLive := false
 	agyLive := false
 	dshLive := false
-	if isStream(s) && s.Meta.Value("turn_state") != "waiting" {
-		followup = false                // queued in ARK until the turn ends ("Send now" writes it at once)
-		codexLive = isCodexAppLocked(s) // a Codex app server takes it into the running turn
-		agyLive = isAntigravityACPLocked(s)
-		dshLive = isDSHStreamLocked(s)
+	// Queue mode always waits for the next turn.  So does a message for a turn
+	// that is being interrupted: writing it to stdin would make the harness
+	// mark the turn running again (stream_input.go) and lose the interrupt.
+	if opts.Queue || s.Meta.Value("turn_state") == "interrupting" {
+		followup = false
+	} else if isStream(s) && s.Meta.Value("turn_state") != "waiting" {
+		if isCodexAppLocked(s) {
+			followup = false
+			codexLive = true // a Codex app server takes it into the running turn
+		} else if isAntigravityACPLocked(s) {
+			followup = false
+			agyLive = true
+		} else if isDSHStreamLocked(s) {
+			followup = false
+			dshLive = true
+		}
+		// Claude Code stream-json keeps followup=true and writes immediately to stdin.
 	}
 	channel := "next_turn"
 	if followup {
@@ -540,6 +585,7 @@ func (m *Manager) SendInput(h *Hooks, id, text string, context any) (*pyjson.Obj
 	if !followup {
 		return nil, serr("this platform does not accept follow-up input", 409, "")
 	}
+	text, _ = m.ConsumePendingNotes(s, text)
 	payload := composeMessage(text, entries)
 	if n := utf8.RuneCountInString(payload); n > maxPrompt {
 		return nil, tooLong("the input plus attached context", n)

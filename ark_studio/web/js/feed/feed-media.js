@@ -458,6 +458,7 @@ export function buildSimpleFeedItemSig(it, { expanded = false } = {}) {
     it.authorUser || "",
     it.assignee || "",
     it.noticeAction || "",
+    it.claimChecks?.summary ? `${it.claimChecks.summary.total || 0}/${it.claimChecks.summary.errors || 0}/${it.claimChecks.summary.warnings || 0}` : "",
   ].join(":");
 }
 

@@ -40,6 +40,52 @@ var RoleRank = map[string]int{"owner": 3, "admin": 2, "member": 1, "viewer": 0}
 // PermissionRank is PERMISSION_RANK.
 var PermissionRank = map[string]int{"read": 1, "write": 2, "admin": 3}
 
+// TokenProjectCap is the project-write capability of an agent-token scope.
+// settings:write is for personal settings/model accounts, not project writes,
+// so it deliberately maps to project read (T-0542 / AUD-08).
+func TokenProjectCap(scope string) int {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "read":
+		return 1
+	case "write":
+		return 2
+	case "admin":
+		return 3
+	case "settings:write":
+		return 1
+	default:
+		return 1
+	}
+}
+
+// TokenPermissionName is the project permission label for a capability rank.
+func TokenPermissionName(cap int) string {
+	switch {
+	case cap >= PermissionRank["admin"]:
+		return "admin"
+	case cap >= PermissionRank["write"]:
+		return "write"
+	default:
+		return "read"
+	}
+}
+
+// TokenSetupRank is the setup capability of an agent-token scope. A
+// settings:write token may change personal settings but is not an org admin;
+// an admin token may manage setup like a project admin.
+func TokenSetupRank(scope string) int {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "read":
+		return 1
+	case "write", "settings:write":
+		return 2
+	case "admin":
+		return 3
+	default:
+		return 1
+	}
+}
+
 // Error is OrgError.
 type Error struct {
 	Status        int
@@ -191,6 +237,9 @@ func Open(path string, readers int) (*Manager, error) {
 	}
 	if err == nil {
 		err = db.Exec(assistantChatSchema) // Go only (assistant_chat.go, T-0415)
+	}
+	if err == nil {
+		err = migrateSessionIsolation(ctx, db) // T-0542 / AUD-06: keep isolation on for upgraded orgs
 	}
 	if err != nil {
 		db.Close()

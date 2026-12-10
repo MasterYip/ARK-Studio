@@ -388,6 +388,7 @@ async function render(data) {
         saveCamera();
     }
     view._draw();
+    emit("dimension", {three: Boolean(view && view._view3d)});
     syncBackEnabled();
     requestAnimationFrame(() => {
         if (ticket === generation) emit("painted");
@@ -398,6 +399,19 @@ window.arkForce = {
     render:data => render(data).catch(error => emit("error",{message:String(error?.stack || error)})),
     locate:ref => { const found = view?.locate(ref); saveCamera(); return !!found; },
     fit:() => { view?.fit({animate:true}); saveCamera(); },
+    exitThreeD:() => {
+        if (view?._view3d) {
+            if (typeof view.set3D === "function") view.set3D(false);
+            else if (typeof view.setThreeD === "function") view.setThreeD(false);
+            if (view._view3d) { view._view3d.destroy?.(); view._view3d = null; }
+            emit("dimension", {three:false});
+            syncBackEnabled();
+            return true;
+        }
+        emit("dimension", {three:false});
+        syncBackEnabled();
+        return false;
+    },
     setLayout:layout => {
         if (!view || !["force","mind","node","timeline"].includes(layout) || view.layout === layout) return;
         view.setLayout(layout);

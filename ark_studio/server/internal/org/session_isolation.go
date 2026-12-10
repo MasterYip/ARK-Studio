@@ -15,11 +15,13 @@ import (
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
+	"arkstudio/go/internal/platform/clock"
+	"arkstudio/go/internal/sqlitedb"
 )
 
 // Organization option keys and audit actions.
 const (
-	SessionIsolationOption     = "session_linux_isolation"      // "1" (default) or "0"
+	SessionIsolationOption     = "session_linux_isolation"      // "0" (default) or "1"
 	SessionServerAccountOption = "session_server_account_users" // JSON list of user ids
 	SessionIsolationAction     = "org.session_isolation"
 	SessionServerAccountAction = "org.session_server_account"
@@ -79,14 +81,28 @@ func (m *Manager) SessionLinuxChoice(ctx context.Context, username string) (*Ses
 	return out, nil
 }
 
+// migrateSessionIsolation disables the retired agent-session Linux-account
+// isolation for organizations that still carry the old opt-in. Agent sessions
+// now use the person's model account; only terminal shells link Linux
+// accounts (terminal_account.go). Running it on every open keeps an upgraded
+// server from blocking members with no Linux account.
+func migrateSessionIsolation(ctx context.Context, db *sqlitedb.DB) error {
+	return db.Write(ctx, func(q sqlitedb.Querier) error {
+		_, err := q.ExecContext(ctx, "UPDATE org_options SET value='0', updated_at=?, updated_by='' "+
+			"WHERE key=? AND value<>'0'", clock.UTCNow(), SessionIsolationOption)
+		return err
+	}, nil)
+}
+
 // SessionIsolationEnforced reports the switch "every member runs sessions
-// under their own Linux account" (on unless an admin turned it off).
+// under their own Linux account" (off by default unless an admin explicitly
+// turns it on).
 func (m *Manager) SessionIsolationEnforced(ctx context.Context) (bool, error) {
 	v, ok, err := m.Option(ctx, SessionIsolationOption)
 	if err != nil {
 		return false, err
 	}
-	return !ok || v != "0", nil
+	return ok && v == "1", nil
 }
 
 // SetSessionIsolation turns enforcement on or off (organization admin;

@@ -55,6 +55,7 @@ import com.masteryip.arkstudio.model.NeedsCards;
 import com.masteryip.arkstudio.model.ReviewNote;
 import com.masteryip.arkstudio.model.SimpleCommentModel;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
+import com.masteryip.arkstudio.model.feed.FeedMediaExtractor;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
@@ -245,7 +246,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                             .put("url", ref.url)
                             .put("caption", ref.caption)
                             .put("is_video", ref.isVideo)
-                            .put("poster_url", ref.posterUrl));
+                            .put("poster_url", ref.posterUrl)
+                            .put("media_id", ref.mediaId)
+                            .put("created_at", ref.createdAt)
+                            .put("is_new", ref.isNew));
                 } catch (JSONException ignored) {}
             }
             in.putExtra(EXTRA_MEDIA_JSON, arr.toString());
@@ -414,7 +418,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     if (!u.isEmpty()) {
                         initialMedia.add(new SimpleFeedModel.MediaRef(
                                 u, o.optString("caption", ""), o.optBoolean("is_video", false),
-                                o.optString("poster_url", "")));
+                                o.optString("poster_url", ""), o.optLong("media_id", -1L),
+                                o.optString("created_at", ""), o.optBoolean("is_new", false)));
                     }
                 }
             } catch (JSONException ignored) {}
@@ -851,7 +856,6 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         String author = initialAuthor;
         JSONArray membersArr = new JSONArray();
         List<SimpleFeedModel.MediaRef> media = new ArrayList<>();
-        Set<String> seenMedia = new LinkedHashSet<>();
         for (JSONObject m : loadedAutoGroupMembers) {
             if (m == null) continue;
             membersArr.put(m);
@@ -866,13 +870,16 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 if (aCand.isEmpty()) aCand = ReviewUi.str(m, "actor");
                 author = aCand;
             }
-            for (SimpleFeedModel.MediaRef ref : SimpleFeedModel.extractMedia(m, ReviewUi.str(m, "review_note"))) {
-                if (seenMedia.add(ref.url)) media.add(ref);
-            }
+            media = FeedMediaExtractor.mergeUniqueMedia(
+                    media, SimpleFeedModel.extractMedia(m, ReviewUi.str(m, "review_note")));
         }
-        for (SimpleFeedModel.MediaRef ref : initialMedia) {
-            if (seenMedia.add(ref.url)) media.add(ref);
+        media = FeedMediaExtractor.mergeUniqueMedia(media, initialMedia);
+        JSONObject groupCarrier = loadedReviewGroup;
+        if (groupCarrier == null && membersArr.length() > 0) {
+            try { groupCarrier = new JSONObject().put("members", membersArr); } catch (Exception ignored) {}
         }
+        media = FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
+                media, loadedReview, groupCarrier, initialRawItem);
 
         SimpleFeedModel.ArticleMeta meta = new SimpleFeedModel.ArticleMeta(
                 maxRound, "", 0, newestAt, "");
@@ -959,7 +966,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         for (SimpleFeedModel.MediaRef ref : initialMedia) {
             if (seen.add(ref.url)) out.add(ref);
         }
-        return out;
+        return FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
+                out, loadedReview, g != null ? g : loadedReviewGroup, initialRawItem);
     }
 
     // --------------------------------------------------- Zhihu Editorial Render
@@ -1111,8 +1119,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         SimpleFeedModel.ArticleMeta meta = SimpleFeedModel.extractArticleMeta(
                 null, null, null, initialRawItem, initialUpdatedAt);
 
+        List<SimpleFeedModel.MediaRef> previewMedia = FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
+                initialMedia, loadedReview, loadedReviewGroup, initialRawItem);
         renderZhihuArticle(titleStr, initialAuthor, projDisplay, initialKind, meta,
-                initialReviewNote, initialBody, initialMedia, members, comments);
+                initialReviewNote, initialBody, previewMedia, members, comments);
 
         if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
             renderStickyBarForReviewGroup(resolveInitialCommentCount(comments));
@@ -2379,19 +2389,12 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     }
 
     private List<SimpleFeedModel.MediaRef> collectUnitMedia(JSONObject unit, String reviewNote) {
-        List<SimpleFeedModel.MediaRef> out = new ArrayList<>();
-        Set<String> seen = new LinkedHashSet<>();
-        if (unit != null) {
-            List<SimpleFeedModel.MediaRef> extracted = SimpleFeedModel.extractMedia(
-                    unit, unit.optString("body", ""), reviewNote);
-            for (SimpleFeedModel.MediaRef ref : extracted) {
-                if (seen.add(ref.url)) out.add(ref);
-            }
-        }
-        for (SimpleFeedModel.MediaRef ref : initialMedia) {
-            if (seen.add(ref.url)) out.add(ref);
-        }
-        return out;
+        List<SimpleFeedModel.MediaRef> out = unit != null
+                ? SimpleFeedModel.extractMedia(unit, unit.optString("body", ""), reviewNote)
+                : new ArrayList<>();
+        out = FeedMediaExtractor.mergeUniqueMedia(out, initialMedia);
+        return FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
+                out, loadedReview, loadedReviewGroup, initialRawItem);
     }
 
     private String resolveDisplayKind(String status, String unitType, JSONObject unit) {

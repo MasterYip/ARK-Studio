@@ -358,3 +358,32 @@ func TestNudgeCrossProjectCursorsAndRestart(t *testing.T) {
 		t.Fatalf("stale extraCursor not pruned: %+v", restarted.extraCursor)
 	}
 }
+
+// T-0530: running sessions with LiveSteer=true receive ARK updates directly
+// without waiting for turn end, while resting background notices still wait for Idle.
+func TestNudgeLiveSteerDeliversWhileRunning(t *testing.T) {
+	f := &fake{epoch: "e1", rows: []int64{1}, sent: map[string]string{}}
+	f.sessions = []Session{{ID: "s1", ProjectID: "p", Idle: false, Accepts: true, LiveSteer: true}}
+	bgCalls := 0
+	d := f.deps()
+	d.Background = func(Session) ([]Notice, func()) {
+		bgCalls++
+		return []Notice{{Line: "Background task sh_1 completed"}}, func() {}
+	}
+	n := &Nudger{D: d}
+	ctx := context.Background()
+	if got := n.Tick(ctx); len(got) != 0 {
+		t.Fatalf("first sight: %v", got)
+	}
+	f.rows = append(f.rows, 2)
+	if got := n.Tick(ctx); len(got) != 1 || got[0] != "s1" {
+		t.Fatalf("live-steer running session should receive ARK updates directly: %v", got)
+	}
+	if !strings.Contains(f.sent["s1"], "1 new update") {
+		t.Fatalf("unexpected message: %q", f.sent["s1"])
+	}
+	if bgCalls != 0 {
+		t.Fatalf("background notices should wait until Idle=true, got %d calls", bgCalls)
+	}
+}
+

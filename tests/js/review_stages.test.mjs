@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {
   reviewKindOf, isApprovalReview, reviewAcceptStatus, reviewSendBackStatus,
   reviewChipKey, reviewAcceptLabelKey, reviewAcceptTitleKey, reviewAcceptNoteKey,
-  reviewAcceptedToastKey, reviewGroupChipKey,
+  reviewAcceptedToastKey, reviewGroupChipKey, reviewOutcomeLabelKey,
 } from "../../ark_studio/web/js/review-model.js";
 import { EN } from "../../ark_studio/web/js/i18n-en.js";
 import { ZH } from "../../ark_studio/web/js/i18n-zh.js";
@@ -52,6 +52,7 @@ test("dual-stage review i18n keys exist in both EN and ZH", () => {
     "needs.kind.review", "needs.kind.approval", "needs.kind.acceptance",
     "needs.accept", "needs.approve", "needs.accept_title", "needs.approve_title",
     "needs.accept_note", "needs.approve_note", "needs.accepted", "needs.approved",
+    "needs.value.accepted", "needs.value.approved", "needs.value.sent-back",
     "review_req.group_approval", "review_req.group_acceptance",
     "review_req.group_approve_hint", "review_req.group_accept_hint",
     "review_req.group_approve_send_back_hint", "review_req.group_send_back_hint",
@@ -61,4 +62,14 @@ test("dual-stage review i18n keys exist in both EN and ZH", () => {
     assert.ok(typeof EN[key] === "string" && EN[key].length > 0, `EN missing ${key}`);
     assert.ok(typeof ZH[key] === "string" && ZH[key].length > 0, `ZH missing ${key}`);
   }
+});
+
+test("reviewOutcomeLabelKey distinguishes approved plan rounds from accepted delivery rounds", () => {
+  assert.equal(reviewOutcomeLabelKey("accepted", { review_kind: "approval" }), "needs.value.approved");
+  assert.equal(reviewOutcomeLabelKey("accepted", "approval"), "needs.value.approved");
+  assert.equal(reviewOutcomeLabelKey("accepted", { status: "active" }), "needs.value.approved");
+  assert.equal(reviewOutcomeLabelKey("sent-back", { review_kind: "approval" }), "needs.value.sent-back");
+  assert.equal(reviewOutcomeLabelKey("accepted", { review_kind: "acceptance" }), "needs.value.accepted");
+  assert.equal(reviewOutcomeLabelKey("accepted", { status: "done" }), "needs.value.accepted");
+  assert.equal(reviewOutcomeLabelKey("sent-back", { review_kind: "acceptance" }), "needs.value.sent-back");
 });

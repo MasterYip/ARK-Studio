@@ -74,7 +74,7 @@ public class RunActivity extends BaseActivity {
     private boolean queueOpen = true;
     private String queueKey = "";
     private boolean sending;
-    private boolean followSend;
+    private SessionScrollController scrollController;
     private TextView acceptedMessage;
     private String sentText = "";
     private final Set<String> priorUserMessages = new HashSet<>();
@@ -85,8 +85,6 @@ public class RunActivity extends BaseActivity {
     private boolean polling;
     private int requestVersion;
     private boolean loadingOlder;
-    private int olderPrevHeight;
-    private int olderPrevScrollY;
     private View olderHintView;
     private final java.util.List<android.animation.Animator> liveAnimators = new java.util.ArrayList<>();
     private android.animation.ObjectAnimator headerDotAnimator;
@@ -164,10 +162,8 @@ public class RunActivity extends BaseActivity {
                 refreshNow();
             }
         });
-        scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
-            // Seamlessly load earlier messages as the user scrolls up near the top of the thread
-            if (sy < osy && sy <= dp(140) && !loadingOlder && lastShown
-                    && lastTranscript != null && lastTranscript.optInt("offset") > 0) {
+        scrollController = new SessionScrollController(this, stage, scroll, content, composer, () -> {
+            if (!loadingOlder && lastShown && lastTranscript != null && lastTranscript.optInt("offset") > 0) {
                 triggerLoadOlder();
             }
         });
@@ -612,7 +608,6 @@ public class RunActivity extends BaseActivity {
         String next = thread.agent() + "|" + (sig.isEmpty() ? transcript.optString("items") : sig)
                 + "|" + transcript.optInt("offset") + "|" + (run == null ? "" : run.optString("status")
                 + run.optString("task_ref"));
-        boolean userToggled = signature.isEmpty() && lastShown;
         if (next.equals(signature) && content.getChildCount() > 0) {
             loadingOlder = false;
             return;
@@ -621,10 +616,10 @@ public class RunActivity extends BaseActivity {
         loadingOlder = false;
         lastShown = true;
         signature = next;
-        boolean atBottom = !scroll.canScrollVertically(1);
         int previousY = scroll.getScrollY();
         stopLiveAnimations();
         olderHintView = null;
+        if (scrollController != null) scrollController.beginRebuild();
         content.removeAllViews();
         if (!primary) action(R.string.session_main, () -> selectAgent(""));
         if (transcript.optInt("offset") > 0) {
@@ -649,26 +644,13 @@ public class RunActivity extends BaseActivity {
             pending.setTextColor(Ui.warn(this));
             content.addView(pending);
         }
-        if (wasLoadingOlder) {
-            final int baseH = olderPrevHeight;
-            final int baseY = olderPrevScrollY;
-            scroll.post(() -> {
-                int delta = Math.max(0, content.getHeight() - baseH);
-                scroll.scrollTo(0, Math.max(0, baseY + delta));
-            });
-        } else if (followSend || ((atBottom || content.getChildCount() < 3) && !userToggled)) {
-            followSend = false;
-            scroll.post(() -> scroll.scrollTo(0, content.getHeight()));
-        } else {
-            scroll.post(() -> scroll.scrollTo(0, previousY));
-        }
+        if (scrollController != null) scrollController.endRebuild(wasLoadingOlder, previousY);
     }
 
     private void triggerLoadOlder() {
         if (loadingOlder || lastTranscript == null || lastTranscript.optInt("offset") <= 0) return;
         loadingOlder = true;
-        olderPrevHeight = content.getHeight();
-        olderPrevScrollY = scroll.getScrollY();
+        if (scrollController != null) scrollController.captureOlderAnchor();
         if (olderHintView != null) {
             content.removeView(olderHintView);
             olderHintView = null;
@@ -799,14 +781,9 @@ public class RunActivity extends BaseActivity {
             case "tools":
                 return toolsView(block);
             case "error": {
-                TextView error = Ui.body(this, block.item.optString("text"));
-                error.setTextColor(Ui.danger(this));
-                error.setTextSize(13);
-                error.setTextIsSelectable(true);
-                error.setBackground(Ui.rounded(Ui.dangerSoft(this), Ui.danger(this), this, 10));
-                error.setPadding(dp(11), dp(8), dp(11), dp(8));
-                error.setLayoutParams(Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
-                return error;
+                String errKey = SessionErrorCard.expandKey(block.key);
+                return SessionErrorCard.build(this, block.item.optString("text"),
+                        expanded.contains(errKey), () -> toggle(errKey));
             }
             case "reasoning": {
                 String key = block.key;
@@ -910,7 +887,7 @@ public class RunActivity extends BaseActivity {
             if (!when.isEmpty()) buttons.addView(Ui.label(this, when, 10.5f, Ui.faint(this), false));
             buttons.addView(icon(COPY, getString(R.string.sw_copy), 13, () -> {
                 copyText(text);
-                toast(getString(android.R.string.copy));
+                if (text == null || text.length() <= MAX_CLIPBOARD_CHARS) toast(getString(android.R.string.copy));
             }), Ui.lp(dp(30), dp(28)));
             if (!session.isReadOnly() && thread.agent().isEmpty()) {
                 buttons.addView(icon(EDIT, getString(R.string.sw_refill), 13, () -> {
@@ -958,7 +935,7 @@ public class RunActivity extends BaseActivity {
         }
         head.addView(icon(COPY, getString(R.string.sw_copy), 13, () -> {
             copyText(text);
-            toast(getString(android.R.string.copy));
+            if (text == null || text.length() <= MAX_CLIPBOARD_CHARS) toast(getString(android.R.string.copy));
         }), Ui.lp(dp(28), dp(26)));
         card.addView(head, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
 
@@ -974,9 +951,22 @@ public class RunActivity extends BaseActivity {
         return article;
     }
 
+    static final int MAX_CLIPBOARD_CHARS = 180_000;
+
     void copyText(String text) {
-        android.content.ClipboardManager clip=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
-        if(clip!=null)clip.setPrimaryClip(android.content.ClipData.newPlainText(getString(R.string.nav_runs),text));
+        if (text == null) return;
+        boolean truncated = text.length() > MAX_CLIPBOARD_CHARS;
+        String payload = text;
+        if (truncated) {
+            int cut = Character.isHighSurrogate(text.charAt(MAX_CLIPBOARD_CHARS - 1))
+                    ? MAX_CLIPBOARD_CHARS - 1 : MAX_CLIPBOARD_CHARS;
+            payload = text.substring(0, cut) + "\n…[truncated]";
+        }
+        try {
+            android.content.ClipboardManager clip = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clip != null) clip.setPrimaryClip(android.content.ClipData.newPlainText(getString(R.string.nav_runs), payload));
+            if (truncated) toast(getString(R.string.output_truncated));
+        } catch (RuntimeException ignored) { toast(getString(R.string.output_truncated)); }
     }
 
     private void renderImages(LinearLayout article,JSONArray images){
@@ -1258,9 +1248,8 @@ public class RunActivity extends BaseActivity {
     private void toggle(String key) {
         if (!expanded.remove(key)) expanded.add(key);
         signature = "";
-        int y = scroll.getScrollY();
+        if (scrollController != null) scrollController.markUserToggle();
         if (lastTranscript != null) render(lastTranscript);
-        scroll.post(() -> scroll.scrollTo(0, y));
     }
 
     private void reloadSoon() {
@@ -1302,6 +1291,7 @@ public class RunActivity extends BaseActivity {
         lastTranscript = null;
         signature = "";
         expanded.clear();
+        if (scrollController != null) scrollController.resetToBottom();
         showLoading();
         reload();
     }
@@ -1309,6 +1299,9 @@ public class RunActivity extends BaseActivity {
     private static final int SAVE_SESSION_FILE = 839;
     private String pendingDownload;
     boolean rawMode() { return raw != null && raw.open(); }
+    void onRawModeChanged(boolean open) {
+        if (scrollController != null) scrollController.onRawModeChanged(open);
+    }
     void toggleRaw() {
         if (rawMode()) raw.close(); else if (raw != null) raw.show();
     }
@@ -1373,12 +1366,16 @@ public class RunActivity extends BaseActivity {
         sending = true;
         attach.setEnabled(false);
         send.setEnabled(false);
+        if (composer.hasFocus() && composer.getParent() instanceof View) {
+            ((View) composer.getParent()).requestFocus();
+        }
+        if (scrollController != null) scrollController.onMessageSent();
         composer.setEnabled(false);
         Async.run(this, () -> controls.send(text), result -> {
             sending = false;
             attach.setEnabled(true);
             controls.clear();
-            followSend = true;
+            if (scrollController != null) scrollController.onMessageSent();
             composer.setEnabled(true);
             send.setEnabled(true);
             composer.setText("");

@@ -83,14 +83,20 @@ func (a *App) sessionLinuxFor(ctx context.Context, actor string) (sessionLinux, 
 		return sessionLinux{}, apiErr(503, fmt.Sprintf("Could not read the session isolation settings: %v. "+
 			"The session was not started.", err), codeLinuxUnusable)
 	}
-	if exempt != "" {
+	// T-0542 / AUD-06: an explicit server-account mapping or owner override
+	// wins; otherwise any assigned Linux account keeps isolation even when the
+	// org-wide default is off, so an upgrade cannot bypass an assignment.
+	if exempt == "owner" || exempt == "mapped" {
 		return sessionLinux{Reason: exempt}, nil
 	}
 	switch len(choice.Assigned) {
-	case 0:
-		return sessionLinux{}, apiErr(403, msgLinuxRequired, codeLinuxRequired)
 	case 1:
 		return sessionLinux{Account: choice.Assigned[0], Reason: "isolated"}, nil
+	case 0:
+		if exempt != "" {
+			return sessionLinux{Reason: exempt}, nil
+		}
+		return sessionLinux{}, apiErr(403, msgLinuxRequired, codeLinuxRequired)
 	}
 	return sessionLinux{}, apiErr(403, fmt.Sprintf(msgLinuxNoSelected, strings.Join(choice.Assigned, ", ")), codeLinuxRequired)
 }
@@ -129,17 +135,12 @@ func (a *App) sessionServerAccountReason(ctx context.Context, actor, userID stri
 	return "", nil
 }
 
-// linuxAccountHook is Hooks.LinuxAccount: the account of the next process
-// of actor's session, or an error that refuses the launch.
+// linuxAccountHook is Hooks.LinuxAccount. Agent sessions no longer run under
+// a member's Linux account: the model account / personal credentials are what
+// identify the agent, so the hook always returns the server account (empty).
+// Terminal shells keep their own account path (routes_shells.go).
 func (c *reqCtx) linuxAccountHook(actor string) (string, error) {
-	if actor == "" {
-		actor = c.actor()
-	}
-	got, err := c.app.sessionLinuxFor(c.ctx, actor)
-	if err != nil {
-		return "", err
-	}
-	return got.Account, nil
+	return "", nil
 }
 
 // isSessionFeedPath reports a POST route that starts a session or runs or
@@ -174,11 +175,7 @@ func (c *reqCtx) tokenBelow(level string) bool {
 		return false
 	}
 	scope := pyjson.Str(c.token.row.Get("scope"))
-	rank, ok := org.PermissionRank[scope]
-	if !ok {
-		rank = 1
-	}
-	return rank < org.PermissionRank[level]
+	return org.TokenProjectCap(scope) < org.PermissionRank[level]
 }
 
 // requireSessionLaunch guards starting a new session: write access to the
@@ -192,9 +189,6 @@ func (c *reqCtx) requireSessionLaunch() (*project.Project, error) {
 		return nil, asWriteRequired(err)
 	}
 	if err := c.requireCap(org.CapRunAgents); err != nil {
-		return nil, err
-	}
-	if _, err := c.app.sessionLinuxFor(c.ctx, c.actor()); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -213,16 +207,13 @@ func (c *reqCtx) guardSessionFeed(id string) error {
 	if err := c.guardSessionAccess(id, "write"); err != nil {
 		return asWriteRequired(err)
 	}
-	if _, err := c.app.sessionLinuxFor(c.ctx, c.actor()); err != nil {
-		return err
-	}
 	return nil
 }
 
 // sessionLaunchState is the "launch" block of GET /api/agent-sessions/presets:
 // the Run button and the composer are disabled up front when it is false.
 func (c *reqCtx) sessionLaunchState() *pyjson.Object {
-	out := pyjson.NewObject("allowed", true, "code", "", "message", "", "runs_as", "")
+	out := pyjson.NewObject("allowed", true, "code", "", "message", "", "runs_as", "server")
 	deny := func(code, message string) *pyjson.Object {
 		return out.Set("allowed", false).Set("code", code).Set("message", message)
 	}
@@ -242,18 +233,7 @@ func (c *reqCtx) sessionLaunchState() *pyjson.Object {
 	if p.Store.Archived() { // routes_projectarchive.go
 		return deny(store.ArchivedCode, projectArchivedMessage)
 	}
-	got, err := c.app.sessionLinuxFor(c.ctx, c.actor())
-	if err != nil {
-		var api *ApiError
-		if errors.As(err, &api) {
-			return deny(api.Code, api.Message)
-		}
-		return deny(codeLinuxUnusable, err.Error())
-	}
-	if got.Account != "" {
-		return out.Set("runs_as", "linux")
-	}
-	return out.Set("runs_as", "server")
+	return out
 }
 
 // ------------------------------------------------------------ admin route
@@ -319,7 +299,7 @@ func (c *reqCtx) sessionIsolationPayload() (*pyjson.Object, error) {
 		}
 		members = append(members, item)
 	}
-	return pyjson.NewObject("enforced", enforced, "default_enforced", true, "members", members,
+	return pyjson.NewObject("enforced", enforced, "default_enforced", false, "members", members,
 		"server_account_count", serverAccount, "blocked_count", blocked,
 		"capability", linuxacct.Available()), nil
 }

@@ -97,6 +97,45 @@ func (b *transcriptBuilder) geminiErrorOnce(text string, at any) {
 	b.addError(text, at, "stdout")
 }
 
+func (b *transcriptBuilder) markGeminiTask(task *pyjson.Object) {
+	if b == nil || task == nil {
+		return
+	}
+	if b.geminiTasks == nil {
+		b.geminiTasks = map[*pyjson.Object]bool{}
+	}
+	b.geminiTasks[task] = true
+}
+
+func (b *transcriptBuilder) isGeminiOwnedItem(it, task *pyjson.Object) bool {
+	if task != nil && b.geminiTasks != nil && b.geminiTasks[task] {
+		return true
+	}
+	if it != nil && strings.HasPrefix(strOr(it.Value("id")), "gemini-") {
+		return true
+	}
+	return task != nil && strings.HasPrefix(strOr(task.Value("id")), "gemini-")
+}
+
+// geminiSettleTasks stops any still-running Gemini-owned sub-agent or
+// background command tasks without affecting other harnesses.
+func (b *transcriptBuilder) geminiSettleTasks(at any) {
+	for _, it := range b.items {
+		if it.Value("type") != "tool" {
+			continue
+		}
+		task, _ := it.Value("task").(*pyjson.Object)
+		if task == nil || !taskRunning(strOr(task.Value("status"))) || !b.isGeminiOwnedItem(it, task) {
+			continue
+		}
+		task.Set("status", "stopped")
+		if at != nil && !pyjson.Truthy(task.Value("ended_at")) {
+			task.Set("ended_at", at)
+		}
+		b.childEvents++
+	}
+}
+
 // geminiEventLine handles one Gemini stream-json event; false when the line
 // is not one.
 func (b *transcriptBuilder) geminiEventLine(line string, at any) bool {
@@ -109,6 +148,8 @@ func (b *transcriptBuilder) geminiEventLine(line string, at any) bool {
 		if !geminiBrokenRe.MatchString(text) {
 			return false
 		}
+		b.seenGemini = true
+		b.turnHarness = "gemini"
 		// Cut short by the log line limit: close the tool it belongs to.
 		if m := geminiBrokenIDRe.FindStringSubmatch(text); m != nil {
 			if tool := b.tools["gemini-"+m[1]]; tool != nil && tool.Value("status") == "running" &&
@@ -118,17 +159,43 @@ func (b *transcriptBuilder) geminiEventLine(line string, at any) bool {
 		}
 		return true
 	}
+	return b.geminiEventObj(obj, at)
+}
+
+func (b *transcriptBuilder) geminiEventObj(obj *pyjson.Object, at any) bool {
 	switch pytext.Lower(strOr(obj.Value("type"))) {
 	case "init":
+		if obj.Has("uuid") || obj.Has("subtype") || (!obj.Has("session_id") && !obj.Has("model")) {
+			return false
+		}
+		b.seenGemini = true
+		b.turnHarness = "gemini"
 		return true
 	case "message":
+		if obj.Has("message") || !obj.Has("content") {
+			return false
+		}
+		content, isStr := obj.Value("content").(string)
+		if !isStr {
+			return false
+		}
+		if !obj.Has("delta") && !obj.Has("timestamp") && b.turnHarness != "gemini" && !(b.turnHarness == "" && b.geminiMode) {
+			return false
+		}
+		b.seenGemini = true
+		b.turnHarness = "gemini"
 		if pytext.Lower(strOr(obj.Value("role"))) == "user" {
 			b.geminiOpen = nil
 			return true
 		}
-		b.geminiText(strOr(obj.Value("content")), at)
+		b.geminiText(content, at)
 		return true
 	case "tool_use":
+		if !obj.Has("tool_id") && !(obj.Has("tool_name") && obj.Has("parameters")) {
+			return false
+		}
+		b.seenGemini = true
+		b.turnHarness = "gemini"
 		name := strOr(or(obj.Value("tool_name"), obj.Value("name")))
 		if name == "" {
 			name = "tool"
@@ -146,6 +213,7 @@ func (b *transcriptBuilder) geminiEventLine(line string, at any) bool {
 			task := pyjson.NewObject("id", tid, "type", "agent", "background", false, "status", "running",
 				"description", truncate(firstLineOf(desc), maxTaskText), "subagent_type", name, "started_at", at)
 			tool.Set("task", task)
+			b.markGeminiTask(task)
 			if b.tasks == nil {
 				b.tasks = map[string]*pyjson.Object{}
 			}
@@ -157,6 +225,7 @@ func (b *transcriptBuilder) geminiEventLine(line string, at any) bool {
 			task := pyjson.NewObject("id", tid, "type", "command", "background", true, "status", "running",
 				"description", truncate(firstLineOf(desc), maxTaskText), "started_at", at)
 			tool.Set("task", task)
+			b.markGeminiTask(task)
 			if b.tasks == nil {
 				b.tasks = map[string]*pyjson.Object{}
 			}
@@ -165,6 +234,14 @@ func (b *transcriptBuilder) geminiEventLine(line string, at any) bool {
 		}
 		return true
 	case "tool_result":
+		if !obj.Has("tool_id") {
+			if obj.Has("callId") || obj.Has("id") || obj.Has("tool_use_id") || obj.Has("tool_call_id") ||
+				!obj.Has("output") || (b.turnHarness != "gemini" && !(b.turnHarness == "" && b.geminiMode)) {
+				return false
+			}
+		}
+		b.seenGemini = true
+		b.turnHarness = "gemini"
 		status := "ok"
 		output := cleanOutput(strOr(obj.Value("output")))
 		if pytext.Lower(strOr(obj.Value("status"))) == "error" {
@@ -189,12 +266,14 @@ func (b *transcriptBuilder) geminiEventLine(line string, at any) bool {
 						task = pyjson.NewObject("id", tid, "type", "command", "background", true, "status", "running",
 							"description", truncate(firstLineOf(desc), maxTaskText), "started_at", or(tool.Value("at"), at))
 						tool.Set("task", task)
+						b.markGeminiTask(task)
 						if b.tasks == nil {
 							b.tasks = map[string]*pyjson.Object{}
 						}
 						b.tasks[tid] = task
 					} else {
 						task.Set("background", true).Set("status", "running")
+						b.markGeminiTask(task)
 					}
 					b.childEvents++
 				} else if task != nil && taskRunning(strOr(task.Value("status"))) {
@@ -213,6 +292,11 @@ func (b *transcriptBuilder) geminiEventLine(line string, at any) bool {
 		}
 		return true
 	case "error":
+		if !obj.Has("severity") {
+			return false
+		}
+		b.seenGemini = true
+		b.turnHarness = "gemini"
 		msg := strOr(obj.Value("message"))
 		if pytext.Lower(strOr(obj.Value("severity"))) == "error" {
 			b.geminiErrorOnce(msg, at)
@@ -221,17 +305,18 @@ func (b *transcriptBuilder) geminiEventLine(line string, at any) bool {
 		}
 		return true
 	case "result":
-		// One-shot Gemini CLI turn finished: settle any still-running sub-agent
-		// or background command tasks so stale entries never linger after exit.
-		for _, it := range b.items {
-			if it.Value("type") != "tool" {
-				continue
-			}
-			if task, ok := it.Value("task").(*pyjson.Object); ok && task != nil && taskRunning(strOr(task.Value("status"))) {
-				task.Set("status", "stopped").Set("ended_at", at)
-				b.childEvents++
-			}
+		if obj.Has("result") || obj.Has("usage") || obj.Has("uuid") || obj.Has("session_id") {
+			return false
 		}
+		statusVal := pytext.Lower(strOr(obj.Value("status")))
+		if !obj.Has("stats") && statusVal != "success" && statusVal != "error" {
+			return false
+		}
+		b.seenGemini = true
+		b.turnHarness = "gemini"
+		// One-shot Gemini CLI turn finished: settle any still-running Gemini
+		// sub-agent or background command tasks so stale entries never linger.
+		b.geminiSettleTasks(at)
 		if stats, ok := obj.Value("stats").(*pyjson.Object); ok {
 			if n := geminiUsage(stats); n.Len() > 0 && pyjson.Truthy(n.Value("total_tokens")) {
 				b.handleEvents([]*pyjson.Object{usageEvent(n)}, at, "stdout")

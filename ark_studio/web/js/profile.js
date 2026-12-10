@@ -28,6 +28,7 @@ import {
   migrateLocalHomeFilter, readLocalHomeFilter, writeLocalHomeFilter,
 } from "./home-filter-model.js";
 import { adoptSwitches, onSwitchChange } from "./synced-switches.js";
+import { adoptSessionSteerMode, onSessionSteerModeChange } from "./session-steer-pref.js";
 import {
   currentUsername, displayName, upsertUser, upsertUsers, userAvatar,
 } from "./users.js";
@@ -126,6 +127,7 @@ export function initProfilePrefs(profile) {
   onShortcutsChange((value) => queuePersist({ shortcuts: value }));
   onGuidanceChange((value) => queuePersist({ guidance: value }));
   onSwitchChange((group, value) => queuePersist({ [group]: value }));
+  onSessionSteerModeChange((value) => queuePersist({ session_steer_mode: value }));
   adoptSyncedPrefs(prefs);
   if (prefsState.persist) refreshAccountPrefs();
   if (!query.get("lang") && prefs.lang && prefs.lang !== getLang()) {
@@ -138,19 +140,11 @@ export function initProfilePrefs(profile) {
   }
 }
 
-// ---------------------------- keyboard shortcuts and tour progress (D-0055)
-// prefs.shortcuts and prefs.guidance follow a savable account: its copy
-// replaces this browser's; an account without one takes this browser's
-// (the first sign-in after the move).  Without such an account they stay in
-// this browser only.  The same goes for the editor preferences and the
-// experimental switches (prefs.editor, prefs.experiments: synced-switches.js).
-// The Home filter (prefs.home_filter) is converted from the old per-project
-// map to the one filter, keeping the open project's entry.
+// ---------------------------- synced personal preferences (D-0055)
+// prefs.shortcuts, prefs.guidance, prefs.editor, prefs.experiments,
+// prefs.session_steer_mode and prefs.home_filter follow a savable account;
+// without one they stay in this browser.
 
-/**
- * Whether keyboard shortcuts, tour progress, editor preferences,
- * experimental switches and the Home filter are saved to the account.
- */
 export function syncedToAccount() { return prefsState.persist; }
 
 function adoptSyncedPrefs(prefs) {
@@ -163,6 +157,8 @@ function adoptSyncedPrefs(prefs) {
   else if (hasGuidanceProgress(storage, key)) queuePersist({ guidance: readGuidance(storage, key) });
   const upload = adoptSwitches(prefs, storage);
   if (Object.keys(upload).length) queuePersist(upload);
+  const steerUpload = adoptSessionSteerMode(prefs, storage);
+  if (steerUpload) queuePersist(steerUpload);
   const homeFilter = homeFilterMigration(prefs, S.project?.id || "");
   if (homeFilter) queuePersist({ home_filter: homeFilter.value });
 }

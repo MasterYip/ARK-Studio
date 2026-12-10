@@ -15,9 +15,12 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -40,8 +43,25 @@ public final class FeedMediaExtractor {
             Pattern.compile("(?<![A-Za-z0-9_])media:([0-9]{1,18})(@[0-9:.]+(?:-[0-9:.]+)?)");
     private static final Pattern RAW_MEDIA_API_URL =
             Pattern.compile("/api/(?:agent/v1/)?media/(?:project/)?[0-9]{1,18}/raw(?:\\?[^\\s)\\]\"'<>]*)?");
+    private static final Pattern MEDIA_ID_FROM_URL =
+            Pattern.compile("(?:/api/(?:agent/v1/)?media/(?:project/)?([0-9]{1,18})/raw|(?<![A-Za-z0-9_])media:([0-9]{1,18}))");
+    private static final Pattern PURE_DIGITS = Pattern.compile("^[0-9]{1,18}$");
     private static final Pattern NON_MEDIA_EXT =
             Pattern.compile(".*\\.(?:apk|pdf|zip|tar|gz|tgz|bz2|xz|7z|rar|json|jsonl|xml|yaml|yml|toml|ini|cfg|conf|log|txt|md|csv|tsv|py|java|kt|go|rs|js|jsx|ts|tsx|css|html|sh|bash|c|cpp|h|hpp|sql|db|sqlite|bin|exe|dmg|whl|jar|aar)$");
+
+    public static long parseMediaIdFromUrl(String url) {
+        if (url == null || url.isEmpty()) return -1L;
+        Matcher m = MEDIA_ID_FROM_URL.matcher(url);
+        if (!m.find()) return -1L;
+        String raw = m.group(1) != null ? m.group(1) : m.group(2);
+        if (raw == null || raw.isEmpty()) return -1L;
+        try {
+            long id = Long.parseLong(raw);
+            return id > 0L ? id : -1L;
+        } catch (NumberFormatException ignored) {
+            return -1L;
+        }
+    }
 
     public static List<MediaRef> extractMedia(JSONObject item, String... markdownTexts) {
         List<MediaRef> out = new ArrayList<>();
@@ -141,7 +161,12 @@ public final class FeedMediaExtractor {
                         || isImageMedia(kind, previewKind, mime, resolved)
                         || isImageMedia("", "", "", caption));
                 if (!isImage && !isVideo) continue;
-                out.add(new MediaRef(resolved, caption, isVideo, poster));
+                long mediaId = m.optLong("media_id", m.optLong("id", -1L));
+                if (mediaId <= 0L) mediaId = parseMediaIdFromUrl(resolved);
+                String createdAt = firstNonEmpty(
+                        str(m, "created_at"), str(m, "uploaded_at"), str(m, "updated_at"));
+                boolean isNew = m.optBoolean("new", m.optBoolean("is_new", false));
+                out.add(new MediaRef(resolved, caption, isVideo, poster, mediaId, createdAt, isNew));
             }
         }
     }
@@ -245,5 +270,204 @@ public final class FeedMediaExtractor {
         if (nameOrUrl == null || nameOrUrl.trim().isEmpty()) return false;
         String clean = stripUrlQueryAndFragment(nameOrUrl);
         return NON_MEDIA_EXT.matcher(clean).matches();
+    }
+
+    private static final class IndexedMedia {
+        final MediaRef ref;
+        final int index;
+        final long ts;
+
+        IndexedMedia(MediaRef ref, int index, long ts) {
+            this.ref = ref;
+            this.index = index;
+            this.ts = ts;
+        }
+    }
+
+    /**
+     * Marks media items submitted in the latest review round as {@code isNew} (using server
+     * {@code media_new}, {@code media[].new}, or {@code base.at} fallback) and reorders the list
+     * newest-first (index 0 = leftmost = newest submitted, index N-1 = earliest).
+     */
+    public static List<MediaRef> annotateNewRoundAndSortNewestFirst(
+            List<MediaRef> media,
+            JSONObject loadedReview,
+            JSONObject loadedReviewGroup,
+            JSONObject initialRawItem) {
+        if (media == null || media.isEmpty()) return new ArrayList<>();
+
+        Set<Long> newIds = new HashSet<>();
+        Set<String> newUrls = new HashSet<>();
+        collectNewMediaHints(loadedReview, newIds, newUrls);
+        if (loadedReviewGroup != null) {
+            collectNewMediaHints(loadedReviewGroup, newIds, newUrls);
+            JSONArray members = loadedReviewGroup.optJSONArray("members");
+            for (int i = 0; members != null && i < members.length(); i++) {
+                collectNewMediaHints(members.optJSONObject(i), newIds, newUrls);
+            }
+        }
+        collectNewMediaHints(initialRawItem, newIds, newUrls);
+
+        long baseAtMs = extractReviewBaseAtMs(loadedReview == null ? null : loadedReview.optJSONObject("base"));
+        if (baseAtMs <= 0L && initialRawItem != null) {
+            baseAtMs = extractReviewBaseAtMs(initialRawItem.optJSONObject("review_base"));
+        }
+        if (baseAtMs <= 0L && loadedReviewGroup != null) {
+            baseAtMs = extractReviewBaseAtMs(loadedReviewGroup.optJSONObject("base"));
+            if (baseAtMs <= 0L) {
+                baseAtMs = extractReviewBaseAtMs(loadedReviewGroup.optJSONObject("review_base"));
+            }
+            if (baseAtMs <= 0L) {
+                JSONArray members = loadedReviewGroup.optJSONArray("members");
+                for (int i = 0; members != null && i < members.length(); i++) {
+                    JSONObject m = members.optJSONObject(i);
+                    if (m == null) continue;
+                    long mBase = extractReviewBaseAtMs(m.optJSONObject("base"));
+                    if (mBase <= 0L) mBase = extractReviewBaseAtMs(m.optJSONObject("review_base"));
+                    if (mBase > 0L && (baseAtMs <= 0L || mBase < baseAtMs)) baseAtMs = mBase;
+                }
+            }
+        }
+
+        List<IndexedMedia> indexed = new ArrayList<>(media.size());
+        for (int i = 0; i < media.size(); i++) {
+            MediaRef ref = media.get(i);
+            if (ref == null) continue;
+            long ts = SimpleFeedModel.parseTimestampMs(ref.createdAt);
+            boolean markNew = ref.isNew
+                    || (ref.mediaId > 0L && newIds.contains(ref.mediaId))
+                    || newUrls.contains(ref.url)
+                    || (baseAtMs > 0L && newIds.isEmpty() && newUrls.isEmpty() && ts > baseAtMs);
+            indexed.add(new IndexedMedia(ref.withNew(markNew), i, ts));
+        }
+
+        // Strict total-order lexicographical comparator (newest ts -> highest mediaId -> isNew -> later index).
+        indexed.sort((a, b) -> {
+            int cmpTs = Long.compare(b.ts, a.ts);
+            if (cmpTs != 0) return cmpTs;
+            int cmpId = Long.compare(b.ref.mediaId, a.ref.mediaId);
+            if (cmpId != 0) return cmpId;
+            int cmpNew = Boolean.compare(b.ref.isNew, a.ref.isNew);
+            if (cmpNew != 0) return cmpNew;
+            return Integer.compare(b.index, a.index);
+        });
+
+        List<MediaRef> out = new ArrayList<>(indexed.size());
+        for (IndexedMedia entry : indexed) {
+            out.add(entry.ref);
+        }
+        return out;
+    }
+
+    /**
+     * Deduplicates media references by normalized URL or positive {@code mediaId}, preserving
+     * non-empty metadata ({@code createdAt}, {@code posterUrl}, {@code caption}, {@code isVideo},
+     * {@code isNew}) from either entry instead of dropping richer fields on duplicates.
+     */
+    public static List<MediaRef> mergeUniqueMedia(List<MediaRef> base, List<MediaRef> extra) {
+        List<MediaRef> out = new ArrayList<>();
+        Map<String, Integer> byUrl = new HashMap<>();
+        Map<Long, Integer> byId = new HashMap<>();
+        appendMergedMedia(base, out, byUrl, byId);
+        appendMergedMedia(extra, out, byUrl, byId);
+        return out;
+    }
+
+    private static void appendMergedMedia(
+            List<MediaRef> source,
+            List<MediaRef> out,
+            Map<String, Integer> byUrl,
+            Map<Long, Integer> byId) {
+        if (source == null || source.isEmpty()) return;
+        for (MediaRef ref : source) {
+            if (ref == null) continue;
+            String normUrl = normalizeMediaHref(ref.url);
+            if (normUrl.isEmpty()) normUrl = ref.url;
+            Integer idx = !normUrl.isEmpty() ? byUrl.get(normUrl) : null;
+            if (idx == null && ref.mediaId > 0L) idx = byId.get(ref.mediaId);
+            if (idx == null) {
+                int pos = out.size();
+                out.add(ref);
+                if (!normUrl.isEmpty()) byUrl.put(normUrl, pos);
+                if (ref.mediaId > 0L) byId.put(ref.mediaId, pos);
+                continue;
+            }
+            MediaRef existing = out.get(idx);
+            String url = !existing.url.isEmpty() ? existing.url : ref.url;
+            String caption = !existing.caption.isEmpty() ? existing.caption : ref.caption;
+            boolean isVideo = existing.isVideo || ref.isVideo;
+            String posterUrl = !existing.posterUrl.isEmpty() ? existing.posterUrl : ref.posterUrl;
+            long mediaId = existing.mediaId > 0L ? existing.mediaId : ref.mediaId;
+            String createdAt = !existing.createdAt.isEmpty() ? existing.createdAt : ref.createdAt;
+            boolean isNew = existing.isNew || ref.isNew;
+            MediaRef merged = new MediaRef(url, caption, isVideo, posterUrl, mediaId, createdAt, isNew);
+            out.set(idx, merged);
+            if (!normUrl.isEmpty()) byUrl.put(normUrl, idx);
+            if (mediaId > 0L) byId.put(mediaId, idx);
+        }
+    }
+
+    private static void collectNewMediaHints(JSONObject obj, Set<Long> newIds, Set<String> newUrls) {
+        if (obj == null) return;
+        JSONArray mediaNew = obj.optJSONArray("media_new");
+        if (mediaNew != null) {
+            for (int i = 0; i < mediaNew.length(); i++) {
+                recordNewMediaEntry(mediaNew.opt(i), newIds, newUrls);
+            }
+        }
+        collectFlaggedNewFromArray(obj.optJSONArray("media"), newIds, newUrls);
+        collectFlaggedNewFromArray(obj.optJSONArray("attachments"), newIds, newUrls);
+    }
+
+    private static void collectFlaggedNewFromArray(JSONArray arr, Set<Long> newIds, Set<String> newUrls) {
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject m = arr.optJSONObject(i);
+            if (m != null && (m.optBoolean("new", false) || m.optBoolean("is_new", false))) {
+                recordNewMediaEntry(m, newIds, newUrls);
+            }
+        }
+    }
+
+    private static void recordNewMediaEntry(Object entry, Set<Long> newIds, Set<String> newUrls) {
+        if (entry instanceof Number) {
+            long id = ((Number) entry).longValue();
+            if (id > 0L) newIds.add(id);
+            return;
+        }
+        if (entry instanceof String) {
+            String s = ((String) entry).trim();
+            if (s.isEmpty()) return;
+            if (PURE_DIGITS.matcher(s).matches()) {
+                try {
+                    long id = Long.parseLong(s);
+                    if (id > 0L) newIds.add(id);
+                } catch (NumberFormatException ignored) {}
+                return;
+            }
+            String norm = normalizeMediaHref(s);
+            if (!norm.isEmpty()) {
+                newUrls.add(norm);
+                long id = parseMediaIdFromUrl(norm);
+                if (id > 0L) newIds.add(id);
+            }
+            return;
+        }
+        if (entry instanceof JSONObject) {
+            JSONObject m = (JSONObject) entry;
+            long id = m.optLong("media_id", m.optLong("id", -1L));
+            String resolved = resolveMediaObjectUrl(m);
+            if (!resolved.isEmpty()) {
+                newUrls.add(resolved);
+                if (id <= 0L) id = parseMediaIdFromUrl(resolved);
+            }
+            if (id > 0L) newIds.add(id);
+        }
+    }
+
+    private static long extractReviewBaseAtMs(JSONObject base) {
+        if (base == null) return 0L;
+        if (!"review".equalsIgnoreCase(str(base, "kind"))) return 0L;
+        return SimpleFeedModel.parseTimestampMs(str(base, "at"));
     }
 }

@@ -1,0 +1,84 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# XcodeGen specification for ARK Studio iOS (Phase-1).
+# Generate the Xcode project on macOS with:
+#   brew install xcodegen
+#   cd ark_studio/ios && xcodegen generate
+
+name: ARKStudio
+options:
+  bundleIdPrefix: com.masteryip
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.4"
+  defaultConfig: Release
+
+packages:
+  ArkCore:
+    path: .
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "2.3.7"
+    CURRENT_PROJECT_VERSION: "80"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    ARK_PRIVACY_POLICY_URL: "https://masteryip.github.io/ark-studio-site/privacy/"
+    ARK_TERMS_OF_SERVICE_URL: "https://masteryip.github.io/ark-studio-site/terms/"
+    ARK_ICP_FILING_NUMBER: ""
+
+targets:
+  ARKStudio:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: App
+        excludes:
+          - Resources/Info.plist
+    info:
+      path: App/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: ARK Studio
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSCameraUsageDescription: "ARK Studio uses the camera only when you scan a pairing or re-link QR code from your self-hosted ARK server."
+        NSLocalNetworkUsageDescription: "ARK Studio connects to self-hosted ARK servers running on your local network."
+        ARKPrivacyPolicyURL: $(ARK_PRIVACY_POLICY_URL)
+        ARKTermsOfServiceURL: $(ARK_TERMS_OF_SERVICE_URL)
+        ARKIcpFilingNumber: $(ARK_ICP_FILING_NUMBER)
+    dependencies:
+      - package: ArkCore
+        product: ArkCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.masteryip.arkstudio
+        PRODUCT_NAME: ARKStudio
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic
+        # Set your Apple Developer Team ID via xcconfig or CI override:
+        # DEVELOPMENT_TEAM: YOUR_TEAM_ID
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.masteryip.arkstudio.dev
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: com.masteryip.arkstudio
+          SWIFT_COMPILATION_MODE: wholemodule
+          VALIDATE_PRODUCT: YES
+
+schemes:
+  ARKStudio:
+    build:
+      targets:
+        ARKStudio: all
+    run:
+      config: Debug
+    archive:
+      config: Release

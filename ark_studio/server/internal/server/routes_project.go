@@ -23,6 +23,7 @@ func (c *reqCtx) projectPayload(p *project.Project) (*pyjson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.attachNeedsYouClaimChecks(p, payload)
 	summary, err := p.Summary()
 	if err != nil {
 		return nil, err

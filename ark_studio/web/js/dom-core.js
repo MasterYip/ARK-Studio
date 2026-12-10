@@ -195,8 +195,9 @@ export function fmtDateTime(value) {
 }
 
 export function relativeTime(value) {
-  if (!value) return "—";
-  const d = new Date(value);
+  const text = String(value ?? "").trim();
+  if (!text || ["null", "none", "undefined"].includes(text.toLowerCase())) return "—";
+  const d = new Date(text);
   if (Number.isNaN(d.getTime())) return value;
   const diff = d.getTime() - Date.now();
   const abs = Math.abs(diff);

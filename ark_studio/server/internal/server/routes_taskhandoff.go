@@ -154,7 +154,7 @@ func (c *reqCtx) taskHandoff() error {
 	if !sessions.IDRe.MatchString(id) {
 		return apiErr(400, "session must be a session id", "HANDOFF_INVALID")
 	}
-	sess, ok := c.app.inboxFindSession(c.ctx, user, p.ID(), id)
+	sess, ok := c.app.inboxFindSessionForHandoff(c.ctx, user, p.ID(), id)
 	if !ok {
 		return apiErr(404, "That session is not one of your open sessions in this project.", "HANDOFF_SESSION_INVALID")
 	}

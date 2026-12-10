@@ -1123,6 +1123,16 @@ func (m *Manager) UpdateProfile(ctx context.Context, username string, body *pyjs
 				return nil, orgErr(400, "default_session_access must be full_access or read_only", "PROFILE_INVALID")
 			}
 		}
+		if prefs.Has("session_steer_mode") {
+			switch v := prefs.Value("session_steer_mode"); v {
+			case "immediate", "queue":
+				merged.Set("session_steer_mode", v)
+			case nil, "":
+				merged.Delete("session_steer_mode")
+			default:
+				return nil, orgErr(400, "session_steer_mode must be immediate or queue", "PROFILE_INVALID")
+			}
+		}
 		// Go-only (D-0055): keyboard shortcuts, the guided tour's
 		// progress, editor preferences and experimental switches follow
 		// the account; the value replaces the stored one, null clears it.
@@ -1148,7 +1158,7 @@ func (m *Manager) UpdateProfile(ctx context.Context, username string, body *pyjs
 		for _, k := range prefs.Keys() {
 			if k != "lang" && k != "theme" && k != "display" && k != "appearance" && k != "workbench" && k != "projects" &&
 				k != "mind_layout" && k != "home_filter" && k != "seen_version" && k != "highlight_others_reviews" &&
-				k != "default_session_access" &&
+				k != "default_session_access" && k != "session_steer_mode" &&
 				k != "shortcuts" && k != "guidance" && k != "editor" && k != "experiments" {
 				extra = append(extra, k)
 			}
@@ -1372,8 +1382,12 @@ func (m *Manager) ListAgentTokens(ctx context.Context, username string) (*pyjson
 	if err != nil {
 		return nil, err
 	}
+	scopes := []any{"read", "write", "settings:write"}
+	if role, ok, err := m.RoleFor(ctx, username); err == nil && ok && RoleRank[role] >= RoleRank["admin"] {
+		scopes = append(scopes, "admin")
+	}
 	return pyjson.NewObject("user", user.Get("username"), "tokens", tokens,
-		"scopes", []any{"read", "write"}, "expiry_days", []any{int64(0), int64(30), int64(90)}), nil
+		"scopes", scopes, "expiry_days", []any{int64(0), int64(30), int64(90)}), nil
 }
 
 // CreateAgentToken is OrgManager.create_agent_token.
@@ -1390,8 +1404,15 @@ func (m *Manager) CreateAgentToken(ctx context.Context, username string, body *p
 	if scope == "" {
 		scope = "write"
 	}
-	if scope != "read" && scope != "write" {
-		return nil, orgErr(400, "scope must be read or write", "AGENT_TOKEN_SCOPE_INVALID")
+	if scope != "read" && scope != "write" && scope != "settings:write" && scope != "admin" {
+		return nil, orgErr(400, "scope must be read, write, settings:write or admin", "AGENT_TOKEN_SCOPE_INVALID")
+	}
+	if scope == "admin" {
+		// T-0542 / AUD-08: only an organization admin/owner may mint an
+		// admin-scoped personal token; a member cannot escalate themselves.
+		if _, err := m.requireOrgAdmin(ctx, username); err != nil {
+			return nil, orgErr(403, "Only an organization admin can create an admin-scoped token.", "AGENT_TOKEN_SCOPE_FORBIDDEN")
+		}
 	}
 	days := int64(-1)
 	switch x := body.Value("expires_days").(type) {

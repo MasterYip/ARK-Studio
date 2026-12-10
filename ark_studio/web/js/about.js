@@ -476,6 +476,14 @@ function wireAboutButtons() {
   });
 }
 
+/** Concise acknowledgements summary and single-source ACKNOWLEDGEMENTS.md link. */
+export function aboutAcknowledgements(aboutLink) {
+  return h("div", { class: "settings-about-ack", "data-about-acknowledgements": "" },
+    h("h4", null, t("about.acknowledgements")),
+    h("p", { class: "muted small" }, t("about.acknowledgements_summary")),
+    aboutLink(t("about.acknowledgements_link"), "/ARK-Studio/blob/main/ACKNOWLEDGEMENTS.md", "info"));
+}
+
 /** The activity bar's About button (bottom, next to Settings): opens Settings › About. */
 export function aboutActivityButton(onOpen) {
   wireAboutButtons();

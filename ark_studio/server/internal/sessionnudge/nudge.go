@@ -33,6 +33,7 @@ type Session struct {
 	User          string   // the account it acts for
 	Idle          bool     // running and quiet for a while (between turns, even while its sub-agents or background tasks run)
 	Accepts       bool     // takes follow-up input
+	LiveSteer     bool     // running and accepts direct mid-turn updates without waiting for turn end
 	Stopped       bool     // finished recently and can be resumed with a new turn
 	Watching      bool     // a watcher of its own is waiting on the update feed
 }
@@ -125,7 +126,7 @@ func (n *Nudger) Tick(ctx context.Context) []string {
 		if s.ProjectID == "" {
 			continue
 		}
-		resting := (s.Idle && s.Accepts) || s.Stopped
+		deliverable := ((s.Idle || s.LiveSteer) && s.Accepts) || s.Stopped
 		c, ok := n.cursor[s.ID]
 		if !ok && n.D.Load != nil { // seen before a restart: go on from there
 			if epoch, after, saved := n.D.Load(s.ID); saved {
@@ -140,9 +141,9 @@ func (n *Nudger) Tick(ctx context.Context) []string {
 				n.set(s.ID, cursor{epoch, top})
 			}
 		} else {
-			// Between turns a session takes input even while its sub-agents or
-			// background tasks run (they can run for hours): people's answers
-			// reach it then, as a person's message would.
+			// Deliver ARK updates directly while running when the harness supports
+			// live mid-turn steer (s.LiveSteer), or between turns (s.Idle), or by
+			// resuming a recently stopped session (s.Stopped).
 			next, fetched := c, false
 			var items []*pyjson.Object
 			switch {
@@ -150,7 +151,7 @@ func (n *Nudger) Tick(ctx context.Context) []string {
 				if epoch, top, err := n.D.Top(ctx, s.ProjectID); err == nil {
 					n.set(s.ID, cursor{epoch, top})
 				}
-			case resting:
+			case deliverable:
 				b, err := n.D.Since(ctx, s, c.after)
 				if err != nil {
 					break
@@ -197,7 +198,7 @@ func (n *Nudger) Tick(ctx context.Context) []string {
 		if homeSent || homeSendFailed || len(s.ExtraProjects) == 0 || n.D.SinceProject == nil {
 			continue
 		}
-		if n.tickExtraProjects(ctx, s, resting) {
+		if n.tickExtraProjects(ctx, s, deliverable) {
 			sent = append(sent, s.ID)
 		}
 	}

@@ -179,6 +179,25 @@ when it may call the agent API, the same token in `ARK_AGENT_TOKEN` and
   deleted. It is kept only in the run's memory and environment; output lines
   that contain it are redacted before they reach the session log.
 
+## Claude Code permissions
+
+ARK maps the session's permission mode onto explicit Claude Code CLI flags so
+that `full_access` sessions do not fall back to `defaultMode` (for example
+`"auto"` and its safety classifier) in `~/.claude/settings.json`:
+
+| Mode | Claude Code flag |
+|---|---|
+| `full_access` | `--dangerously-skip-permissions` (downgraded to `--permission-mode acceptEdits` when the server runs as root without a Linux isolation account or `IS_SANDBOX=1`, because Claude Code rejects bypass permissions as root) |
+| `accept_edits`, `workspace_write` | `--permission-mode acceptEdits` |
+| `read_only`, `plan` | `--permission-mode plan` |
+
+A preset or command that already specifies `--dangerously-skip-permissions`,
+`--allow-dangerously-skip-permissions`, `--permission-mode`, or
+`--permission-mode=<value>` (`ARK_TASK_CLAUDE_COMMAND` or a personal command)
+keeps its own setting. Changing `access_mode` between turns on a parked
+long-lived Claude Code stream process recycles the process and resumes the
+conversation (`--resume`) with the updated permission flag.
+
 ## Codex sandbox
 
 ARK starts Codex with a sandbox that matches the session's permission mode and

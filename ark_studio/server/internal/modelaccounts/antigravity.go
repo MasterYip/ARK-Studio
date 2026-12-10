@@ -73,11 +73,14 @@ func AntigravityLaunch(l *Launch, root string, a Account, getenv func(string) st
 		l.Env = append(l.Env, [2]string{"AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"})
 		return nil
 	}
-	value := strings.TrimSpace(getenv(a.KeyEnv))
+	value, err := ResolveAPIKey(a, getenv)
+	if err != nil {
+		return err
+	}
 	if value == "" {
 		return errf(409, "MODEL_ACCOUNT_KEY_MISSING", "The key variable %s of %s is not set on the server.", a.KeyEnv, a.Label)
 	}
-	if a.KeyEnv != "GEMINI_API_KEY" {
+	if a.KeyEnv != "" && a.KeyEnv != "GEMINI_API_KEY" {
 		l.Unset = append(l.Unset, a.KeyEnv) // passed on under the name agy reads
 	}
 	l.Env = append(l.Env, [2]string{"GEMINI_API_KEY", value})

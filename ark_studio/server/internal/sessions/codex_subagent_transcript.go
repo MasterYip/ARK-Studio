@@ -587,9 +587,10 @@ func codexEffectiveStatus(status, lastAt string, alive bool, turnAt time.Time) (
 // start of its Codex thread, codex_rollout.go).
 func (m *Manager) codexProcessAlive(s *Session) (bool, time.Time) {
 	m.mu.Lock()
+	platform := pytext.Lower(strOr(s.Meta.Value("platform")))
 	p := s.proc
 	m.mu.Unlock()
-	if p == nil || !p.running() {
+	if platform != "codex" || p == nil || !p.running() {
 		return false, time.Time{}
 	}
 	var at time.Time
@@ -602,14 +603,19 @@ func (m *Manager) codexProcessAlive(s *Session) (bool, time.Time) {
 	return true, at
 }
 
-// codexChildThread is the Codex thread of a spawn_agent call in a Codex
-// session's transcript, or "".
+// codexChildThread is the Codex thread of a spawn_agent call in a session's
+// transcript (including historical Codex turns after switching harnesses), or "".
 func codexChildThread(platform string, call *pyjson.Object) string {
-	if pytext.Lower(platform) != "codex" || call == nil || strOr(call.Value("name")) != "spawn_agent" {
+	if call == nil || strOr(call.Value("name")) != "spawn_agent" {
 		return ""
 	}
 	task, _ := call.Value("task").(*pyjson.Object)
 	if task == nil {
+		return ""
+	}
+	if pytext.Lower(platform) != "codex" &&
+		strOr(task.Value("subagent_type")) != "Codex sub-agent" &&
+		!strings.HasPrefix(strOr(call.Value("id")), "codex-") {
 		return ""
 	}
 	thread := strOr(task.Value("id"))

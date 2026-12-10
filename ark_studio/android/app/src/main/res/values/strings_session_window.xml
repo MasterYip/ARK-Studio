@@ -41,4 +41,6 @@
     <string name="sw_custom_model">Custom model…</string>
     <string name="sw_custom_model_hint">Enter model ID</string>
     <string name="sw_effort_unsupported">Not supported</string>
+    <string name="sw_error_summary">%1$d lines · %2$d chars</string>
+    <string name="sw_error_truncated">Showing first %1$d chars — tap Copy for full text.</string>
 </resources>

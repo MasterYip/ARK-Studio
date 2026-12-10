@@ -61,7 +61,9 @@ public class BoardWidgetModelTest {
                                 .put(new JSONObject().put("id", "s1").put("title", "APK Dev")
                                         .put("state", "running").put("provider", "antigravity").put("tokens", 86000))
                                 .put(new JSONObject().put("id", "s2").put("title", "Web Parity")
-                                        .put("state", "waiting").put("provider", "claude").put("tokens", 42000))))
+                                        .put("state", "working").put("provider", "claude").put("tokens", 42000))
+                                .put(new JSONObject().put("id", "s3").put("title", "Paused Task")
+                                        .put("state", "waiting").put("provider", "claude").put("tokens", 12000))))
                 .put("gpu", new JSONObject().put("configured", true).put("running", 1).put("queued", 2)
                         .put("free_gpus", 1).put("total_gpus", 4).put("ours_gpus", 2)
                         .put("avg_util_pct", 78.0).put("avg_mem_pct", 64.0)
@@ -180,11 +182,13 @@ public class BoardWidgetModelTest {
         JSONArray agents = new JSONArray();
         for (int i = 0; i < 8; i++) {
             agents.put(new JSONObject().put("id", "s" + i).put("title", "Agent " + i)
-                    .put("state", i < 2 ? "running" : "waiting").put("provider", "antigravity").put("tokens", 10000L * (i + 1)));
+                    .put("state", i < 2 ? "running" : "working").put("provider", "antigravity").put("tokens", 10000L * (i + 1)));
         }
+        agents.put(new JSONObject().put("id", "s-err").put("title", "Failed Agent")
+                .put("state", "errored").put("provider", "antigravity").put("tokens", 5000L));
         JSONObject pulseJson = new JSONObject()
                 .put("health", "healthy")
-                .put("agents", new JSONObject().put("running", 2).put("waiting", 6).put("total", 8).put("items", agents))
+                .put("agents", new JSONObject().put("running", 8).put("waiting", 0).put("errored", 1).put("total", 9).put("items", agents))
                 .put("gpu", new JSONObject().put("configured", true).put("free_gpus", 6).put("total_gpus", 12)
                         .put("ours_gpus", 2).put("servers", srvs));
 
@@ -324,5 +328,77 @@ public class BoardWidgetModelTest {
         // Aggregate owned percentages propagate cleanly for compact v5 bar
         assertTrue(restored.gpuOwnUtilPct > 0 && restored.gpuOwnUtilPct <= restored.gpuUtilPct);
         assertTrue(restored.gpuOwnMemPct > 0 && restored.gpuOwnMemPct <= restored.gpuMemPct);
+    }
+
+    @Test
+    public void filtersFailedAndNonRunningSessionsFromTopAgentsAndActions() throws Exception {
+        // 1. Primary agents.items keeps only running states; empty board fallback keeps waiting only (not errored)
+        JSONObject pulseJson = new JSONObject()
+                .put("health", "attention")
+                .put("agents", new JSONObject()
+                        .put("running", 1).put("waiting", 1).put("errored", 2).put("total", 4)
+                        .put("items", new JSONArray()
+                                .put(new JSONObject().put("id", "run-1").put("title", "Active Run")
+                                        .put("state", "running").put("provider", "antigravity").put("tokens", 5000))
+                                .put(new JSONObject().put("id", "wait-1").put("title", "Needs Input")
+                                        .put("state", "waiting").put("provider", "claude").put("tokens", 2000))
+                                .put(new JSONObject().put("id", "err-1").put("title", "Crashed Run")
+                                        .put("state", "error").put("provider", "claude").put("tokens", 1000))
+                                .put(new JSONObject().put("id", "err-2").put("title", "Errored Run")
+                                        .put("state", "errored").put("provider", "claude").put("tokens", 1000))));
+        HomePulseModel pulse = HomePulseModel.parse(pulseJson);
+        BoardWidgetModel.Snapshot snap = BoardWidgetModel.Snapshot.fromPulse(pulse, null, "所有工程", 1L);
+        assertEquals(1, snap.topAgents.size());
+        assertEquals("run-1", snap.topAgents.get(0).id);
+        assertEquals(1, snap.topActions.size());
+        assertEquals("wait-1", snap.topActions.get(0).uid);
+
+        // 2. Fallback to tokenSeries.sessions also filters to running states only
+        JSONObject fallbackPulseJson = new JSONObject()
+                .put("health", "healthy")
+                .put("token_series", new JSONObject()
+                        .put("window_min", 60).put("bucket_min", 1)
+                        .put("sessions", new JSONArray()
+                                .put(new JSONObject().put("id", "ts-fail").put("title", "Dead").put("state", "failed").put("tokens_1h", 9000))
+                                .put(new JSONObject().put("id", "ts-wait").put("title", "Wait").put("state", "waiting").put("tokens_1h", 8000))
+                                .put(new JSONObject().put("id", "ts-run").put("title", "Live").put("state", "in_progress").put("tokens_1h", 7000))));
+        BoardWidgetModel.Snapshot fallbackSnap = BoardWidgetModel.Snapshot.fromPulse(
+                HomePulseModel.parse(fallbackPulseJson), null, "所有工程", 1L);
+        assertEquals(1, fallbackSnap.topAgents.size());
+        assertEquals("ts-run", fallbackSnap.topAgents.get(0).id);
+
+        // 3. Board groups.session skips failed sessions (by state or status) while keeping waiting sessions
+        JSONObject board = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject().put("id", "p1").put("name", "ARK")
+                        .put("groups", new JSONObject()
+                                .put("session", new JSONArray()
+                                        .put(new JSONObject().put("session_id", "s-fail-1").put("title", "Bad 1")
+                                                .put("state", "failed").put("new", true))
+                                        .put(new JSONObject().put("session_id", "s-fail-2").put("title", "Bad 2")
+                                                .put("status", "errored").put("new", true))
+                                        .put(new JSONObject().put("session_id", "s-wait").put("title", "Waiting Session")
+                                                .put("state", "waiting").put("new", true))))));
+        BoardWidgetModel.Snapshot boardSnap = BoardWidgetModel.Snapshot.fromPulse(null, board, "所有工程", 1L);
+        assertEquals(1, boardSnap.topActions.size());
+        assertEquals("s-wait", boardSnap.topActions.get(0).uid);
+    }
+
+    @Test
+    public void zeroRunningWithErroredAgentsNeverShowsErrorInKpiOrTopAgents() throws Exception {
+        JSONObject pulseJson = new JSONObject()
+                .put("health", "attention")
+                .put("agents", new JSONObject()
+                        .put("running", 0).put("waiting", 0).put("errored", 2).put("total", 2)
+                        .put("items", new JSONArray()
+                                .put(new JSONObject().put("id", "e1").put("title", "Err 1").put("state", "errored"))
+                                .put(new JSONObject().put("id", "e2").put("title", "Err 2").put("state", "failed"))));
+        HomePulseModel pulse = HomePulseModel.parse(pulseJson);
+        BoardWidgetModel.Snapshot snap = BoardWidgetModel.Snapshot.fromPulse(pulse, null, "所有工程", 1L);
+
+        assertEquals(0, snap.agentsRunning);
+        assertEquals(2, snap.agentsErrored);
+        assertTrue(snap.topAgents.isEmpty());
+        assertEquals("0 运行中", HomeBoardCompactFormat.agentsKpi(pulse.agents, null, true));
+        assertEquals("0 running", HomeBoardCompactFormat.agentsKpi(pulse.agents, null, false));
     }
 }

@@ -7,6 +7,8 @@ package com.masteryip.arkstudio.model;
 
 import static org.junit.Assert.*;
 
+import com.masteryip.arkstudio.model.feed.FeedMediaExtractor;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -1815,6 +1817,221 @@ public class SimpleFeedModelTest {
         assertEquals("accepted", SimpleFeedModel.extractNeedsOutcomeTag(tags));
         JSONArray decidedTags = new JSONArray().put("needs:dismissed").put("needs:decided");
         assertEquals("decided", SimpleFeedModel.extractNeedsOutcomeTag(decidedTags));
+    }
+
+    @Test
+    public void parseMediaIdFromUrlHandlesAllApiAndAnchorFormats() {
+        assertEquals(123L, FeedMediaExtractor.parseMediaIdFromUrl("/api/media/123/raw"));
+        assertEquals(456L, FeedMediaExtractor.parseMediaIdFromUrl("https://ark.example/api/agent/v1/media/456/raw?token=x"));
+        assertEquals(789L, FeedMediaExtractor.parseMediaIdFromUrl("/api/media/project/789/raw"));
+        assertEquals(42L, FeedMediaExtractor.parseMediaIdFromUrl("media:42"));
+        assertEquals(42L, FeedMediaExtractor.parseMediaIdFromUrl("media:42@0:08-0:12"));
+        assertEquals(-1L, FeedMediaExtractor.parseMediaIdFromUrl("https://cdn.example/photo.png"));
+        assertEquals(-1L, FeedMediaExtractor.parseMediaIdFromUrl(""));
+        assertEquals(-1L, FeedMediaExtractor.parseMediaIdFromUrl(null));
+    }
+
+    @Test
+    public void annotateNewRoundAndSortNewestFirstReordersAndBadgesNewMedia() throws Exception {
+        // 1. Oldest-to-newest unit.media array reordered newest-first by created_at,
+        //    and loadedReview.media_new marks ONLY new-round items isNew=true.
+        JSONObject unit = new JSONObject().put("media", new JSONArray()
+                .put(new JSONObject()
+                        .put("id", 101)
+                        .put("raw_url", "/api/media/101/raw")
+                        .put("caption", "Round 1 oldest")
+                        .put("is_image", true)
+                        .put("created_at", "2026-12-01T10:00:00Z"))
+                .put(new JSONObject()
+                        .put("id", 102)
+                        .put("raw_url", "/api/media/102/raw")
+                        .put("caption", "Round 1 second")
+                        .put("is_image", true)
+                        .put("created_at", "2026-12-01T10:05:00Z"))
+                .put(new JSONObject()
+                        .put("id", 205)
+                        .put("raw_url", "/api/media/205/raw")
+                        .put("caption", "Round 2 new")
+                        .put("is_image", true)
+                        .put("created_at", "2026-12-02T09:30:00Z")));
+
+        List<SimpleFeedModel.MediaRef> extracted = SimpleFeedModel.extractMedia(unit);
+        // Existing extractMedia preserves original order
+        assertEquals(3, extracted.size());
+        assertEquals(101L, extracted.get(0).mediaId);
+        assertEquals("2026-12-01T10:00:00Z", extracted.get(0).createdAt);
+        assertFalse(extracted.get(0).isNew);
+
+        JSONObject loadedReview = new JSONObject()
+                .put("media_new", new JSONArray()
+                        .put(new JSONObject().put("id", 205).put("raw_url", "/api/media/205/raw")));
+
+        List<SimpleFeedModel.MediaRef> sorted = FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
+                extracted, loadedReview, null, null);
+        assertEquals(3, sorted.size());
+        assertEquals(205L, sorted.get(0).mediaId);
+        assertTrue(sorted.get(0).isNew);
+        assertEquals(102L, sorted.get(1).mediaId);
+        assertFalse(sorted.get(1).isNew);
+        assertEquals(101L, sorted.get(2).mediaId);
+        assertFalse(sorted.get(2).isNew);
+
+        // 2. Tied or absent timestamps fall back to numeric mediaId descending.
+        List<SimpleFeedModel.MediaRef> tiedTs = Arrays.asList(
+                new SimpleFeedModel.MediaRef("/api/media/10/raw", "a", false, "", 10L, "2026-12-05T12:00:00Z", false),
+                new SimpleFeedModel.MediaRef("/api/media/30/raw", "c", false, "", 30L, "2026-12-05T12:00:00Z", false),
+                new SimpleFeedModel.MediaRef("/api/media/20/raw", "b", false, "", 20L, "2026-12-05T12:00:00Z", false));
+        List<SimpleFeedModel.MediaRef> sortedByIdOnTie = FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
+                tiedTs, null, null, null);
+        assertEquals(30L, sortedByIdOnTie.get(0).mediaId);
+        assertEquals(20L, sortedByIdOnTie.get(1).mediaId);
+        assertEquals(10L, sortedByIdOnTie.get(2).mediaId);
+
+        List<SimpleFeedModel.MediaRef> noTs = Arrays.asList(
+                new SimpleFeedModel.MediaRef("/api/media/5/raw", "old", false),
+                new SimpleFeedModel.MediaRef("/api/media/18/raw", "newest", false),
+                new SimpleFeedModel.MediaRef("/api/media/12/raw", "mid", false));
+        List<SimpleFeedModel.MediaRef> sortedNoTs = FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
+                noTs, null, null, null);
+        assertEquals(18L, sortedNoTs.get(0).mediaId);
+        assertEquals(12L, sortedNoTs.get(1).mediaId);
+        assertEquals(5L, sortedNoTs.get(2).mediaId);
+
+        // 3. base.at fallback when media_new is absent (only when base.kind == "review").
+        JSONObject reviewWithBase = new JSONObject()
+                .put("base", new JSONObject()
+                        .put("kind", "review")
+                        .put("at", "2026-12-01T12:00:00Z"));
+        List<SimpleFeedModel.MediaRef> viaBase = FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
+                extracted, reviewWithBase, null, null);
+        assertEquals(205L, viaBase.get(0).mediaId);
+        assertTrue(viaBase.get(0).isNew);
+        assertFalse(viaBase.get(1).isNew);
+        assertFalse(viaBase.get(2).isNew);
+
+        JSONObject reviewWithCreateBase = new JSONObject()
+                .put("base", new JSONObject()
+                        .put("kind", "create")
+                        .put("at", "2026-12-01T09:00:00Z"));
+        List<SimpleFeedModel.MediaRef> viaCreateBase = FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
+                extracted, reviewWithCreateBase, null, null);
+        assertFalse(viaCreateBase.get(0).isNew);
+        assertFalse(viaCreateBase.get(1).isNew);
+        assertFalse(viaCreateBase.get(2).isNew);
+
+        // 4. media[].new flag preserved from extractMedia & review_group members media_new honored.
+        JSONObject unitWithInlineNew = new JSONObject().put("media", new JSONArray()
+                .put(new JSONObject()
+                        .put("id", 301)
+                        .put("raw_url", "/api/media/301/raw")
+                        .put("is_image", true)
+                        .put("created_at", "2026-12-03T08:00:00Z")
+                        .put("new", false))
+                .put(new JSONObject()
+                        .put("id", 302)
+                        .put("raw_url", "/api/media/302/raw")
+                        .put("is_image", true)
+                        .put("created_at", "2026-12-03T09:00:00Z")
+                        .put("new", true)));
+        List<SimpleFeedModel.MediaRef> inlineExtracted = SimpleFeedModel.extractMedia(unitWithInlineNew);
+        assertFalse(inlineExtracted.get(0).isNew);
+        assertTrue(inlineExtracted.get(1).isNew);
+        List<SimpleFeedModel.MediaRef> inlineSorted = FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
+                inlineExtracted, null, null, null);
+        assertEquals(302L, inlineSorted.get(0).mediaId);
+        assertTrue(inlineSorted.get(0).isNew);
+        assertEquals(301L, inlineSorted.get(1).mediaId);
+        assertFalse(inlineSorted.get(1).isNew);
+
+        // 5. ReviewGroup member media_new & MediaRef.withNew identity check.
+        JSONObject reviewGroup = new JSONObject().put("members", new JSONArray()
+                .put(new JSONObject().put("media_new", new JSONArray().put(102))));
+        List<SimpleFeedModel.MediaRef> rgAnnotated = FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
+                extracted, null, reviewGroup, null);
+        assertEquals(205L, rgAnnotated.get(0).mediaId);
+        assertFalse(rgAnnotated.get(0).isNew);
+        assertEquals(102L, rgAnnotated.get(1).mediaId);
+        assertTrue(rgAnnotated.get(1).isNew);
+        assertSame(rgAnnotated.get(1), rgAnnotated.get(1).withNew(true));
+        assertFalse(rgAnnotated.get(1).withNew(false).isNew);
+    }
+
+    @Test
+    public void annotateNewRoundComparatorIsStrictlyTransitiveAcrossAllSixPermutations() {
+        SimpleFeedModel.MediaRef a = new SimpleFeedModel.MediaRef(
+                "/api/media/10/raw", "ts+id", false, "", 10L, "2026-12-05T12:00:00Z", false);
+        SimpleFeedModel.MediaRef b = new SimpleFeedModel.MediaRef(
+                "/api/media/99/raw", "noTs+hiId", false, "", 99L, "", false);
+        SimpleFeedModel.MediaRef c = new SimpleFeedModel.MediaRef(
+                "https://cdn.example/photo.png", "ts+noId", false, "", -1L, "2026-12-04T12:00:00Z", false);
+
+        List<List<SimpleFeedModel.MediaRef>> perms = Arrays.asList(
+                Arrays.asList(a, b, c),
+                Arrays.asList(a, c, b),
+                Arrays.asList(b, a, c),
+                Arrays.asList(b, c, a),
+                Arrays.asList(c, a, b),
+                Arrays.asList(c, b, a));
+        for (List<SimpleFeedModel.MediaRef> perm : perms) {
+            List<SimpleFeedModel.MediaRef> sorted = FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
+                    perm, null, null, null);
+            assertEquals(3, sorted.size());
+            assertEquals("/api/media/10/raw", sorted.get(0).url);
+            assertEquals("https://cdn.example/photo.png", sorted.get(1).url);
+            assertEquals("/api/media/99/raw", sorted.get(2).url);
+        }
+    }
+
+    @Test
+    public void mergeUniqueMediaPreservesRicherMetadataAndAutoGroupCollectsMemberNewMedia() throws Exception {
+        // Deduplicate by normalized URL (media:42 == /api/media/42/raw) and by positive mediaId,
+        // preserving non-empty createdAt, posterUrl, caption, isVideo, and isNew from either entry.
+        List<SimpleFeedModel.MediaRef> base = Arrays.asList(
+                new SimpleFeedModel.MediaRef("media:42", "", false, "", 42L, "", false),
+                new SimpleFeedModel.MediaRef("/api/media/77/raw", "Base caption", false, "", 77L, "2026-12-01T08:00:00Z", false));
+        List<SimpleFeedModel.MediaRef> extra = Arrays.asList(
+                new SimpleFeedModel.MediaRef("/api/media/42/raw", "Demo video", true, "/api/media/42/poster", 42L, "2026-12-02T10:00:00Z", true),
+                new SimpleFeedModel.MediaRef("https://ark.example/api/media/77/raw", "", false, "/api/media/77/thumb", 77L, "", true),
+                new SimpleFeedModel.MediaRef("/api/media/88/raw", "Only extra", false, "", 88L, "2026-12-03T11:00:00Z", false));
+
+        List<SimpleFeedModel.MediaRef> merged = FeedMediaExtractor.mergeUniqueMedia(base, extra);
+        assertEquals(3, merged.size());
+        assertEquals(42L, merged.get(0).mediaId);
+        assertEquals("Demo video", merged.get(0).caption);
+        assertEquals("/api/media/42/poster", merged.get(0).posterUrl);
+        assertEquals("2026-12-02T10:00:00Z", merged.get(0).createdAt);
+        assertTrue(merged.get(0).isVideo);
+        assertTrue(merged.get(0).isNew);
+
+        assertEquals(77L, merged.get(1).mediaId);
+        assertEquals("Base caption", merged.get(1).caption);
+        assertEquals("/api/media/77/thumb", merged.get(1).posterUrl);
+        assertEquals("2026-12-01T08:00:00Z", merged.get(1).createdAt);
+        assertTrue(merged.get(1).isNew);
+
+        assertEquals(88L, merged.get(2).mediaId);
+
+        // Synthetic AutoGroup carrier JSON passes member media_new & review_base into annotateNewRoundAndSortNewestFirst
+        JSONObject autoGroupCarrier = new JSONObject().put("members", new JSONArray()
+                .put(new JSONObject().put("uid", "T-1").put("media_new", new JSONArray().put(501)))
+                .put(new JSONObject().put("uid", "T-2")));
+        List<SimpleFeedModel.MediaRef> agMedia = Arrays.asList(
+                new SimpleFeedModel.MediaRef("/api/media/500/raw", "old", false, "", 500L, "2026-12-01T09:00:00Z", false),
+                new SimpleFeedModel.MediaRef("/api/media/501/raw", "new", false, "", 501L, "2026-12-02T09:00:00Z", false));
+        List<SimpleFeedModel.MediaRef> agSorted = FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
+                agMedia, null, autoGroupCarrier, null);
+        assertEquals(501L, agSorted.get(0).mediaId);
+        assertTrue(agSorted.get(0).isNew);
+        assertEquals(500L, agSorted.get(1).mediaId);
+        assertFalse(agSorted.get(1).isNew);
+
+        JSONObject autoGroupBaseCarrier = new JSONObject().put("members", new JSONArray()
+                .put(new JSONObject().put("uid", "T-1").put("review_base", new JSONObject()
+                        .put("kind", "review").put("at", "2026-12-01T12:00:00Z"))));
+        List<SimpleFeedModel.MediaRef> agByBase = FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
+                agMedia, null, autoGroupBaseCarrier, null);
+        assertTrue(agByBase.get(0).isNew);
+        assertFalse(agByBase.get(1).isNew);
     }
 
     private static SimpleFeedModel.FeedItem makeUnit(String uid, String projectId, String kind, boolean unread) {

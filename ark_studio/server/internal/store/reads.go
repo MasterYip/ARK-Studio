@@ -51,7 +51,8 @@ func (s *Store) GetUnit(ctx context.Context, ref string) (*pyjson.Object, error)
 			return err
 		}
 		out.Set("links_out", linksOut).Set("links_in", linksIn).Set("comments", comments).
-			Set("topics", topics).Set("activity", activity).Set("raw_url", "/api/units/"+pyjson.Str(id))
+			Set("topics", topics).Set("activity", activity).Set("raw_url", "/api/units/"+pyjson.Str(id)).
+			Set("content_hash", UnitContentHash(row.Str("title"), row.Str("body")))
 		// Go only: the open review groups the unit belongs to (reviewgroups.go),
 		// only when there are any, so other payloads stay as they were.
 		groups, err := groupsOfUnit(ctx, q, id)

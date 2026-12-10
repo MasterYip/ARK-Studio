@@ -615,6 +615,7 @@
     <string name="simple_map_scope_title">专题与研究线</string>
     <string name="simple_map_doc_short">文档</string>
     <string name="simple_map_more_actions">更多地图操作</string>
+    <string name="simple_map_exit_3d">退出 3D（返回 2D）</string>
     <string name="simple_map_mode_force">力导图</string>
     <string name="simple_map_mode_mind">思维图</string>
     <string name="simple_map_mode_node">节点图</string>
@@ -644,6 +645,7 @@
     <string name="simple_hot_tag_new">新</string>
     <string name="simple_badge_important">重要</string>
     <string name="simple_badge_new">新</string>
+    <string name="simple_media_new_badge">新</string>
     <string name="simple_video_tag">VIDEO</string>
     <string name="simple_play_video">▶ 播放视频</string>
     <string name="simple_comment_sort_default">默认</string>
@@ -976,7 +978,19 @@
     <string name="simple_search_hot_title">大家都在搜</string>
     <string name="simple_search_history_title">搜索历史</string>
     <string name="simple_search_history_clear">清空</string>
-    <string name="simple_search_ai_thinking">AI 助手正在检索并总结项目内容…</string>
+    <string name="simple_search_ai_thinking">正在检索并生成…</string>
+    <string name="simple_search_ai_phase_thinking">正在检索并生成…</string>
+    <string name="simple_search_ai_phase_searching">正在检索相关节点…</string>
+    <string name="simple_search_ai_phase_answering">正在生成回答…</string>
+    <string name="simple_search_ai_phase_working">正在处理检索结果…</string>
+    <string name="simple_search_ai_tools_summary">已检索 %1$d 项</string>
+    <string name="simple_search_ai_tools_running">%1$s · 已检索 %2$d 项</string>
+    <string name="simple_search_ai_tools_expand">展开详情</string>
+    <string name="simple_search_ai_tools_collapse">收起详情</string>
+    <string name="simple_search_ai_stop">停止</string>
+    <string name="simple_search_ai_retry">重试</string>
+    <string name="simple_search_ai_stopped">已停止生成。</string>
+    <string name="simple_search_ai_error">AI 搜索请求失败</string>
     <string name="simple_search_ai_header">AI 搜索 · 助手总结</string>
     <string name="simple_search_ai_expand">展开完整回答</string>
     <string name="simple_search_ai_collapse">收起</string>

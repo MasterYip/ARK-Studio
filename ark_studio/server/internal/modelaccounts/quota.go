@@ -27,11 +27,12 @@ const QuotaTTL = 10 * time.Minute
 
 const agyUsageTimeout = 45 * time.Second
 
-// Quota is the last quota answer of an account.
+// Quota is the last quota answer of an account (active poll or passive stream).
 type Quota struct {
 	Limits *pyjson.Object // the rate-limit shape; nil when none
 	Error  string
 	At     time.Time
+	Source string // "poll" | "stream"
 }
 
 var quotaCache = struct {
@@ -131,16 +132,25 @@ func RefreshQuota(key, dir, proxy string, direct bool) Quota {
 	return q
 }
 
-// noteQuotaWindows starts a cooldown when a window is used up.
+// noteQuotaWindows starts a cooldown when a window is used up (remaining <= 0,
+// used >= 100, or status == "rejected").
 func noteQuotaWindows(key string, limits *pyjson.Object) {
 	var until time.Time
+	rejected := strings.EqualFold(pyjson.Str(limits.Value("status")), "rejected")
 	windows, _ := limits.Value("windows").([]any)
 	for _, raw := range windows {
 		w, ok := raw.(*pyjson.Object)
 		if !ok {
 			continue
 		}
-		if rem, ok := w.Value("remaining_percent").(float64); !ok || rem > 0 {
+		exhausted := rejected
+		if rem, ok := w.Value("remaining_percent").(float64); ok && rem <= 0 {
+			exhausted = true
+		}
+		if used, ok := w.Value("used_percent").(float64); ok && used >= 100 {
+			exhausted = true
+		}
+		if !exhausted {
 			continue
 		}
 		if t, err := time.Parse(time.RFC3339, pyjson.Str(w.Value("resets_at"))); err == nil && t.After(until) {
@@ -186,6 +196,52 @@ func HasQuota(a Account) bool {
 	return a.Harness == HarnessAntigravity && a.Subscription()
 }
 
+// RecordStreamQuota passively caches a rate-limit snapshot observed on a live
+// Claude/Codex session stream without making any extra probe request, and
+// immediately notes cooldowns when a window hits 0% remaining or rejected status.
+func RecordStreamQuota(key string, limits *pyjson.Object, source string) bool {
+	if key == "" || limits == nil {
+		return false
+	}
+	if source == "" {
+		source = "stream"
+	}
+	obsAt := Now()
+	if rawAt := pyjson.Str(limits.Value("at")); rawAt != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, rawAt); err == nil {
+			obsAt = parsed
+		}
+	}
+	copied := limits.Copy()
+	copied.Set("live_stream", source == "stream")
+	copied.Set("delivery", source)
+
+	quotaCache.Lock()
+	prev, had := quotaCache.m[key]
+	if had && prev.Limits != nil && prev.At.After(obsAt) {
+		quotaCache.Unlock()
+		return false
+	}
+	quotaCache.m[key] = Quota{Limits: copied, At: obsAt, Source: source}
+	quotaCache.Unlock()
+
+	noteQuotaWindows(key, copied)
+	return true
+}
+
+// NewestQuotaLimits merges an existing disk/log rate_limits snapshot with any
+// fresher passively-observed live stream snapshot cached for key.
+func NewestQuotaLimits(existing *pyjson.Object, key string) *pyjson.Object {
+	q, ok := CachedQuota(key)
+	if !ok || q.Limits == nil {
+		return existing
+	}
+	if existing == nil || pyjson.Str(q.Limits.Value("at")) >= pyjson.Str(existing.Value("at")) {
+		return q.Limits
+	}
+	return existing
+}
+
 // QuotaPublic is the JSON of a quota answer (nil when never read).
 func QuotaPublic(q Quota, ok bool) any {
 	if !ok {
@@ -195,5 +251,9 @@ func QuotaPublic(q Quota, ok bool) any {
 	if q.Limits != nil {
 		limits = q.Limits
 	}
-	return pyjson.NewObject("limits", limits, "error", q.Error, "at", q.At.UTC().Format(time.RFC3339))
+	src := q.Source
+	if src == "" {
+		src = "poll"
+	}
+	return pyjson.NewObject("limits", limits, "error", q.Error, "at", q.At.UTC().Format(time.RFC3339), "source", src)
 }

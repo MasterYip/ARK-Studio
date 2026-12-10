@@ -10,6 +10,8 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 public final class HomeBoardCompactFormatTest {
 
@@ -92,5 +94,86 @@ public final class HomeBoardCompactFormatTest {
         assertEquals("", HomeBoardCompactFormat.cleanTaskRef(" null "));
         assertEquals("", HomeBoardCompactFormat.cleanTaskRef("N/A"));
         assertEquals("T-0228", HomeBoardCompactFormat.cleanTaskRef(" T-0228 "));
+    }
+
+    @Test
+    public void runningGpuJobAndAgentStateFiltersExcludeNonRunningAndFailedStates() throws Exception {
+        for (String s : new String[]{"running", " Running ", "STARTING", "active", "in_progress"}) {
+            assertTrue(s, HomeBoardCompactFormat.isRunningGpuJobState(s));
+            assertTrue(s, HomeBoardCompactFormat.isRunningAgentState(s));
+        }
+        assertTrue(HomeBoardCompactFormat.isRunningAgentState(" working "));
+        assertFalse(HomeBoardCompactFormat.isRunningGpuJobState("working"));
+
+        for (String s : new String[]{
+                null, "", "   ", "failed", "errored", "error", "queued", "pending",
+                "done", "completed", "canceled", "cancelled", "stopped", "killed", "aborted", "timeout"
+        }) {
+            assertFalse(String.valueOf(s), HomeBoardCompactFormat.isRunningGpuJobState(s));
+            assertFalse(String.valueOf(s), HomeBoardCompactFormat.isRunningAgentState(s));
+        }
+        for (String s : new String[]{"archived", "idle", "standby", "waiting"}) {
+            assertFalse(s, HomeBoardCompactFormat.isRunningAgentState(s));
+        }
+
+        for (String s : new String[]{"error", " ERRORED ", "failed", "TIMEOUT", "killed", "aborted"}) {
+            assertTrue(s, HomeBoardCompactFormat.isFailedState(s));
+        }
+        for (String s : new String[]{null, "", "running", "working", "waiting", "queued", "done"}) {
+            assertFalse(String.valueOf(s), HomeBoardCompactFormat.isFailedState(s));
+        }
+
+        assertTrue(HomeBoardCompactFormat.filterRunningGpuJobs(null).isEmpty());
+        HomePulseModel.GpuSummary gp = HomePulseModel.GpuSummary.parse(new JSONObject()
+                .put("configured", true)
+                .put("items", new JSONArray()
+                        .put(new JSONObject().put("name", "j-run").put("state", "running"))
+                        .put(new JSONObject().put("name", "j-start").put("state", "STARTING"))
+                        .put(new JSONObject().put("name", "j-prog").put("state", "in_progress"))
+                        .put(new JSONObject().put("name", "j-queue").put("state", "queued"))
+                        .put(new JSONObject().put("name", "j-fail").put("state", "failed"))
+                        .put(new JSONObject().put("name", "j-done").put("state", "done"))));
+        java.util.List<HomePulseModel.GpuJob> runJobs = HomeBoardCompactFormat.filterRunningGpuJobs(gp);
+        assertEquals(3, runJobs.size());
+        assertEquals("j-run", runJobs.get(0).name);
+        assertEquals("j-start", runJobs.get(1).name);
+        assertEquals("j-prog", runJobs.get(2).name);
+
+        assertTrue(HomeBoardCompactFormat.filterRunningAgents(null).isEmpty());
+        HomePulseModel.AgentsSummary ag = HomePulseModel.AgentsSummary.parse(new JSONObject()
+                .put("items", new JSONArray()
+                        .put(new JSONObject().put("id", "a1").put("title", "Run").put("state", "running"))
+                        .put(new JSONObject().put("id", "a2").put("title", "Work").put("state", "working"))
+                        .put(new JSONObject().put("id", "a3").put("title", "Wait").put("state", "waiting"))
+                        .put(new JSONObject().put("id", "a4").put("title", "Err").put("state", "errored"))
+                        .put(new JSONObject().put("id", "a5").put("title", "Fail").put("state", "failed"))
+                        .put(new JSONObject().put("id", "a6").put("title", "Done").put("state", "done"))));
+        java.util.List<HomePulseModel.AgentItem> runAgents = HomeBoardCompactFormat.filterRunningAgents(ag);
+        assertEquals(2, runAgents.size());
+        assertEquals("a1", runAgents.get(0).id);
+        assertEquals("a2", runAgents.get(1).id);
+    }
+
+    @Test
+    public void agentsKpiOmitsErroredWhenNoRunningAgentsAndFiltersTokenSeriesToRunning() throws Exception {
+        JSONObject pulseJson = new JSONObject()
+                .put("agents", new JSONObject().put("running", 0).put("waiting", 0).put("errored", 2).put("total", 2))
+                .put("token_series", new JSONObject()
+                        .put("window_min", 60)
+                        .put("bucket_min", 5)
+                        .put("buckets", new JSONArray().put(1000).put(2000))
+                        .put("sessions", new JSONArray()
+                                .put(new JSONObject().put("id", "err-1").put("title", "Failed").put("state", "errored")
+                                        .put("tokens_1h", 3000L).put("buckets", new JSONArray().put(1000).put(2000)))));
+        HomePulseModel pulse = HomePulseModel.parse(pulseJson);
+
+        assertEquals("0 运行中", HomeBoardCompactFormat.agentsKpi(pulse.agents, null, true));
+        assertEquals("0 running", HomeBoardCompactFormat.agentsKpi(pulse.agents, null, false));
+        assertFalse(HomeBoardCompactFormat.agentsKpi(pulse.agents, null, false).contains("err"));
+        assertFalse(HomeBoardCompactFormat.agentsKpi(pulse.agents, null, true).contains("错"));
+
+        HomePulseModel.TokenSeries filtered = HomeBoardCompactFormat.filterRunningTokenSeries(pulse.tokenSeries);
+        assertTrue(filtered.sessions.isEmpty());
+        assertFalse(filtered.hasTraffic());
     }
 }

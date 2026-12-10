@@ -7,6 +7,7 @@ import { icon, markerIconEl } from "./icons.js";
 import { createImageViewer, mediaFilename, openImageLightbox, openMediaLightbox } from "./image-viewer.js";
 import { isSameOriginDownloadUrl, saveDownloadAs } from "./download-link.js";
 import { attachImageContextMenu } from "./image-copy.js";
+import { collapsibleReadBodySection, inspectorRichBody } from "./inspector-body.js";
 import { attachVideoPreview } from "./video-preview.js";
 import { fileExtensionInfo } from "./media-ext.js";
 import { api, mediaUrl } from "./api.js";
@@ -419,7 +420,7 @@ function renderInspector(ctx, unit, {
       if (dirty) { clearTimeout(saveTimer); saveTimer = null; await save(); }
       const result = await saveMarkerChange(ctx, [unit.id], change);
       const saved = result?.updated.find((item) => item.id === unit.id);
-      if (saved) { tags = ownTagsOf(saved); renderTags(); renderMarkers(); }
+      if (saved) { tags = ownTagsOf(saved); renderTags(); renderMarkers(); renderReadTags(); renderReadMarkers(); }
       if (result?.undo && graph?._pushHistory) {
         graph._pushHistory({ undo: async () => graph._syncNodeTags?.(await result.undo()) });
       }
@@ -446,6 +447,58 @@ function renderInspector(ctx, unit, {
     }, icon("plus", "sm"), t("inspector.add_marker")));
   }
   renderMarkers();
+
+  // Read mode still lets a person tag a node and add it to bookmark folders
+  // without switching to Edit (T-0556).
+  const readMarkerWrap = h("div", { class: "marker-editor read-markers" });
+  const readTagWrap = h("div", { class: "read-tags" });
+  const plainTags = () => tags.filter((tag) => !isMarkerTag(tag) && !/^(type|status|importance):/.test(tag));
+  const renderReadMarkers = () => {
+    clear(readMarkerWrap);
+    readMarkerWrap.append(...markerChips(false));
+    readMarkerWrap.appendChild(h("button", {
+      class: "btn sm ghost", type: "button", "data-marker-add": "",
+      onclick: (event) => openBookmarkPicker({
+        anchor: event.currentTarget, ctx, unitUid: unit.uid || "", getTags: () => tags, applyChange: changeMarkers,
+      }),
+    }, icon("plus", "sm"), t("inspector.add_marker")));
+  };
+  const renderReadTags = () => {
+    clear(readTagWrap);
+    for (const tag of plainTags()) {
+      readTagWrap.appendChild(h("span", { class: "tag static" }, tag,
+        h("button", { class: "tag-x", type: "button", title: t("action.remove"),
+          onclick: () => savePlainTags(plainTags().filter((item) => item !== tag)) }, "×")));
+    }
+    const input = h("input", {
+      class: "tag-input", type: "text", placeholder: t("inspector.add_tag"), "aria-label": t("inspector.add_tag"),
+    });
+    const add = () => {
+      const value = input.value.trim();
+      if (!value || value.includes(":") || tags.includes(value)) return;
+      input.value = "";
+      savePlainTags([...tags, value]);
+    };
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") { event.preventDefault(); add(); }
+    });
+    readTagWrap.append(input, h("button", { class: "btn sm ghost", type: "button", onclick: add },
+      icon("plus", "sm"), t("inspector.add_tag")));
+  };
+  async function savePlainTags(next) {
+    try {
+      unit = await saveUnitDraft(ctx, unit.id, { ...draftFromUnit(unit), tags: next }, "inspector");
+      tags = ownTagsOf(unit);
+      renderTags();
+      renderMarkers();
+      renderReadTags();
+      renderReadMarkers();
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  }
+  renderReadMarkers();
+  renderReadTags();
 
   // Media
   let mediaPop = null;
@@ -511,9 +564,11 @@ function renderInspector(ctx, unit, {
   };
   const mediaCarouselHost = h("div", { class: "inspector-media-carousel-host", hidden: true });
   const mediaList = h("div", { class: "media-list" });
+  const orderMediaLatest = (arr) => [...(arr || [])].sort((a, b) => ((Date.parse(b?.created_at || "") || 0) - (Date.parse(a?.created_at || "") || 0)) || ((Number(b?.id) || 0) - (Number(a?.id) || 0)));
   const renderMediaCarousel = () => {
     clear(mediaCarouselHost);
-    if (!media.length) {
+    const ordered = orderMediaLatest(media);
+    if (!ordered.length) {
       mediaCarouselHost.hidden = true;
       return;
     }
@@ -522,7 +577,7 @@ function renderInspector(ctx, unit, {
       return item.preview_kind === "video" || k === "video" || /\.(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(String(item.url || ""));
     };
     const isImageItem = (item) => !isVideoItem(item) && (item.preview_kind === "image" || item.is_image || isImageUrl(item.url) || Boolean(item.thumb_url));
-    const carouselItems = media;
+    const carouselItems = ordered;
     if (!carouselItems.length) {
       mediaCarouselHost.hidden = true;
       return;
@@ -596,8 +651,9 @@ function renderInspector(ctx, unit, {
   const renderMedia = () => {
     renderMediaCarousel();
     clear(mediaList);
-    if (!media.length) { mediaList.appendChild(h("div", { class: "muted", style: { fontSize: "var(--fs-xs)" } }, t("inspector.no_media"))); return; }
-    for (const item of media) {
+    const ordered = orderMediaLatest(media);
+    if (!ordered.length) { mediaList.appendChild(h("div", { class: "muted", style: { fontSize: "var(--fs-xs)" } }, t("inspector.no_media"))); return; }
+    for (const item of ordered) {
       const isImg = item.is_image || isImageUrl(item.url);
       // Videos show their first frame (metadata only) with a play mark; other files show their extension badge.
       const isVideo = !isImg && (item.kind === "video" || /\.(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(String(item.url || "")));
@@ -1088,10 +1144,8 @@ function renderInspector(ctx, unit, {
   };
   const readMediaSection = readSection(t("inspector.media"), mediaList, "media");
   const readAfterBeforeMedia = [
-    allUnitMarks().length ? readSection(t("inspector.markers"),
-      h("div", { class: "marker-editor read-markers" }, markerChips(false))) : null,
-    tags.some((tag) => !isMarkerTag(tag)) ? readSection(t("inspector.tags"),
-      h("div", { class: "read-tags" }, tags.filter((tag) => !isMarkerTag(tag)).map((tag) => h("span", { class: "tag static" }, tag)))) : null,
+    readSection(t("inspector.markers"), readMarkerWrap),
+    readSection(t("inspector.tags"), readTagWrap),
     readSection(t("nav.topic"), topicsBlock()),
     hideLinks ? null : readSection(t("inspector.connections"), h("div", { class: "read-links" },
       h("div", { class: "muted" }, t("inspector.outgoing")), linksOut,
@@ -1307,137 +1361,6 @@ function renderInspector(ctx, unit, {
       if (ctx.refreshData) ctx.refreshData(); else ctx.refresh();
     } catch (err) { toast(err.message, "err"); }
   }
-}
-
-function collapsibleReadBodySection(unit, keptMedia = null) {
-  const FOLD_THRESHOLD_PX = 460;
-  const bodyEl = h("div", { class: "read-body" }, inspectorRichBody(unit, keptMedia));
-  let userToggled = false;
-  let folded = false;
-  const headToggle = h("button", {
-    class: "link read-body-head-toggle",
-    type: "button",
-    hidden: true,
-    onclick: () => setFolded(!folded, true),
-  });
-  const footToggle = h("button", {
-    class: "btn sm ghost read-body-toggle",
-    type: "button",
-    hidden: true,
-    "data-read-body-toggle": "1",
-    onclick: () => setFolded(!folded, true),
-  });
-
-  const syncLabels = () => {
-    bodyEl.classList.toggle("is-folded", folded);
-    footToggle.setAttribute("aria-expanded", folded ? "false" : "true");
-    footToggle.replaceChildren(
-      icon("chevron", "sm"),
-      h("span", null, t(folded ? "inspector.body_expand" : "inspector.body_collapse")),
-    );
-    headToggle.textContent = t(folded ? "inspector.body_expand" : "inspector.body_collapse");
-  };
-
-  const setFolded = (next, byUser = false) => {
-    if (byUser) userToggled = true;
-    folded = Boolean(next);
-    syncLabels();
-  };
-
-  const measure = () => {
-    if (!bodyEl.isConnected) return;
-    const prevFolded = bodyEl.classList.contains("is-folded");
-    if (prevFolded) bodyEl.classList.remove("is-folded");
-    const fullHeight = bodyEl.scrollHeight;
-    if (prevFolded) bodyEl.classList.add("is-folded");
-    const longBody = fullHeight > FOLD_THRESHOLD_PX;
-    headToggle.hidden = !longBody;
-    footToggle.hidden = !longBody;
-    if (userToggled) {
-      syncLabels();
-      return;
-    }
-    if (longBody && !folded) {
-      folded = true;
-      syncLabels();
-    }
-  };
-
-  // Expose auto-expand hook for anchor jumps (comment-reveal.js expandAround).
-  bodyEl.expandFoldedBody = () => setFolded(false, true);
-  requestAnimationFrame(measure);
-  setTimeout(measure, 180);
-
-  return h("section", { class: "read-section read-body-section" },
-    h("div", { class: "read-section-head" },
-      h("h4", null, t("inspector.body")),
-      headToggle),
-    h("div", { class: "read-body-frame" }, bodyEl, footToggle));
-}
-
-function inspectorRichBody(unit, keptMedia = null) {
-  const content = richText(unit.body, { mediaKinds: mediaKinds(unit.media) });
-  for (const fresh of content.querySelectorAll("img.rich-img, video.rich-video, audio.rich-audio")) {
-    // A player of the previous render with the same address keeps playing.
-    const media = fresh.tagName === "IMG" ? fresh : reuseMedia(keptMedia, fresh);
-    const label = media.alt || media.title || unit.title;
-    const image = media.tagName === "IMG";
-    const wrap = h("span", { class: `inspector-body-media kind-${media.tagName.toLowerCase()}` });
-    const open = () => {
-      const src = media.currentSrc || media.src;
-      if (image) {
-        openImageLightbox({ src, alt: media.alt, title: label });
-        return;
-      }
-      const playing = !media.paused;
-      const position = media.currentTime;
-      media.pause();
-      const player = h(media.tagName.toLowerCase(), {
-        class: "inspector-media-player", src, controls: true, playsinline: true, preload: "metadata",
-      });
-      player.volume = media.volume;
-      player.muted = media.muted;
-      player.playbackRate = media.playbackRate;
-      const ready = () => {
-        player.currentTime = position;
-        if (playing) player.play().catch(() => {});
-      };
-      player.addEventListener("loadedmetadata", ready, { once: true });
-      const preview = openModal({
-        title: label, wide: true, body: player,
-        onClose: () => {
-          if (player.readyState >= 1) media.currentTime = player.currentTime;
-          media.volume = player.volume;
-          media.muted = player.muted;
-          media.playbackRate = player.playbackRate;
-          player.pause();
-          player.removeEventListener("loadedmetadata", ready);
-          player.removeAttribute("src");
-          player.load();
-          trigger.focus({ preventScroll: true });
-        },
-      });
-      preview.modal.classList.add("media-preview-dialog", "inspector-media-dialog");
-      preview.modal.setAttribute("role", "dialog");
-      preview.modal.setAttribute("aria-modal", "true");
-      preview.modal.setAttribute("aria-label", label);
-      preview.backdrop.classList.add("media-preview-backdrop");
-      preview.modal.querySelector(".modal-head button")?.focus({ preventScroll: true });
-    };
-    const title = t(image ? "viewer.open" : "inspector.expand_media");
-    const trigger = h("button", {
-      class: image ? "inspector-media-image" : "icon-btn inspector-media-expand", type: "button",
-      title, "aria-label": `${title}: ${label}`, onclick: open,
-    }, image ? null : icon("maximize", "sm"));
-    fresh.replaceWith(wrap);
-    if (image) {
-      trigger.appendChild(media);
-      wrap.appendChild(trigger);
-      attachImageContextMenu(trigger, () => ({ src: media.currentSrc || media.src, kind: "image", caption: media.alt }));
-    }
-    else wrap.append(media, trigger);
-  }
-  return content;
 }
 
 function field(label, input, hint = null) {

@@ -25,22 +25,33 @@ import (
 
 const (
 	transcriptCacheIdle = 15 * time.Minute
-	transcriptCacheMax  = 24
+	transcriptCacheMax  = 64
 	// Tool output sent with a transcript page; ?item=<id> returns the item
 	// with its output as kept by the builder (maxToolOutputChars).
-	transcriptPreviewChars = 4000
-	untailedItems          = 1500
+	transcriptPreviewChars    = 4000
+	untailedItems             = 1500
+	agyBusyReconcileTTL       = 1 * time.Second
+	agyHistoricalReconcileTTL = 30 * time.Second
 )
 
 type transcriptCache struct {
-	mu             sync.Mutex
-	key            string
-	b              *transcriptBuilder
-	outOff, errOff int64
-	outN, errN     int
-	usedAt         time.Time
-	lastKey        string
-	last           *pyjson.Object
+	mu                    sync.Mutex
+	key                   string
+	b                     *transcriptBuilder
+	outOff, errOff        int64
+	outN, errN            int
+	usedAt                time.Time
+	lastKey               string
+	last                  *pyjson.Object
+	busyValid             bool
+	busyOutOff            int64
+	busyErrOff            int64
+	busyItemsN            int
+	busyStats             busyStats
+	agyReconciled         bool
+	agyReconciledAt       time.Time
+	agyReconciledOutOff   int64
+	agyReconciledPlatform string
 }
 
 type transcriptCaches struct {
@@ -154,10 +165,8 @@ func (m *Manager) cachedTranscriptFor(s *Session, in TranscriptInput, item, agen
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	m.syncCacheLocked(c, s, in, agent)
-	if agent == "" && strings.EqualFold(in.Platform, PlatformAntigravity) {
-		if m.antigravityReconcileTranscript(s, c.b) {
-			c.last = nil
-		}
+	if agent == "" && m.maybeReconcileAgyLocked(c, s, in, false) {
+		c.last = nil
 	}
 	finalKey := strings.Join([]string{in.Status, in.Error, in.Notice, pyjson.Str(in.Waiting), pyjson.Str(in.Forkable)}, "\x00")
 	if c.last == nil || c.lastKey != finalKey {
@@ -180,6 +189,47 @@ func (m *Manager) cachedTranscriptFor(s *Session, in TranscriptInput, item, agen
 	return c.last, found
 }
 
+// maybeReconcileAgyLocked runs antigravityReconcileTranscript when the session
+// is Antigravity or contains historical Antigravity turns, avoiding redundant
+// multi-pass rescans over large non-Antigravity transcripts (e.g. Claude
+// sessions switched from Antigravity) and short-burst polling in Busy().
+func (m *Manager) maybeReconcileAgyLocked(c *transcriptCache, s *Session, in TranscriptInput, throttle bool) bool {
+	if c == nil || c.b == nil {
+		return false
+	}
+	isAgy := strings.EqualFold(in.Platform, PlatformAntigravity)
+	if !isAgy && !c.b.seenAgy {
+		return false
+	}
+	now := time.Now()
+	if !isAgy {
+		// Historical Antigravity turns inside a non-Antigravity session: once
+		// reconciled, skip unless platform changed or (after agyHistoricalReconcileTTL)
+		// new stdout lines arrived.
+		if c.agyReconciled && c.agyReconciledPlatform == in.Platform {
+			if c.agyReconciledOutOff == c.outOff || now.Sub(c.agyReconciledAt) < agyHistoricalReconcileTTL {
+				return false
+			}
+		}
+	} else if throttle {
+		// Active Antigravity session queried from Busy(): throttle repeated polls
+		// when no new stdout bytes were appended.
+		if c.agyReconciled && c.agyReconciledPlatform == in.Platform &&
+			c.agyReconciledOutOff == c.outOff && now.Sub(c.agyReconciledAt) < agyBusyReconcileTTL {
+			return false
+		}
+	}
+	changed := m.antigravityReconcileTranscript(s, c.b)
+	c.agyReconciled = true
+	c.agyReconciledAt = now
+	c.agyReconciledOutOff = c.outOff
+	c.agyReconciledPlatform = in.Platform
+	if changed {
+		c.busyValid = false
+	}
+	return changed
+}
+
 // syncCacheLocked feeds the cached builder the log lines appended since
 // the last look (c.mu held).
 func (m *Manager) syncCacheLocked(c *transcriptCache, s *Session, in TranscriptInput, agent string) {
@@ -187,6 +237,11 @@ func (m *Manager) syncCacheLocked(c *transcriptCache, s *Session, in TranscriptI
 	for attempt := 0; attempt < 2; attempt++ {
 		if c.b == nil || c.key != key {
 			c.b, c.key, c.outOff, c.errOff, c.outN, c.errN, c.last = newTranscriptBuilder(in), key, 0, 0, 0, 0, nil
+			c.busyValid = false
+			c.agyReconciled = false
+			c.agyReconciledAt = time.Time{}
+			c.agyReconciledOutOff = -1
+			c.agyReconciledPlatform = ""
 			c.b.agent = agent
 			if agent == "" {
 				c.b.enableForkPoints(in)
@@ -212,7 +267,12 @@ func (m *Manager) syncCacheLocked(c *transcriptCache, s *Session, in TranscriptI
 		break
 	}
 	if c.b == nil { // both attempts saw a replaced log
-		c.b, c.key = newTranscriptBuilder(in), key
+		c.b, c.key, c.outOff, c.errOff, c.outN, c.errN, c.last = newTranscriptBuilder(in), key, 0, 0, 0, 0, nil
+		c.busyValid = false
+		c.agyReconciled = false
+		c.agyReconciledAt = time.Time{}
+		c.agyReconciledOutOff = -1
+		c.agyReconciledPlatform = ""
 		c.b.agent = agent
 	}
 }

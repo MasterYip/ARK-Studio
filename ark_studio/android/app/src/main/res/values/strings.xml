@@ -629,6 +629,7 @@
     <string name="simple_map_scope_title">Topics &amp; Research Lines</string>
     <string name="simple_map_doc_short">Doc</string>
     <string name="simple_map_more_actions">Map options</string>
+    <string name="simple_map_exit_3d">Exit 3D (back to 2D)</string>
     <string name="simple_map_mode_force">Force</string>
     <string name="simple_map_mode_mind">Mind</string>
     <string name="simple_map_mode_node">Node</string>
@@ -658,6 +659,7 @@
     <string name="simple_hot_tag_new">NEW</string>
     <string name="simple_badge_important">Important</string>
     <string name="simple_badge_new">New</string>
+    <string name="simple_media_new_badge">New</string>
     <string name="simple_video_tag">VIDEO</string>
     <string name="simple_play_video">▶ Play video</string>
     <string name="simple_comment_sort_default">Default</string>
@@ -990,7 +992,19 @@
     <string name="simple_search_hot_title">Hot in workspace</string>
     <string name="simple_search_history_title">Recent searches</string>
     <string name="simple_search_history_clear">Clear</string>
-    <string name="simple_search_ai_thinking">Assistant is summarizing across projects…</string>
+    <string name="simple_search_ai_thinking">Searching &amp; answering…</string>
+    <string name="simple_search_ai_phase_thinking">Searching &amp; answering…</string>
+    <string name="simple_search_ai_phase_searching">Searching workspace…</string>
+    <string name="simple_search_ai_phase_answering">Generating answer…</string>
+    <string name="simple_search_ai_phase_working">Processing results…</string>
+    <string name="simple_search_ai_tools_summary">Searched %1$d sources</string>
+    <string name="simple_search_ai_tools_running">%1$s · %2$d steps</string>
+    <string name="simple_search_ai_tools_expand">Details</string>
+    <string name="simple_search_ai_tools_collapse">Hide</string>
+    <string name="simple_search_ai_stop">Stop</string>
+    <string name="simple_search_ai_retry">Retry</string>
+    <string name="simple_search_ai_stopped">Generation stopped.</string>
+    <string name="simple_search_ai_error">AI Search request failed</string>
     <string name="simple_search_ai_header">AI Search · Assistant Summary</string>
     <string name="simple_search_ai_expand">Expand full answer</string>
     <string name="simple_search_ai_collapse">Collapse</string>

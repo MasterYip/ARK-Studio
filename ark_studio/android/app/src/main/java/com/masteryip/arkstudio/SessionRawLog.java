@@ -86,6 +86,7 @@ final class SessionRawLog {
         panel.addView(scroll, Ui.lp(Ui.MATCH,0,1));
         a.refresher.setVisibility(View.GONE);
         a.stage.addView(panel,new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        a.onRawModeChanged(true);
         switchStream(stream);
     }
     void close() {
@@ -96,6 +97,7 @@ final class SessionRawLog {
         a.stage.removeView(panel);
         panel = null;
         a.refresher.setVisibility(View.VISIBLE);
+        a.onRawModeChanged(false);
     }
     void resume() { active = true; poll(); }
     void pause() { active = false; Async.main().removeCallbacks(tick); }

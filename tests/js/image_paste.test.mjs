@@ -60,8 +60,9 @@ test("plain messages show their ARK images", () => {
 test("the composers take pasted images", () => {
   const js = (p) => read(`js/${p}`);
   const comments = js("comments.js");
-  assert.match(comments, /keepDraft\(input, `comment:\$\{unit\.id\}`\);\n\s+attachImagePaste\(input, \{ unit: unit\.id \}\);/);
-  assert.match(comments, /attachImagePaste\(area, \{ unit: unit\.id \}\);/);
+  assert.match(comments, /const pasteOpts = adapter\?\.pasteOpts \?\? \(project \? \{ unit: unit\.id, project \} : \{ unit: unit\.id \}\);/);
+  assert.match(comments, /keepDraft\(input, draftKey\);\n\s+attachImagePaste\(input, pasteOpts\);/);
+  assert.match(comments, /attachImagePaste\(area, pasteOpts\);/);
   const needs = js("needs-ui.js");
   assert.match(needs, /attachImagePaste\(area, \{ unit: reply\.uid \|\| "", project: ctx\.S\.project\?\.id \|\| "" \}\);/);
   assert.match(needs, /attachImagePaste\(note, \{ unit: item\.uid, project: ctx\.S\.project\?\.id \|\| "" \}\);/);

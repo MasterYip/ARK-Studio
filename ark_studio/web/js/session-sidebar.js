@@ -60,6 +60,7 @@ import {
 } from "./session-sidebar-model.js";
 import { createAgentConversation } from "./agent-conversation.js";
 import { externalTarget, externalValue } from "./agent-conversation-model.js";
+import { sessionSteerMode } from "./session-steer-pref.js";
 
 export const SESSIONS_VIEW = "sessions";
 const UNIT_REF = /\b([A-Z]{1,4}-\d{3,5})\b/g;
@@ -1746,7 +1747,7 @@ export function createSessionSidebar(ctx) {
     sendButton.classList.toggle("stop", stop);
     sendButton.classList.toggle("empty", action === "none");
     sendButton.disabled = busy || Boolean(block);
-    sendButton.title = block ? block.message : `${label} · ${t(composerHintKey(turnRunning(current()), current()))}`;
+    sendButton.title = block ? block.message : `${label} · ${t(composerHintKey(turnRunning(current()), current(), sessionSteerMode()))}`;
     sendButton.setAttribute("aria-label", label);
     clear(sendButton);
     sendButton.appendChild(busy ? h("span", { class: "spinner" }) : icon(stop ? "stop" : "arrowUp", "sm"));
@@ -1813,7 +1814,7 @@ export function createSessionSidebar(ctx) {
       workerPanelOpen, selectedWorkerId, workerList.loading, workers.map((w) => `${w.id}:${w.online ? 1 : 0}`).join(","),
       choice.platform, choice.model_account, choice.model,
       cur ? `${cur.platform}:${cur.model_account}:${cur.account_explicit ? 1 : 0}:${cur.model}:${cur.effort}:${cur.access_mode}:${cur.worker_id || ""}:${cur.worker_explicit ? 1 : 0}:${cur.dirty ? 1 : 0}` : "",
-      launchBlock()?.code || "",
+      launchBlock()?.code || "", sessionSteerMode(),
       images().map((image) => image.id).join(","),
       (session?.steer_queue || []).map((item) => `${item.id}:${item.status}`).join(","),
       attached().map((item) => item.id).join(","), candidates().map((item) => item.uid).join(","),
@@ -1824,7 +1825,7 @@ export function createSessionSidebar(ctx) {
     input.placeholder = !session ? t("session.sidebar.placeholder_new")
       : mode.mode === "steer" ? t("session.sidebar.placeholder_steer") : t("session.sidebar.placeholder_continue");
     if (pickerOpen !== !picker.hidden || pickerOpen) paintPicker();
-    input.title = t(composerHintKey(turnRunning(session), session));
+    input.title = t(composerHintKey(turnRunning(session), session, sessionSteerMode()));
     paintQueue();
     paintTray();
     paintChips();
@@ -1834,14 +1835,13 @@ export function createSessionSidebar(ctx) {
 
   input.addEventListener("input", () => { autoGrow(); paintSend(); });
   input.addEventListener("keydown", (event) => {
-    const action = composerKeyAction(event, { running: turnRunning(current()) });
+    const live = current(), action = composerKeyAction(event, { running: turnRunning(live), liveSteer: Boolean(live?.capabilities?.live_steer), steerMode: sessionSteerMode() });
     if (!action || action === "newline") return;
-    // An empty new session starts from the button, not from a stray Enter.
-    if (!current() && !input.value.trim() && !images().length) { event.preventDefault(); return; }
+    if (!live && !input.value.trim() && !images().length) { event.preventDefault(); return; }
     event.preventDefault();
-    send(action === "now");
+    send({ now: action === "now", queue: action === "queue" });
   });
-  sendButton.addEventListener("click", () => send());
+  sendButton.addEventListener("click", () => send({ queue: turnRunning(current()) && sessionSteerMode() === "queue" }));
 
   async function stop() {
     const session = current();
@@ -1852,7 +1852,7 @@ export function createSessionSidebar(ctx) {
     } catch (err) { ctx.toast?.(err.message, "err"); }
   }
 
-  async function send(now = false) {
+  async function send({ now = false, queue = false } = {}) {
     if (busy) return;
     const session = current();
     const text = input.value.trim();
@@ -1906,7 +1906,7 @@ export function createSessionSidebar(ctx) {
         };
         const data = await sendSessionMessage(session, text, {
           mode, context: [...contextPayload(session.id), ...imageContext(images())],
-          choices: sendChoices, now: now && mode === "steer", nextTurnOverride,
+          choices: sendChoices, now: now && mode === "steer", queue: queue && mode === "steer", nextTurnOverride,
           project: sessionProjectId(session),
         });
         releaseImages(images());

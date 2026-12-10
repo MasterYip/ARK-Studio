@@ -588,7 +588,7 @@ func (c *reqCtx) agentGet() (bool, error) {
 		return okObj(pyjson.NewObject("palette", s.Value("palette"), "presets", settings.PresetsObject()), nil)
 	case "/api/agent/v1/units":
 		f := c.filtersFromQuery()
-		f.Limit = c.qInt("limit", 100, 1, 500)
+		f.Limit, f.Offset = c.qInt("limit", 100, 1, 500), c.qInt("offset", 0, 0, 1_000_000)
 		return okObj(st.ListUnits(c.ctx, f, false))
 	case agentMarkersPath: // Go only (routes_agentmarkers.go)
 		return okObj(agentMarkers(p), nil)
@@ -686,8 +686,8 @@ func (c *reqCtx) agentWhoami() (*pyjson.Object, error) {
 			if !ok {
 				rank = 1
 			}
-			if rank > org.PermissionRank[cap] {
-				perm = cap
+			if capRank := org.TokenProjectCap(cap); rank > capRank {
+				perm = org.TokenPermissionName(capRank)
 			}
 		}
 		name := item.Value("name")

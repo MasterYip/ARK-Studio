@@ -226,6 +226,7 @@ func (c *reqCtx) bootstrap() (*pyjson.Object, error) {
 		if payload, err = p.Store.ProjectPayload(c.ctx); err != nil {
 			return nil, err
 		}
+		c.attachNeedsYouClaimChecks(p, payload)
 		summary, err := p.Summary()
 		if err != nil {
 			return nil, err
