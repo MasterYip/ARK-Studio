@@ -73,13 +73,12 @@ test("finishing the final guidance step navigates back to Home on regular projec
   assert.match(src, /close\("completed"\)[\s\S]*?navigateWorkspace\("home"\)/);
 });
 
-test("T-0533: Phase 2 guidance is strictly suppressed whenever Phase 1 walkthrough or Welcome is active", async () => {
+test("T-0533: Phase 2 guidance is strictly suppressed whenever Phase 1 walkthrough is active", async () => {
   assert.equal(isPhase2Suppressed(), false);
   assert.equal(isPhase2Suppressed({ onboardingLock: true }), true);
   assert.equal(isPhase2Suppressed({ hasWalkthrough: true }), true);
-  assert.equal(isPhase2Suppressed({ hasWelcome: true }), true);
 
-  const { readFileSync } = await import("node:fs");
+  const { readFileSync, existsSync } = await import("node:fs");
   const src = readFileSync(new URL("../../ark_studio/web/js/guidance.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../../ark_studio/web/css/app.css", import.meta.url), "utf8");
   assert.match(src, /addEventListener\("ark:onboarding-lock"/);
@@ -87,6 +86,12 @@ test("T-0533: Phase 2 guidance is strictly suppressed whenever Phase 1 walkthrou
   assert.match(src, /function tick\(\)\s*\{[\s\S]*?if \(isSuppressed\(\)\)/);
   assert.ok(css.includes('html[data-onboarding-lock="1"] .guidance-layer'));
   assert.ok(css.includes('html[data-onboarding-lock="1"] .guidance-invite'));
+
+  // T-0565: legacy Welcome modal (views/welcome.js) is retired and app.js has no dangling references.
+  assert.equal(existsSync(new URL("../../ark_studio/web/js/views/welcome.js", import.meta.url)), false);
+  const appSrc = readFileSync(new URL("../../ark_studio/web/js/app.js", import.meta.url), "utf8");
+  assert.doesNotMatch(appSrc, /\b(?:openWelcome|maybeShowWelcome)\b/);
+  assert.match(appSrc, /id:\s*"onboarding"[\s\S]*?palette\.cmd\.onboarding/);
 });
 
 test("T-0533 R2: Full-mode tour never appends literal null when step has no tips and uses unified typography tokens", async () => {

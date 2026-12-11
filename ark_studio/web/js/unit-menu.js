@@ -54,8 +54,11 @@ function crossProjectCtx(ctx, projectId) {
   const name = proj?.name || projectId;
   const enc = encodeURIComponent;
   const openEditorHash = (uid) => `#/editor/${enc(`unit:${uid}`)}`;
+  // The override is a rank only (the project list carries no
+  // project_capabilities): drop the open project's capabilities instead of
+  // reusing them for a different project (T-0571).
   const session = proj?.permission
-    ? { ...(ctx.S?.session || {}), project_permission: proj.permission }
+    ? { ...(ctx.S?.session || {}), project_permission: proj.permission, project_capabilities: null }
     : { ...(ctx.S?.session || {}) };
   return {
     ...ctx,

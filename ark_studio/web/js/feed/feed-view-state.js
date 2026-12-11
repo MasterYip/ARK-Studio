@@ -259,6 +259,88 @@ export function buildAiSearchPrompt(query, lang = "en") {
 }
 
 /**
+ * Compact sync revision key for a feed item so remote updates detect both brand-new
+ * cards and resubmitted review groups (e.g. RG-n returning in round 2 with a newer timestamp).
+ */
+export function feedItemSyncFingerprint(item) {
+  if (!item) return "";
+  const round = Number(item.reviewRound ?? item.round ?? item.rawItem?.round ?? item.rawItem?.review_round ?? 0) || 0;
+  const since = String(item.since || item.updatedAt || item.rawItem?.opened_at || item.rawItem?.since || "").trim();
+  const unread = item.unread ? "1" : "0";
+  const status = String(item.status || item.rawItem?.status || "").trim();
+  const kind = String(item.kind || "").trim();
+  return `${round}|${since}|${unread}|${status}|${kind}`;
+}
+
+/**
+ * Compares currently displayed reading/waterfall items against a freshly fetched board
+ * snapshot and decides whether to auto-apply in place (only when resting at top of feed
+ * and not actively typing/searching) or surface a non-disruptive refresh banner while
+ * leaving cards and scroll position untouched.
+ */
+export function analyzeFeedRemoteSync({
+  currentItems = [],
+  nextItems = [],
+  scrollTop = 0,
+  topThreshold = 48,
+  isTyping = false,
+  hasOpenPopover = false,
+  isSearching = false,
+} = {}) {
+  const curList = Array.isArray(currentItems) ? currentItems : [];
+  const nxtList = Array.isArray(nextItems) ? nextItems : [];
+  const curByKey = new Map();
+  for (const it of curList) {
+    const key = String(it?.stableKey || "").trim();
+    if (!key) continue;
+    curByKey.set(key, {
+      round: Number(it.reviewRound ?? it.round ?? it.rawItem?.round ?? it.rawItem?.review_round ?? 0) || 0,
+      since: String(it.since || it.updatedAt || it.rawItem?.opened_at || it.rawItem?.since || "").trim(),
+      fp: feedItemSyncFingerprint(it),
+    });
+  }
+  const nxtKeys = new Set();
+  let newCount = 0;
+  let updatedCount = 0;
+  for (const it of nxtList) {
+    const key = String(it?.stableKey || "").trim();
+    if (!key) continue;
+    nxtKeys.add(key);
+    const prev = curByKey.get(key);
+    if (!prev) {
+      newCount += 1;
+      continue;
+    }
+    const nextRound = Number(it.reviewRound ?? it.round ?? it.rawItem?.round ?? it.rawItem?.review_round ?? 0) || 0;
+    const nextSince = String(it.since || it.updatedAt || it.rawItem?.opened_at || it.rawItem?.since || "").trim();
+    if (nextRound > prev.round || (nextSince && prev.since && nextSince > prev.since)) {
+      newCount += 1;
+    } else if (feedItemSyncFingerprint(it) !== prev.fp) {
+      updatedCount += 1;
+    }
+  }
+  let removedCount = 0;
+  for (const key of curByKey.keys()) {
+    if (!nxtKeys.has(key)) removedCount += 1;
+  }
+  let topChanged = false;
+  const checkN = Math.min(3, Math.min(curList.length, nxtList.length));
+  for (let i = 0; i < checkN; i += 1) {
+    if (String(curList[i]?.stableKey || "").trim() !== String(nxtList[i]?.stableKey || "").trim()) {
+      topChanged = true;
+      break;
+    }
+  }
+  const hasChanges = newCount > 0 || removedCount > 0 || updatedCount > 0 || topChanged;
+  const pos = Number(scrollTop);
+  const limit = Number(topThreshold);
+  const atTop = (!Number.isFinite(pos) || pos <= (Number.isFinite(limit) ? limit : 48));
+  const shouldAutoApply = hasChanges && atTop && !isTyping && !hasOpenPopover && !isSearching;
+  const showBanner = hasChanges && !shouldAutoApply && !isSearching;
+  return { newCount, updatedCount, removedCount, topChanged, hasChanges, atTop, shouldAutoApply, showBanner };
+}
+
+/**
  * Aggregates AI tool calls into a compact 1-line summary bar model so streamed
  * answers appear immediately right below the header without multi-line pill clutter.
  */

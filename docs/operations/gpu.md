@@ -74,8 +74,11 @@ or `~/.ssh/config`. Only the fields above are ever returned by the API.
 The server list is one file for the whole ARK server, but **a project only
 sees the GPU servers its setup registers** (ark-server only; T-0018). A server
 is registered when a compute resource in the project's setup names it in
-`gpu_server` (kind `ssh`), in the project layer or in any member's user layer,
-in any state (draft, proposed or confirmed). Names match case-insensitively.
+`gpu_server` (kind `ssh`). In local mode the project layer and the user's own
+layer count in any state; in a multi-user server other members see only the
+admin-confirmed project layer (a member's own layer is never project-wide, see
+[permissions-and-gpu-access.md](permissions-and-gpu-access.md#42-isolation-invariants)).
+Names match case-insensitively.
 See [multi-user-setup.md](multi-user-setup.md) for recording resources.
 
 | | Project registers the server | Project registers no server of the list |

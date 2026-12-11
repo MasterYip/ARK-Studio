@@ -1,14 +1,15 @@
 # View plugins
 
 Every view of the desktop workbench (Filters, Explorer, Search, Changes,
-Details, Local graph, Assistant, Terminal) is a **view plugin**. The built-in
+Details, Local graph, Git Graph, Assistant, Terminal) is a **view plugin**. The built-in
 views ship with ARK; you can add your own views as plugins and place them
 like any other view: drag them between the activity bar and the panels, move
 them from the view menu, save them in layout presets
 ([Workbench](workbench.md)).
 
 Settings → Personal → **Plugins** lists the built-in views and your own
-plugins.
+plugins. **Git Graph** ships disabled: its **Enabled** switch adds it to the
+workbench and remembers its place in the layout.
 
 ## Turning user plugins on
 

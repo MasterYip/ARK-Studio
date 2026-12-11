@@ -75,7 +75,9 @@ func (c *reqCtx) projectCapsFor(projectID string) org.Capabilities {
 	var caps org.Capabilities
 	if projectID == demoID {
 		role, ok, err := c.app.Org.RoleFor(c.ctx, user)
-		if err == nil && ok && org.RoleRank[role] >= org.RoleRank["admin"] {
+		if err != nil || !ok || role == "viewer" {
+			caps = org.NoneCapabilities()
+		} else if org.RoleRank[role] >= org.RoleRank["admin"] {
 			caps = org.AllCapabilities()
 		} else {
 			caps = org.DefaultCapabilities("write")
@@ -87,8 +89,9 @@ func (c *reqCtx) projectCapsFor(projectID string) org.Capabilities {
 		}
 		caps = got
 	}
-	// A write-scoped personal agent token cannot perform admin-only capabilities.
-	if c.token != nil && c.tokenBelow("admin") {
+	// A write-scoped personal agent token or paired mobile device (D-0366)
+	// cannot perform project/member management capabilities.
+	if (c.token != nil && c.tokenBelow("admin")) || c.mobileSession != nil {
 		caps.ManageProject = false
 		caps.ManageMembers = false
 	}
@@ -174,14 +177,17 @@ func (c *reqCtx) checkSessionProjectAccess(p *project.Project, level string) err
 	return nil
 }
 
-// orgWriteGuard blocks agent tokens, task read tokens, and paired mobile devices
-// from organization and project member administration routes (matching routes_invites.go).
+// orgWriteGuard blocks agent tokens, task read tokens, paired mobile devices,
+// and non-interactive callers from organization and project member administration routes.
 func (c *reqCtx) orgWriteGuard() error {
 	if c.token != nil || c.agentToken() != "" || c.header("X-ARK-Read-Token") != "" {
 		return apiErr(403, "Agent and task tokens cannot manage organization or project members.", "AGENT_TOKEN_FORBIDDEN")
 	}
 	if c.mobileSession != nil || c.mobileToken() != "" {
 		return apiErr(403, "A paired device cannot manage organization or project members.", "MOBILE_ORG_BLOCKED")
+	}
+	if c.app.Auth() != nil && c.session == nil && !c.personalLocalOwner() {
+		return apiErr(401, "Sign in with an ARK account to continue.", "AUTH_REQUIRED")
 	}
 	return nil
 }

@@ -360,3 +360,19 @@ test("Unconfigured Assistant shows one-click API key setup guidance and generic 
   assert.ok(settingsSrc.includes("API_PROVIDER_PRESETS"), "Settings Assistant API panel offers generic provider presets");
   assert.ok(settingsSrc.includes("ark:assistant-config-saved"), "Settings notifies Assistant store on API key save/clear");
 });
+
+test("T-0575: Mobile Web Assistant prefetches chat module, shows explicit loading before hydration, defers mount via rAF, and avoids auto-focusing keyboard on phone", () => {
+  const appSrc = fs.readFileSync(path.join(WEB, "js/app.js"), "utf8");
+  const chatSrc = fs.readFileSync(path.join(WEB, "js/views/chat.js"), "utf8");
+
+  assert.match(appSrc, /for\s*\(const tab of \[[^\]]*"chat"[^\]]*\]\)\s*preloadView\(tab\)/,
+    "prefetchViewModules must prefetch the chat view module");
+  assert.ok(chatSrc.includes('if (!st.loaded)'),
+    "renderThread must display explicit loading state instead of flashing empty welcome before first load");
+  assert.ok(chatSrc.includes('class: "loading chat-loading"') && chatSrc.includes('t("action.loading")'),
+    "chat view must mount an accessible loading indicator on frame 1");
+  assert.ok(chatSrc.includes("requestAnimationFrame"),
+    "chat view must defer initial heavy history mount past frame 1 via requestAnimationFrame");
+  assert.match(chatSrc, /if\s*\(!phone\)\s*\{\s*focusTimer\s*=\s*setTimeout\(/,
+    "phone viewport must not auto-focus composer after 30ms and pop the soft keyboard on entry");
+});

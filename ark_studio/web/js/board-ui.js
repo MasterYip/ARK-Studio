@@ -48,6 +48,7 @@ import {
   groupByProject, groupByProjectLine, messageCounts, normalizeGlobalBoardMode, normalizeSelectedProjects, normalizeUnifiedGroupMode, projectMessages,
   toggleSelectedProject, unifiedKindCounts,
 } from "./board-model.js";
+import { loadBoardPrefs as loadPrefs, saveBoardPrefs as savePrefs } from "./board-prefs.js";
 
 const GROUP_MODES = ["kind", "line"]; // i18n-ignore: mode ids, labels come from t()
 const KIND_ICON = { decision: "target", review: "check", assigned: "user", reply: "reply", session: "cpu" };
@@ -86,37 +87,6 @@ function actionsFor(project) {
 // ------------------------------------------------------------- board state
 // Shared by the views: the last inbox per scope ("" = across projects).
 const boards = new Map(); // scope -> { data, at, loading }
-const BOARD_PREFS = "ark.messageBoard";
-
-function loadPrefs() {
-  const defaults = {
-    kind: "all",
-    group: "kind",
-    onlyUnread: false,
-    viewMode: "unified",
-    unifiedKind: "all",
-    unifiedGroup: "project-line",
-    unifiedProject: "all",
-    selectedProjects: null,
-  };
-  try {
-    const parsed = JSON.parse(localStorage.getItem(BOARD_PREFS) || "{}");
-    const raw = { ...defaults, ...parsed };
-    raw.viewMode = normalizeGlobalBoardMode(raw.viewMode);
-    raw.unifiedGroup = normalizeUnifiedGroupMode(raw.unifiedGroup);
-    if (!Object.prototype.hasOwnProperty.call(parsed || {}, "selectedProjects")
-      && raw.unifiedProject && raw.unifiedProject !== "all") {
-      raw.selectedProjects = [raw.unifiedProject];
-    }
-    raw.selectedProjects = normalizeSelectedProjects(raw.selectedProjects);
-    return raw;
-  } catch {
-    return defaults;
-  }
-}
-function savePrefs(prefs) {
-  try { localStorage.setItem(BOARD_PREFS, JSON.stringify(prefs)); } catch { /* storage unavailable */ }
-}
 
 /** Loads the inbox for `project` ("" = every project), keeps it for the scope. */
 export async function loadBoard(project = "", { fresh = false, pulseWindow = "" } = {}) {
@@ -1984,9 +1954,15 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
         const next = await loadBoard("", { fresh: Boolean(fresh) || Boolean(remote), pulseWindow: targetWin });
         if (seq !== reloadSeq) return;
         // Background project update while user is browsing reading/waterfall:
-        // leave `data`, project stale flags, feed DOM and scroll untouched.
+        // update channel badges immediately, auto-apply only when resting at top,
+        // otherwise keep `data`, feed DOM and scroll untouched behind a refresh pill.
         if (remote && simpleFeedEl?.isConnected && simpleFeedEl.isReadingOrWaterfall?.()) {
-          return false;
+          const applied = Boolean(simpleFeedEl.notifyRemoteUpdate?.({ boardData: next }));
+          if (applied) {
+            data = next;
+            lastSig = boardSig(data);
+          }
+          return applied;
         }
         data = next;
         const entries = boardProjects(data || {});
@@ -2105,7 +2081,7 @@ export function projectCtx(ctx, project) {
       base: ctx,
       S: {
         project: { id, name },
-        session: { ...(ctx.S?.session || {}), project_permission: effectiveProjectPermission(ctx, project) },
+        session: { ...(ctx.S?.session || {}), project_permission: effectiveProjectPermission(ctx, project), project_capabilities: null },
         needsYou: [], needsAssigned: [], needsReplies: [], units: [],
       },
       api: projectApi(id),
@@ -2145,7 +2121,7 @@ export function projectCtx(ctx, project) {
   p.base = ctx;
   p.toast = ctx.toast || toast;
   p.S.project = { id, name };
-  p.S.session = { ...(ctx.S?.session || {}), project_permission: effectiveProjectPermission(ctx, project) };
+  p.S.session = { ...(ctx.S?.session || {}), project_permission: effectiveProjectPermission(ctx, project), project_capabilities: null };
   return p;
 }
 

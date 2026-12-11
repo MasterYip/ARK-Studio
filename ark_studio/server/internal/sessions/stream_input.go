@@ -39,8 +39,8 @@ var (
 	// StreamIdleTimeout closes a waiting process (it resumes on the next message).
 	StreamIdleTimeout = envDuration("ARK_CLAUDE_STREAM_IDLE", 30*time.Minute)
 	// StreamMax and StreamMaxPerUser cap live processes.
-	StreamMax        = envInt("ARK_CLAUDE_STREAM_MAX", 8)
-	StreamMaxPerUser = envInt("ARK_CLAUDE_STREAM_MAX_PER_USER", 4)
+	StreamMax        = envInt("ARK_CLAUDE_STREAM_MAX", 64)
+	StreamMaxPerUser = envInt("ARK_CLAUDE_STREAM_MAX_PER_USER", 32)
 	// StopGrace is how long Stop waits before it kills the process.
 	StopGrace = 15 * time.Second
 )

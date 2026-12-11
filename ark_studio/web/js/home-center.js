@@ -27,6 +27,7 @@ import { SESSION_NOTICES } from "./session-notices.js";
 import { displayName } from "./users.js";
 import { openContextMenu } from "./context-menu.js";
 import { renameSessionItem } from "./rename-dialogs.js";
+import { canCap } from "./capabilities.js";
 import {
   bulkAcceptDialog, branchesData, lineFoldBar, lineTreeSections, needsEntryCard, needsNewKeys,
   needsFilterBar, needsFilterFor, needsProjectKey, saveNeedsFilter, closeNeedsFilters,
@@ -669,7 +670,7 @@ function assignedRow(ctx, e, lines) {
 // Right-click on a waiting session: "Rename session" (rename-dialogs.js).
 function withRenameMenu(ctx, e, el) {
   const id = e.data?.id || "";
-  if (!id || ctx.S.session?.project_permission === "read") return el;
+  if (!id || !canCap(ctx.S.session, "run_agents")) return el;
   el.addEventListener("contextmenu", (event) => {
     if (event.target.closest("textarea, input")) return;
     event.preventDefault();

@@ -76,10 +76,9 @@ public abstract class BaseActivity extends AppCompatActivity {
     protected ScrollView scroll;
     protected LinearLayout content;
     protected FrameLayout stage;
-    private int createdNightPref;
-    private int createdNightMask;
-    private int createdFontSize;
+    private int createdNightPref, createdNightMask, createdFontSize;
     private boolean themeRecreating;
+    private final BackToServerListController serverListBack = new BackToServerListController();
 
     @Override
     protected void attachBaseContext(android.content.Context newBase) {
@@ -171,8 +170,11 @@ public abstract class BaseActivity extends AppCompatActivity {
     protected void onPause() {
         BadgeStore.get().removeListener(badgeListener);
         setTopRefreshSpinning(false);
+        serverListBack.reset();
         super.onPause();
     }
+
+    protected boolean isWorkspaceFrame() { return workspaceFrame; }
 
     @Override
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
@@ -285,7 +287,7 @@ public abstract class BaseActivity extends AppCompatActivity {
         refresher.setColorSchemeColors(Ui.accent(this));
         refresher.setProgressBackgroundColorSchemeColor(Ui.cardColor(this));
         refresher.setOnRefreshListener(this::refreshNow);
-        scroll = new ScrollView(this);
+        scroll = createContentScrollView();
         scroll.setFillViewport(true);
         content = Ui.column(this);
         content.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 24));
@@ -339,6 +341,9 @@ public abstract class BaseActivity extends AppCompatActivity {
         if (topBar != null) topBar.setVisibility(vis);
         if (topBarDivider != null) topBarDivider.setVisibility(vis);
     }
+
+    /** Subclasses (e.g. AssistantActivity) can customize the vertical ScrollView (e.g. suppressing focus jumps). */
+    protected ScrollView createContentScrollView() { return new ScrollView(this); }
 
     /** Builds the frame; {@code back} shows the up arrow. */
     protected void buildFrame(CharSequence title, boolean back) {
@@ -413,7 +418,7 @@ public abstract class BaseActivity extends AppCompatActivity {
         refresher.setColorSchemeColors(Ui.accent(this));
         refresher.setProgressBackgroundColorSchemeColor(Ui.cardColor(this));
         refresher.setOnRefreshListener(this::refreshNow);
-        scroll = new ScrollView(this);
+        scroll = createContentScrollView();
         scroll.setFillViewport(true);
         content = Ui.column(this);
         content.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 24));
@@ -665,8 +670,7 @@ public abstract class BaseActivity extends AppCompatActivity {
             workspaceBar.updateBadges(homeBadge, msgBadge, assistantBadge);
             int tabUnread = (homeBadge == null ? 0 : homeBadge.unseen)
                     + (msgBadge == null ? 0 : msgBadge.count);
-            com.masteryip.arkstudio.platform.LauncherBadges.sync(this, tabUnread);
-            BoardWidgetProvider.syncUnread(this, tabUnread);
+            BadgeStore.syncExternalBadgesAsync(this, tabUnread);
         }
 
         if (inboxBadgeView != null) {
@@ -847,9 +851,10 @@ public abstract class BaseActivity extends AppCompatActivity {
         return box;
     }
 
-    protected void toast(CharSequence text) {
-        Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
-    }
+    protected void toast(CharSequence text) { Toast.makeText(this, text, Toast.LENGTH_SHORT).show(); }
+    protected void onLeaveToServerList() {}
+    void resetServerListBackGate() { serverListBack.reset(); }
+    protected boolean handleBackToServerList() { return serverListBack.handle(this); }
 
     /** For writes: explain read-only / failures without replacing the screen. */
     protected void toastError(ApiException error) {

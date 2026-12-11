@@ -44,6 +44,7 @@ import { renderACPEnginesSection } from "../acp-engines-panel.js";
 import { renderAdminPanel } from "../admin-panel.js";
 import { renderMembersPanel, renderInviteSignupSetting } from "../invites.js";
 import { canManageInvites } from "../invites-model.js";
+import { canCap, isProjectAdmin } from "../capabilities.js";
 import { agentTokensPanel } from "./agent-tokens.js";
 import { inboxTokensPanel } from "./inbox-tokens.js";
 import { terminalAccountPanel } from "./terminal-account-panel.js";
@@ -98,7 +99,7 @@ import { createLocalWorkerSettingsPanel } from "../remote-worker-card.js";
 import { setupHealthCard } from "./setup-health.js";
 import { inDesktopApp } from "../desktop-update-model.js";
 import { getUiMode, setUiMode } from "../ui-mode.js";
-import { saveOnboardingRecord } from "../onboarding-flow-model.js";
+import { restartOnboardingWalkthrough } from "./onboarding-walkthrough.js";
 import { usageTelemetryBlock } from "../usage-telemetry-panel.js";
 import { gpuScopeBadge, openGpuServerModal } from "./gpu-admin-modal.js";
 
@@ -725,7 +726,7 @@ export function renderSettings(host, ctx) {
   // Same project setting as the toggle in Execute > Runs > Session context
   // (docs/agents/session-context.md); saved through the unified save bar.
   const sessionUploadsSaved = () => Boolean(ctx.S.project?.settings?.sessions?.accept_uploads);
-  const sessionUploadsAdmin = ctx.S.session?.project_permission === "admin" || !ctx.S.session?.project_permission;
+  const sessionUploadsAdmin = canCap(ctx.S.session, "manage_project");
   const sessionUploadsBox = h("input", { type: "checkbox", "data-session-uploads": "",
     checked: sessionUploadsSaved(), disabled: !sessionUploadsAdmin });
   const sessionUploadsPanel = h("section", { class: "panel settings-panel", "data-session-uploads-panel": "" },
@@ -2925,7 +2926,7 @@ export function renderSettings(host, ctx) {
         return;
       }
       for (const snapshot of snapshots) {
-        const canRestore = ctx.S.session?.project_permission === "admin";
+        const canRestore = canCap(ctx.S.session, "manage_project");
         blackboxList.appendChild(h("div", { class: "blackbox-row" },
           h("div", { class: "blackbox-row-main" },
             h("div", { class: "blackbox-row-title" },
@@ -3585,21 +3586,7 @@ export function renderSettings(host, ctx) {
         class: "btn ghost",
         type: "button",
         "data-restart-onboarding": "",
-        onclick: () => {
-          const user = ctx.S.session?.user || "local";
-          setUiMode("simple", user);
-          try {
-            saveOnboardingRecord(localStorage, user, {
-              completedAt: null,
-              skippedArkAt: null,
-              tourPending: false,
-              forceShow: true,
-            });
-          } catch { /* ignore */ }
-          ctx.S._onboardingArkStatus = undefined;
-          ctx.S._onboardingSetupState = undefined;
-          ctx.navigateWorkspace?.("home");
-        },
+        onclick: () => restartOnboardingWalkthrough(ctx),
       }, icon("spark", "sm"), t("onboard.wt.restart_btn"))));
   // Section ids are the tab ids used before the regrouping; settings-tabs.js
   // maps them onto the tabs below so old deep links still land on the panel.
@@ -3792,7 +3779,7 @@ export function renderSettings(host, ctx) {
     mobile: [mobilePanel],
     // Project (the "Just me" view of a page holds this person's values)
     markers: projectOnly([markerSettingsPanel(ctx, { registerSave, setDirty,
-      readOnly: !ctx.S.session?.local && ctx.S.session?.project_permission !== "admin" })]),
+      readOnly: !canCap(ctx.S.session, "manage_project") })]),
     lines: projectOnly([linesPanel(ctx)]),
     schedules: projectOnly([schedulesPanel(ctx)]),
     projectAgents: projectOnly([projectAgentsPanel]),
@@ -3811,8 +3798,10 @@ export function renderSettings(host, ctx) {
     data: projectOnly([exportPanel]),
     sessionUploads: projectOnly([sessionUploadsPanel]),
     blackbox: projectOnly([blackboxPanel]),
-    archiveProject: !demoProject && ctx.S.session?.project_permission === "admin" ? projectOnly([archivePanel(ctx)].filter(Boolean)) : [],
-    deleteProject: !demoProject && ctx.S.session?.project_permission === "admin" ? projectOnly([deleteProjectPanel]) : [],
+    // Admin-only, not manage_project (T-0571): archive/delete stay tied to
+    // project_permission === "admin" (isProjectAdmin), never a capability.
+    archiveProject: !demoProject && isProjectAdmin(ctx.S.session) ? projectOnly([archivePanel(ctx)].filter(Boolean)) : [],
+    deleteProject: !demoProject && isProjectAdmin(ctx.S.session) ? projectOnly([deleteProjectPanel]) : [],
     trash: projectOnly([trashPanel(ctx)]),
     // Invite links need accounts: project admins on a server with sign-in.
     members: projectOnly(canInvite ? [renderMembersPanel(ctx)] : []),

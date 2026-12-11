@@ -60,7 +60,20 @@ var (
 	inspectProcTree        = inspectSessionProcessTree
 	busyStaleGrace         = 45 * time.Second
 	busySubagentStaleGrace = 5 * time.Minute
+	// busyScanWindow bounds the transcript tail Busy() scans.  Live sub-agents
+	// and background tasks are in the tail; older entries are settled or, when
+	// still real, covered by the OS process tree below.  Without the bound a
+	// 150 MB session rescanned every item on each new line (T-0541).
+	busyScanWindow = 4000
 )
+
+// busyWindow returns the items Busy() scans: the last busyScanWindow.
+func busyWindow(items []*pyjson.Object) []*pyjson.Object {
+	if len(items) <= busyScanWindow {
+		return items
+	}
+	return items[len(items)-busyScanWindow:]
+}
 
 // watcherRe matches the ARK update watcher by its command or description.
 var watcherRe = regexp.MustCompile(`(?i)ark[-_ ]?watch|ark[-_ ]?server(?:\.exe)?["']?\s+agent\s+watch|/api/agent/v1/updates|agentwatch|ark_wake`)
@@ -421,7 +434,7 @@ func (m *Manager) Busy(s *Session) Busy {
 			if !reconciled && c.busyValid && c.busyOutOff == c.outOff && c.busyErrOff == c.errOff && c.busyItemsN == itemsN {
 				stats = c.busyStats
 			} else {
-				stats = busyStatsFromItems(c.b.items)
+				stats = busyStatsFromItems(busyWindow(c.b.items))
 				c.busyStats = stats
 				c.busyOutOff = c.outOff
 				c.busyErrOff = c.errOff

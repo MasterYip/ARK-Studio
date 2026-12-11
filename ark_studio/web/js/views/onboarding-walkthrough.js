@@ -26,9 +26,29 @@ import {
   readOnboardingRecord,
   saveOnboardingRecord,
 } from "../onboarding-flow-model.js";
-import { getUiMode } from "../ui-mode.js";
+import { guidanceKey, readGuidance } from "../guidance-model.js";
+import { getUiMode, setUiMode } from "../ui-mode.js";
 
 const POLL_MS = 5000;
+
+export function restartOnboardingWalkthrough(ctx) {
+  const user = ctx.S?.session?.user || "local";
+  try {
+    saveOnboardingRecord(localStorage, user, {
+      completedAt: null,
+      skippedArkAt: null,
+      projectPickedId: null,
+      tourPending: false,
+      forceShow: true,
+    });
+  } catch { /* ignore */ }
+  if (ctx.S) {
+    ctx.S._onboardingArkStatus = undefined;
+    ctx.S._onboardingSetupState = undefined;
+  }
+  setUiMode("simple", user);
+  ctx.navigateWorkspace?.("home");
+}
 
 export function setOnboardingLockAttr(locked) {
   const next = Boolean(locked);
@@ -62,8 +82,10 @@ export function currentOnboardingFlow(ctx, { arkStatus = undefined, setupState =
   const resolvedSetup = setupState !== undefined ? setupState : S._onboardingSetupState;
   const agents = S.overview?.agents;
   const agentConnected = Boolean(agents?.first_at || (Array.isArray(agents?.recent) && agents.recent.length > 0));
+  const uiMode = getUiMode(user, storage);
+  const guidance = readGuidance(storage, guidanceKey(user), uiMode);
   return computeOnboardingFlow({
-    uiMode: getUiMode(user, storage),
+    uiMode,
     langChosen: hasChosenLang(storage),
     arkStatus: resolvedArk,
     project: S.project || null,
@@ -73,6 +95,8 @@ export function currentOnboardingFlow(ctx, { arkStatus = undefined, setupState =
     needsSetupConfirm: Boolean(resolvedSetup && needsConfirm(resolvedSetup)),
     agentConnected,
     record: readOnboardingRecord(storage, user),
+    profile: S.profile || null,
+    guidanceStatus: guidance?.status || null,
     viewStep,
   });
 }
@@ -398,13 +422,15 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
       const title = nameInput.value.trim() || goal.split(/[?？.。\n]/)[0].trim().slice(0, 60);
       if (!title) {
         nameInput.focus();
-        toast(t("welcome.mine.required"), "err");
+        toast(t("onboard.wt.project.required"), "err");
         return;
       }
       busy = true;
       createBtn.disabled = true;
       try {
         const data = await api.createProject({ name: title, description: goal, template: "blank" });
+        const createdId = data?.summary?.id || null;
+        if (createdId) saveOnboardingRecord(storage, user, { projectPickedId: createdId });
         S._onboardingSetupState = null;
         ctx.applyBootstrap?.(data);
         if (goal) {
@@ -445,6 +471,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
               if (busy) return;
               busy = true;
               try {
+                if (p?.id) saveOnboardingRecord(storage, user, { projectPickedId: p.id });
                 S._onboardingSetupState = null;
                 viewingStep = null;
                 await ctx.switchProject?.(p);

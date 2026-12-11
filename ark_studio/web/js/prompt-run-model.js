@@ -17,7 +17,10 @@ import { sessionLaunchBlock } from "./session-model.js";
 export function canRunInArk({ project = null, session = null, entry = null } = {}) {
   if (!entry || !entry.id) return false;
   if (!project || project.demo || project.id === "ark-demo") return false;
-  return !sessionLaunchBlock({ permission: session?.project_permission || "", local: Boolean(session?.local) });
+  return !sessionLaunchBlock({
+    permission: session?.project_permission || "", local: Boolean(session?.local),
+    capabilities: session?.project_capabilities || null,
+  });
 }
 
 /** The Run dialog prefill for a card: its prompt as the start, the new session shown in the sidebar. */

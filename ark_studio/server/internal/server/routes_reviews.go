@@ -175,6 +175,7 @@ func (c *reqCtx) reviewReply(g *pyjson.Object, err error) error {
 	if err != nil {
 		return err
 	}
+	invalidateBoardCache()
 	out := pyjson.NewObject("review", g)
 	if w, ok := g.Get("warnings"); ok {
 		out.Set("warnings", w)

@@ -20,6 +20,7 @@ import { bodyMatchKey } from "./search-model.js";
 import { api } from "./api.js";
 import { openModal, toast } from "./components.js";
 import { isLocateShortcut, locateUnit } from "./locate-map.js";
+import { canCap } from "./capabilities.js";
 import {
   SEARCH_STORE_KEY, normalizeQuery, searchParams, queryError, groupResults, resultSummary,
   resultRows, nextMatch, moveRow, highlightSegments, matchPreview,
@@ -83,8 +84,8 @@ export function createSearchPanel(ctx, { onReplaced = null } = {}) {
       save();
     },
   }, icon("more", "sm"));
-  // Replace: people with write access only.
-  const canReplace = () => ctx.S?.session?.project_permission !== "read";
+  // Replace writes to project files (/api/workspace/replace): edit_files.
+  const canReplace = () => canCap(ctx.S?.session, "edit_files");
   const replaceInput = h("input", {
     class: "input wb-replace-input", type: "text", placeholder: t("search.replace_placeholder"), "aria-label": t("search.replace_placeholder"),
     value: query.replace, spellcheck: "false",

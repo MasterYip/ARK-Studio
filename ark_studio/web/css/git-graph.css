@@ -1,0 +1,360 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+/* Workbench Git Graph (official built-in view, disabled by default). */
+
+.gg-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--fs-ui);
+}
+
+.gg-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 8px 10px 6px;
+  border-bottom: 1px solid var(--line-soft);
+  flex: 0 0 auto;
+}
+
+.gg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 130px;
+  min-width: 0;
+  color: var(--sem-seen);
+  font-size: var(--fs-2xs);
+}
+
+.gg-field.gg-limit { flex: 0 0 74px; }
+.gg-select { width: 100%; min-width: 0; }
+.gg-spacer { flex: 1 1 auto; }
+
+.gg-toolbar .icon-btn {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+}
+
+.gg-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  padding: 2px 10px;
+  color: var(--sem-seen);
+  font-size: var(--fs-2xs);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.gg-sep { opacity: .55; }
+.gg-loading { display: inline-flex; align-items: center; gap: 4px; }
+
+.gg-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.gg-repo + .gg-repo { border-top: 1px solid var(--line); }
+
+.gg-repo-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--fs-sm);
+}
+
+.gg-repo-icon { color: var(--sem-seen); display: inline-flex; }
+.gg-repo-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.gg-repo-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-size: var(--fs-2xs);
+  font-family: var(--font-mono);
+}
+
+.gg-source {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--chip-bg);
+  color: var(--sem-seen);
+  font-size: var(--fs-2xs);
+}
+
+.gg-repo-path {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--sem-seen);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+}
+
+.gg-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.gg-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 26px;
+  padding: 0 8px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  color: var(--sem-seen);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-medium);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gg-table th .gg-col-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 3;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  box-shadow: inset -1px 0 0 var(--line-soft);
+}
+.gg-table th .gg-col-resizer:hover,
+body.gg-col-resizing .gg-col-resizer { background: color-mix(in srgb, var(--accent) 40%, transparent); }
+body.gg-col-resizing { cursor: col-resize; user-select: none; }
+
+.gg-table td {
+  height: 29px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line-soft);
+  vertical-align: middle;
+  font-size: var(--fs-sm);
+}
+
+.gg-graph-cell {
+  width: auto;
+  min-width: 70px;
+  padding: 0 4px 0 8px !important;
+  vertical-align: middle;
+  overflow-x: clip;
+  overflow-y: visible;
+  line-height: 0;
+}
+.gg-table td.gg-graph-cell { border-bottom-color: transparent; }
+.gg-table th.gg-graph-cell { line-height: normal; }
+
+.gg-graph { display: block; overflow: visible; }
+
+.gg-row { cursor: pointer; outline: none; }
+.gg-row:hover td { background: var(--bg2); }
+.gg-row:focus-visible td,
+.gg-row.on td { background: var(--accent-soft); }
+.gg-row:focus-visible td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+
+.gg-desc-cell { width: auto; overflow: hidden; }
+.gg-desc {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+.gg-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.gg-hash {
+  color: var(--sem-seen);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+}
+.gg-author, .gg-date, .gg-commit {
+  color: var(--sem-seen);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-2xs);
+}
+.gg-commit { text-align: right; }
+.gg-table th.gg-date, .gg-table th.gg-author, .gg-table th.gg-commit { text-align: left; }
+.gg-table th.gg-commit { text-align: right; }
+
+.gg-refs { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.gg-desc .gg-refs { flex-wrap: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.gg-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 180px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: var(--fs-2xs);
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gg-ref.branch { color: var(--sem-info); border-color: var(--sem-info-border); background: var(--sem-info-bg); }
+.gg-ref.tag { color: var(--sem-warn); border-color: var(--sem-warn-border); background: var(--sem-warn-bg); }
+
+.gg-lane { stroke: var(--gg-color, var(--accent)); }
+.gg-dot { fill: var(--gg-color, var(--accent)); stroke: var(--bg); stroke-width: 1.4; }
+.gg-dot-merge { fill: var(--bg); stroke: var(--gg-color, var(--accent)); stroke-width: 2; }
+.gg-lane-0 { --gg-color: var(--accent); }
+.gg-lane-1 { --gg-color: var(--green); }
+.gg-lane-2 { --gg-color: var(--amber); }
+.gg-lane-3 { --gg-color: var(--pink); }
+.gg-lane-4 { --gg-color: var(--blue); }
+.gg-lane-5 { --gg-color: var(--sem-comment); }
+.gg-lane-6 { --gg-color: var(--sem-warn); }
+.gg-lane-7 { --gg-color: var(--sem-ok); }
+
+.gg-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 14px;
+  color: var(--sem-seen);
+  font-size: var(--fs-sm);
+}
+.gg-empty.error { color: var(--sem-error); }
+.gg-empty .btn { margin-left: auto; }
+
+.gg-detail-host {
+  flex: 0 1 auto;
+  max-height: 42%;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  background: var(--bg2);
+}
+.gg-detail-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  color: var(--sem-seen);
+  font-size: var(--fs-2xs);
+}
+.gg-detail { padding: 8px 10px; }
+.gg-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+.gg-detail-repo { color: var(--sem-seen); font-size: var(--fs-2xs); margin-left: auto; }
+.gg-detail-subject { font-weight: var(--fw-semibold); margin-bottom: 6px; }
+.gg-detail-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 10px;
+  margin: 0;
+  font-size: var(--fs-2xs);
+}
+.gg-detail-grid dt { color: var(--sem-seen); }
+.gg-detail-grid dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.gg-parents { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.gg-parents code { font-size: var(--fs-2xs); }
+
+@media (max-width: 720px) {
+  .gg-author, .gg-refs-cell { display: none; }
+  .gg-repo-path { display: none; }
+}
+
+/* Full-screen floating Git Graph (the monitor/expand action). */
+body.gg-fs-open { overflow: hidden; }
+
+.gg-fs-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2.5vh 2.5vw;
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  backdrop-filter: blur(3px);
+}
+
+.gg-fs-dialog {
+  display: flex;
+  flex-direction: column;
+  width: 95vw;
+  height: 95vh;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .32);
+}
+
+.gg-fs-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg2);
+}
+
+.gg-fs-head b { font-size: var(--fs-sm); }
+.gg-fs-hint { color: var(--sem-seen); font-size: var(--fs-2xs); margin-left: auto; }
+.gg-fs-head .icon-btn { flex: 0 0 auto; }
+
+.gg-fs-dialog > .gg-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.gg-fs-dialog .gg-detail-host { max-height: 34%; }
+
+@media (max-width: 900px) {
+  .gg-fs-overlay { padding: 0; }
+  .gg-fs-dialog { width: 100vw; height: 100vh; border-radius: 0; border: 0; }
+}
+
+/* Stable branch colours (VS Code Source Control Graph palette). */
+.gg-color-0 { --gg-color: #3b82f6; }
+.gg-color-1 { --gg-color: #ec4899; }
+.gg-color-2 { --gg-color: #22c55e; }
+.gg-color-3 { --gg-color: #f59e0b; }
+.gg-color-4 { --gg-color: #8b5cf6; }
+.gg-color-5 { --gg-color: #ef4444; }
+.gg-color-6 { --gg-color: #14b8a6; }
+.gg-color-7 { --gg-color: #a16207; }

@@ -18,14 +18,17 @@ import {
   projectKeyState, enableToggle, taskBlocked,
 } from "../schedules-model.js";
 import { lineLabel, validLinePath, branchTopicEntries } from "../needs-model.js";
+import { canCap } from "../capabilities.js";
 
 export const LINES_SECTION = "lines";
 export const SCHEDULES_SECTION = "schedules";
 // Settings › Agents & AI › Assistant (project), where the key variable is named.
 export const PROJECT_ASSISTANT_SECTION = "projectAssistant";
 
-const canWrite = (ctx) => Boolean(ctx.S.session?.local) || ["write", "admin"].includes(ctx.S.session?.project_permission);
-const isAdmin = (ctx) => Boolean(ctx.S.session?.local) || ctx.S.session?.project_permission === "admin";
+// Suggest/apply line tags and rename a line: edit_graph. The branch prefix
+// is routine config: manage_project (T-0571).
+const canWrite = (ctx) => canCap(ctx.S.session, "edit_graph");
+const isAdmin = (ctx) => canCap(ctx.S.session, "manage_project");
 
 // ------------------------------------------------------------------ lines
 

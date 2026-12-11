@@ -58,4 +58,6 @@
     <string name="assistant_tn_agent_sessions">List sessions</string>
     <string name="assistant_tn_agent_status">Session status</string>
     <string name="assistant_tn_agent_message">Message session</string>
+    <string name="assistant_view_rich_preview">View diagram / math</string>
+    <string name="assistant_rich_preview_title">Diagram &amp; math</string>
 </resources>

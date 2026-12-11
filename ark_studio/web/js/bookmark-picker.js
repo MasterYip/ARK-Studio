@@ -26,9 +26,80 @@ import {
 } from "./bookmarks-model.js";
 import { currentUsername } from "./users.js";
 
-let openPopover = null; // { el, anchor, close }
+let openPopover = null; // { el, anchor, anchorKey, close, refresh }
 const FOLDER_DISCOVERY_TTL_MS = 45_000;
 const folderDiscoveryCache = new Map(); // scopeKey -> { ts, folders, promise }
+
+function readAttr(el, name) {
+  if (!el) return null;
+  if (typeof el.getAttribute === "function") return el.getAttribute(name);
+  return el.attrs?.[name] ?? null;
+}
+
+function closestEl(target, pred) {
+  let cur = target;
+  while (cur && typeof cur === "object") {
+    if (pred(cur)) return cur;
+    cur = cur.parentNode || null;
+  }
+  return null;
+}
+
+function deriveAnchorKey(anchor, unitUid = "") {
+  if (!anchor || typeof anchor !== "object") return "";
+  if (readAttr(anchor, "data-marker-add") !== null) {
+    return `marker-add:${unitUid || "multi"}`;
+  }
+  const sfAction = readAttr(anchor, "data-sf-action") || anchor.dataset?.sfAction || "";
+  if (sfAction === "toggle-marker") {
+    const uid = readAttr(anchor, "data-marker-uid") || anchor.dataset?.markerUid || unitUid || "";
+    return uid ? `sf-star:${uid}` : "";
+  }
+  return "";
+}
+
+function resolveTargetAnchorKey(target) {
+  const markerAdd = closestEl(target, (el) => readAttr(el, "data-marker-add") !== null);
+  if (markerAdd) {
+    const drawer = closestEl(markerAdd, (el) => String(el.className || "").split(/\s+/).includes("drawer")
+      || readAttr(el, "data-unit-uid") !== null);
+    const uid = drawer?.dataset?.unitUid || readAttr(drawer, "data-unit-uid") || "";
+    return `marker-add:${uid || "multi"}`;
+  }
+  const sfStar = closestEl(target, (el) => (readAttr(el, "data-sf-action") || el.dataset?.sfAction) === "toggle-marker");
+  if (sfStar) {
+    const uid = readAttr(sfStar, "data-marker-uid") || sfStar.dataset?.markerUid || "";
+    return uid ? `sf-star:${uid}` : "";
+  }
+  return "";
+}
+
+function findLiveAnchor(anchor, anchorKey) {
+  if (anchor && anchor.isConnected !== false) return anchor;
+  if (!anchorKey || typeof document?.querySelectorAll !== "function") return null;
+  if (anchorKey.startsWith("marker-add:")) {
+    const uid = anchorKey.slice("marker-add:".length);
+    for (const el of document.querySelectorAll("[data-marker-add]")) {
+      if (el.isConnected === false) continue;
+      if (resolveTargetAnchorKey(el) === anchorKey || uid === "multi") return el;
+    }
+    return null;
+  }
+  if (anchorKey.startsWith("sf-star:")) {
+    for (const el of document.querySelectorAll('[data-sf-action="toggle-marker"]')) {
+      if (el.isConnected === false) continue;
+      if (resolveTargetAnchorKey(el) === anchorKey) return el;
+    }
+  }
+  return null;
+}
+
+export function isBookmarkPickerOpenFor(anchor, unitUid = "") {
+  if (!anchor || !openPopover) return false;
+  if (openPopover.anchor === anchor) return true;
+  const nextKey = deriveAnchorKey(anchor, unitUid);
+  return Boolean(openPopover.anchor?.isConnected === false && nextKey && openPopover.anchorKey === nextKey);
+}
 
 export function invalidateBookmarkFolderDiscovery() {
   folderDiscoveryCache.clear();
@@ -136,30 +207,74 @@ function folderErrorText(errorCode) {
   }
 }
 
-function placePopover(el, anchor, point) {
+export function snapshotAnchorRect(anchor, point) {
+  if (anchor && anchor.isConnected !== false && typeof anchor.getBoundingClientRect === "function") {
+    const rect = anchor.getBoundingClientRect();
+    if (rect && (rect.width || rect.height || rect.left || rect.top || rect.right || rect.bottom)) {
+      return {
+        left: Number(rect.left) || 0,
+        top: Number(rect.top) || 0,
+        bottom: Number(rect.bottom) || 0,
+        right: Number(rect.right) || 0,
+      };
+    }
+  }
+  const x = Number(point?.x ?? 240);
+  const y = Number(point?.y ?? 160);
+  return { left: x, top: y, bottom: y, right: x };
+}
+
+export function computePopoverPlacement(anchorRect, viewport, popHeight) {
+  const vw = Number(viewport?.width) || 1280;
+  const vh = Number(viewport?.height) || 800;
+  const width = Math.min(340, vw - 16);
+  const left = Math.max(8, Math.min(Number(anchorRect?.left ?? 240), vw - width - 8));
+  const popH = Math.min(Number(popHeight) || 340, vh - 24);
+  const bottom = Number(anchorRect?.bottom ?? anchorRect?.top ?? 160);
+  const topAnchor = Number(anchorRect?.top ?? bottom);
+  const spaceBelow = vh - bottom - 8;
+  const spaceAbove = topAnchor - 8;
+  const top = (spaceBelow >= popH || spaceBelow >= spaceAbove)
+    ? Math.max(8, Math.min(vh - popH - 8, bottom + 6))
+    : Math.max(8, topAnchor - popH - 6);
+  return { left, top, width };
+}
+
+export function keepPopoverPlacement(placed, viewport, popHeight) {
+  const vw = Number(viewport?.width) || 1280;
+  const vh = Number(viewport?.height) || 800;
+  const width = Math.min(340, vw - 16);
+  const popH = Math.min(Number(popHeight) || 340, vh - 24);
+  const left = Math.max(8, Math.min(Number(placed.left), vw - width - 8));
+  const top = Math.max(8, Math.min(Number(placed.top), vh - popH - 8));
+  return { left, top, width };
+}
+
+function applyPopoverPlacement(el, pos) {
+  el.style.width = `${pos.width}px`;
+  el.style.left = `${pos.left}px`;
+  el.style.top = `${pos.top}px`;
+  el.style.bottom = "";
+  return pos;
+}
+
+function placePopover(el, anchorRect) {
   const vw = window.innerWidth || 1280;
   const vh = window.innerHeight || 800;
-  const w = Math.min(340, vw - 16);
-  el.style.width = `${w}px`;
-  const r = anchor?.getBoundingClientRect
-    ? anchor.getBoundingClientRect()
-    : {
-      left: Number(point?.x ?? 240),
-      top: Number(point?.y ?? 160),
-      bottom: Number(point?.y ?? 160),
-    };
-  const left = Math.max(8, Math.min(r.left, vw - w - 8));
-  el.style.left = `${left}px`;
-  el.style.top = "0px";
+  const width = Math.min(340, vw - 16);
+  el.style.width = `${width}px`;
   el.style.bottom = "";
-  const popH = Math.min(el.offsetHeight || 340, vh - 24);
-  const spaceBelow = vh - r.bottom - 8;
-  const spaceAbove = r.top - 8;
-  if (spaceBelow >= popH || spaceBelow >= spaceAbove) {
-    el.style.top = `${Math.min(vh - popH - 8, r.bottom + 6)}px`;
-  } else {
-    el.style.top = `${Math.max(8, r.top - popH - 6)}px`;
-  }
+  const pos = computePopoverPlacement(anchorRect, { width: vw, height: vh }, el.offsetHeight || 340);
+  return applyPopoverPlacement(el, pos);
+}
+
+function stabilizePopover(el, placed) {
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 800;
+  const width = Math.min(340, vw - 16);
+  el.style.width = `${width}px`;
+  const pos = keepPopoverPlacement(placed, { width: vw, height: vh }, el.offsetHeight || 340);
+  return applyPopoverPlacement(el, pos);
 }
 
 function folderPresence(nodes, tag) {
@@ -235,7 +350,7 @@ export function mountBookmarkPicker(container, {
         if (!hasAny) return;
         await applyChange(removeMarkersChange(resolveNodes()));
         notifyChanged(onCatalogChanged);
-        render();
+        if (container.isConnected) render();
       },
     }, icon("trash", "sm"), t("bookmarks.clear_all"));
 
@@ -274,7 +389,7 @@ export function mountBookmarkPicker(container, {
             const change = curState === "all" ? { add: [], remove: [tag] } : { add: [tag], remove: [] };
             await applyChange(change);
             notifyChanged(onCatalogChanged);
-            render();
+            if (container.isConnected) render();
           },
         },
           h("span", { class: "bm-folder-glyph", "aria-hidden": "true" }, icon("folder", "xs")),
@@ -313,7 +428,7 @@ export function mountBookmarkPicker(container, {
         await applyChange({ add: [targetTag], remove: [] });
       }
       notifyChanged(onCatalogChanged);
-      render();
+      if (container.isConnected) render();
     };
 
     input.addEventListener("input", () => {
@@ -366,7 +481,7 @@ export function mountBookmarkPicker(container, {
           onclick: async () => {
             await applyChange(toggleMarkerChange(resolveNodes(), marker.tag));
             notifyChanged(onCatalogChanged);
-            render();
+            if (container.isConnected) render();
           },
         }, h("span", { class: "bm-marker-glyph" }, markerIconEl(marker, "bm-mk-ic")));
       });
@@ -412,7 +527,7 @@ export function openBookmarkPicker({
   onCatalogChanged = null,
 } = {}) {
   if ((!anchor && !point) || typeof document === "undefined") return null;
-  if (anchor && openPopover && openPopover.anchor === anchor) {
+  if (anchor && isBookmarkPickerOpenFor(anchor, unitUid)) {
     closeBookmarkPicker();
     return null;
   }
@@ -427,19 +542,38 @@ export function openBookmarkPicker({
     onmousedown: (e) => e.stopPropagation(),
   });
 
+  const anchorKey = deriveAnchorKey(anchor, unitUid);
+  let anchorRect = snapshotAnchorRect(anchor, point);
+  let placed = null;
+
   const onDocDown = (e) => {
-    if (!pop.contains(e.target) && (!anchor || !anchor.contains(e.target))) closeBookmarkPicker();
+    if (pop.contains(e.target)) return;
+    if (anchor && anchor.isConnected !== false && anchor.contains(e.target)) return;
+    if (anchorKey && anchor?.isConnected === false) {
+      const targetKey = resolveTargetAnchorKey(e.target);
+      if (targetKey && targetKey === anchorKey) return;
+    }
+    closeBookmarkPicker();
   };
   const onDocKey = (e) => {
     if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
+      const focusTarget = findLiveAnchor(anchor, anchorKey);
       closeBookmarkPicker();
-      anchor?.focus?.();
+      focusTarget?.focus?.();
     }
   };
   const onViewport = () => {
-    if (!anchor || document.body.contains(anchor)) placePopover(pop, anchor, point);
-    else closeBookmarkPicker();
+    const liveAnchor = findLiveAnchor(anchor, anchorKey);
+    if (liveAnchor && document.body.contains(liveAnchor)) {
+      anchorRect = snapshotAnchorRect(liveAnchor, point);
+      placed = placePopover(pop, anchorRect);
+    } else if (placed) {
+      placed = stabilizePopover(pop, placed);
+    } else {
+      closeBookmarkPicker();
+    }
   };
 
   document.body.appendChild(pop);
@@ -453,7 +587,9 @@ export function openBookmarkPicker({
     applyChange,
     onCatalogChanged,
     onClose: () => closeBookmarkPicker(),
-    onAfterRender: () => placePopover(pop, anchor, point),
+    onAfterRender: () => {
+      placed = placed ? stabilizePopover(pop, placed) : placePopover(pop, anchorRect);
+    },
     showCloseButton: true,
   });
 
@@ -468,6 +604,6 @@ export function openBookmarkPicker({
   document.addEventListener("keydown", onDocKey, true);
   window.addEventListener("resize", onViewport);
 
-  openPopover = { el: pop, anchor, close: cleanup, refresh: render };
+  openPopover = { el: pop, anchor, anchorKey, close: cleanup, refresh: render };
   return openPopover;
 }

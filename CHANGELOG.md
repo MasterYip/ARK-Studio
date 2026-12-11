@@ -6,6 +6,30 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.3.10] - 2026-12-11
+
+### Added
+
+- **Official read-only Git Graph view (`T-0559`)**: added a default-off project Git graph endpoint and VS Code-style SVG swimlane view with stable branch colors, resizable columns, and full-screen toolbar.
+- **Unified 3-axis RBAC permission matrix & frontend gates (`T-0571`)**: aligned project, capability, and role permissions across server endpoints and Web UI gates with a multi-role test suite.
+- **Invited account onboarding auto-trigger & profile sync (`T-0565`)**: automatically triggers Phase 1 onboarding for newly invited accounts (`<= 7d`), syncs completion across devices via user profile, retires the legacy welcome modal, and fixes the command-palette onboarding trigger.
+- **Android default native Simple UI (`T-0570`)**: defaults direct-channel Android launches to the native Simple Mode experience (`versionCode 91` · `2.3.10`).
+- **Promo video 3D node-sea backdrop (`T-0566`)**: replaced text-insert promo footage with an APK 3D node-sea backdrop.
+
+### Performance
+
+- **Bounded live transcript & Busy scans for oversized sessions (`T-0541`)**: capped live transcript tail reads and Busy scanning for oversized agent sessions while preserving native agent context intact.
+- **Android ARK Assistant instant-open & smooth scrolling (`T-0575`, `vc91`)**: added instant-open Assistant loading state, windowed jank-free message scrolling, fixed Assistant new-message fetching, OverScroller snap-back, and badge pool starvation.
+
+### Fixed
+
+- **Raised default Claude stream concurrency limits (`T-0580`)**: increased default stream concurrency ceilings to `StreamMax=64` and `StreamMaxPerUser=32`.
+- **Bookmark picker popover position lock (`T-0578`)**: kept the bookmark picker popover anchored in place when toggling markers.
+- **Mobile modal z-index above task drawers (`T-0553`)**: raised `.modal-backdrop` and `.toast-wrap` z-index above mobile task drawers so modals and toasts are never obscured.
+- **Android 3-button / gesture nav back & double-back to server list (`T-0557`)**: detected system back navigation mode and unified double-back-to-server-list behavior across workspace activities with a clean text-only hint pill.
+- **Review group reopen & mobile/Web immediate feed refresh (`T-0573`)**: single-unit resubmission on sent-back review groups now inherits original `review_kind` and automatically reopens the group into the next round once all sent-back members return to review, invalidates `/api/me/board` cache immediately, and surfaces live badge updates / top-of-feed auto-apply / scrolled refresh pill across Web and Android Home feeds.
+- **Decision composer placeholder copy (`73225d2d`)**: refined decision composer placeholder wording.
+
 ## [2.3.9] - 2026-12-10
 
 ### Changed

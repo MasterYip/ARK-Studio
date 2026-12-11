@@ -150,6 +150,8 @@ func init() {
 		exact(branchesPath, (*reqCtx).branchesGet),
 		exact(branchSuggestPath, (*reqCtx).branchSuggestGet),
 		exact(branchTopicPath, (*reqCtx).branchTopicGet),
+		// Go only (routes_gitgraph.go: Git Graph, read-only).
+		exact(gitGraphPath, (*reqCtx).gitGraphGet),
 		// Go only (routes_schedules.go: scheduled Assistant tasks).
 		exact(schedulesPath, (*reqCtx).schedulesGet),
 		exact(scheduleTranscript, (*reqCtx).scheduleTranscriptGet),

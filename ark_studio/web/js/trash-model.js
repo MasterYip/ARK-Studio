@@ -5,6 +5,8 @@
 // brings it back with its links, deleting permanently removes it.  Pure
 // helpers so tests can check them without a DOM.
 
+import { canCap } from "./capabilities.js";
+
 /**
  * Display name of the actor who deleted a node: "human:alice" -> "alice",
  * "agent:ana/claude" -> "claude"; the local owner, task agents and unnamed
@@ -26,7 +28,12 @@ export function withoutUnits(units, uids) {
   return (units || []).filter((unit) => !drop.has(String(unit.uid)));
 }
 
-/** Whether this session may restore or permanently delete (write access). */
+/** Whether this session may restore or permanently delete a node (edit_graph). */
 export function canEditTrash(session) {
-  return session?.project_permission !== "read";
+  return canCap(session, "edit_graph");
+}
+
+/** Whether this session may empty the entire recycle bin (DELETE /api/trash needs edit_graph + edit_files). */
+export function canEmptyTrash(session) {
+  return canCap(session, "edit_graph") && canCap(session, "edit_files");
 }

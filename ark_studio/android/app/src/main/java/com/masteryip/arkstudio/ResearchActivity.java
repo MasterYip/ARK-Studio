@@ -125,6 +125,14 @@ public final class ResearchActivity extends BaseActivity {
         }
         buildWorkspaceFrame(
                 getString(R.string.shell_research), MobileWorkspaceBar.Workspace.RESEARCH);
+        if (isWorkspaceFrame() && ref.isEmpty()) {
+            getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    handleBackToServerList();
+                }
+            });
+        }
         setSubtitle(session.projectName);
         setWorkspaceTabs(
                 new int[] {

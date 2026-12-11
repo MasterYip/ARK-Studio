@@ -256,7 +256,7 @@ func TestAntigravityTaskScanSessionDedupAndPostTurn(t *testing.T) {
 	// Live scan 1 emits 1 event; live scan 2 with no change emits nothing.
 	m.antigravityTasksScan(s, testAgyConvID, geminiDir, true)
 	m.antigravityTasksScan(s, testAgyConvID, geminiDir, true)
-	entries, _, _ := readNewEntries(s, "stdout", 0)
+	entries, _, _, _ := readNewEntries(s, "stdout", 0)
 	if len(entries) != 1 {
 		t.Fatalf("expected 1 deduplicated live event, got %d", len(entries))
 	}
@@ -269,7 +269,7 @@ func TestAntigravityTaskScanSessionDedupAndPostTurn(t *testing.T) {
 	// New log output triggers a 2nd live event.
 	appendFileLine(t, task14Log, "GET /health 200")
 	m.antigravityTasksScan(s, testAgyConvID, geminiDir, true)
-	entries, _, _ = readNewEntries(s, "stdout", 0)
+	entries, _, _, _ = readNewEntries(s, "stdout", 0)
 	if len(entries) != 2 {
 		t.Fatalf("expected 2 live events after log update, got %d", len(entries))
 	}
@@ -281,7 +281,7 @@ func TestAntigravityTaskScanSessionDedupAndPostTurn(t *testing.T) {
 	// Post-turn scan settles running task to stopped and deduplicates repeated calls.
 	m.antigravityTasksScan(s, testAgyConvID, geminiDir, false)
 	m.antigravityTasksScan(s, testAgyConvID, geminiDir, false)
-	entries, _, _ = readNewEntries(s, "stdout", 0)
+	entries, _, _, _ = readNewEntries(s, "stdout", 0)
 	if len(entries) != 3 {
 		t.Fatalf("expected 3 total events after post-turn scan, got %d", len(entries))
 	}

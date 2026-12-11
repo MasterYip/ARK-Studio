@@ -455,18 +455,13 @@ export function fileViewKind(path = "", mime = "") {
 }
 
 // ------------------------------------------------------------ launch block
-// Whether this person may start or steer agent sessions here (D-0043/D-0044):
-// the server's "launch" block of GET /api/agent-sessions/presets, or a
-// read-only project grant before that loads.  null = allowed; otherwise
-// { code, message } for the disabled Run button and composer.
-export function sessionLaunchBlock({ permission = "", local = false, launch = null } = {}, { t = enText } = {}) {
-  if (launch && launch.allowed === false) {
-    return { code: launch.code || "", message: launch.message || t("session.launch.read_only") };
-  }
-  if (!local && permission === "read") {
-    return { code: "SESSION_WRITE_REQUIRED", message: t("session.launch.read_only") };
-  }
-  return null;
+// Whether this person may start or steer agent sessions here (D-0043/D-0044,
+// T-0571: `capabilities.run_agents` when loaded, else `permission`).
+export function sessionLaunchBlock({ permission = "", local = false, launch = null, capabilities = null } = {}, { t = enText } = {}) {
+  if (launch && launch.allowed === false) return { code: launch.code || "", message: launch.message || t("session.launch.read_only") };
+  if (local) return null;
+  const allowed = capabilities && typeof capabilities.run_agents === "boolean" ? capabilities.run_agents : permission !== "read";
+  return allowed ? null : { code: "SESSION_WRITE_REQUIRED", message: t("session.launch.read_only") };
 }
 
 // ------------------------------------------------------------ composer state

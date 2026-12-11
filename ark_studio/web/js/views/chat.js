@@ -388,6 +388,11 @@ export function renderChat(host, ctx) {
         column.appendChild(h("div", { class: "chat-error" }, icon("alert", "sm"), st.error));
         return;
       }
+      if (!st.loaded) {
+        column.appendChild(h("div", { class: "loading chat-loading", role: "status", "aria-live": "polite" },
+          t("action.loading")));
+        return;
+      }
       column.append(h("div", { class: "chat-empty" },
         h("div", { class: "chat-empty-icon" }, icon("sparkles")),
         h("h2", null, t("chat.empty_title")),
@@ -484,13 +489,34 @@ export function renderChat(host, ctx) {
     context.navigate("settings");
   }
 
+  let disposed = false;
+  let sideRendered = false;
+  let initialMountRaf = 0;
+  let focusTimer = 0;
+
+  function ensureSideRendered() {
+    if (sideRendered) return;
+    sideRendered = true;
+    renderTools();
+    renderSuggestions();
+  }
+
+  function cancelInitialMount() {
+    if (!initialMountRaf) return;
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(initialMountRaf);
+    else clearTimeout(initialMountRaf);
+    initialMountRaf = 0;
+  }
+
   const unsub = subscribeAssistantStore((change, st) => {
-    if (!page.isConnected) {
+    if (disposed || !page.isConnected) {
       unsub();
       return;
     }
     syncComposerState();
     if (change.type === "loaded") {
+      cancelInitialMount();
+      ensureSideRendered();
       visibleCount = ASSISTANT_INITIAL_VISIBLE;
       renderHarness();
       renderThread({ toBottom: true });
@@ -498,6 +524,8 @@ export function renderChat(host, ctx) {
       visibleCount = ASSISTANT_INITIAL_VISIBLE;
       renderThread();
     } else if (change.type === "error") {
+      cancelInitialMount();
+      ensureSideRendered();
       renderThread();
     } else if (change.type === "meta") {
       renderHarness();
@@ -507,12 +535,14 @@ export function renderChat(host, ctx) {
     } else if (change.type === "live_start") {
       if (change.userMessage) {
         column.querySelector(".chat-empty")?.remove();
+        column.querySelector(".chat-loading")?.remove();
         column.appendChild(messageEl(change.userMessage));
         visibleCount += 1;
       }
       if (!live) mountLiveBubble(st.liveEvents);
     } else if (change.type === "append_message" && change.message) {
       column.querySelector(".chat-empty")?.remove();
+      column.querySelector(".chat-loading")?.remove();
       visibleCount += 1;
       if (live?.el && live.el.parentNode === column) {
         column.insertBefore(messageEl(change.message), live.el);
@@ -553,16 +583,35 @@ export function renderChat(host, ctx) {
     }
   });
 
+  // Paint shell + explicit loading state on frame 1, then mount heavy history after rAF.
   renderHarness();
-  renderTools();
-  renderSuggestions();
   syncComposerState();
-  renderThread({ toBottom: true });
-  setTimeout(() => composer.focus(), 30);
+  column.appendChild(h("div", { class: "loading chat-loading", role: "status", "aria-live": "polite" },
+    t("action.loading")));
+
+  const scheduleMount = typeof requestAnimationFrame === "function"
+    ? requestAnimationFrame
+    : (fn) => setTimeout(fn, 0);
+  initialMountRaf = scheduleMount(() => {
+    initialMountRaf = 0;
+    if (disposed || !page.isConnected) return;
+    ensureSideRendered();
+    renderThread({ toBottom: true });
+  });
+
+  if (!phone) {
+    focusTimer = setTimeout(() => {
+      focusTimer = 0;
+      if (!disposed && page.isConnected) composer.focus();
+    }, 30);
+  }
 
   loadAssistantSession(ctx, { force: !getAssistantState().busy }).catch(() => {});
 
   return () => {
+    disposed = true;
+    cancelInitialMount();
+    if (focusTimer) clearTimeout(focusTimer);
     live?.response?.destroy?.();
     unsub();
     host.classList.remove("chat-page");

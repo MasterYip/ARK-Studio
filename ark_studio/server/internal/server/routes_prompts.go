@@ -63,24 +63,24 @@ func promptScope(v any) (string, error) {
 // promptsRequire checks the access a scope needs to write and that a person
 // is known; it returns the project.  A person's own prompts need only read
 // access (they are theirs, not the project's); an agent needs a token that
-// may write; the project's prompts need a project admin.
+// may write; the project's prompts need manage_project.
 func (c *reqCtx) promptsRequire(scope string, agent bool) (*project.Project, error) {
 	level := "read"
 	if agent {
 		level = "write"
 	}
-	if scope == promptlib.ScopeProj && !agent {
-		level = "admin"
-	}
 	p, err := c.require(level)
-	if err == nil && agent && scope == promptlib.ScopeProj && c.app.Auth() != nil {
-		// Agent tokens go up to write; the person behind it must be a
-		// project admin.
-		err = c.checkProjectAccess(p, "admin")
+	if err == nil && scope == promptlib.ScopeProj {
+		// The project's prompts are routine configuration (D-0366).
+		if !c.personManagesProject(p) {
+			err = apiErr(403, "project", "")
+		} else if err = c.refuseArchivedWrite(p, "write"); err != nil {
+			return nil, err
+		}
 	}
 	if err != nil {
 		if scope == promptlib.ScopeProj {
-			return nil, apiErr(403, "Only a project admin can change the project's prompts.", "PROMPT_PROJECT_ADMIN")
+			return nil, apiErr(403, "Only a project manager can change the project's prompts.", "PROMPT_PROJECT_ADMIN")
 		}
 		return nil, err
 	}
@@ -126,14 +126,10 @@ func (c *reqCtx) promptsPayload(p *project.Project) (*pyjson.Object, error) {
 	if list, ok := pers.Pins[p.ID()]; ok {
 		pins = append([]string{}, list...)
 	}
-	_, adminErr := c.require("admin")
-	if adminErr != nil && c.token != nil && c.app.Auth() != nil {
-		// Agent tokens go up to write; what counts is the person's role.
-		adminErr = c.checkProjectAccess(p, "admin")
-	}
+	canEdit := c.personManagesProject(p)
 	return toObject(promptsReply{
 		Personal: promptlib.Listed(pers.Prompts, promptlib.ScopeUser), Project: promptlib.Listed(proj.Prompts, promptlib.ScopeProj),
-		Pins: pins, CanEditProject: adminErr == nil, RulesVersion: c.rulesVersion(p),
+		Pins: pins, CanEditProject: canEdit, RulesVersion: c.rulesVersion(p),
 		Version: promptlib.LibraryVersion(pers.Prompts, proj.Prompts), Placeholders: promptlib.Placeholders,
 		Limits: map[string]int{"prompts": promptlib.MaxPrompts, "pins": promptlib.MaxPins},
 	})
@@ -339,4 +335,18 @@ func (c *reqCtx) agentPromptsPost(path string, body *pyjson.Object) (bool, error
 	c.ok(pyjson.NewObject("prompt", obj, "warnings", toAnyList(warnings), "rules_version", c.rulesVersion(p),
 		"hint", "The prompt is in ARK → Home → More prompts; the person pins it to show it on Home."))
 	return true, nil
+}
+
+// personManagesProject reports whether the person behind the request holds
+// manage_project.  A write-scoped agent token counts as its person, as it did
+// for the admin check; a paired phone does not (D-0366).
+func (c *reqCtx) personManagesProject(p *project.Project) bool {
+	if c.app.Auth() == nil {
+		return true
+	}
+	if c.token == nil {
+		return c.projectCapsFor(p.ID()).ManageProject
+	}
+	caps, err := c.app.Org.ProjectCapabilities(c.ctx, c.actor(), p.ID())
+	return err == nil && caps.ManageProject
 }

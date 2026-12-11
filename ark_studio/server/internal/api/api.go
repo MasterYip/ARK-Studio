@@ -35,6 +35,10 @@ type Ctx interface {
 	// Require is Handler._require_project(level): the request's project when
 	// the viewer has the permission ("read", "write", "admin").
 	Require(level string) (*project.Project, error)
+	// HasCap reports whether the caller holds the atomic project capability.
+	HasCap(cap string) bool
+	// RequireCap enforces the atomic project capability (403 CAPABILITY_FORBIDDEN).
+	RequireCap(cap string) error
 	// Actor is the signed-in user name ("" in local mode).
 	Actor() string
 	// ReadJSON reads the request body as a JSON object (_read_json).

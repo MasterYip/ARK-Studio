@@ -63,10 +63,12 @@ func (h Handlers) connectOpts(c api.Ctx, p *project.Project) resdom.ConnectOpts 
 	return opts
 }
 
-// isAdmin: the viewer may change the project's shared machine records.
+// isAdmin: the viewer may change the project's shared machine records (manage_project, D-0366).
 func isAdmin(c api.Ctx) bool {
-	_, err := c.Require("admin")
-	return err == nil
+	if _, err := c.Require("read"); err != nil {
+		return false
+	}
+	return c.HasCap("manage_project")
 }
 
 var reDevice = api.PyRe(`/api/resources/devices/([^/]+)`, true)

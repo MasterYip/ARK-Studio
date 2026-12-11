@@ -961,7 +961,7 @@ export const api = {
   // Board and Home support panel (support-panel.js); kept 10 s by the server.
   projectSupport: () => request("/api/project/support", { noCache: true }),
   // Lines of work (branch:<name> tags; store/branches.go); kept per project revision by the server.
-  branches: () => request("/api/project/branches", { noCache: true }),
+  branches: () => request("/api/project/branches", { noCache: true }), gitGraph: (limit = 100) => request(`/api/project/git-graph${qs({ limit })}`, { noCache: true }),
   // Scheduled Assistant tasks (routes_schedules.go).
   schedules: () => request("/api/project/schedules", { noCache: true }),
   schedulesPost: (body) => request("/api/project/schedules", { method: "POST", body }),

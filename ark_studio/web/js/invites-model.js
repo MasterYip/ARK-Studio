@@ -4,6 +4,8 @@
 // the Join dialog (invites.js).  Labels are returned as i18n keys with
 // parameters, so the model needs no DOM and no loaded dictionary.
 
+import { canCap } from "./capabilities.js";
+
 export const INVITE_PERMISSIONS = ["read", "write", "admin"];
 export const CAPABILITY_KEYS = ["edit_graph", "edit_files", "run_agents", "use_gpu", "manage_project", "manage_members"];
 export const DEFAULT_CAPABILITIES = {
@@ -135,10 +137,7 @@ export function joinModel(preview) {
 export function canManageInvites(session, project) {
   if (!session || session.local) return false;
   if (project?.demo || project?.id === "ark-demo") return false;
-  if (session.project_capabilities && typeof session.project_capabilities.manage_members === "boolean") {
-    return session.project_capabilities.manage_members;
-  }
-  return session.project_permission === "admin";
+  return canCap(session, "manage_members");
 }
 
 const ROLE_RANK = { viewer: 0, member: 1, admin: 2, owner: 3 };

@@ -18,6 +18,8 @@ import (
 //	  and the tag shortcuts;
 //	prefs.guidance = {"status": "new"|"paused"|"dismissed"|"completed", "step": n}
 //	  the guided tour's progress (web/js/guidance-model.js);
+//	prefs.onboarding = {"completed_at": "<iso-timestamp>"}
+//	  Phase 1 setup walkthrough completion marker (web/js/onboarding-flow-model.js);
 //	prefs.editor = {"view_first": bool, "auto_reveal": bool, "sync_scroll": bool}
 //	  how the Editor opens files, reveals them in the Explorer and syncs
 //	  source and preview scrolling (web/js/synced-switches.js);
@@ -131,6 +133,30 @@ func GuidancePrefs(value any) (*pyjson.Object, error) {
 		return nil, SyncPrefsError{"guidance step is out of range"}
 	}
 	return pyjson.NewObject("status", status, "step", step), nil
+}
+
+// OnboardingPrefs validates prefs.onboarding (Phase 1 setup walkthrough state)
+// and returns its stored form.
+func OnboardingPrefs(value any) (*pyjson.Object, error) {
+	v, ok := value.(*pyjson.Object)
+	if !ok || !onlyKeys(v, "completed_at") {
+		return nil, SyncPrefsError{"onboarding must be an object with completed_at"}
+	}
+	out := pyjson.NewObject()
+	switch raw := v.Value("completed_at").(type) {
+	case nil:
+	case string:
+		s := strings.TrimSpace(raw)
+		if s != "" {
+			if !visibleText(s, 64) {
+				return nil, SyncPrefsError{"onboarding completed_at is invalid"}
+			}
+			out.Set("completed_at", s)
+		}
+	default:
+		return nil, SyncPrefsError{"onboarding completed_at must be a string"}
+	}
+	return out, nil
 }
 
 // Switches of prefs.editor and prefs.experiments.

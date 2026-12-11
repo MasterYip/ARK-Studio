@@ -201,3 +201,60 @@ func TestReviewKindHTTPRoutes(t *testing.T) {
 		t.Fatalf("agentwatch approval update missing fields: %s", upd.raw)
 	}
 }
+
+// T-0573: Partial send-back followed by unit resubmission or group resubmission
+// immediately invalidates /api/me/board cache (no 4s stale window) and surfaces
+// the reopened approval review group on /api/me/board without ?fresh=1.
+func TestReviewGroupPartialSendBackInvalidatesBoardCache(t *testing.T) {
+	app := homeApp(t)
+	homeCreate(t, app, "GroupCache", "")
+	agent := agentHeaders(app)
+
+	c1 := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/units", map[string]any{
+		"type": "task", "title": "File A", "body": "# Plan\nA v1", "status": "open",
+	}, agent), "create A")
+	u1 := c1.body["unit"].(map[string]any)["uid"].(string)
+	c2 := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/units", map[string]any{
+		"type": "task", "title": "File B", "body": "# Plan\nB v1", "status": "open",
+	}, agent), "create B")
+	u2 := c2.body["unit"].(map[string]any)["uid"].(string)
+
+	rg := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/reviews", map[string]any{
+		"title": "Two-file plan approval", "review_kind": "approval",
+		"review_note": "Check [A](" + u1 + "#plan) and [B](" + u2 + "#plan).",
+		"members": []any{u1, u2},
+	}, agent), "create group")
+	ref := rg.body["review"].(map[string]any)["id"].(string)
+
+	// Partial send-back: accept u1, send back u2.
+	mustOK(t, gpuCall(t, app, "POST", "/api/reviews/"+ref+"/decide", map[string]any{
+		"action": "accept", "note": "Revise B", "members": map[string]any{u2: "send_back"},
+	}, nil), "partial send-back")
+
+	// Prime /api/me/board cache while group is sent-back (should NOT contain ref).
+	b1 := mustOK(t, gpuCall(t, app, "GET", "/api/me/board", nil, nil), "me/board while sent-back")
+	if strings.Contains(b1.raw, ref) {
+		t.Fatalf("sent-back group should not appear in /api/me/board: %s", b1.raw)
+	}
+
+	// Agent revises u2 and only patches u2 to status=review (no review_kind, no explicit group resubmit).
+	mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/units/"+u2, map[string]any{
+		"body": "# Plan\nB v2 revised", "status": "review", "review_note": "Revised [Plan](#plan) as requested.",
+	}, agent), "resubmit u2")
+
+	// Immediately read /api/me/board WITHOUT ?fresh=1 (within 4s boardCacheTTL):
+	// cache must have been invalidated and RG must reappear as approval!
+	b2 := mustOK(t, gpuCall(t, app, "GET", "/api/me/board", nil, nil), "me/board after resubmit")
+	var found map[string]any
+	for _, pr := range b2.body["projects"].([]any) {
+		groups := pr.(map[string]any)["groups"].(map[string]any)
+		for _, it := range groups["review"].([]any) {
+			if m := it.(map[string]any); m["uid"] == ref {
+				found = m
+			}
+		}
+	}
+	if found == nil || found["review_kind"] != "approval" || found["kind"] != "review_group" {
+		t.Fatalf("reopened approval group missing from cached /api/me/board: %s", b2.raw)
+	}
+}

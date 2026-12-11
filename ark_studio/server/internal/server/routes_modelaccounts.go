@@ -964,10 +964,7 @@ func (c *reqCtx) projectModelAccountsPayload() (*pyjson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	perm, err := c.projectPermissionFor(p)
-	if err != nil {
-		return nil, err
-	}
+	canEdit := c.refuseArchivedWrite(p, "write") == nil && c.projectCapsFor(p.ID()).ManageProject
 	isolated := false
 	if got, err := c.app.sessionLinuxFor(c.ctx, c.actor()); err == nil && got.Account != "" {
 		isolated = true
@@ -977,10 +974,10 @@ func (c *reqCtx) projectModelAccountsPayload() (*pyjson.Object, error) {
 	for _, a := range c.usableAccounts(d, c.actor(), p.ID(), "") {
 		accounts = append(accounts, a.Option(modelaccounts.LoginOf(root, a, modelAccountEnv), isolated))
 	}
-	// Defaults a project admin may choose from: the accounts open to the
+	// Defaults a project manager may choose from: the accounts open to the
 	// project, whoever uses them.
 	choices := []any{}
-	if perm == "admin" {
+	if canEdit {
 		for _, a := range d.Accounts {
 			if modelaccounts.Allowed(a, "", p.ID(), true, false) {
 				choices = append(choices, pyjson.NewObject("id", a.ID, "label", a.Label, "harness", a.Harness, "method", a.Method))
@@ -1006,7 +1003,7 @@ func (c *reqCtx) projectModelAccountsPayload() (*pyjson.Object, error) {
 		serverDefaults.Set(h, pyjson.NewObject("id", d.ServerDefaults[h], "label", label))
 	}
 	return pyjson.NewObject("accounts", accounts, "choices", choices, "defaults", defaults,
-		"server_defaults", serverDefaults, "can_edit", perm == "admin", "isolated", isolated), nil
+		"server_defaults", serverDefaults, "can_edit", canEdit, "isolated", isolated), nil
 }
 
 func (c *reqCtx) projectModelAccountsGet() error {
@@ -1022,7 +1019,7 @@ func (c *reqCtx) projectModelAccountsPost() error {
 	if c.token != nil || c.agentToken() != "" || c.taskReadSession() != nil {
 		return apiErr(403, "Agent and task tokens cannot change the project's model accounts.", "AGENT_TOKEN_FORBIDDEN")
 	}
-	p, err := c.require("admin")
+	p, err := c.requireManage()
 	if err != nil {
 		return err
 	}

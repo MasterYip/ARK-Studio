@@ -34,6 +34,11 @@ import {
 import { createBookmarksPanelController } from "../feed/feed-bookmarks-view.js"; import { createVisibleUnitHydrator } from "../feed/feed-hydrator.js";
 import { createHistoryPanelController } from "../feed/feed-history-view.js";
 import { renderUtilityChannelTabs } from "../feed/feed-marker-filter.js";
+import {
+  KIND_TONE, aiToolLabel, unitStatusLabel, highlightSearchText, coverPaletteFor,
+  kindLabel, displayItemTitle, setupLayerBadges, channelLabel, fileExtLabel, createFilePreviewTile,
+} from "../feed/feed-labels.js";
+import { createFeedRemoteSyncController } from "../feed/feed-remote-sync.js";
 import { cardKeys, decisionOptions, stripDecisionOptions } from "../needs-model.js";
 import { projectCtx } from "../board-ui.js";
 import { openSetupReview } from "./setup-resources.js";
@@ -55,7 +60,6 @@ import {
   parseProjectFallbackFeed,
   mergeFeedWithAllNodes,
   filterSearchAllNodes,
-  tokenizeSearchQuery,
   normalizeAiSearchMarkdown,
   clampAiMarkdown,
   localizeAiSearchPhase, formatAiElapsed, summarizeAiTools, buildAiSearchPrompt,
@@ -129,84 +133,20 @@ export function reloadMountedSimpleFeeds({ manual = false } = {}) {
   return Promise.all([...mountedFeeds()].map((feed) => feed.refreshInPlace({ manual })));
 }
 
+/**
+ * Notify mounted Home feeds of a background server update without rebuilding the page or
+ * shifting scroll: updates channel unread counts immediately, auto-applies only when resting
+ * at scroll top, and surfaces a non-intrusive refresh pill while scrolled mid-feed (T-0573).
+ */
+export function notifyMountedSimpleFeedsRemote() {
+  return Promise.all([...mountedFeeds()].map((feed) => feed.notifyRemoteUpdate?.()));
+}
+
 /** Project switch or sign-out: nothing remembered of the previous view is reused. */
 export function clearSimpleFeedViewStates() {
   for (const feed of liveFeeds) feed.teardownSticky?.();
   feedViewStates.clear();
   liveFeeds.clear();
-}
-
-const KIND_TONE = {
-  decision: "warn",
-  approval: "warn",
-  acceptance: "info",
-  delivery: "info",
-  comment: "violet",
-  assigned: "teal",
-  session: "ok",
-  node: "node",
-  other: "",
-};
-
-const AI_TOOL_KEYS = {
-  create_unit: "chat.tool_step.create_unit",
-  update_unit: "chat.tool_step.update_unit",
-  link_units: "chat.tool_step.link_units",
-  search_units: "action.search",
-  dispatch_task: "assistant.dispatch_title",
-  get_unit: "chat.tool.read",
-  list_units: "chat.tool.list",
-  get_context: "chat.tool.context",
-  get_infohub_context: "chat.tool.infohub",
-  search_infohub: "chat.tool.infohub",
-  get_infohub_unit: "chat.tool.infohub",
-  list_projects: "chat.tool.projects",
-  get_neighbors: "chat.tool.neighbors",
-  search_ark_docs: "chat.tool.docs_search",
-  read_ark_doc: "chat.tool.docs_read",
-  search_ui_targets: "chat.tool.ui_search",
-  locate_ui: "chat.tool.ui_locate",
-};
-
-function aiToolLabel(name) {
-  const key = AI_TOOL_KEYS[name];
-  return key && hasKey(key) ? t(key) : String(name || "tool");
-}
-
-function unitStatusLabel(status) {
-  const low = String(status || "").trim().toLowerCase();
-  if (!low) return "";
-  const key = `status.${low}`;
-  return hasKey(key) ? t(key) : String(status);
-}
-
-function escapeRegExp(str) {
-  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** Safely wraps matching search query tokens in `<mark class="sf-search-hl">` without HTML injection. */
-function highlightSearchText(text, query) {
-  const raw = String(text ?? "");
-  const q = String(query ?? "").trim();
-  if (!raw || !q) return raw;
-  const rawTokens = tokenizeSearchQuery(q);
-  const tokens = (rawTokens.length ? rawTokens : [q]).sort((a, b) => b.length - a.length).slice(0, 8);
-  if (!tokens.length) return raw;
-  const re = new RegExp(`(${tokens.map(escapeRegExp).join("|")})`, "gi");
-  const frag = document.createDocumentFragment();
-  let last = 0;
-  let matched = false;
-  let m;
-  while ((m = re.exec(raw)) !== null) {
-    if (!m[0]) { re.lastIndex += 1; continue; }
-    matched = true;
-    if (m.index > last) frag.appendChild(document.createTextNode(raw.slice(last, m.index)));
-    frag.appendChild(h("mark", { class: "sf-search-hl" }, m[0]));
-    last = m.index + m[0].length;
-  }
-  if (!matched) return raw;
-  if (last < raw.length) frag.appendChild(document.createTextNode(raw.slice(last)));
-  return frag;
 }
 
 const MODAL_SORT_STORAGE_KEY = "ark.simpleFeed.modalSort.v1";
@@ -223,79 +163,6 @@ function saveModalSort(mode) {
   const next = mode === "latest" ? "latest" : "default";
   try { localStorage.setItem(MODAL_SORT_STORAGE_KEY, next); } catch { /* ignore */ }
   return next;
-}
-
-const COVER_PALETTES = [
-  "sf-cover-blue",
-  "sf-cover-teal",
-  "sf-cover-violet",
-  "sf-cover-amber",
-];
-
-function coverPaletteFor(key) {
-  let hash = 0;
-  for (let i = 0; i < key.length; i += 1) hash = ((hash << 5) - hash + key.charCodeAt(i)) | 0;
-  return COVER_PALETTES[Math.abs(hash) % COVER_PALETTES.length];
-}
-
-function kindLabel(item) {
-  if (item.targetKind === "setup") return t("simple_feed.kind.setup");
-  if (item.targetKind === "review_group") {
-    if (item.reviewKind === "approval") return t("review_req.group_approval");
-    if (item.reviewKind === "acceptance") return t("review_req.group_acceptance");
-    return t("review_req.group");
-  }
-  if (item.kind === "comment") {
-    if (item.replyKind === "owner_notice" && ["accepted", "sent_back", "decided"].includes(item.noticeAction)) {
-      return t(`mb.badge.owner_${item.noticeAction}`);
-    }
-    if (item.replyKind === "mention") return t("simple_feed.kind.mention");
-    if (item.replyKind === "agent_reply" || item.replyKind === "question" || item.replyKind === "waiting") {
-      return t("simple_feed.kind.waiting_answer");
-    }
-    return t("simple_feed.kind.comment");
-  }
-  if (item.kind === "session" && String(item.status || "").toLowerCase() === "waiting") {
-    return t("simple_feed.kind.waiting_answer");
-  }
-  if (item.kind === "node") {
-    const ut = String(item.unitType || "").trim().toLowerCase();
-    if (ut) return hasKey(`type.${ut}`) ? t(`type.${ut}`) : item.unitType;
-    return t("simple_feed.kind.node");
-  }
-  return t(`simple_feed.kind.${item.kind || "other"}`);
-}
-
-function displayItemTitle(item) {
-  if (item?.targetKind === "setup") {
-    const layers = Array.isArray(item.setupLayers) ? item.setupLayers : [];
-    const hasProj = layers.includes("project");
-    const hasUser = layers.includes("user");
-    if (hasProj && hasUser) return t("simple_feed.setup.title_both");
-    if (hasUser) return t("simple_feed.setup.title_user");
-    return t("simple_feed.setup.title_project");
-  }
-  return item?.title || "";
-}
-
-function setupLayerBadges(item) {
-  if (item?.targetKind !== "setup") return [];
-  const layers = Array.isArray(item.setupLayers) ? item.setupLayers : [];
-  return layers.map((layer) => h("span", { class: "sf-setup-layer-chip" }, t(`setupreview.layer.${layer}`)));
-}
-
-function channelLabel(ch) {
-  return t(`simple_feed.tab.${ch}`);
-}
-
-function fileExtLabel(mediaRef) {
-  return fileExtensionInfo(mediaRef).label;
-}
-
-function createFilePreviewTile(mediaRef, cls = "sf-thumb-file") {
-  const info = fileExtensionInfo(mediaRef);
-  return h("div", { class: `${cls} is-ext-${info.kind}`, "data-file-ext": info.label },
-    h("span", { class: "sf-file-ext-badge" }, info.label));
 }
 
 export function renderSimpleHome(ctx, ov, {
@@ -1176,10 +1043,18 @@ export function renderSimpleHome(ctx, ov, {
   channelTabs.addEventListener("scroll", syncTabsFade, { passive: true });
   channelBar.append(channelTabs, channelTools);
   const commentSubBar = h("div", { class: "sf-comment-subbar", role: "tablist", hidden: true, "data-sf-comment-subs": "1" });
+  let remoteSync = null;
+  const syncPillBtn = h("button", {
+    type: "button",
+    class: "sf-sync-pill",
+    "data-sf-sync-pill": "1",
+    onclick: () => remoteSync?.applyPending({ scrollToTop: true }),
+  });
+  const syncBanner = h("div", { class: "sf-sync-banner", "data-sf-sync-banner": "1", role: "status", hidden: true }, syncPillBtn);
 
   const stickySentinel = h("div", { class: "sf-sticky-sentinel", "aria-hidden": "true" });
   const stickyHead = h("div", { class: "sf-sticky-head", "data-sf-sticky-head": "1" },
-    projectBar, channelBar, commentSubBar);
+    projectBar, channelBar, commentSubBar, syncBanner);
   const feedHost = h("div", { class: "sf-body", "data-sf-body": "1" });
   const feedRegion = h("div", {
     class: "sf-feed-region",
@@ -2255,7 +2130,7 @@ export function renderSimpleHome(ctx, ov, {
   const bookmarksPanel = createBookmarksPanelController(utilPanelOpts);
   const historyPanel = createHistoryPanelController(utilPanelOpts);
 
-  const renderChannels = () => {
+  const renderChannels = (badgeItems = null) => {
     const inLines = layout === "lines" && Boolean(renderLinesView);
     channelBar.hidden = inLines;
     const prevTabsScroll = channelTabs.scrollLeft;
@@ -2265,12 +2140,13 @@ export function renderSimpleHome(ctx, ov, {
     commentSubBar.hidden = inLines || selectedChannel !== "comment";
     stickyHead.classList.toggle("has-subbar", !commentSubBar.hidden);
     if (!inLines) {
-      const branchTree = extractBranchTree(allItems, { projectIds: selectedProjects, assignee: selectedAssignee });
-      const assigneeInfo = extractAssigneeOptions(allItems, { projectIds: selectedProjects, branch: selectedBranch });
+      const itemsForCounts = Array.isArray(badgeItems) ? badgeItems : (remoteSync?.getPendingItems() || allItems);
+      const branchTree = extractBranchTree(itemsForCounts, { projectIds: selectedProjects, assignee: selectedAssignee });
+      const assigneeInfo = extractAssigneeOptions(itemsForCounts, { projectIds: selectedProjects, branch: selectedBranch });
 
       const filterArgs = { projectIds: selectedProjects, branch: selectedBranch, assignee: selectedAssignee, query: searchQuery };
-      const counts = channelCounts(allItems, filterArgs);
-      const unreadCounts = channelUnreadCounts(allItems, filterArgs);
+      const counts = channelCounts(itemsForCounts, filterArgs);
+      const unreadCounts = channelUnreadCounts(itemsForCounts, filterArgs);
       for (const ch of SIMPLE_FEED_CHANNELS) {
         if (ch === "comment") {
           channelTabs.appendChild(h("span", { class: "sf-ch-sep", "aria-hidden": "true" }));
@@ -2290,6 +2166,7 @@ export function renderSimpleHome(ctx, ov, {
             if (selectedChannel === ch) return;
             markInteracted();
             pruneReadCommentItems();
+            remoteSync?.absorbPending();
             selectedChannel = ch;
             renderStatus();
             renderChannels();
@@ -4162,7 +4039,7 @@ export function renderSimpleHome(ctx, ov, {
     syncStickyObserver(); syncTabsFade();
   };
 
-  const applyBoardData = (data) => {
+  const parseBoardDataToItems = (data) => {
     const unitLookup = new Map((S.units || []).map((u) => [u.uid || u.id, u]));
     const needsLookup = buildNeedsLookup();
     let rawParsed = parseBoardFeed(data, { currentProjectId, unitLookup, needsLookup })
@@ -4182,6 +4059,11 @@ export function renderSimpleHome(ctx, ov, {
       const cached = unitDetailCache.get(`${it.projectId || currentProjectId}\n${it.unitUid}`);
       if (cached) syncItemFromFullUnit(it, cached, { syncDom: false });
     }
+    return parsed;
+  };
+
+  const applyBoardData = (data) => {
+    const parsed = parseBoardDataToItems(data);
     if (parsed.length || externalBoard) {
       for (const it of parsed) {
         if (it?.stableKey && it.authorLabel) {
@@ -4227,6 +4109,7 @@ export function renderSimpleHome(ctx, ov, {
   };
 
   const loadFeed = async (fresh = false) => {
+    remoteSync?.clearPending();
     if (fresh) {
       userInteracted = false;
       viewState.userInteracted = false;
@@ -4285,9 +4168,37 @@ export function renderSimpleHome(ctx, ov, {
     return loadFeed(Boolean(manual));
   };
 
+  remoteSync = createFeedRemoteSyncController({
+    page, feedHost, syncBanner, syncPillBtn, findScrollParent,
+    getAllItems: () => allItems,
+    getFilterArgs: () => ({
+      projectIds: selectedProjects, channel: selectedChannel, commentSub: selectedCommentSub,
+      branch: selectedBranch, assignee: selectedAssignee, query: "",
+    }),
+    hasOpenPopover: () => openToolPop,
+    getSearchQuery: () => searchQuery,
+    parseBoardDataToItems,
+    renderChannels,
+    commitBoardData: (nextBoard, { clearPinned, hydrate }) => {
+      lastBoardData = nextBoard;
+      applyBoardData(nextBoard);
+      if (clearPinned) clearPinnedOrders();
+      pinAllChannelsIfNeeded(allItems);
+      if (hydrate) hydrateCrossProjectMedia(nextBoard);
+    },
+    renderAll,
+    loadFeed,
+    fetchBoard: () => (isLocal || typeof api?.meBoard !== "function"
+      ? null
+      : api.meBoard(projectScoped ? { project: currentProjectId, fresh: true } : { fresh: true })),
+    t,
+  });
+  const notifyRemoteUpdate = (opts) => remoteSync.notify(opts);
+
   // Keep feed live when actions complete in dialogs or the Property Inspector.
   // Background NEEDS_CHANGED updates (refreshAssigned/refreshReplies/agentQuestions)
-  // never refresh reading/waterfall or reposition scroll.
+  // never force-reposition reading/waterfall scroll; instead they refresh channel
+  // badges and auto-apply only at top (or show the refresh pill while scrolled).
   // When embedded inside MyBoard (`externalBoard`), board-ui.js owns NEEDS_CHANGED sync.
   const onNeedsChanged = (event) => {
     if (!page.isConnected) {
@@ -4296,7 +4207,10 @@ export function renderSimpleHome(ctx, ov, {
       return;
     }
     if (externalBoard) return;
-    if (event?.detail?.remote && isReadingOrWaterfall()) return;
+    if (event?.detail?.remote && isReadingOrWaterfall()) {
+      notifyRemoteUpdate();
+      return;
+    }
     loadFeed(false);
   };
   document.addEventListener(NEEDS_CHANGED, onNeedsChanged);
@@ -4365,12 +4279,16 @@ export function renderSimpleHome(ctx, ov, {
   queueMicrotask(() => { if (page.isConnected) syncStickyObserver(); });
   page.reload = loadFeed;
   page.isReadingOrWaterfall = isReadingOrWaterfall;
+  page.notifyRemoteUpdate = notifyRemoteUpdate;
   page.syncExternalBoard = ({ data = null, selectedProjects: extProjects = null, onlyUnread = false, fresh = false, remote = false, needsByProject = null } = {}) => {
     if (remote && !fresh && isReadingOrWaterfall()) {
       // Background project update while user is browsing reading/waterfall:
-      // avoid refreshing the feed DOM and avoid any scroll repositioning.
+      // keep scrolled cards untouched while updating channel badges / refresh pill
+      // (and auto-applying only when resting at scroll top).
+      if (data) remoteSync.applyBoardUpdate(data);
       return;
     }
+    remoteSync.clearPending();
     if (fresh) {
       userInteracted = false;
       viewState.userInteracted = false;
@@ -4422,7 +4340,7 @@ export function renderSimpleHome(ctx, ov, {
   renderAll();
   // Home's feed answers a remote change in place (app.js); the boards across
   // projects are reloaded by board-ui.js instead.
-  if (!externalBoard) liveFeeds.add({ page, refreshInPlace: reloadInPlace, isReadingOrWaterfall, teardownSticky });
+  if (!externalBoard) liveFeeds.add({ page, refreshInPlace: reloadInPlace, notifyRemoteUpdate, isReadingOrWaterfall, teardownSticky });
   if (!externalBoard) loadFeed(false);
   return page;
 }

@@ -8,12 +8,13 @@ import { t } from "../i18n.js";
 import { icon } from "../icons.js";
 import { api } from "../api.js";
 import { confirmDialog, toast } from "../components.js";
-import { trashActor, withoutUnits, canEditTrash } from "../trash-model.js";
+import { trashActor, withoutUnits, canEditTrash, canEmptyTrash } from "../trash-model.js";
 
 export function trashPanel(ctx) {
   const list = h("div", { class: "trash-list", "data-trash-list": "" });
   const count = h("span", { class: "pill" });
   const editable = canEditTrash(ctx.S.session);
+  const canEmpty = canEmptyTrash(ctx.S.session);
   let units = [];
   let busy = false;
 
@@ -100,7 +101,7 @@ export function trashPanel(ctx) {
   const panel = h("section", { class: "panel settings-panel trash-panel", "data-trash-panel": "" },
     h("div", { class: "panel-head" },
       h("h3", null, t("trash.title")),
-      h("div", { class: "panel-head-actions" }, count, editable ? emptyAll : null)),
+      h("div", { class: "panel-head-actions" }, count, canEmpty ? emptyAll : null)),
     h("p", { class: "settings-lead" }, t("trash.lead")),
     list);
   list.appendChild(h("div", { class: "settings-lead" }, t("trash.loading")));

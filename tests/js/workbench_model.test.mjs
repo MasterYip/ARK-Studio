@@ -17,8 +17,9 @@ async function loadModel() {
 const mod = await loadModel();
 // The layout mechanics below use the built-in views without the session views
 // (Sessions, Session properties; session_sidebar.test.mjs tests those) and
-// the Topics view (tested at the end of this file).
-const LEGACY = mod.VIEW_DEFAULTS.filter((view) => !["sessions", "sessionprops", "topics"].includes(view.id));
+// the Topics view (tested at the end of this file) and the default-off Git
+// Graph view (git_graph.test.mjs).
+const LEGACY = mod.VIEW_DEFAULTS.filter((view) => !["sessions", "sessionprops", "topics", "gitgraph"].includes(view.id));
 const m = {
   ...mod,
   VIEW_DEFAULTS: LEGACY,

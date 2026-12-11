@@ -194,8 +194,8 @@
     <string name="web_title">ARK 网页版</string>
     <string name="app_mode_heading">应用模式</string>
     <string name="app_mode_label">打开 ARK 时使用</string>
-    <string name="app_mode_web">网页模式（默认）</string>
-    <string name="app_mode_native">原生模式</string>
+    <string name="app_mode_web">网页模式</string>
+    <string name="app_mode_native">原生模式（默认）</string>
     <string name="open_native_mode">原生界面</string>
     <string name="notifications">通知</string>
     <string name="notify_toggle">动态通知</string>
@@ -453,6 +453,8 @@
     <string name="refreshing">正在刷新…</string>
     <string name="server_refreshed">已刷新服务器</string>
     <string name="back_again_servers">再按一次返回服务器列表</string>
+    <string name="back_again_servers_button">再按一次返回服务器列表</string>
+    <string name="back_again_servers_gesture">再滑一次返回服务器列表</string>
     <string name="project_switch_unsupported">此服务器还不支持手机切换项目。请将 ARK 服务器更新到 2.1.4 或更高版本。</string>
 
     <!-- Cloudflare 隧道：确认与重新链接 -->

@@ -8,15 +8,13 @@ import { h, relativeTime } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { api } from "../api.js";
+import { canCap } from "../capabilities.js";
 
 /** Whether the current viewer may rename / edit the open project's metadata. */
 export function canEditProjectInfo(S) {
   const project = S?.project;
   if (!project?.id || project.demo || project.id === "ark-demo" || project.archived) return false;
-  if (S?.session?.local) return true;
-  const caps = S?.session?.project_capabilities;
-  if (caps && typeof caps.manage_project === "boolean") return caps.manage_project;
-  return S?.session?.project_permission === "admin";
+  return canCap(S?.session, "manage_project");
 }
 
 /** section.panel.settings-panel.settings-project for Project › Project Info. */

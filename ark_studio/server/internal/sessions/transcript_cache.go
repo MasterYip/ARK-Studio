@@ -34,6 +34,12 @@ const (
 	agyHistoricalReconcileTTL = 30 * time.Second
 )
 
+// transcriptLiveTailBytes bounds how much of an oversized stdout/stderr log the
+// live transcript builder parses. A 150 MB session otherwise costs seconds on
+// the first poll and hundreds of MB of builder memory; the full log stays on
+// disk untouched, and the reply points at it (truncated/log_path). T-0541.
+var transcriptLiveTailBytes int64 = 16 << 20
+
 type transcriptCache struct {
 	mu                    sync.Mutex
 	key                   string
@@ -48,6 +54,8 @@ type transcriptCache struct {
 	busyErrOff            int64
 	busyItemsN            int
 	busyStats             busyStats
+	truncated             bool
+	truncatedFrom         int64
 	agyReconciled         bool
 	agyReconciledAt       time.Time
 	agyReconciledOutOff   int64
@@ -104,40 +112,60 @@ func (m *Manager) transcriptCacheFor(id string) *transcriptCache {
 }
 
 // readNewEntries returns the log entries appended since `off` (complete
-// lines only) and the new offset.  ok is false when the log shrank.
-func readNewEntries(s *Session, stream string, off int64) ([]*pyjson.Object, int64, bool) {
+// lines only), the new offset, ok, and the offset a tail read started at
+// (0 when the whole range was read).  An oversized log is read from its last
+// transcriptLiveTailBytes only, on a line boundary, so one huge transcript
+// cannot make every poll rebuild every line.  The full log stays on disk.
+func readNewEntries(s *Session, stream string, off int64) ([]*pyjson.Object, int64, bool, int64) {
 	path := filepath.Join(s.Folder, stream+".jsonl")
 	s.logMu.Lock()
 	defer s.logMu.Unlock()
 	fh, err := os.Open(path)
 	if err != nil {
-		return nil, off, off == 0
+		return nil, off, off == 0, 0
 	}
 	defer fh.Close()
 	fi, err := fh.Stat()
 	if err != nil || !fi.Mode().IsRegular() {
-		return nil, off, off == 0
+		return nil, off, off == 0, 0
 	}
 	if fi.Size() < off {
-		return nil, 0, false
+		return nil, 0, false, 0
 	}
 	if fi.Size() == off {
-		return nil, off, true
+		return nil, off, true, 0
 	}
-	if _, err := fh.Seek(off, io.SeekStart); err != nil {
-		return nil, off, false
+	start, tailFrom := off, int64(0)
+	if start == 0 && fi.Size() > transcriptLiveTailBytes {
+		start = fi.Size() - transcriptLiveTailBytes
+		if start < 0 {
+			start = 0
+		}
+		tailFrom = start
+	}
+	if _, err := fh.Seek(start, io.SeekStart); err != nil {
+		return nil, off, false, 0
 	}
 	raw, err := io.ReadAll(fh)
 	if err != nil {
-		return nil, off, false
+		return nil, off, false, 0
+	}
+	if tailFrom > 0 {
+		// Drop the partial first line the byte window may start in.
+		if i := bytes.IndexByte(raw, '\n'); i >= 0 {
+			raw = raw[i+1:]
+			start += int64(i + 1)
+		} else {
+			return nil, fi.Size(), true, tailFrom
+		}
 	}
 	end := bytes.LastIndexByte(raw, '\n')
 	if end < 0 {
-		return nil, off, true
+		return nil, start, true, tailFrom
 	}
 	raw = raw[:end+1]
 	var out []*pyjson.Object
-	endOffset := off
+	endOffset := start
 	for _, line := range bytes.SplitAfter(raw, []byte{'\n'}) {
 		endOffset += int64(len(line))
 		if o, ok := parseObject(pyurl.DecodeReplace(line)); ok {
@@ -145,7 +173,7 @@ func readNewEntries(s *Session, stream string, off int64) ([]*pyjson.Object, int
 			out = append(out, o)
 		}
 	}
-	return out, off + int64(len(raw)), true
+	return out, start + int64(len(raw)), true, tailFrom
 }
 
 // cachedTranscript is the session transcript through its cached builder.
@@ -173,6 +201,11 @@ func (m *Manager) cachedTranscriptFor(s *Session, in TranscriptInput, item, agen
 		c.last, c.lastKey = c.b.finalize(in), finalKey
 		if in.Forkable {
 			c.last = c.b.withForkPoints(c.last)
+		}
+		if c.truncated {
+			c.last.Set("truncated", true)
+			c.last.Set("truncated_from", c.truncatedFrom)
+			c.last.Set("log_path", filepath.Join(s.Folder, "stdout.jsonl"))
 		}
 	}
 	var found *pyjson.Object
@@ -238,6 +271,8 @@ func (m *Manager) syncCacheLocked(c *transcriptCache, s *Session, in TranscriptI
 		if c.b == nil || c.key != key {
 			c.b, c.key, c.outOff, c.errOff, c.outN, c.errN, c.last = newTranscriptBuilder(in), key, 0, 0, 0, 0, nil
 			c.busyValid = false
+			c.truncated = false
+			c.truncatedFrom = 0
 			c.agyReconciled = false
 			c.agyReconciledAt = time.Time{}
 			c.agyReconciledOutOff = -1
@@ -247,11 +282,19 @@ func (m *Manager) syncCacheLocked(c *transcriptCache, s *Session, in TranscriptI
 				c.b.enableForkPoints(in)
 			}
 		}
-		out, outOff, ok1 := readNewEntries(s, "stdout", c.outOff)
-		errs, errOff, ok2 := readNewEntries(s, "stderr", c.errOff)
+		out, outOff, ok1, tail1 := readNewEntries(s, "stdout", c.outOff)
+		errs, errOff, ok2, tail2 := readNewEntries(s, "stderr", c.errOff)
 		if !ok1 || !ok2 {
 			c.b = nil // a log was replaced: start over
 			continue
+		}
+		if tail1 > 0 || tail2 > 0 {
+			c.truncated = true
+			if tail1 > 0 {
+				c.truncatedFrom = tail1
+			} else if c.truncatedFrom == 0 {
+				c.truncatedFrom = tail2
+			}
 		}
 		n, nErr := len(out), len(errs)
 		if agent != "" {
@@ -269,6 +312,8 @@ func (m *Manager) syncCacheLocked(c *transcriptCache, s *Session, in TranscriptI
 	if c.b == nil { // both attempts saw a replaced log
 		c.b, c.key, c.outOff, c.errOff, c.outN, c.errN, c.last = newTranscriptBuilder(in), key, 0, 0, 0, 0, nil
 		c.busyValid = false
+		c.truncated = false
+		c.truncatedFrom = 0
 		c.agyReconciled = false
 		c.agyReconciledAt = time.Time{}
 		c.agyReconciledOutOff = -1

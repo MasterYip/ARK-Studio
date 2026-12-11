@@ -418,9 +418,16 @@ function renderInspector(ctx, unit, {
   const changeMarkers = async (change) => {
     try {
       if (dirty) { clearTimeout(saveTimer); saveTimer = null; await save(); }
-      const result = await saveMarkerChange(ctx, [unit.id], change);
+      const result = await saveMarkerChange(ctx, [unit.id], change, { origin: "inspector" });
       const saved = result?.updated.find((item) => item.id === unit.id);
-      if (saved) { tags = ownTagsOf(saved); renderTags(); renderMarkers(); renderReadTags(); renderReadMarkers(); }
+      if (saved) {
+        unit = { ...unit, ...saved };
+        tags = ownTagsOf(saved);
+        renderTags();
+        renderMarkers();
+        renderReadTags();
+        renderReadMarkers();
+      }
       if (result?.undo && graph?._pushHistory) {
         graph._pushHistory({ undo: async () => graph._syncNodeTags?.(await result.undo()) });
       }
@@ -436,15 +443,15 @@ function renderInspector(ctx, unit, {
     onclick: editable ? () => changeMarkers(removeMarkersChange([{ tags }], marker.tag)) : undefined,
   }, h("span", { class: "marker-chip-ic" }, markerIconEl(marker, "xs")), marker.label,
   editable ? h("span", { class: "marker-chip-x", "aria-hidden": "true" }, "×") : null));
+  const addMarkerBtn = h("button", {
+    class: "btn sm ghost", type: "button", "data-marker-add": "",
+    onclick: (event) => openBookmarkPicker({
+      anchor: event.currentTarget, ctx, unitUid: unit.uid || "", getTags: () => tags, applyChange: changeMarkers,
+    }),
+  }, icon("plus", "sm"), t("inspector.add_marker"));
   function renderMarkers() {
     clear(markerWrap);
-    markerWrap.append(...markerChips(true));
-    markerWrap.appendChild(h("button", {
-      class: "btn sm ghost", type: "button", "data-marker-add": "",
-      onclick: (event) => openBookmarkPicker({
-        anchor: event.currentTarget, ctx, unitUid: unit.uid || "", getTags: () => tags, applyChange: changeMarkers,
-      }),
-    }, icon("plus", "sm"), t("inspector.add_marker")));
+    markerWrap.append(...markerChips(true), addMarkerBtn);
   }
   renderMarkers();
 
@@ -453,15 +460,15 @@ function renderInspector(ctx, unit, {
   const readMarkerWrap = h("div", { class: "marker-editor read-markers" });
   const readTagWrap = h("div", { class: "read-tags" });
   const plainTags = () => tags.filter((tag) => !isMarkerTag(tag) && !/^(type|status|importance):/.test(tag));
+  const readAddMarkerBtn = h("button", {
+    class: "btn sm ghost", type: "button", "data-marker-add": "",
+    onclick: (event) => openBookmarkPicker({
+      anchor: event.currentTarget, ctx, unitUid: unit.uid || "", getTags: () => tags, applyChange: changeMarkers,
+    }),
+  }, icon("plus", "sm"), t("inspector.add_marker"));
   const renderReadMarkers = () => {
     clear(readMarkerWrap);
-    readMarkerWrap.append(...markerChips(false));
-    readMarkerWrap.appendChild(h("button", {
-      class: "btn sm ghost", type: "button", "data-marker-add": "",
-      onclick: (event) => openBookmarkPicker({
-        anchor: event.currentTarget, ctx, unitUid: unit.uid || "", getTags: () => tags, applyChange: changeMarkers,
-      }),
-    }, icon("plus", "sm"), t("inspector.add_marker")));
+    readMarkerWrap.append(...markerChips(false), readAddMarkerBtn);
   };
   const renderReadTags = () => {
     clear(readTagWrap);

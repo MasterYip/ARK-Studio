@@ -18,6 +18,7 @@ import { openContextMenu } from "./context-menu.js";
 import { toast } from "./components.js";
 import { branchTopicEntries } from "./needs-model.js";
 import { outlineMove, outlineDrop, dropPosition, foldChord } from "./topic-model.js";
+import { canCap } from "./capabilities.js";
 import { openNewTopic } from "./topic-actions.js";
 import { shellActive, isViewDisplayed } from "./workbench.js";
 import {
@@ -26,7 +27,6 @@ import {
   lineRowRef, lineAssociations, rowActive, lineRowMeta, lineMenuItems,
   isCombinedRef, lineRefs, combinedRef, toggleLineSelection, rangeLineSelection, selectionBase, rowSelected,
 } from "./topic-explorer-model.js";
-
 const OUTLINE_FOLD_KEY = "ark.topic.tree.fold.v1";
 const SECTION_TITLES = { topics: "topic.ex.topics", lines: "topic.ex.lines", outline: "topic.ex.outline" };
 export const TOPICS_VIEW = "topics";
@@ -411,7 +411,7 @@ function createExplorer(ctx) {
     item.addEventListener("contextmenu", (event) => {
       if (touch || event.pointerType === "touch" || event.pointerType === "pen") return;
       event.preventDefault();
-      const canRename = Boolean(S.session?.local) || ["write", "admin"].includes(S.session?.project_permission);
+      const canRename = canCap(S.session, "edit_graph");
       const openRefs = multi.length ? multi : lineRefs(activeRef);
       const run = {
         "copy-name": () => copyNow(row.key),

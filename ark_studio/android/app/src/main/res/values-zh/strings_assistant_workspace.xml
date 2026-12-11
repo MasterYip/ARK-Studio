@@ -58,4 +58,6 @@
     <string name="assistant_tn_agent_sessions">查看会话</string>
     <string name="assistant_tn_agent_status">查看会话状态</string>
     <string name="assistant_tn_agent_message">发送会话消息</string>
+    <string name="assistant_view_rich_preview">查看图表/公式</string>
+    <string name="assistant_rich_preview_title">图表与公式</string>
 </resources>

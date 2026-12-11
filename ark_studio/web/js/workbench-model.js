@@ -20,14 +20,12 @@
 //       visible: bool, size: px, maximized?: bool,   // maximized: bottom panel only
 //       sections: [{ views: [id], active: id, size: px (relative weight),
 //                    collapsed?: bool, maximized?: bool }] } } }
-// Layouts without `sections` (saved before sections existed) get one
-// section per container holding all its views.
+// Layouts without `sections` (saved before sections existed) get one section per container.
 
 export const WORKBENCH_STORE_KEY = "ark.workbench.v1";
 export const CONTAINERS = ["left", "right", "bottom"];
 
-// Registry metadata for the built-in views (the DOM side lives in
-// workbench.js).  `container` is the default placement.
+// Registry metadata for the built-in views (the DOM side is workbench.js).
 export const VIEW_DEFAULTS = [
   { id: "filters", container: "left", icon: "filter", titleKey: "workbench.view.filters" },
   { id: "explorer", container: "left", icon: "folder", titleKey: "editor.explorer" },
@@ -37,6 +35,7 @@ export const VIEW_DEFAULTS = [
   { id: "topics", container: "left", icon: "layers", titleKey: "workbench.view.topics" },
   { id: "details", container: "right", icon: "info", titleKey: "inspector.details" },
   { id: "localgraph", container: "right", icon: "graph", titleKey: "workbench.view.localgraph" },
+  { id: "gitgraph", container: "right", icon: "git", titleKey: "workbench.view.gitgraph", enabled: false }, // off until enabled in Settings › Plugins
   // Agent sessions: a chat beside the work, the session list on Execute › Runs.
   { id: "sessions", container: "left", icon: "message", titleKey: "workbench.view.sessions" },
   // The open session's properties (Execute › Runs).
@@ -112,7 +111,7 @@ function newSection(ids = [], size = SECTION_SIZE) {
 export function createWorkbench(views = VIEW_DEFAULTS) {
   const containers = {};
   for (const name of CONTAINERS) {
-    const ids = views.filter((view) => view.container === name).map((view) => view.id);
+    const ids = views.filter((view) => view.container === name && view.enabled !== false).map((view) => view.id);
     containers[name] = {
       views: ids, active: ids[0] || "", visible: name !== "bottom", size: DEFAULT_SIZES[name],
       sections: ids.length ? [newSection(ids)] : [],
@@ -206,6 +205,7 @@ export function normalizeWorkbench(raw, views = VIEW_DEFAULTS) {
   }
   for (const id of known) {
     if (seen.has(id)) continue;
+    if (views.find((view) => view.id === id)?.enabled === false) continue; // off by default; a stored slot stays
     const box = containers[defaultContainerOf(id, views)];
     const last = box.sections.filter((section) => section.views.length).pop();
     if (last) last.views.push(id); else box.sections.push(newSection([id]));

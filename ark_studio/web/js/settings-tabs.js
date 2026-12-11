@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip).
 // SPDX-License-Identifier: AGPL-3.0-only
+import { canCap, isProjectAdmin } from "./capabilities.js";
 // Settings navigation model: the four scopes (where a setting applies and who
 // may change it), the categories of each and their sections, which settings
 // have a "Just me" layer, and how ids used before (deep links
@@ -141,7 +142,7 @@ const SECTION_CAPABILITY = {
   projectInfo: "manage_project", markers: "manage_project", schedules: "manage_project",
   projectAgents: "manage_project", projectModelAccounts: "manage_project", agentRules: "manage_project",
   projectAssistant: "manage_project", worktrees: "manage_project", sessionUploads: "manage_project",
-  blackbox: "manage_project", archiveProject: "manage_project", deleteProject: "manage_project",
+  blackbox: "manage_project",
   lines: "edit_graph", trash: "edit_graph", members: "manage_members",
 };
 
@@ -262,12 +263,9 @@ export function sectionPermission(section, session) {
   const need = SECTION_PERMISSION[section];
   if (!need || !session || session.local) return null;
   const cap = SECTION_CAPABILITY[section];
-  const caps = session.project_capabilities;
-  if (cap && caps && typeof caps[cap] === "boolean") {
-    return { need, ok: caps[cap] };
-  }
-  const rank = { read: 1, write: 2, admin: 3 };
-  return { need, ok: (rank[session.project_permission] || 0) >= rank[need] };
+  // Sections with no capability (archiveProject, deleteProject) stay
+  // admin-only: isProjectAdmin, not manage_project (contract T-0571).
+  return { need, ok: cap ? canCap(session, cap) : isProjectAdmin(session) };
 }
 
 /**
@@ -289,7 +287,7 @@ export function visibleSections(sections, session, { simpleMode = false } = {}) 
  */
 export function defaultView(session) {
   if (!session || session.local) return "project";
-  return session.project_permission === "admin" ? "project" : "mine";
+  return canCap(session, "manage_project") ? "project" : "mine";
 }
 
 /** The appearance groups this person set for themselves (non-empty values). */

@@ -7,8 +7,11 @@ import path from "node:path";
 import {
   computeOnboardingFlow,
   isMatureWorkspace,
+  isNewAccount,
   readOnboardingRecord,
   saveOnboardingRecord,
+  adoptOnboardingRecord,
+  onOnboardingChange,
   clearOnboardingRecord,
 } from "../../ark_studio/web/js/onboarding-flow-model.js";
 import { isStarterToken } from "../../ark_studio/web/js/home-model.js";
@@ -279,3 +282,146 @@ test("T-0446: onboarding lock hides actual workbench sidebars, avoids spurious s
   const onboardJs = fs.readFileSync(path.join(root, "ark_studio/web/js/views/onboarding.js"), "utf8");
   assert.match(onboardJs, /if \(offerArkConfig\(arkStatus\)\) cards\.appendChild\(card\(arkConfigEntry\(arkStatus\.mode\)/);
 });
+
+test("T-0567: invited new server user (<=7d, guidance=new) starts from Phase 1 Step 2 even on a mature project", () => {
+  const now = Date.parse("2026-12-10T15:00:00Z");
+  const newProfile = { username: "alice", created_at: "2026-12-09T10:00:00Z", prefs: {} };
+  const matureProject = { id: "prj_invited", demo: false, name: "Team Project" };
+  const matureStats = { total: 42, by_type: { task: 20, artifact: 10 } };
+  const confirmedSetup = { layers: { project: { state: "confirmed" } } };
+
+  assert.equal(isNewAccount({ profile: newProfile, now }), true);
+
+  // Even though the invited project is mature and setup-confirmed, a new account starts at Phase 1.
+  const s0 = computeOnboardingFlow({
+    uiMode: "simple",
+    langChosen: false,
+    arkStatus: null,
+    project: matureProject,
+    projects: [matureProject],
+    stats: matureStats,
+    setupState: confirmedSetup,
+    agentConnected: true,
+    profile: newProfile,
+    guidanceStatus: "new",
+    now,
+  });
+  assert.equal(s0.locked, true);
+  assert.equal(s0.step, "language");
+
+  // After choosing language, lands on Step 2 (create_project) so the new user creates their own project.
+  const s2 = computeOnboardingFlow({
+    uiMode: "simple",
+    langChosen: true,
+    arkStatus: null,
+    project: matureProject,
+    projects: [matureProject],
+    stats: matureStats,
+    setupState: confirmedSetup,
+    agentConnected: true,
+    profile: newProfile,
+    guidanceStatus: "new",
+    now,
+  });
+  assert.equal(s2.locked, true);
+  assert.equal(s2.step, "create_project");
+  assert.equal(s2.projectReady, false);
+
+  // Once the user creates their own project (record.projectPickedId matches), advances to Step 3 setup.
+  const ownProj = { id: "prj_alice_own", demo: false, name: "Alice Lab" };
+  const s3 = computeOnboardingFlow({
+    uiMode: "simple",
+    langChosen: true,
+    arkStatus: null,
+    project: ownProj,
+    projects: [ownProj, matureProject],
+    stats: { total: 1 },
+    setupState: { layers: { project: { state: "unset" } } },
+    record: { projectPickedId: "prj_alice_own" },
+    profile: newProfile,
+    guidanceStatus: "new",
+    now,
+  });
+  assert.equal(s3.locked, true);
+  assert.equal(s3.projectReady, true);
+  assert.equal(s3.step, "setup_project");
+
+  // Account-synced completion unlocks even with empty localStorage (e.g. another browser).
+  const syncedDone = computeOnboardingFlow({
+    uiMode: "simple",
+    langChosen: true,
+    arkStatus: null,
+    project: matureProject,
+    stats: matureStats,
+    record: {},
+    profile: { ...newProfile, prefs: { onboarding: { completed_at: "2026-12-10T12:00:00Z" } } },
+    guidanceStatus: "new",
+    now,
+  });
+  assert.equal(syncedDone.locked, false);
+  assert.equal(syncedDone.step, "done");
+});
+
+test("T-0567: legacy accounts (>7d) and accounts with completed/dismissed guidance are never forced into Phase 1", () => {
+  const now = Date.parse("2026-12-10T15:00:00Z");
+  const legacyProfile = { username: "veteran", created_at: "2026-11-20T00:00:00Z", prefs: {} };
+  const newProfile = { username: "newbie", created_at: "2026-12-08T00:00:00Z", prefs: {} };
+  const demo = { id: "ark-demo", demo: true, name: "Demo" };
+
+  assert.equal(isNewAccount({ profile: legacyProfile, now }), false);
+
+  // Legacy account (>7 days old) is not locked even on demo project with untouched guidance.
+  const leg = computeOnboardingFlow({
+    uiMode: "simple",
+    langChosen: true,
+    arkStatus: null,
+    project: demo,
+    profile: legacyProfile,
+    guidanceStatus: "new",
+    now,
+  });
+  assert.equal(leg.locked, false);
+
+  // New account that already dismissed/completed guidance is not locked.
+  for (const st of ["dismissed", "completed"]) {
+    const r = computeOnboardingFlow({
+      uiMode: "simple",
+      langChosen: true,
+      arkStatus: null,
+      project: demo,
+      profile: { ...newProfile, prefs: { guidance: { status: st, step: 0 } } },
+      guidanceStatus: st,
+      now,
+    });
+    assert.equal(r.locked, false, `guidance=${st} should unlock`);
+  }
+
+  // Explicit restart (forceShow) still works for legacy accounts.
+  const replayed = computeOnboardingFlow({
+    uiMode: "simple",
+    langChosen: true,
+    arkStatus: null,
+    project: demo,
+    profile: legacyProfile,
+    record: { forceShow: true },
+    now,
+  });
+  assert.equal(replayed.locked, true);
+  assert.equal(replayed.step, "create_project");
+
+  // Sync hook fires on completedAt save, and adoptOnboardingRecord writes locally without echoing.
+  const st = memStorage();
+  const synced = [];
+  onOnboardingChange((val) => synced.push(val));
+  try {
+    adoptOnboardingRecord(st, "alice", { completed_at: "2026-12-10T14:00:00Z" });
+    assert.equal(readOnboardingRecord(st, "alice").completedAt, "2026-12-10T14:00:00Z");
+    assert.equal(synced.length, 0);
+
+    saveOnboardingRecord(st, "bob", { completedAt: "2026-12-10T15:00:00Z" });
+    assert.deepEqual(synced, [{ completed_at: "2026-12-10T15:00:00Z" }]);
+  } finally {
+    onOnboardingChange(null);
+  }
+});
+

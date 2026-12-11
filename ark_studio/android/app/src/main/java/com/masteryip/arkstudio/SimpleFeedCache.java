@@ -71,16 +71,16 @@ final class SimpleFeedCache {
 
     // User-scoped cache (survives working-project switches so cross-project feed & avatar stay warm)
     private static volatile String userScopeKey = "";
-    private static volatile long boardAtMs = 0L;
+    private static volatile long boardAtMs = 0L, feedBoardAtMs = 0L;
+    static volatile long boardVersion = 0L;
     private static volatile JSONObject cachedBoard;
     private static volatile JSONObject cachedMe;
     private static volatile JSONObject cachedAllRuns;
     private static volatile List<SimpleFeedModel.ProjectOption> cachedProjects = Collections.emptyList();
     static volatile long localReadVersion = 0L;
 
-    static long localReadVersion() {
-        return localReadVersion;
-    }
+    static long localReadVersion() { return localReadVersion; }
+    static long boardVersion() { return boardVersion; }
     private static boolean diskBoardHydrated = false;
     private static boolean diskMeHydrated = false;
     private static boolean diskAllRunsHydrated = false;
@@ -235,8 +235,7 @@ final class SimpleFeedCache {
     }
 
     static synchronized void invalidate() {
-        boardAtMs = 0L;
-        bootAtMs = 0L;
+        boardAtMs = 0L; feedBoardAtMs = 0L; boardVersion++; bootAtMs = 0L;
         cachedBoard = null;
         cachedBoot = null;
         cachedMe = null;
@@ -359,9 +358,11 @@ final class SimpleFeedCache {
 
     static boolean isFresh(AccountSession s) {
         String uk = userKeyOf(s);
-        if (uk.isEmpty() || !uk.equals(userScopeKey)) return false;
-        long now = System.currentTimeMillis();
-        return cachedBoard != null && (now - boardAtMs) < TTL_MS;
+        return !uk.isEmpty() && uk.equals(userScopeKey) && cachedBoard != null && (System.currentTimeMillis() - boardAtMs) < TTL_MS;
+    }
+    static boolean isFreshForFeed(AccountSession s) {
+        String uk = userKeyOf(s);
+        return !uk.isEmpty() && uk.equals(userScopeKey) && cachedBoard != null && (System.currentTimeMillis() - feedBoardAtMs) < TTL_MS;
     }
 
     /** Lock-free RAM-only runs peek safe on the UI thread (0.00ms). */
@@ -591,7 +592,7 @@ final class SimpleFeedCache {
                     ensureUserScopeLocked(uk, false, false);
                     cachedBoard = board;
                     ingestBoardAuthors(board);
-                    boardAtMs = System.currentTimeMillis();
+                    boardAtMs = System.currentTimeMillis(); boardVersion++;
                     diskBoardHydrated = true;
                     if (list != null && !list.isEmpty()) cachedProjects = list;
                 }
@@ -737,7 +738,7 @@ final class SimpleFeedCache {
             if (board != null) {
                 cachedBoard = board;
                 ingestBoardAuthors(board);
-                boardAtMs = now;
+                boardAtMs = now; feedBoardAtMs = now; boardVersion++;
                 diskBoardHydrated = true;
                 if (extractedProjects != null && !extractedProjects.isEmpty()) {
                     cachedProjects = extractedProjects;
@@ -1210,7 +1211,7 @@ final class SimpleFeedCache {
             ensureUserScopeLocked(uk, false, false);
             cachedBoard = board;
             ingestBoardAuthors(board);
-            boardAtMs = System.currentTimeMillis();
+            boardAtMs = System.currentTimeMillis(); boardVersion++;
             diskBoardHydrated = true;
         }
         BadgeStore.get().syncFromBoardOptimistic(s, board);
@@ -1812,7 +1813,7 @@ final class SimpleFeedCache {
 
     /** Marks board/boot freshness stale while preserving cached payloads for instant SWR paint. */
     static synchronized void markStale() {
-        boardAtMs = 0L;
+        boardAtMs = 0L; feedBoardAtMs = 0L;
         bootAtMs = 0L;
     }
 
@@ -1854,7 +1855,7 @@ final class SimpleFeedCache {
         JSONObject bootToPersist = null;
         boolean changed = false;
         synchronized (SimpleFeedCache.class) {
-            boardAtMs = 0L;
+            boardAtMs = 0L; feedBoardAtMs = 0L; boardVersion++;
             bootAtMs = 0L;
             ensureUserScopeLocked(uk, false, false);
             if (cachedBoard != null && removeBoardFeedItem(cachedBoard, projectId, targetUids)) {
@@ -1968,7 +1969,7 @@ final class SimpleFeedCache {
         if (uk == null || uk.isEmpty()) return;
         if (!uk.equals(userScopeKey)) {
             userScopeKey = uk;
-            boardAtMs = 0L;
+            boardAtMs = 0L; feedBoardAtMs = 0L; boardVersion++;
             cachedBoard = null;
             cachedMe = null;
             cachedAllRuns = null;

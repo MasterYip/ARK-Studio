@@ -21,6 +21,7 @@ import (
 	"arkstudio/go/internal/blake2b"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
+	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/rnd"
 	"arkstudio/go/internal/store"
@@ -100,6 +101,8 @@ func (c *reqCtx) notModified(headers headerList) {
 }
 
 // projectPermissionFor is App.project_permission(project) as text ("" for None).
+// Respects the org viewer hard ceiling on Demo and the paired-mobile channel
+// ceiling (read_only -> read; read_write/full -> capped at write, D-0366).
 func (c *reqCtx) projectPermissionFor(p *project.Project) (string, error) {
 	if c.app.Auth() == nil {
 		return "admin", nil
@@ -108,10 +111,39 @@ func (c *reqCtx) projectPermissionFor(p *project.Project) (string, error) {
 	if user == "" {
 		return "", nil
 	}
+	var perm string
 	if p.ID() == demoID {
-		return "write", nil
+		role, ok, err := c.app.Org.RoleFor(c.ctx, user)
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case !ok:
+			perm = ""
+		case role == "viewer":
+			perm = "read"
+		case org.RoleRank[role] >= org.RoleRank["admin"]:
+			perm = "admin"
+		default:
+			perm = "write"
+		}
+	} else {
+		var err error
+		if perm, err = c.app.Org.ProjectPermission(c.ctx, user, p.ID()); err != nil {
+			return "", err
+		}
 	}
-	return c.app.Org.ProjectPermission(c.ctx, user, p.ID())
+	if perm == "" {
+		return "", nil
+	}
+	if c.mobileSession != nil {
+		if c.mobileSession.Permission == "read_only" {
+			perm = "read"
+		} else if perm == "admin" {
+			perm = "write"
+		}
+	}
+	return perm, nil
 }
 
 // revisionETag is Handler._revision_etag.
@@ -124,7 +156,8 @@ func (c *reqCtx) revisionETag(p *project.Project) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	key := strings.Join([]string{pyjson.Str(clientCacheSchema), p.ID(), c.actor(), perm, latin1(c.target), revision}, "|")
+	capsKey := string(pyjson.Dumps(c.projectCapsFor(p.ID()).Object()))
+	key := strings.Join([]string{pyjson.Str(clientCacheSchema), p.ID(), c.actor(), perm, capsKey, latin1(c.target), revision}, "|")
 	return `W/"r` + hex.EncodeToString(blake2b.Sum([]byte(key), 12)) + `"`, nil
 }
 

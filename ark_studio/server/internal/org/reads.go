@@ -204,6 +204,11 @@ func Prefs(r sqlitedb.Row) *pyjson.Object {
 			out.Set("guidance", v)
 		}
 	}
+	if data.Has("onboarding") {
+		if v, err := settings.OnboardingPrefs(data.Value("onboarding")); err == nil {
+			out.Set("onboarding", v)
+		}
+	}
 	// Editor preferences and experimental switches (syncprefs.go).
 	if v := settings.EditorPrefsLenient(data.Value("editor")); v != nil {
 		out.Set("editor", v)
@@ -236,7 +241,7 @@ func (m *Manager) Profile(ctx context.Context, username string) (*pyjson.Object,
 	}
 	card := UserCard(user)
 	card.Delete("disabled")
-	card.Set("id", user.Get("id")).Set("prefs", Prefs(user)).Set("updated_at", user.Get("updated_at"))
+	card.Set("id", user.Get("id")).Set("prefs", Prefs(user)).Set("created_at", user.Get("created_at")).Set("updated_at", user.Get("updated_at"))
 	return card, nil
 }
 

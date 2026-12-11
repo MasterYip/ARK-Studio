@@ -349,15 +349,19 @@ public final class Accounts {
         prefs(c).edit().putBoolean(KEY_NOTIFY, enabled).apply();
     }
 
-    /** The single APK opens the complete WebView workspace by default. */
+    /** Normalizes a persisted app-mode preference; fresh installs default to {@link #MODE_NATIVE}. */
+    public static String normalizeAppMode(String mode) {
+        return MODE_WEB.equals(mode) ? MODE_WEB : MODE_NATIVE;
+    }
+
+    /** The single APK opens the native default experience unless Web mode was explicitly chosen. */
     public static String appMode(Context c) {
-        String mode = prefs(c).getString(KEY_APP_MODE, MODE_WEB);
-        return MODE_NATIVE.equals(mode) ? MODE_NATIVE : MODE_WEB;
+        String mode = prefs(c).getString(KEY_APP_MODE, MODE_NATIVE);
+        return normalizeAppMode(mode);
     }
 
     public static void setAppMode(Context c, String mode) {
-        prefs(c).edit().putString(KEY_APP_MODE,
-                MODE_NATIVE.equals(mode) ? MODE_NATIVE : MODE_WEB).apply();
+        prefs(c).edit().putString(KEY_APP_MODE, normalizeAppMode(mode)).apply();
     }
 
     // ---------------------------------------------------------------- cookies

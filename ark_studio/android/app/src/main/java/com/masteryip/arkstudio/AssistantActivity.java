@@ -6,8 +6,6 @@
 package com.masteryip.arkstudio;
 
 import static com.masteryip.arkstudio.SessionIcons.Shape.ARROW_UP;
-import static com.masteryip.arkstudio.SessionIcons.Shape.COPY;
-import static com.masteryip.arkstudio.SessionIcons.Shape.EDIT;
 import static com.masteryip.arkstudio.SessionIcons.Shape.FILE;
 import static com.masteryip.arkstudio.SessionIcons.Shape.IMAGE;
 import static com.masteryip.arkstudio.SessionIcons.Shape.MORE;
@@ -24,7 +22,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
@@ -43,20 +41,16 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import androidx.core.graphics.ColorUtils;
 import androidx.core.view.ContentInfoCompat;
 import androidx.core.view.ViewCompat;
 
 import com.masteryip.arkstudio.model.AssistantAttachments;
+import com.masteryip.arkstudio.model.AssistantWindowPolicy;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
-import com.masteryip.arkstudio.ui.Fmt;
-import com.masteryip.arkstudio.ui.Images;
-import com.masteryip.arkstudio.ui.MarkdownView;
 import com.masteryip.arkstudio.ui.Ui;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -64,7 +58,6 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -81,8 +74,8 @@ import java.util.Set;
 public final class AssistantActivity extends BaseActivity {
     private static final int REQ_PICK_FILES = 911;
     private static final int REQ_PICK_IMAGES = 912;
-    private static final int INITIAL_VISIBLE_MESSAGES = 20;
-    private static final int OLDER_MESSAGES_PAGE = 30;
+    private static final int INITIAL_VISIBLE_MESSAGES = AssistantWindowPolicy.INITIAL_VISIBLE_MESSAGES;
+    private static final int OLDER_MESSAGES_PAGE = AssistantWindowPolicy.OLDER_MESSAGES_PAGE;
 
     private static final int[] PROMPTS = {
             R.string.assistant_suggest_1,
@@ -112,12 +105,61 @@ public final class AssistantActivity extends BaseActivity {
     private boolean loadingOlder;
     private String lastControlsSignature = "";
     private int lastStatusDotColor = Integer.MIN_VALUE;
+    private boolean firstFrameReady;
+    private boolean threadShellMounted;
+    private LinearLayout olderBannerRow;
+    private TextView olderBannerBtn;
+    private LinearLayout messagesBox;
+    private LinearLayout turnErrorSlot;
+    private LinearLayout liveSlot;
+    private int renderedStart = -1;
+    private int renderedEnd = -1;
+    private final List<String> renderedKeys = new ArrayList<>();
+    private String renderedTurnErrorSig = "";
+    private boolean renderedLiveBusy;
+    private String renderedSteerErrorSig = "";
+    private boolean pendingRemoteOlderPrepend;
+    private final Runnable deferredEnter = () -> {
+        if (isFinishing() || isDestroyed() || root == null) return;
+        root.post(this::enterAfterFirstFrame);
+    };
+    private final BadgeStore.Listener assistantBadgeSyncListener = () -> {
+        if (!firstFrameReady || isFinishing() || isDestroyed() || thread == null || api == null) return;
+        if (AssistantWindowPolicy.shouldRefreshOnResume(thread.loading, thread.busy)
+                && thread.hasNewerBadgeOnServer(BadgeStore.get().assistant())) {
+            thread.load(api, true, true);
+        }
+    };
+
+    @Override
+    protected ScrollView createContentScrollView() {
+        return new ScrollView(this) {
+            @Override
+            public boolean requestChildRectangleOnScreen(View child, Rect rectangle, boolean immediate) {
+                // Prevent selectable TextView focus from pulling ScrollView during drag/tap; long-press copy stays intact.
+                return false;
+            }
+        };
+    }
+
+    @Override
+    protected boolean deferResumeBadgeRefresh() {
+        return true;
+    }
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (!ready()) return;
         buildWorkspaceFrame(getString(R.string.web_assistant), MobileWorkspaceBar.Workspace.ASSISTANT);
+        if (isWorkspaceFrame()) {
+            getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    handleBackToServerList();
+                }
+            });
+        }
         thread = AssistantThread.get();
         thread.bindScreen(session, threadListener);
         syncExpandedScope();
@@ -146,22 +188,49 @@ public final class AssistantActivity extends BaseActivity {
             buildComposer(state);
         }
 
+        refresher.setOnRefreshListener(this::refreshNow);
         scrollController = new SessionScrollController(
-                this, stage, scroll, content, message, this::loadOlderMessages);
+                this, stage, scroll, content, message, null);
 
-        if (!thread.loaded && !thread.busy && !thread.loading && thread.loadFailure == null) reload();
-        else paint();
+        // Align first frame with RunActivity: enter immediately with loading state, defer history mount past frame 1.
+        showLoading();
+        firstFrameReady = false;
+        root.post(deferredEnter);
+    }
+
+    private void enterAfterFirstFrame() {
+        if (isFinishing() || isDestroyed() || thread == null || session == null) return;
+        firstFrameReady = true;
+        if (workspaceBar != null && api != null) {
+            BadgeStore.get().refresh(session, api, false);
+        }
+        AssistantWindowPolicy.EntryAction action = AssistantWindowPolicy.resolvePostFrameEntry(
+                thread.loaded, thread.loading, thread.busy, thread.messages.length());
+        if (action == AssistantWindowPolicy.EntryAction.FETCH_INITIAL) {
+            thread.load(api, false, false, AssistantWindowPolicy.INITIAL_FETCH_LIMIT);
+            return;
+        }
+        if (action == AssistantWindowPolicy.EntryAction.WAIT_LOADING) {
+            return;
+        }
+        paint();
+        if (AssistantWindowPolicy.shouldSilentRefreshOnEnter(thread.loaded, thread.loading, thread.busy)) {
+            thread.load(api, true, true);
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         if (thread != null && session != null) {
+            BadgeStore.get().addListener(assistantBadgeSyncListener);
             thread.setScreenActive(true, session);
             syncExpandedScope();
-            paint();
-            if (!thread.busy && !thread.loading) {
-                thread.load(api, true, true);
+            if (firstFrameReady) {
+                paint();
+                if (AssistantWindowPolicy.shouldRefreshOnResume(thread.loading, thread.busy)) {
+                    thread.load(api, true, true);
+                }
             }
         }
     }
@@ -176,6 +245,7 @@ public final class AssistantActivity extends BaseActivity {
 
     @Override
     protected void onPause() {
+        BadgeStore.get().removeListener(assistantBadgeSyncListener);
         super.onPause();
         if (thread != null) {
             if (session != null) {
@@ -189,6 +259,7 @@ public final class AssistantActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        if (root != null) root.removeCallbacks(deferredEnter);
         if (liveUi != null) liveUi.detachMount();
         updateHeaderDotPulse(false);
         if (thread != null) thread.unbindScreen(threadListener);
@@ -273,6 +344,8 @@ public final class AssistantActivity extends BaseActivity {
         ActionSheet.Builder sheet = ActionSheet.with(this)
                 .title(getString(R.string.web_assistant))
                 .subtitle(getString(R.string.assistant_unified_scope))
+                .add(ActionSheet.Item.of("refresh", getString(R.string.refresh), 0, 1, this::refreshNow)
+                        .withEnabled(thread != null && !thread.busy))
                 .add(ActionSheet.Item.of("status", getString(R.string.assistant_status), 0, 1, this::status))
                 .add(ActionSheet.Item.of("settings", getString(R.string.assistant_settings), 0, 1,
                         () -> startActivity(WorkspaceSettingsActivity.intent(this, "#/settings/assistant"))));
@@ -731,34 +804,213 @@ public final class AssistantActivity extends BaseActivity {
         sheet.show();
     }
 
-    private void loadOlderMessages() {
-        if (thread == null || loadingOlder || content.isLayoutRequested()) return;
-        int total = thread.messages.length();
-        if (visibleLimit >= total) return;
-        loadingOlder = true;
-        if (scrollController != null) scrollController.captureOlderAnchor();
-        visibleLimit = Math.min(total, visibleLimit + OLDER_MESSAGES_PAGE);
-        painted = -1;
-        paint();
+    private boolean hasOlderMessagesAvailable() {
+        if (thread == null) return false;
+        int start = renderedStart >= 0
+                ? renderedStart
+                : AssistantWindowPolicy.windowStart(thread.messages.length(), visibleLimit);
+        return AssistantWindowPolicy.hasOlderAvailable(start, thread.serverMayHaveMore);
     }
 
-    private void renderOlderBanner() {
-        LinearLayout row = Ui.row(this);
-        row.setGravity(Gravity.CENTER);
-        row.setPadding(0, dp(4), 0, dp(6));
-        TextView btn = Ui.mediumLabel(this, getString(R.string.session_older), 12f, Ui.accent(this));
-        btn.setBackground(Ui.rounded(Ui.cardColor(this), Ui.border(this), this, 999));
-        btn.setPadding(dp(14), dp(6), dp(14), dp(6));
-        Ui.clickable(btn, v -> loadOlderMessages());
-        row.addView(btn, Ui.lp(Ui.WRAP, Ui.WRAP));
-        content.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+    private void loadOlderMessages() {
+        if (thread == null || loadingOlder || content.isLayoutRequested()) return;
+        int start = renderedStart >= 0
+                ? renderedStart
+                : AssistantWindowPolicy.windowStart(thread.messages.length(), visibleLimit);
+        AssistantWindowPolicy.OlderAction action = AssistantWindowPolicy.resolveOlderAction(
+                start, thread.serverMayHaveMore, thread.busy, thread.loading || thread.loadingOlderRemote);
+        if (action == AssistantWindowPolicy.OlderAction.PREPEND_LOCAL) {
+            prependLocalOlder();
+        } else if (action == AssistantWindowPolicy.OlderAction.FETCH_MORE_REMOTE) {
+            pendingRemoteOlderPrepend = true;
+            thread.loadOlderHistory(api);
+            syncOlderBanner();
+        }
+    }
+
+    private void prependLocalOlder() {
+        if (!threadShellMounted || messagesBox == null || renderedStart <= 0) return;
+        AssistantWindowPolicy.Range slice = AssistantWindowPolicy.prependRange(renderedStart, OLDER_MESSAGES_PAGE);
+        if (slice.isEmpty()) return;
+        loadingOlder = true;
+        int prevY = scroll.getScrollY();
+        if (scrollController != null) {
+            scrollController.captureOlderAnchor();
+            scrollController.beginRebuild();
+        }
+        List<String> prependedKeys = new ArrayList<>(slice.count());
+        int insertPos = 0;
+        for (int i = slice.start; i < slice.end; i++) {
+            JSONObject item = thread.messages.optJSONObject(i);
+            View row = item == null ? new View(this) : buildMessageView(item, i);
+            messagesBox.addView(row, insertPos++);
+            prependedKeys.add(AssistantWindowPolicy.messageFingerprint(item));
+        }
+        renderedKeys.addAll(0, prependedKeys);
+        renderedStart = slice.start;
+        visibleLimit = Math.max(visibleLimit, renderedEnd - renderedStart);
+        syncOlderBanner();
+        if (scrollController != null) scrollController.endRebuild(true, prevY);
+        scroll.postOnAnimation(() -> loadingOlder = false);
+    }
+
+    private void syncOlderBanner() {
+        if (olderBannerRow == null || olderBannerBtn == null || thread == null) return;
+        boolean remoteLoading = thread.loadingOlderRemote;
+        boolean show = remoteLoading || hasOlderMessagesAvailable();
+        olderBannerRow.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) {
+            olderBannerBtn.setText(getString(remoteLoading ? R.string.loading : R.string.session_older));
+            olderBannerBtn.setEnabled(!remoteLoading);
+            olderBannerBtn.setAlpha(remoteLoading ? 0.65f : 1f);
+        }
+    }
+
+    private void resetThreadShell() {
+        threadShellMounted = false;
+        olderBannerRow = null;
+        olderBannerBtn = null;
+        messagesBox = null;
+        turnErrorSlot = null;
+        liveSlot = null;
+        renderedStart = -1;
+        renderedEnd = -1;
+        renderedKeys.clear();
+        renderedTurnErrorSig = "";
+        renderedLiveBusy = false;
+        renderedSteerErrorSig = "";
+    }
+
+    private void clearContentViews() {
+        content.removeAllViews();
+    }
+
+    private static void clearSlot(LinearLayout slot) {
+        if (slot != null && slot.getChildCount() > 0) {
+            slot.removeViews(0, slot.getChildCount());
+        }
+    }
+
+    private void mountThreadShell() {
+        olderBannerRow = Ui.row(this);
+        olderBannerRow.setGravity(Gravity.CENTER);
+        olderBannerRow.setPadding(0, dp(4), 0, dp(6));
+        olderBannerBtn = Ui.mediumLabel(this, getString(R.string.session_older), 12f, Ui.accent(this));
+        olderBannerBtn.setBackground(Ui.rounded(Ui.cardColor(this), Ui.border(this), this, 999));
+        olderBannerBtn.setPadding(dp(14), dp(6), dp(14), dp(6));
+        Ui.clickable(olderBannerBtn, v -> loadOlderMessages());
+        olderBannerRow.addView(olderBannerBtn, Ui.lp(Ui.WRAP, Ui.WRAP));
+        olderBannerRow.setVisibility(View.GONE);
+        content.addView(olderBannerRow, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        messagesBox = Ui.column(this);
+        content.addView(messagesBox, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        turnErrorSlot = Ui.column(this);
+        turnErrorSlot.setVisibility(View.GONE);
+        content.addView(turnErrorSlot, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        liveSlot = Ui.column(this);
+        liveSlot.setVisibility(View.GONE);
+        content.addView(liveSlot, Ui.lp(Ui.MATCH, Ui.WRAP));
+        threadShellMounted = true;
+    }
+
+    private void rebuildThreadShell(List<String> nextKeys) {
+        int prevY = scroll.getScrollY();
+        if (scrollController != null) scrollController.beginRebuild();
+        if (liveUi != null) liveUi.detachMount();
+        resetThreadShell();
+        clearContentViews();
+        mountThreadShell();
+
+        int total = thread.messages.length();
+        int start = AssistantWindowPolicy.windowStart(total, visibleLimit);
+        for (int i = start; i < total; i++) {
+            JSONObject item = thread.messages.optJSONObject(i);
+            View row = item == null ? new View(this) : buildMessageView(item, i);
+            messagesBox.addView(row);
+            renderedKeys.add(nextKeys.get(i));
+        }
+        renderedStart = start;
+        renderedEnd = total;
+        syncOlderBanner();
+        syncTurnErrorSlot();
+        syncLiveSlot();
+        if (scrollController != null) scrollController.endRebuild(false, prevY);
+    }
+
+    private void applyIncrementalPlan(AssistantWindowPolicy.ReconcilePlan plan, List<String> nextKeys) {
+        if (plan.removeTailCount > 0) {
+            int removeStart = Math.max(0, messagesBox.getChildCount() - plan.removeTailCount);
+            int actualRemove = messagesBox.getChildCount() - removeStart;
+            if (actualRemove > 0) {
+                messagesBox.removeViews(removeStart, actualRemove);
+            }
+            while (renderedKeys.size() > plan.keepPrefixCount) {
+                renderedKeys.remove(renderedKeys.size() - 1);
+            }
+        }
+        for (int i = plan.appendStartIndex; i < plan.appendEndIndex; i++) {
+            JSONObject item = thread.messages.optJSONObject(i);
+            View row = item == null ? new View(this) : buildMessageView(item, i);
+            messagesBox.addView(row);
+            renderedKeys.add(nextKeys.get(i));
+        }
+        renderedStart = plan.newRenderedStart;
+        renderedEnd = plan.appendEndIndex;
+        visibleLimit = Math.max(visibleLimit, renderedEnd - renderedStart);
+        syncOlderBanner();
+        syncTurnErrorSlot();
+        syncLiveSlot();
+        if (scrollController != null) {
+            scrollController.syncAfterIncrementalUpdate(plan.appendEndIndex > plan.appendStartIndex);
+        }
+    }
+
+    private void syncTurnErrorSlot() {
+        if (turnErrorSlot == null) return;
+        AssistantThread.ErrorNotice err = (!thread.busy && thread.turnError != null) ? thread.turnError : null;
+        String sig = err == null ? "" : (err.atMs + "|" + err.summary());
+        if (sig.equals(renderedTurnErrorSig)) return;
+        renderedTurnErrorSig = sig;
+        clearSlot(turnErrorSlot);
+        if (err == null) {
+            turnErrorSlot.setVisibility(View.GONE);
+        } else {
+            turnErrorSlot.addView(buildTurnErrorCard(err), Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 8));
+            turnErrorSlot.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void syncLiveSlot() {
+        if (liveSlot == null) return;
+        boolean wantBusy = thread.busy && liveUi != null;
+        String steerSig = (wantBusy && thread.steerError != null)
+                ? (thread.steerError.atMs + "|" + thread.steerError.summary()) : "";
+        if (wantBusy == renderedLiveBusy && steerSig.equals(renderedSteerErrorSig)) return;
+        renderedLiveBusy = wantBusy;
+        renderedSteerErrorSig = steerSig;
+        if (liveUi != null) liveUi.detachMount();
+        clearSlot(liveSlot);
+        if (!wantBusy) {
+            liveSlot.setVisibility(View.GONE);
+            return;
+        }
+        String speaker = (thread.harness != null && !thread.harness.optString("label").isEmpty())
+                ? thread.harness.optString("label")
+                : getString(R.string.web_assistant);
+        LinearLayout liveAnswerCard = buildAssistantCardShell(speaker, null, null, true);
+        View steerBanner = thread.steerError != null ? buildSteerErrorBanner(thread.steerError) : null;
+        liveUi.mountLiveTimeline(liveSlot, liveAnswerCard, steerBanner);
+        liveSlot.setVisibility(View.VISIBLE);
     }
 
     private void paint() {
-        if (isFinishing() || isDestroyed() || thread == null || !thread.isScreenActive()) return;
+        if (!firstFrameReady || isFinishing() || isDestroyed() || thread == null || !thread.isScreenActive()) return;
         syncExpandedScope();
         paintControls();
-        if (!thread.loading) doneRefreshing();
+        if (!thread.loading && !thread.loadingOlderRemote) doneRefreshing();
         if (statusDot != null) {
             boolean avail = thread.harness == null || thread.harness.optBoolean("available", true);
             int dotColor = thread.busy
@@ -772,136 +1024,81 @@ public final class AssistantActivity extends BaseActivity {
             }
             updateHeaderDotPulse(thread.busy);
         }
+        if (threadShellMounted) syncOlderBanner();
 
         if (painted != thread.revision) {
             painted = thread.revision;
-            boolean wasLoadingOlder = loadingOlder;
-            int prevY = scroll.getScrollY();
-            if (scrollController != null) scrollController.beginRebuild();
-            if (liveUi != null) liveUi.detachMount();
-            content.removeAllViews();
+            boolean emptyLoading = !thread.loaded && thread.loading && !thread.busy;
+            boolean emptyFailure = thread.loadFailure != null && thread.messages.length() == 0 && !thread.busy;
+            boolean emptyWelcome = thread.loaded && thread.messages.length() == 0 && !thread.busy && thread.turnError == null;
 
-            if (!thread.loaded && thread.loading && !thread.busy) {
-                showLoading();
-                if (scrollController != null) scrollController.endRebuild(false, 0);
-                if (wasLoadingOlder) scroll.postOnAnimation(() -> loadingOlder = false);
+            if (emptyLoading || emptyFailure || emptyWelcome) {
+                pendingRemoteOlderPrepend = false;
+                int prevY = scroll.getScrollY();
+                if (scrollController != null) scrollController.beginRebuild();
+                if (liveUi != null) liveUi.detachMount();
+                resetThreadShell();
+                if (emptyLoading) {
+                    showLoading();
+                } else {
+                    clearContentViews();
+                    if (emptyFailure) {
+                        content.addView(stateView(this, thread.loadFailure, this::reload));
+                    } else {
+                        visibleLimit = INITIAL_VISIBLE_MESSAGES;
+                        renderEmptyWelcome();
+                    }
+                }
+                if (scrollController != null) scrollController.endRebuild(false, prevY);
                 return;
             }
-            if (thread.loadFailure != null && thread.messages.length() == 0 && !thread.busy) {
-                content.addView(stateView(this, thread.loadFailure, this::reload));
+
+            List<String> nextKeys = AssistantWindowPolicy.fingerprintsOf(thread.messages);
+            AssistantWindowPolicy.ReconcilePlan plan = threadShellMounted
+                    ? AssistantWindowPolicy.reconcile(renderedKeys, renderedStart, nextKeys)
+                    : AssistantWindowPolicy.ReconcilePlan.fullRebuild();
+            if (plan.kind == AssistantWindowPolicy.ReconcileKind.FULL_REBUILD) {
+                rebuildThreadShell(nextKeys);
+            } else {
+                applyIncrementalPlan(plan, nextKeys);
             }
-            if (thread.loaded && thread.messages.length() == 0 && !thread.busy && thread.turnError == null) {
-                visibleLimit = INITIAL_VISIBLE_MESSAGES;
-                renderEmptyWelcome();
+            if (pendingRemoteOlderPrepend && !thread.loadingOlderRemote) {
+                pendingRemoteOlderPrepend = false;
+                if (renderedStart > 0) {
+                    prependLocalOlder();
+                }
             }
-            int total = thread.messages.length();
-            int start = Math.max(0, total - visibleLimit);
-            if (start > 0) {
-                renderOlderBanner();
-            }
-            for (int i = start; i < total; i++) {
-                JSONObject item = thread.messages.optJSONObject(i);
-                if (item != null) renderMessageItem(item, i);
-            }
-            if (!thread.busy && thread.turnError != null) {
-                renderTurnErrorCard(thread.turnError);
-            }
-            if (thread.busy && liveUi != null) {
-                String speaker = (thread.harness != null && !thread.harness.optString("label").isEmpty())
-                        ? thread.harness.optString("label")
-                        : getString(R.string.web_assistant);
-                LinearLayout liveAnswerCard = buildAssistantCardShell(speaker, null, null, true, false);
-                View steerBanner = thread.steerError != null ? buildSteerErrorBanner(thread.steerError) : null;
-                liveUi.mountLiveTimeline(content, liveAnswerCard, steerBanner);
-            }
-            if (scrollController != null) scrollController.endRebuild(wasLoadingOlder, prevY);
-            if (wasLoadingOlder) scroll.postOnAnimation(() -> loadingOlder = false);
         }
         if (thread.busy && liveUi != null && liveUi.isMounted()) {
             liveUi.updateLive(thread.live, session.projectId);
         }
     }
 
-    private void renderTurnErrorCard(AssistantThread.ErrorNotice err) {
-        if (err == null) return;
-        LinearLayout card = Ui.column(this);
-        int border = ColorUtils.setAlphaComponent(Ui.semErrorSolid(this), Ui.isDark(this) ? 160 : 120);
-        card.setBackground(Ui.roundedCorners(Ui.semErrorBg(this), border, this, 4, 12, 12, 12));
-        card.setPadding(dp(11), dp(9), dp(11), dp(10));
-
-        LinearLayout head = Ui.row(this);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView bang = Ui.label(this, "!", 12f, Ui.semOnError(this), true);
-        bang.setGravity(Gravity.CENTER);
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setShape(GradientDrawable.OVAL);
-        badgeBg.setColor(Ui.semErrorSolid(this));
-        bang.setBackground(badgeBg);
-        head.addView(bang, Ui.margins(this, dp(20), dp(20), 0, 0, 7, 0));
-
-        String codeTag = err.codeLabel();
-        String title = codeTag.isEmpty()
-                ? getString(R.string.assistant_error_title)
-                : getString(R.string.assistant_error_title_code, codeTag);
-        head.addView(Ui.oneLine(Ui.label(this, title, 12.5f, Ui.semError(this), true)),
-                Ui.lp(0, Ui.WRAP, 1));
-
-        ImageView dismiss = icon(X, getString(R.string.assistant_error_dismiss), 13, () -> thread.dismissTurnError());
-        dismiss.setColorFilter(Ui.semError(this));
-        head.addView(dismiss, Ui.lp(dp(26), dp(26)));
-        card.addView(head, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
-
-        TextView detail = Ui.label(this, err.message, 13f, Ui.semError(this), false);
-        detail.setTextIsSelectable(true);
-        detail.setLineSpacing(0, 1.3f);
-        card.addView(detail, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
-
-        LinearLayout actionsRow = Ui.row(this);
-        actionsRow.setGravity(Gravity.CENTER_VERTICAL);
-        if (!session.isReadOnly() || err.retryReload) {
-            TextView retryChip = Ui.label(this, getString(R.string.assistant_error_retry),
-                    12f, Ui.semOnError(this), true);
-            retryChip.setBackground(Ui.rounded(Ui.semErrorSolid(this), 0, this, 999));
-            retryChip.setPadding(dp(11), dp(4), dp(11), dp(4));
-            Ui.clickable(retryChip, v -> {
-                if (scrollController != null) scrollController.onMessageSent();
-                thread.retryTurnError(Accounts.client(session));
-            });
-            actionsRow.addView(retryChip, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
+    private final AssistantMessageViews.Host messageHost = new AssistantMessageViews.Host() {
+        @Override public void onDismissTurnError() { if (thread != null) thread.dismissTurnError(); }
+        @Override public void onRetryTurnError() {
+            if (scrollController != null) scrollController.onMessageSent();
+            if (thread != null) thread.retryTurnError(Accounts.client(session));
         }
-        TextView copyChip = Ui.label(this, getString(R.string.assistant_error_copy),
-                12f, Ui.semError(this), true);
-        copyChip.setBackground(Ui.rounded(Ui.cardColor(this), border, this, 999));
-        copyChip.setPadding(dp(10), dp(4), dp(10), dp(4));
-        Ui.clickable(copyChip, v -> copyError(err.copyableText()));
-        actionsRow.addView(copyChip, Ui.lp(Ui.WRAP, Ui.WRAP));
-        card.addView(actionsRow, Ui.lp(Ui.MATCH, Ui.WRAP));
+        @Override public void onDismissSteerError() { if (thread != null) thread.dismissSteerError(); }
+        @Override public void onCopyError(String text) { copyError(text); }
+        @Override public void onCopyMessage(String body) { copyMessage(body); }
+        @Override public void onSubmitPrompt(String prompt) { submit(prompt); }
+        @Override public boolean canRefillPrompt() { return message != null && !session.isReadOnly(); }
+        @Override public void onRefillPrompt(String text) {
+            if (message == null) return;
+            message.setText(text);
+            message.setSelection(text.length());
+            message.requestFocus();
+        }
+    };
 
-        content.addView(card, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 8));
+    private LinearLayout buildTurnErrorCard(AssistantThread.ErrorNotice err) {
+        return AssistantMessageViews.buildTurnErrorCard(this, err, messageHost);
     }
 
     private View buildSteerErrorBanner(AssistantThread.ErrorNotice err) {
-        LinearLayout box = Ui.row(this);
-        box.setGravity(Gravity.CENTER_VERTICAL);
-        int border = ColorUtils.setAlphaComponent(Ui.semErrorSolid(this), Ui.isDark(this) ? 150 : 115);
-        box.setBackground(Ui.rounded(Ui.semErrorBg(this), border, this, 8));
-        box.setPadding(dp(9), dp(6), dp(6), dp(6));
-
-        TextView msg = Ui.label(this,
-                getString(R.string.assistant_error_steer_prefix, err.summary()),
-                12f, Ui.semError(this), false);
-        msg.setTextIsSelectable(true);
-        box.addView(msg, Ui.lp(0, Ui.WRAP, 1));
-
-        ImageView copy = icon(COPY, getString(R.string.assistant_error_copy), 13, () -> copyError(err.copyableText()));
-        copy.setColorFilter(Ui.semError(this));
-        box.addView(copy, Ui.lp(dp(26), dp(26)));
-
-        ImageView dismiss = icon(X, getString(R.string.assistant_error_dismiss), 13, () -> thread.dismissSteerError());
-        dismiss.setColorFilter(Ui.semError(this));
-        box.addView(dismiss, Ui.lp(dp(26), dp(26)));
-        return box;
+        return AssistantMessageViews.buildSteerErrorBanner(this, err, messageHost);
     }
 
     private void copyError(String text) {
@@ -913,222 +1110,17 @@ public final class AssistantActivity extends BaseActivity {
     }
 
     private void renderEmptyWelcome() {
-        LinearLayout box = Ui.column(this);
-        box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setPadding(dp(16), dp(28), dp(16), dp(16));
-
-        ImageView badge = new ImageView(this);
-        badge.setImageDrawable(new SessionIcons(this, SPARKLES, Ui.accent(this), 22));
-        badge.setScaleType(ImageView.ScaleType.CENTER);
-        badge.setBackground(Ui.rounded(Ui.accentSoft(this), 0, this, 16));
-        box.addView(badge, Ui.margins(this, dp(44), dp(44), 0, 0, 0, 12));
-
-        TextView heading = Ui.label(this, getString(R.string.assistant_empty_title), 17f, Ui.text(this), true);
-        heading.setGravity(Gravity.CENTER);
-        box.addView(heading, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
-
-        TextView hint = Ui.label(this, getString(R.string.assistant_empty_hint), 13f, Ui.muted(this), false);
-        hint.setGravity(Gravity.CENTER);
-        hint.setLineSpacing(0, 1.3f);
-        box.addView(hint, Ui.margins(this, Ui.MATCH, Ui.WRAP, 8, 0, 8, 16));
-
-        if (message != null) {
-            for (int id : PROMPTS) {
-                final String prompt = getString(id);
-                LinearLayout chip = Ui.row(this);
-                chip.setGravity(Gravity.CENTER_VERTICAL);
-                chip.setBackground(Ui.rounded(Ui.cardColor(this), Ui.border(this), this, 12));
-                chip.setPadding(dp(12), dp(10), dp(12), dp(10));
-                TextView tv = Ui.label(this, prompt, 13f, Ui.text(this), false);
-                chip.addView(tv, Ui.lp(0, Ui.WRAP, 1));
-                chip.addView(Ui.label(this, "›", 15f, Ui.faint(this), false),
-                        Ui.margins(this, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
-                Ui.clickable(chip, v -> submit(prompt));
-                box.addView(chip, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
-            }
-        }
-        content.addView(box, Ui.lp(Ui.MATCH, Ui.WRAP));
+        content.addView(
+                AssistantMessageViews.buildEmptyWelcome(this, PROMPTS, message != null, messageHost),
+                Ui.lp(Ui.MATCH, Ui.WRAP));
     }
 
-    /** Right-aligned user bubble with optional steer badge and multimodal attachment thumbnails/chips. */
-    private void renderUserBubble(String text, String when, JSONObject meta) {
-        LinearLayout article = Ui.column(this);
-        article.setGravity(Gravity.END);
-        article.setLayoutParams(Ui.margins(this, Ui.MATCH, Ui.WRAP, 28, 3, 0, 4));
-
-        int accentStroke = ColorUtils.setAlphaComponent(Ui.accent(this), 64);
-        LinearLayout bubble = Ui.column(this);
-        bubble.setBackground(Ui.roundedCorners(Ui.accentSoft(this), accentStroke, this, 14, 4, 14, 14));
-        bubble.setPadding(dp(11), dp(8), dp(11), dp(8));
-
-        if (meta != null && meta.optBoolean("steer", false)) {
-            TextView steerBadge = Ui.label(this, getString(R.string.assistant_steer_badge), 10.5f, Ui.accent(this), true);
-            steerBadge.setBackground(Ui.rounded(ColorUtils.setAlphaComponent(Ui.accent(this), 38), 0, this, 6));
-            steerBadge.setPadding(dp(6), dp(2), dp(6), dp(2));
-            bubble.addView(steerBadge, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 0, 5));
-        }
-
-        List<AssistantAttachments.MetaItem> atts = AssistantAttachments.parseMeta(meta);
-        if (!atts.isEmpty()) {
-            renderMessageAttachments(bubble, atts);
-        }
-
-        if (text != null && !text.isEmpty()) {
-            TextView body = Ui.label(this, text, 13.5f, Ui.text(this), false);
-            body.setTextIsSelectable(true);
-            body.setLineSpacing(0, 1.3f);
-            bubble.addView(body);
-        }
-        article.addView(bubble, Ui.lp(Ui.WRAP, Ui.WRAP));
-
-        LinearLayout footer = Ui.row(this);
-        footer.setGravity(Gravity.CENTER_VERTICAL);
-        if (when != null && !when.isEmpty()) {
-            footer.addView(Ui.label(this, when, 10.5f, Ui.faint(this), false),
-                    Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 2, 0));
-        }
-        if (text != null && !text.isEmpty()) {
-            footer.addView(icon(COPY, getString(R.string.sw_copy), 13, () -> copyMessage(text)),
-                    Ui.lp(dp(30), dp(28)));
-            if (message != null && !session.isReadOnly()) {
-                footer.addView(icon(EDIT, getString(R.string.sw_refill), 13, () -> {
-                    message.setText(text);
-                    message.setSelection(text.length());
-                    message.requestFocus();
-                }), Ui.lp(dp(30), dp(28)));
-            }
-        }
-        article.addView(footer, Ui.lp(Ui.WRAP, Ui.WRAP));
-        content.addView(article);
+    private LinearLayout buildAssistantCardShell(String speaker, String when, String copyPayload, boolean live) {
+        return AssistantMessageViews.buildAssistantCardShell(this, speaker, when, copyPayload, live, messageHost);
     }
 
-    private void renderMessageAttachments(LinearLayout bubble, List<AssistantAttachments.MetaItem> atts) {
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setHorizontalScrollBarEnabled(false);
-        LinearLayout row = Ui.row(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        for (AssistantAttachments.MetaItem item : atts) {
-            if (item.isImage() && !item.rawUrl.isEmpty()) {
-                final String fullUrl = Links.absolute(this, item.rawUrl);
-                ImageView thumb = new ImageView(this);
-                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                thumb.setBackground(Ui.rounded(Ui.codeBg(this), Ui.border(this), this, 8));
-                thumb.setClipToOutline(true);
-                thumb.setContentDescription(item.name);
-                Images.load(this, api, session, fullUrl, dp(160), thumb);
-                Ui.clickable(thumb, v -> startActivity(MediaActivity.intent(this, fullUrl, item.name, "image")));
-                row.addView(thumb, Ui.margins(this, dp(84), dp(60), 0, 0, 6, 0));
-            } else {
-                LinearLayout chip = Ui.row(this);
-                chip.setGravity(Gravity.CENTER_VERTICAL);
-                chip.setBackground(Ui.rounded(Ui.cardColor(this), Ui.border(this), this, 8));
-                chip.setPadding(dp(7), dp(4), dp(8), dp(4));
-                ImageView glyph = new ImageView(this);
-                glyph.setImageDrawable(new SessionIcons(this, item.isImage() ? IMAGE : FILE, Ui.muted(this), 13));
-                chip.addView(glyph, Ui.margins(this, dp(15), dp(15), 0, 0, 5, 0));
-                String lbl = item.size > 0
-                        ? (item.name + " · " + AssistantAttachments.formatSize(item.size))
-                        : item.name;
-                TextView tv = Ui.oneLine(Ui.label(this, lbl, 11f, Ui.text(this), false));
-                tv.setMaxWidth(dp(160));
-                chip.addView(tv, Ui.lp(Ui.WRAP, Ui.WRAP));
-                row.addView(chip, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
-            }
-        }
-        hsv.addView(row, Ui.lp(Ui.WRAP, Ui.WRAP));
-        bubble.addView(hsv, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 0, 6));
-    }
-
-    /** Full-width assistant card with compact header copy icon. */
-    private LinearLayout buildAssistantCardShell(
-            String speaker, String when, String copyPayload, boolean live, boolean attachToContent) {
-        LinearLayout card = Ui.column(this);
-        int border = live
-                ? ColorUtils.setAlphaComponent(Ui.accent(this), Ui.isDark(this) ? 115 : 85)
-                : Ui.border(this);
-        card.setBackground(Ui.roundedCorners(Ui.cardColor(this), border, this, 4, 12, 12, 12));
-        card.setPadding(dp(11), dp(8), dp(11), dp(10));
-
-        LinearLayout head = Ui.row(this);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView avatar = new ImageView(this);
-        avatar.setImageDrawable(new SessionIcons(this, SPARKLES, Ui.accent(this), 12));
-        avatar.setScaleType(ImageView.ScaleType.CENTER);
-        avatar.setBackground(Ui.rounded(Ui.accentSoft(this), 0, this, 6));
-        head.addView(avatar, Ui.margins(this, dp(20), dp(20), 0, 0, 6, 0));
-
-        head.addView(Ui.oneLine(Ui.label(this, speaker, 12f, Ui.text(this), true)));
-        head.addView(new View(this), Ui.lp(0, 1, 1));
-
-        if (when != null && !when.isEmpty()) {
-            TextView whenTv = Ui.label(this, when, 10.5f, live ? Ui.accent(this) : Ui.faint(this), live);
-            head.addView(whenTv, Ui.margins(this, Ui.WRAP, Ui.WRAP, 4, 0, 2, 0));
-        }
-        if (copyPayload != null && !copyPayload.isEmpty()) {
-            head.addView(icon(COPY, getString(R.string.sw_copy), 13, () -> copyMessage(copyPayload)),
-                    Ui.lp(dp(28), dp(26)));
-        }
-        card.addView(head, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
-
-        if (attachToContent) {
-            content.addView(card, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 3, 0, 6));
-        }
-        return card;
-    }
-
-    private void renderMessageItem(JSONObject item, int index) {
-        boolean assistant = "assistant".equals(item.optString("role"));
-        String body = item.optString("content");
-        String when = Fmt.ago(this, item.optString("at"));
-        JSONObject meta = item.optJSONObject("meta");
-        if (!assistant) {
-            renderUserBubble(body, when, meta);
-            return;
-        }
-        String rawId = item.isNull("id") ? "" : item.optString("id", "").trim();
-        String msgId = (!rawId.isEmpty() && !"0".equals(rawId))
-                ? rawId
-                : (item.optString("at", "") + "#" + index);
-        String reasoning = meta == null ? "" : meta.optString("reasoning");
-        JSONArray tools = item.optJSONArray("tools");
-        boolean hasReasoning = !reasoning.trim().isEmpty();
-        boolean hasTools = tools != null && tools.length() > 0;
-        boolean interrupted = meta != null && meta.optBoolean("interrupted", false);
-        String error = meta == null ? "" : meta.optString("error");
-
-        // Standalone Session-style reasoning & tool activity rows above the answer card
-        if (liveUi != null && hasReasoning) {
-            liveUi.addCompletedReasoningSection(content, reasoning, msgId + ":reasoning", expandedHistorySections);
-        }
-        if (liveUi != null && hasTools) {
-            liveUi.addCompletedToolsSection(content, tools, session.projectId, msgId + ":tools", expandedHistorySections);
-        }
-
-        boolean needCard = !body.isEmpty() || interrupted || !error.isEmpty() || (!hasReasoning && !hasTools);
-        if (!needCard) return;
-
-        String who = getString(R.string.web_assistant);
-        String speaker = meta != null && !meta.optString("harness").isEmpty() ? meta.optString("harness") : who;
-        LinearLayout card = buildAssistantCardShell(speaker, when, body, false, true);
-
-        if (!body.isEmpty()) {
-            card.addView(MarkdownView.render(this, SimpleSearchActivity.normalizeAiMarkdown(body),
-                    href -> Links.open(this, href)));
-        }
-        if (interrupted) {
-            TextView stopped = Ui.label(this, getString(R.string.assistant_stopped_badge), 11f, Ui.muted(this), true);
-            stopped.setBackground(Ui.rounded(Ui.color(this, R.color.ark_secondary_bg), Ui.border(this), this, 999));
-            stopped.setPadding(dp(9), dp(3), dp(9), dp(3));
-            card.addView(stopped, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 7, 0, 0));
-        }
-        if (!error.isEmpty()) {
-            TextView err = Ui.body(this, error);
-            err.setTextColor(Ui.danger(this));
-            err.setTextSize(12.5f);
-            err.setBackground(Ui.rounded(Ui.dangerSoft(this), Ui.danger(this), this, 8));
-            err.setPadding(dp(9), dp(6), dp(9), dp(6));
-            card.addView(err, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
-        }
+    private View buildMessageView(JSONObject item, int index) {
+        return AssistantMessageViews.buildMessageView(this, item, index, liveUi, expandedHistorySections, messageHost);
     }
 
     private void copyMessage(String body) {

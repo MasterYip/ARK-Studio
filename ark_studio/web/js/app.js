@@ -7,6 +7,7 @@ import {
 } from "./api.js";
 import { homeIsBoard } from "./home-flags.js";
 import { rememberRouteSubtab, savedWorkspaceSubtab } from "./workspace-subtab-cache.js";
+import { WORKSPACES, WORKSPACE_TABS, workspaceForTab, EXECUTE_VIEWS, EXECUTE_VIEW_ALIASES } from "./workspace-routes.js";
 import "./mention-picker.js"; // @ member picker in comment, reply and note boxes
 import { liveSync } from "./live-sync.js";
 import { loadPresence, setPresenceEnabled } from "./presence.js";
@@ -43,6 +44,7 @@ import {
   hasMountedSimpleFeed,
   hasMountedReadingOrWaterfallFeed,
   reloadMountedSimpleFeeds,
+  notifyMountedSimpleFeedsRemote,
   clearSimpleFeedViewStates,
 } from "./views/simple-home.js";
 import { saveFiltersAsTopic, openNewTopic } from "./topic-actions.js";
@@ -81,11 +83,11 @@ import { GraphFilterIndex, linkCounts } from "./graph-filter.js";
 import { activitySettings, loadActivityData } from "./activity-data.js";
 import { activityAgeDays, activityScores, currentActivity } from "./graph-activity-model.js";
 import { mountGuidance } from "./guidance.js";
-import { maybeShowWelcome } from "./views/welcome.js";
 import { clearOnboardingTokenCache } from "./views/agent-tokens.js";
 import {
   currentOnboardingFlow,
   renderOnboardingWalkthrough,
+  restartOnboardingWalkthrough,
   setOnboardingLockAttr,
 } from "./views/onboarding-walkthrough.js";
 import { saveOnboardingRecord } from "./onboarding-flow-model.js";
@@ -110,6 +112,7 @@ import {
   pluginMainSlots, cleanupPluginSlots, userPluginsLoaded, PLUGINS_CHANGED,
 } from "./plugin-host.js";
 import { createChangesPanel } from "./changes-panel.js";
+import { registerGitGraphViewIfEnabled } from "./git-graph-plugin.js";
 import { createSearchPanel } from "./search-view.js";
 import { createLocalGraphPanel } from "./local-graph-view.js";
 import { initLayoutPresets, openLayoutMenu, presetCommands } from "./layout-presets.js";
@@ -176,47 +179,10 @@ let showingPairGate = false;
 let tasksModule = null;
 async function loadTasks() { return tasksModule ||= await import("./views/tasks.js"); }
 
-// The preview shell groups the legacy views into six user-intent workspaces.
-// Existing routes remain valid aliases so deep links and saved tabs keep working.
-const WORKSPACES = [
-  ["home", "nav.home", "home"],
-  ["research", "nav.research", "bulb"],
-  ["map", "nav.map", "map"],
-  ["execute", "nav.execute", "play"],
-  ["output", "nav.output", "layers"],
-  ["editor", "nav.editor", "edit"],
-];
-
-const WORKSPACE_TABS = {
-  home: ["overview", "myboard"],
-  research: ["ideas", "plan", "review"],
-  map: ["map"],
-  execute: ["tasks"],
-  output: ["production", "distribution"],
-  editor: ["editor"],
-  plugin: ["plugin"],
-  assistant: ["chat"],
-  settings: ["settings"],
-};
-
-function workspaceForTab(tab = S.tab) {
-  for (const [workspace, tabs] of Object.entries(WORKSPACE_TABS)) {
-    if (tabs.includes(tab)) return workspace;
-  }
-  return "home";
-}
-
 function workspaceLabel(workspace) {
   const item = WORKSPACES.find(([id]) => id === workspace) || WORKSPACES[0];
   return t(item[1]);
 }
-
-// Execute › Files moved into the Editor (explorer, Changes view with diffs,
-// Terminal view); old #/execute/files links open the Editor.
-// "agents" and "library" were lists of agent / artifact nodes; their links
-// now open Runs and Resources (the Board's support panel has the live data).
-const EXECUTE_VIEWS = ["board", "sessions", "gpu", "resources"];
-const EXECUTE_VIEW_ALIASES = { board: "board", runs: "sessions", sessions: "sessions", gpu: "gpu", resources: "resources", agents: "sessions", library: "resources" };
 
 function workspaceHashForRoute(tab = S.tab, sub = S.sub) {
   if (tab === "overview") return "#/home";
@@ -854,10 +820,11 @@ async function refreshFromRemote({ manual = false } = {}) {
       syncTopbar();
     } else if (S.tab === "overview" && hasMountedReadingOrWaterfallFeed()) {
       if (!manual) {
-        // Reading/waterfall feed on Home: skip refreshing the feed DOM and
-        // summary above it on background project updates so cards stay put and
-        // scroll is never repositioned; only the topbar chrome follows.
+        // Reading/waterfall feed on Home: never rebuild the page or shift scroll
+        // on background updates; update topbar chrome and ask mounted feeds to
+        // refresh channel badges and surface/auto-apply new items at top.
         syncTopbar();
+        notifyMountedSimpleFeedsRemote();
         return false;
       }
       // Manual Sync now on reading/waterfall: refresh in place without rebuilding the page.
@@ -1585,14 +1552,12 @@ async function bootWorkbench() {
   await renderRoute();
   markFirstRender();
   if (bootPlan) finishRestore(S.project?.id, bootPlan);
-  // An invite link (#/join/<token>) opens its Join dialog; the Welcome waits for the next visit.
-  const joining = maybeOpenJoin();
+  // An invite link (#/join/<token>) opens its Join dialog.
+  maybeOpenJoin();
   mountSessionDock(ctx);
   installUnitContextMenu(ctx);
   installArkLinks(ctx); // links to this server open in the app (after unit references and plan links)
   setLocateContext(ctx);
-  // First run: the Welcome speaks first; the guide invitation waits for it.
-  if (!joining && !new URL(requestedUrl).searchParams.has("session_context")) maybeShowWelcome(ctx);
   ctx.guidance = mountGuidance(ctx);
   window.ARKBoot?.finish();
   if (startGuard.safe) offerReopen();
@@ -1642,7 +1607,7 @@ async function bootWorkbench() {
   });
   document.addEventListener("pointerdown", (event) => {
     if (!S.drawerOpen || S.inspectorPane) return;
-    if (event.target.closest?.(".drawer, .modal, .modal-backdrop, .palette-backdrop")) return;
+    if (event.target.closest?.(".drawer, .bm-picker-pop, .ctx-menu, .modal, .modal-backdrop, .palette-backdrop")) return;
     closeInspector(ctx);
   }, true);
   window.addEventListener("resize", () => { /* graph ResizeObserver handles layout */ });
@@ -1663,10 +1628,10 @@ function renderNoProjectState() {
   clear(appRoot);
   const user = S.session?.user || "";
   const admin = Boolean(S.session?.is_admin);
-  // Fresh server initialized with no projects yet (e.g. `ark-server init`):
-  // show the unified Phase 1 Walkthrough for owners/admins in Simple mode so
-  // they follow the exact same zero-fork Step 0 -> 1 -> 2 -> 3 -> 4 path.
-  if ((admin || S.session?.local) && isSimpleMode(user || "local")) {
+  // Fresh server or brand-new account with no project yet:
+  // show the unified Phase 1 Walkthrough in Simple mode so every new user
+  // starts cleanly from Step 0 -> 1 -> 2 (create project) -> 3 -> 4 (T-0567).
+  if (isSimpleMode(user || "local")) {
     const flow = currentOnboardingFlow(ctx);
     if (flow.locked) {
       setOnboardingLockAttr(true);
@@ -1779,6 +1744,7 @@ function applyBootstrap(raw, reset = false, { targetHash = "", keepPage = false,
   setTabProject(S.project?.id || "");
   S.projects = withKnownActivity(data.projects, S.projects) || S.projects;
   S.session = data.session || S.session;
+  if (data.profile) S.profile = data.profile;
   S.org = data.org || S.org;
   if (Array.isArray(data.users)) setUserDirectory(data.users, data.profile);
   S.vocab = data.vocabulary || S.vocab;
@@ -2675,7 +2641,7 @@ const VIEW_MODULES = {
 function prefetchViewModules() {
   if (connectionIsSlow()) return;
   idle(() => {
-    for (const tab of ["map", "plan", "ideas", "tasks", "editor"]) preloadView(tab);
+    for (const tab of ["map", "plan", "ideas", "tasks", "editor", "chat"]) preloadView(tab);
   }, 6000);
 }
 
@@ -3673,7 +3639,7 @@ function renderTopbar() {
   topbar.appendChild(tabs);
   topbar.dataset.workspace = workspaceForTab(S.tab);
   topbar.dataset.tab = S.tab;
-  if (S.tab !== "overview") setOnboardingLockAttr(false);
+  if (S.project && S.tab !== "overview") setOnboardingLockAttr(false);
 
   // Every control on the right is one `top-ctl`: same height, radius, idle,
   // hover and active look (app.css "Top-bar controls").
@@ -3932,6 +3898,7 @@ const panelPlugin = (panel) => ({
 });
 function setupWorkbench() {
   initPluginHost(ctx);
+  registerGitGraphViewIfEnabled(ctx);
   registerBuiltinView("filters", {}, { applies: (state) => FILTER_TABS.includes(state.tab) });
   registerBuiltinView("explorer", {}, {
     applies: (state) => state.tab === "editor",
@@ -4049,10 +4016,8 @@ function setupWorkbench() {
   });
   initWorkbench(ctx, { onLayoutChange: onWorkbenchChange });
   if (shellActive()) syncPanelFlags();
-  // The user's own plugins (Settings > Plugins), sandboxed; off unless enabled.
-  loadUserPlugins().catch(() => {});
+  loadUserPlugins().catch(() => {}); // user plugins; off unless enabled (Settings > Plugins)
 }
-
 // "Files" (old Execute tab, mobile menu, deep links) now means the Editor
 // with its explorer shown.
 function openProjectFiles() {
@@ -4389,8 +4354,8 @@ function onKeyDown(e) {
   if (e.key === "Escape") {
     const palette = document.querySelector(".palette-backdrop");
     if (palette) { palette.remove(); return; }
-    // Let modal dialogs consume Escape themselves.
-    if (document.querySelector(".modal-backdrop")) return;
+    // Let modal dialogs and floating pickers consume Escape themselves.
+    if (document.querySelector(".modal-backdrop, .bm-picker-pop")) return;
     const floating = document.querySelector("#overlay-root .drawer.floating, #overlay-root .drawer:not(.docked), .graph-popover-layer .drawer");
     if (floating) {
       e.preventDefault();
@@ -4447,7 +4412,7 @@ function openPalette() {
       setUiMode(next, S.session?.user);
       toast(t(`ui_mode.toast.${next}`), "ok");
     } },
-    { id: "welcome", label: t("palette.cmd.welcome"), cat: t("palette.commands"), run: () => openWelcome(ctx) },
+    { id: "onboarding", label: t("palette.cmd.onboarding"), cat: t("palette.commands"), run: () => restartOnboardingWalkthrough(ctx) },
     { id: "lang", label: t("palette.cmd.lang"), cat: t("palette.commands"), run: () => changeLanguage(getLang() === "zh" ? "en" : "zh") },
     { id: "export", label: t("palette.cmd.export"), cat: t("palette.commands"), run: () => openExport() },
     ...presetCommands(t("workbench.preset.menu")),

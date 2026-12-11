@@ -97,10 +97,10 @@ export function hasGuidanceProgress(storage, key) {
 }
 
 /**
- * Returns true when Phase 1 setup walkthrough or the Full-mode Welcome layer
- * currently owns the screen, so Phase 2 interactive guidance (both the active
- * tour overlay and its corner invitation) must stay suppressed.
+ * Returns true when Phase 1 setup walkthrough currently owns the screen,
+ * so Phase 2 interactive guidance (both the active tour overlay and its
+ * corner invitation) must stay suppressed.
  */
-export function isPhase2Suppressed({ onboardingLock = false, hasWalkthrough = false, hasWelcome = false } = {}) {
-  return Boolean(onboardingLock || hasWalkthrough || hasWelcome);
+export function isPhase2Suppressed({ onboardingLock = false, hasWalkthrough = false } = {}) {
+  return Boolean(onboardingLock || hasWalkthrough);
 }

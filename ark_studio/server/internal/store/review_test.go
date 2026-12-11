@@ -386,3 +386,144 @@ func TestReviewMediaNewWithFirstSubmission(t *testing.T) {
 		t.Fatalf("round 1 info media_new: %v", info.Value("media_new"))
 	}
 }
+
+// T-0573: Partial send-back on an approval review group followed by single-unit
+// resubmission (PATCH status=review without review_kind) inherits review_kind=approval
+// and automatically reopens the sent-back review group once all sent-back members are
+// resubmitted, without duplicating solo cards in NeedsCards/needs_you.
+func TestPartialSendBackSingleUnitResubmitReopensApprovalGroup(t *testing.T) {
+	ctx := context.Background()
+	st := reviewStore(t)
+	agent := "agent:local/coder"
+	p1 := mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Plan A", "status", "open", "body", "# Plan\nA v1"), agent)
+	p2 := mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Plan B", "status", "open", "body", "# Plan\nB v1"), agent)
+	g, err := st.CreateReviewGroup(ctx, pyjson.NewObject(
+		"title", "Multi-plan approval",
+		"review_kind", "approval",
+		"review_note", "Check [A]("+p1+"#plan) and [B]("+p2+"#plan).",
+		"members", []any{p1, p2},
+	), agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := pyjson.Str(g.Value("id"))
+	// Partial decision: approve p1, send back p2.
+	out, err := st.DecideReviewGroup(ctx, ref, pyjson.NewObject(
+		"action", "accept",
+		"note", "Please expand Plan B",
+		"members", pyjson.NewObject(p2, "send_back"),
+	), "owner", "human:ui", Who{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Value("status") != "sent-back" {
+		t.Fatalf("after partial send-back: %v", out)
+	}
+	if needsItem(t, st, ref) != nil {
+		t.Fatal("sent-back group should not be in needs_you")
+	}
+
+	// Agent edits p2 and resubmits ONLY p2 via unit PATCH, omitting review_kind.
+	patch(t, st, p2, pyjson.NewObject(
+		"body", "# Plan\nB v2 with details",
+		"status", "review",
+		"review_note", "Expanded [Plan B](#plan) with full steps.",
+	), agent)
+
+	// 1. p2's review round inherited review_kind="approval".
+	info, err := st.ReviewInfo(ctx, p2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Value("review_kind") != ReviewKindApproval {
+		t.Fatalf("p2 review_kind = %v, want approval", info.Value("review_kind"))
+	}
+	// 2. RG-1 was automatically reopened in round 2 as approval, with p1 still accepted and p2 pending.
+	rg2, err := st.ReviewGroup(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rg2.Value("status") != "review" || rg2.Value("round") != int64(2) ||
+		rg2.Value("review_kind") != ReviewKindApproval || rg2.Value("pending") != int64(1) {
+		t.Fatalf("auto-reopened group: %v", rg2)
+	}
+	// 3. NeedsCards & ProjectPayload.needs_you contain RG-1 (approval) and do NOT duplicate p2.
+	var cards []NeedsCard
+	if err := st.read(ctx, func(q sqlitedb.Querier) error {
+		var rerr error
+		cards, rerr = NeedsCards(ctx, q)
+		return rerr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rgCards, p2Cards := 0, 0
+	for _, c := range cards {
+		if c.Kind == "review_group" && c.Ref == ref {
+			rgCards++
+			if c.ReviewKind != ReviewKindApproval {
+				t.Fatalf("NeedsCards group ReviewKind = %q, want approval", c.ReviewKind)
+			}
+		}
+		if c.Ref == p2 {
+			p2Cards++
+		}
+	}
+	if rgCards != 1 || p2Cards != 0 {
+		t.Fatalf("NeedsCards deduplication: rgCards=%d p2Cards=%d", rgCards, p2Cards)
+	}
+	if needsItem(t, st, ref) == nil {
+		t.Fatal("auto-reopened group missing from needs_you")
+	}
+	if needsItem(t, st, p2) != nil {
+		t.Fatal("pending member of auto-reopened group duplicated in needs_you")
+	}
+
+	// 4. Accepting the reopened group closes it and moves p2 to active (approval outcome).
+	closed, err := st.DecideReviewGroup(ctx, ref, pyjson.NewObject("action", "accept"), "owner", "human:ui", Who{})
+	if err != nil || closed.Value("closed") != true {
+		t.Fatalf("accept reopened group: %v %v", closed, err)
+	}
+	u2, _ := st.GetUnit(ctx, p2)
+	if u2.Value("status") != "active" {
+		t.Fatalf("p2 status after approval group accept = %v, want active", u2.Value("status"))
+	}
+
+	// 5. Multi-sent-back group: reopening waits until every sent-back member is resubmitted.
+	m1 := mkUnit(t, st, pyjson.NewObject("type", "task", "title", "M1", "status", "open", "body", "# Plan\n1"), agent)
+	m2 := mkUnit(t, st, pyjson.NewObject("type", "task", "title", "M2", "status", "open", "body", "# Plan\n2"), agent)
+	m3 := mkUnit(t, st, pyjson.NewObject("type", "task", "title", "M3", "status", "open", "body", "# Plan\n3"), agent)
+	gMulti, err := st.CreateReviewGroup(ctx, pyjson.NewObject(
+		"title", "Three-plan approval",
+		"review_kind", "approval",
+		"review_note", "Check [M1]("+m1+"#plan), [M2]("+m2+"#plan), [M3]("+m3+"#plan).",
+		"members", []any{m1, m2, m3},
+	), agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refMulti := pyjson.Str(gMulti.Value("id"))
+	if _, err := st.DecideReviewGroup(ctx, refMulti, pyjson.NewObject(
+		"action", "accept",
+		"note", "Revise M2 and M3",
+		"members", pyjson.NewObject(m2, "send_back", m3, "send_back"),
+	), "owner", "human:ui", Who{}); err != nil {
+		t.Fatal(err)
+	}
+	// First sent-back member resubmitted: group stays sent-back, m2 appears as approval.
+	patch(t, st, m2, pyjson.NewObject("body", "# Plan\n2 v2", "status", "review", "review_note", "Updated [M2](#plan)."), agent)
+	if rgMid, _ := st.ReviewGroup(ctx, refMulti); rgMid.Value("status") != "sent-back" {
+		t.Fatalf("group should wait for remaining sent-back member: %v", rgMid)
+	}
+	if m2Info, _ := st.ReviewInfo(ctx, m2); m2Info.Value("review_kind") != ReviewKindApproval {
+		t.Fatalf("m2 inherited review_kind = %v, want approval", m2Info.Value("review_kind"))
+	}
+	// Second sent-back member resubmitted: group auto-reopens with both pending!
+	patch(t, st, m3, pyjson.NewObject("body", "# Plan\n3 v2", "status", "review", "review_note", "Updated [M3](#plan)."), agent)
+	rgDone, err := st.ReviewGroup(ctx, refMulti)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rgDone.Value("status") != "review" || rgDone.Value("round") != int64(2) || rgDone.Value("pending") != int64(2) {
+		t.Fatalf("multi-sent-back group should auto-reopen: %v", rgDone)
+	}
+}

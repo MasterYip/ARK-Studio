@@ -415,6 +415,29 @@ final class RichDocumentView extends WebView {
         });
     }
 
+    /** Opens a bottom sheet rendering {@code source} on demand (Mermaid/KaTeX) without embedding a WebView in chat scroll. */
+    static void showMarkdownSheet(BaseActivity activity, String source, MarkdownView.LinkHandler links) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (source == null || source.trim().isEmpty()) return;
+        WorkspaceSheet sheet = new WorkspaceSheet(activity, R.string.assistant_rich_preview_title);
+        android.widget.ScrollView pane = new android.widget.ScrollView(activity);
+        View rich = create(activity, source, links);
+        if (rich != null) {
+            pane.addView(rich, new ViewGroup.LayoutParams(Ui.MATCH, Ui.WRAP));
+        } else {
+            pane.addView(MarkdownView.renderNative(activity, source, links),
+                    new ViewGroup.LayoutParams(Ui.MATCH, Ui.WRAP));
+        }
+        sheet.body.addView(pane, Ui.lp(Ui.MATCH, Ui.WRAP));
+        sheet.setOnDismissListener(d -> {
+            if (rich instanceof WebView) {
+                pane.removeView(rich);
+                try { ((WebView) rich).destroy(); } catch (RuntimeException ignored) {}
+            }
+        });
+        sheet.show();
+    }
+
     @Override
     protected void onDetachedFromWindow() {
         released = true;

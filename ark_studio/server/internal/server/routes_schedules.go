@@ -74,10 +74,6 @@ func (c *reqCtx) schedulesGet() error {
 	if err != nil {
 		return err
 	}
-	perm, err := c.projectPermission()
-	if err != nil {
-		return err
-	}
 	f, err := schedules.Load(p.Path)
 	if err != nil {
 		return err
@@ -86,7 +82,8 @@ func (c *reqCtx) schedulesGet() error {
 	if err != nil {
 		return err
 	}
-	c.ok(schedulesPayload(f, perm == "admin", reason, env, clock.Now()))
+	canEdit := c.refuseArchivedWrite(p, "write") == nil && c.hasCap(org.CapManageProject)
+	c.ok(schedulesPayload(f, canEdit, reason, env, clock.Now()))
 	return nil
 }
 
@@ -157,7 +154,7 @@ func schedulesPayload(f *schedules.File, canEdit bool, keyReason, keyEnv string,
 
 // schedulesPost answers both POST routes (project admins).
 func (c *reqCtx) schedulesPost(body *pyjson.Object) error {
-	p, err := c.require("admin")
+	p, err := c.requireManage()
 	if err != nil {
 		return err
 	}

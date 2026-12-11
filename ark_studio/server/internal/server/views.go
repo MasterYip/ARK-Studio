@@ -128,14 +128,7 @@ func (c *reqCtx) projectPermission() (any, error) {
 	if err != nil || p == nil {
 		return nil, err
 	}
-	user := c.actor()
-	if user == "" {
-		return nil, nil
-	}
-	if p.ID() == demoID {
-		return "write", nil
-	}
-	perm, err := c.app.Org.ProjectPermission(c.ctx, user, p.ID())
+	perm, err := c.projectPermissionFor(p)
 	if err != nil || perm == "" {
 		return nil, err
 	}

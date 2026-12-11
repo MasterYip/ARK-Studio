@@ -38,6 +38,11 @@ final class BadgeStore {
     private static final String PREFS_ASSISTANT = "ark_assistant_badge";
     private static final BadgeStore INSTANCE = new BadgeStore();
     private static final ExecutorService POOL = Executors.newFixedThreadPool(4);
+    private static final ExecutorService EXTERNAL_SYNC_POOL = Executors.newSingleThreadExecutor();
+    private static final java.util.concurrent.atomic.AtomicInteger PENDING_EXTERNAL_UNREAD =
+            new java.util.concurrent.atomic.AtomicInteger(-1);
+    private static final java.util.concurrent.atomic.AtomicBoolean EXTERNAL_SYNC_SCHEDULED =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private static volatile Context appContext;
 
@@ -632,12 +637,39 @@ final class BadgeStore {
         }, POOL);
     }
 
+    static void syncExternalBadgesAsync(Context context, int unread) {
+        if (context == null) return;
+        final Context app = context.getApplicationContext();
+        if (app == null) return;
+        PENDING_EXTERNAL_UNREAD.set(Math.max(0, unread));
+        if (!EXTERNAL_SYNC_SCHEDULED.compareAndSet(false, true)) return;
+        EXTERNAL_SYNC_POOL.execute(() -> {
+            try {
+                while (true) {
+                    int target = PENDING_EXTERNAL_UNREAD.getAndSet(-1);
+                    if (target < 0) {
+                        EXTERNAL_SYNC_SCHEDULED.set(false);
+                        if (PENDING_EXTERNAL_UNREAD.get() < 0
+                                || !EXTERNAL_SYNC_SCHEDULED.compareAndSet(false, true)) {
+                            return;
+                        }
+                        continue;
+                    }
+                    try {
+                        LauncherBadges.sync(app, target);
+                        BoardWidgetProvider.syncUnread(app, target);
+                    } catch (Throwable ignored) {}
+                }
+            } catch (Throwable ignored) {
+                EXTERNAL_SYNC_SCHEDULED.set(false);
+            }
+        });
+    }
+
     private void notifyListeners() {
         Context ctx = appContext;
         if (ctx != null) {
-            int unread = launcherUnreadCount();
-            LauncherBadges.sync(ctx, unread);
-            BoardWidgetProvider.syncUnread(ctx, unread);
+            syncExternalBadgesAsync(ctx, launcherUnreadCount());
         }
         Async.main().post(() -> {
             for (Listener l : listeners) {

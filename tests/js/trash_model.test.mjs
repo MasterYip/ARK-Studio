@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { trashActor, withoutUnits, canEditTrash } from "../../ark_studio/web/js/trash-model.js";
+import { trashActor, withoutUnits, canEditTrash, canEmptyTrash } from "../../ark_studio/web/js/trash-model.js";
 
 test("the recycle bin names who deleted a node, not the local owner", () => {
   assert.equal(trashActor("human:alice"), "alice");
@@ -27,4 +27,7 @@ test("read-only members see the bin without restore or delete", () => {
   assert.equal(canEditTrash({ project_permission: "admin" }), true);
   assert.equal(canEditTrash({ local: true }), true);
   assert.equal(canEditTrash(null), true);
+  assert.equal(canEmptyTrash({ project_permission: "read", project_capabilities: { edit_graph: true, edit_files: false } }), false);
+  assert.equal(canEmptyTrash({ project_permission: "write", project_capabilities: { edit_graph: true, edit_files: false } }), false);
+  assert.equal(canEmptyTrash({ project_permission: "write", project_capabilities: { edit_graph: true, edit_files: true } }), true);
 });

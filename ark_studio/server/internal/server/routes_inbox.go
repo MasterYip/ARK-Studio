@@ -306,8 +306,8 @@ func (a *App) inboxCanWrite(ctx context.Context, username, projectID string) boo
 		}
 		return false
 	}
-	perm, err := a.Org.ProjectPermission(ctx, username, projectID)
-	return err == nil && (perm == "write" || perm == "admin") && !a.projectArchivedID(ctx, projectID)
+	caps, err := a.Org.ProjectCapabilities(ctx, username, projectID)
+	return err == nil && caps.EditGraph && !a.projectArchivedID(ctx, projectID)
 }
 
 type inboxProject struct {

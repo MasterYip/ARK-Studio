@@ -119,3 +119,48 @@ func TestEditorAndExperimentSyncPrefs(t *testing.T) {
 		t.Fatalf("cleared: %v", p)
 	}
 }
+
+func TestOnboardingSyncPrefsAndProfileCreatedAt(t *testing.T) {
+	app, _ := chatScopeApp(t)
+	me := gpuCall(t, app, "GET", "/api/me", nil, nil)
+	if me.code != 200 {
+		t.Fatalf("GET /api/me: %d %s", me.code, me.raw)
+	}
+	prof := me.body["profile"].(map[string]any)
+	if ca, _ := prof["created_at"].(string); strings.TrimSpace(ca) == "" {
+		t.Fatalf("expected profile.created_at, got %v", prof)
+	}
+	save := func(prefs map[string]any) gpuReply {
+		t.Helper()
+		return gpuCall(t, app, "PATCH", "/api/me", map[string]any{"prefs": prefs}, nil)
+	}
+	r := save(map[string]any{"onboarding": map[string]any{"completed_at": "2026-12-10T15:40:00Z"}})
+	if r.code != 200 {
+		t.Fatalf("save onboarding: %d %s", r.code, r.raw)
+	}
+	ob := r.body["profile"].(map[string]any)["prefs"].(map[string]any)["onboarding"].(map[string]any)
+	if ob["completed_at"] != "2026-12-10T15:40:00Z" {
+		t.Fatalf("onboarding: %v", ob)
+	}
+	r = save(map[string]any{"lang": "zh"})
+	if r.code != 200 || r.body["profile"].(map[string]any)["prefs"].(map[string]any)["onboarding"] == nil {
+		t.Fatalf("kept onboarding: %d %s", r.code, r.raw)
+	}
+	r = save(map[string]any{"onboarding": nil})
+	if r.code != 200 {
+		t.Fatalf("clear onboarding: %d %s", r.code, r.raw)
+	}
+	if _, has := r.body["profile"].(map[string]any)["prefs"].(map[string]any)["onboarding"]; has {
+		t.Fatalf("expected onboarding cleared: %v", r.body["profile"])
+	}
+	for _, bad := range []map[string]any{
+		{"onboarding": "yes"},
+		{"onboarding": map[string]any{"completed_at": 123}},
+		{"onboarding": map[string]any{"completed_at": "2026", "extra": true}},
+		{"onboarding": map[string]any{"completed_at": strings.Repeat("x", 65)}},
+	} {
+		if br := save(bad); br.code != 400 {
+			t.Fatalf("%v: %d %s", bad, br.code, br.raw)
+		}
+	}
+}

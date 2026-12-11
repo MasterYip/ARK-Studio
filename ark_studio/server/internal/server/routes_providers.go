@@ -228,7 +228,7 @@ func (c *reqCtx) providersPost(path string, body *pyjson.Object) (bool, error) {
 		if err := c.rejectTaskAgentReadToken("task-agent read tokens cannot create host Git worktrees"); err != nil {
 			return true, err
 		}
-		if _, err := c.require("admin"); err != nil {
+		if _, err := c.requireManage(); err != nil {
 			return true, err
 		}
 		result, err := c.worktreeManager().Create(body)
@@ -245,7 +245,7 @@ func (c *reqCtx) providersPost(path string, body *pyjson.Object) (bool, error) {
 		if err := c.rejectTaskAgentReadToken("task-agent read tokens cannot remove host Git worktrees"); err != nil {
 			return true, err
 		}
-		if _, err := c.require("admin"); err != nil {
+		if _, err := c.requireManage(); err != nil {
 			return true, err
 		}
 		ref := body.Value("path")

@@ -8,6 +8,7 @@ package com.masteryip.arkstudio;
 import static org.junit.Assert.*;
 
 import com.masteryip.arkstudio.model.SimpleFeedModel;
+import com.masteryip.arkstudio.platform.Accounts;
 
 import org.junit.Test;
 
@@ -134,5 +135,50 @@ public class UiModeStoreTest {
         assertEquals(1.00f, UiModeStore.fontScaleForLevel(UiModeStore.FONT_SIZE_NORMAL), 0.001f);
         assertEquals(1.10f, UiModeStore.fontScaleForLevel(UiModeStore.FONT_SIZE_LARGE), 0.001f);
         assertEquals(1.00f, UiModeStore.fontScaleForLevel(99), 0.001f);
+    }
+
+    @Test
+    public void freshInstallDefaultsToNativeSimpleExperienceMode() {
+        // Fresh installs (missing / empty / unknown persisted preferences) must land in Default mode (native simple).
+        assertEquals(Accounts.MODE_NATIVE, Accounts.normalizeAppMode(null));
+        assertEquals(Accounts.MODE_NATIVE, Accounts.normalizeAppMode(""));
+        assertEquals(Accounts.MODE_NATIVE, Accounts.normalizeAppMode("unknown"));
+        assertEquals(Accounts.MODE_NATIVE, Accounts.normalizeAppMode(Accounts.MODE_NATIVE));
+
+        assertEquals(UiModeStore.MODE_SIMPLE, UiModeStore.normalizeUiMode(null));
+        assertEquals(UiModeStore.MODE_SIMPLE, UiModeStore.normalizeUiMode(""));
+        assertEquals(UiModeStore.MODE_SIMPLE, UiModeStore.normalizeUiMode("unknown"));
+        assertEquals(UiModeStore.MODE_SIMPLE, UiModeStore.normalizeUiMode(UiModeStore.MODE_SIMPLE));
+
+        assertEquals(UiModeStore.EXPERIENCE_DEFAULT, UiModeStore.resolveExperienceMode(null, null));
+        assertEquals(UiModeStore.EXPERIENCE_DEFAULT, UiModeStore.resolveExperienceMode("", ""));
+        assertEquals(UiModeStore.EXPERIENCE_DEFAULT,
+                UiModeStore.resolveExperienceMode(Accounts.MODE_NATIVE, null));
+        assertEquals(UiModeStore.EXPERIENCE_DEFAULT,
+                UiModeStore.resolveExperienceMode(Accounts.MODE_NATIVE, UiModeStore.MODE_SIMPLE));
+
+        // Null-context fallbacks align with fresh-install defaults.
+        assertEquals(UiModeStore.MODE_SIMPLE, UiModeStore.getUiMode(null, null));
+        assertTrue(UiModeStore.isSimpleMode(null, null));
+        assertEquals(UiModeStore.EXPERIENCE_DEFAULT, UiModeStore.getExperienceMode(null, null));
+    }
+
+    @Test
+    public void existingWebAndFullPreferencesArePreservedOnUpgrade() {
+        // Existing devices that explicitly persisted "web" stay in Web mode.
+        assertEquals(Accounts.MODE_WEB, Accounts.normalizeAppMode(Accounts.MODE_WEB));
+        assertEquals(UiModeStore.EXPERIENCE_WEB,
+                UiModeStore.resolveExperienceMode(Accounts.MODE_WEB, null));
+        assertEquals(UiModeStore.EXPERIENCE_WEB,
+                UiModeStore.resolveExperienceMode(Accounts.MODE_WEB, UiModeStore.MODE_SIMPLE));
+        assertEquals(UiModeStore.EXPERIENCE_WEB,
+                UiModeStore.resolveExperienceMode(Accounts.MODE_WEB, UiModeStore.MODE_FULL));
+
+        // Existing devices that explicitly persisted "full" (native advanced) stay in Advanced mode.
+        assertEquals(UiModeStore.MODE_FULL, UiModeStore.normalizeUiMode(UiModeStore.MODE_FULL));
+        assertEquals(UiModeStore.EXPERIENCE_ADVANCED,
+                UiModeStore.resolveExperienceMode(Accounts.MODE_NATIVE, UiModeStore.MODE_FULL));
+        assertEquals(UiModeStore.EXPERIENCE_ADVANCED,
+                UiModeStore.resolveExperienceMode(null, UiModeStore.MODE_FULL));
     }
 }

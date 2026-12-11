@@ -45,11 +45,26 @@ remove it after a deliberate reset.
 | `owner` | Organization administration and admin access to all projects |
 | `admin` | Organization administration and admin access to all projects |
 | `member` | Only projects granted directly or through a team |
-| `viewer` | Read access across the organization |
+| `viewer` | Read-only across the organization, including the Demo project |
 
-Project grants are `read`, `write` or `admin`. Effective access is the highest
-permission granted by the organization role, a direct grant or a team grant.
-Project lists and task-session records are filtered to the caller's access.
+Project grants are `read`, `write` or `admin`; these are presets that
+initialize six capabilities (`edit_graph`, `edit_files`, `run_agents`,
+`use_gpu`, `manage_project`, `manage_members`), and the capabilities are what
+the server enforces. Effective access resolves in this order:
+
+1. Organization `owner` and `admin` have every capability on every project.
+2. An organization `viewer` is a hard read-only ceiling: no grant, team grant
+   or invite can give a viewer any write capability.
+3. Otherwise team grants are combined (a capability is allowed if any of the
+   user's teams allows it), and the user's direct grant is combined with them
+   - except that an explicit capability override on the direct grant, including
+   an explicit `false`, wins over the teams.
+
+So access is not simply "the highest of role, direct grant and team grant".
+The channel also matters: agent tokens, task tokens and paired phones are
+capped below the account. The full matrix is in
+[permissions-and-gpu-access.md](permissions-and-gpu-access.md). Project lists
+and task-session records are filtered to the caller's access.
 
 Owners and administrators manage accounts, teams, grants and Linux identities
 under **Settings > Admin**. Project settings require project admin permission;

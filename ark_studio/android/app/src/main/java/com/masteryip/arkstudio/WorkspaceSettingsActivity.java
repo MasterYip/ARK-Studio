@@ -249,8 +249,10 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         }
         dialogs = new SessionDialogs(this);
         graphSection = new SettingsGraphSection(this);
-        buildWorkspaceFrame(
-                getString(R.string.web_settings), MobileWorkspaceBar.Workspace.SETTINGS);
+        buildWorkspaceFrame(getString(R.string.web_settings), MobileWorkspaceBar.Workspace.SETTINGS);
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() { handleSettingsBack(); }
+        });
         nav = new SettingsNavigation(this);
         root.addView(nav.strip, root.indexOfChild(stage), Ui.lp(Ui.MATCH, Ui.WRAP));
         root.setFocusableInTouchMode(true);
@@ -304,22 +306,19 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
             return true;
         }
         if (keyCode == android.view.KeyEvent.KEYCODE_ESCAPE) {
-            onBackPressed();
+            getOnBackPressedDispatcher().onBackPressed();
             return true;
         }
         return super.onKeyDown(keyCode, event);
     }
 
-    @Override
-    public void onBackPressed() {
-        if (!settingsQuery.isEmpty()) searchSettings("");
+    private void handleSettingsBack() {
+        if (!settingsQuery.isEmpty()) { resetServerListBackGate(); searchSettings(""); }
         else if (!previousQuery.isEmpty()) {
-            settingsQuery = previousQuery;
-            previousQuery = "";
-            tab = "common";
-            reload();
-        } else if (!"common".equals(tab)) show("common");
-        else super.onBackPressed();
+            resetServerListBackGate(); settingsQuery = previousQuery; previousQuery = ""; tab = "common"; reload();
+        } else if (!"common".equals(tab)) { resetServerListBackGate(); show("common"); }
+        else if (isWorkspaceFrame()) handleBackToServerList();
+        else finish();
     }
 
     @Override

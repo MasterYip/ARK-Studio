@@ -11,12 +11,17 @@ import { t } from "../i18n.js";
 import { api } from "../api.js";
 import { confirmDialog } from "../components.js";
 import { mergeProjectSummary, withArchivedFlag } from "../project-picker-model.js";
+import { isProjectAdmin } from "../capabilities.js";
 
-/** Whether this person may archive the open project (the tutorial: never). */
+/**
+ * Whether this person may archive the open project (the tutorial: never).
+ * Admin-only, not manage_project (T-0571): archive/unarchive is intentionally
+ * not covered by a capability.
+ */
 export function canArchiveProject(S) {
   const project = S?.project;
   if (!project?.id || project.demo || project.id === "ark-demo") return false;
-  return S?.session?.project_permission === "admin";
+  return isProjectAdmin(S?.session);
 }
 
 /** What the panel shows, or null when the person cannot archive. */

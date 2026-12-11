@@ -100,6 +100,9 @@ func (c *reqCtx) orgPost(path string, body *pyjson.Object) (bool, error) {
 		}
 		if c.app.Auth() != nil && ok {
 			result.Set("sessions_revoked", int64(c.app.Auth().RevokeUser(target.Str("username"), "")))
+			if c.app.Mobile != nil {
+				result.Set("devices_revoked", int64(c.app.Mobile.RevokeUser(target.Str("username"), "")))
+			}
 		}
 		c.ok(result)
 		return true, nil
@@ -217,7 +220,11 @@ func (c *reqCtx) orgPatch(path string, body *pyjson.Object) (bool, error) {
 			return true, err
 		}
 		if pyjson.Truthy(body.Value("disabled")) && c.app.Auth() != nil {
-			c.app.Auth().RevokeUser(pyjson.Str(user.Value("username")), "")
+			uname := pyjson.Str(user.Value("username"))
+			c.app.Auth().RevokeUser(uname, "")
+			if c.app.Mobile != nil {
+				c.app.Mobile.RevokeUser(uname, "")
+			}
 		}
 		users, err := o.ListMembers(c.ctx)
 		return true, c.withList("user", user, "users", users, err)
@@ -251,9 +258,16 @@ func (c *reqCtx) orgDelete(path string) (bool, error) {
 		}
 		result, err = o.RevokeAgentToken(c.ctx, user, rePersonalTok.FindStringSubmatch(path)[1])
 	case reOrgUser.MatchString(path):
-		// Python looks the target up after deleting it, so it never revokes
-		// sessions here (the account cannot sign in again anyway).
-		result, err = o.DeleteUser(c.ctx, actor, reOrgUser.FindStringSubmatch(path)[1])
+		uid := reOrgUser.FindStringSubmatch(path)[1]
+		target, okTarget, _ := o.UserByID(c.ctx, uid)
+		result, err = o.DeleteUser(c.ctx, actor, uid)
+		if err == nil && okTarget && c.app.Auth() != nil {
+			uname := target.Str("username")
+			c.app.Auth().RevokeUser(uname, "")
+			if c.app.Mobile != nil {
+				c.app.Mobile.RevokeUser(uname, "")
+			}
+		}
 	case reLinuxAccount.MatchString(path):
 		m := reLinuxAccount.FindStringSubmatch(path)
 		var removed *pyjson.Object

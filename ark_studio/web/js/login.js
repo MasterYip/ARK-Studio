@@ -433,8 +433,6 @@ function loginDeviceId() {
         banner.className = "login-invite";
         banner.textContent = loginText("signup.done");
         try { sessionStorage.setItem("ark.tabProject", String((body.project && body.project.id) || "")); } catch (_) {}
-        // They came to work in this project: no first-run Welcome offering a new one.
-        try { localStorage.setItem("ark.welcome.v1:" + encodeURIComponent(String(body.user || "")), "1"); } catch (_) {}
         window.location.replace("./#/home");
       }).catch(function (err) {
         fail(serverText(err.message));

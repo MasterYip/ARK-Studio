@@ -146,6 +146,8 @@ them over. Long-lived Claude Code processes and Codex app servers close after
 | `ARK_CODEX_STALL` | `5m` | a Codex turn that reported a capacity or rate-limit error and then stays silent this long ends as failed (`off` disables it) |
 | `ARK_CODEX_APP_INIT` | `90s` | a Codex app server without a thread after this long falls back to `codex exec` |
 | `ARK_CLAUDE_STREAM_IDLE` | `30m` | idle time before a waiting Claude Code or Codex process closes |
+| `ARK_CLAUDE_STREAM_MAX` | `64` | maximum live long-lived streaming agent processes across the server (oldest idle waiting process closes first) |
+| `ARK_CLAUDE_STREAM_MAX_PER_USER` | `32` | maximum live long-lived streaming agent processes per user |
 
 ## Backup and Restore
 

@@ -54,6 +54,7 @@ import { SYNCED_SWITCHES, switchOn, writeSwitch } from "../synced-switches.js";
 import { shellActive, viewHost, showView, isViewDisplayed, setStatusSegment, viewShown } from "../workbench.js";
 import { parseDiffRows, diffStat } from "../files-model.js";
 import { crumbSegments, dropdownRows, moveSelection, revealPlan } from "../breadcrumb-model.js";
+import { canCap } from "../capabilities.js";
 import {
   createState, openTab, pinTab, activateTab, closeTargets, dirtyAmong,
   findTab, activeTab, storeKey,
@@ -1940,13 +1941,11 @@ function emptyState() {
 }
 
 // ------------------------------------------------ view first, HTML, fullscreen
-function readOnlyPerson() {
-  return session.ctx?.S?.session?.project_permission === "read";
-}
+function readOnlyPerson(tab) { return !canCap(session.ctx?.S?.session, tab?.kind === "unit" ? "edit_graph" : "edit_files"); }
 
 // An editable project file, writable on disk, and a person who may write.
 function canEditTab(tab, viewer = viewerFor(tab), buffer = session.buffers.get(tab.key)) {
-  return isEditable(tab, viewer) && !buffer?.readOnly && !readOnlyPerson();
+  return isEditable(tab, viewer) && !buffer?.readOnly && !readOnlyPerson(tab);
 }
 
 function startEditing(groupId, tab) {

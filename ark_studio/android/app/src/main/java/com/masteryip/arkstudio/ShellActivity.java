@@ -914,6 +914,7 @@ public class ShellActivity extends BaseActivity {
             return;
         }
         Page prev = (current >= 0 && current < pages.length) ? pages[current] : null;
+        resetServerListBackGate();
         current = index;
         final int target = index;
         final Page page = pages[index];
@@ -966,19 +967,11 @@ public class ShellActivity extends BaseActivity {
         if (current >= 0) pages[current].load(true);
     }
 
-    private final com.masteryip.arkstudio.model.BackGate backGate = new com.masteryip.arkstudio.model.BackGate();
-
-    /** Home tab: a second back within 2.5 s goes to the server list, still signed in. */
+    /**
+     * All root tabs (Home and every other tab): a first back press or edge-swipe shows a
+     * mode-aware hint; a second back within 2.5 s goes to the server list, still signed in.
+     */
     private void handleShellBack() {
-        if (current != TAB_HOME) {
-            select(TAB_HOME);
-            return;
-        }
-        if (backGate.press(System.currentTimeMillis())) {
-            startActivity(MainActivity.serverList(this));
-            finish();
-        } else {
-            toast(getString(R.string.back_again_servers));
-        }
+        handleBackToServerList();
     }
 }

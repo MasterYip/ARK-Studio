@@ -15,6 +15,15 @@ import { isHostOnlyUserDraft } from "./setup-review-model.js";
 export const ONBOARDING_STORAGE_PREFIX = "ark.unifiedOnboarding.v1:";
 export const PHASE1_STEPS = ["ark_config", "create_project", "setup_project", "start_team"];
 export const ALL_PHASE1_STEPS = ["language", ...PHASE1_STEPS];
+export const NEW_ACCOUNT_WINDOW_DAYS = 7;
+export const NEW_ACCOUNT_WINDOW_MS = NEW_ACCOUNT_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+
+let syncHook = null;
+
+/** profile.js: `fn(value)` runs when Phase 1 completion is saved so it follows the account. */
+export function onOnboardingChange(fn) {
+  syncHook = typeof fn === "function" ? fn : null;
+}
 
 export function onboardingKey(user = "local") {
   return `${ONBOARDING_STORAGE_PREFIX}${encodeURIComponent(String(user || "local"))}`;
@@ -36,7 +45,35 @@ export function saveOnboardingRecord(storage, user = "local", patch = {}) {
   try {
     storage?.setItem?.(onboardingKey(user), JSON.stringify(next));
   } catch { /* storage unavailable */ }
+  if (patch && Object.hasOwn(patch, "completedAt") && typeof next.completedAt === "string" && next.completedAt) {
+    try { syncHook?.({ completed_at: next.completedAt }); } catch { /* saved locally either way */ }
+  }
   return next;
+}
+
+/** Write the account's saved onboarding completion into this browser without echoing back. */
+export function adoptOnboardingRecord(storage, user = "local", value = null) {
+  const completedAt = typeof value?.completed_at === "string" && value.completed_at.trim()
+    ? value.completed_at.trim()
+    : null;
+  if (!completedAt) return readOnboardingRecord(storage, user);
+  const next = { ...readOnboardingRecord(storage, user), completedAt };
+  try {
+    storage?.setItem?.(onboardingKey(user), JSON.stringify(next));
+  } catch { /* storage unavailable */ }
+  return next;
+}
+
+/** Adopt account prefs.onboarding or return an upload patch when only this browser has it. */
+export function syncOnboardingPrefs(prefs, storage, user = "local") {
+  if (prefs && Object.hasOwn(prefs, "onboarding")) {
+    adoptOnboardingRecord(storage, user, prefs.onboarding);
+    return null;
+  }
+  const local = readOnboardingRecord(storage, user);
+  return typeof local?.completedAt === "string" && local.completedAt
+    ? { onboarding: { completed_at: local.completedAt } }
+    : null;
 }
 
 export function clearOnboardingRecord(storage, user = "local") {
@@ -44,6 +81,19 @@ export function clearOnboardingRecord(storage, user = "local") {
     storage?.removeItem?.(onboardingKey(user));
   } catch { /* storage unavailable */ }
   return {};
+}
+
+/**
+ * Whether a server account is within the new-user onboarding window (7 days since creation).
+ * Accounts without `created_at` (e.g. local single-user mode) return false.
+ */
+export function isNewAccount({ profile = null, now = Date.now(), windowMs = NEW_ACCOUNT_WINDOW_MS } = {}) {
+  const createdAt = profile?.created_at;
+  if (!createdAt) return false;
+  const ts = Date.parse(createdAt);
+  if (!Number.isFinite(ts)) return false;
+  const age = now - ts;
+  return age >= -60_000 && age <= windowMs;
 }
 
 export function isProjectSetupConfirmed(setupState) {
@@ -102,6 +152,9 @@ export function computeOnboardingFlow({
   needsSetupConfirm = false,
   agentConnected = false,
   record = null,
+  profile = null,
+  guidanceStatus = null,
+  now = Date.now(),
   viewStep = null,
 } = {}) {
   const rec = record && typeof record === "object" ? record : {};
@@ -111,13 +164,34 @@ export function computeOnboardingFlow({
   const arkLoading = arkStatus === undefined && !rec.skippedArkAt;
   const arkNeedsConfig = arkStatus !== undefined && offerArkConfig(arkStatus) && !rec.skippedArkAt;
   const arkReady = !arkLoading && !arkNeedsConfig;
-  const projectReady = Boolean(project && !project.demo);
   const mature = isMatureWorkspace({ project, stats, setupState, agentConnected });
   const forced = Boolean(rec.forceShow);
 
-  // Full mode, completed onboarding, or mature personal project (unless
-  // explicitly re-triggered via Settings -> Restart walkthrough) -> unlocked.
-  if (uiMode !== "simple" || (!forced && (rec.completedAt || mature))) {
+  // Account-aware trigger gating (T-0567 / D-0359 / D-0360):
+  // - Signed-in accounts registered within 7 days with untouched guidance ("new")
+  //   and no completed onboarding always start from Phase 1 (even if invited into
+  //   an existing mature project), so every new user creates their own project in
+  //   clean Simple Mode.
+  // - Legacy accounts (> 7 days old) or accounts that already completed/dismissed
+  //   guidance or Phase 1 are never pulled back into onboarding automatically.
+  // - Local single-user mode (no profile.created_at) keeps the mature-workspace bypass.
+  const completedAt = rec.completedAt || profile?.prefs?.onboarding?.completed_at || null;
+  const resolvedGuidance = guidanceStatus || profile?.prefs?.guidance?.status || null;
+  const guidanceClosed = resolvedGuidance === "completed" || resolvedGuidance === "dismissed";
+  const hasServerAccount = Boolean(profile && profile.created_at);
+  const freshAccount = hasServerAccount && isNewAccount({ profile, now });
+  const legacyAccount = hasServerAccount && !freshAccount;
+
+  const projectReady = freshAccount
+    ? Boolean(project && !project.demo && rec.projectPickedId && rec.projectPickedId === project.id)
+    : Boolean(project && !project.demo);
+
+  // Full mode, completed onboarding, closed guidance, legacy server account,
+  // or mature local workspace (unless explicitly re-triggered) -> unlocked.
+  if (
+    uiMode !== "simple"
+    || (!forced && (completedAt || guidanceClosed || legacyAccount || (!freshAccount && mature)))
+  ) {
     return {
       locked: false,
       phase: rec.tourPending ? "tour" : "completed",

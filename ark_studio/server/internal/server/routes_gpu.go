@@ -158,7 +158,7 @@ func (a *App) isGPUOrgAdmin(ctx context.Context, actor string) (bool, error) {
 }
 
 // gpuProjectAdmin reports whether the viewer is an org owner/admin, local mode
-// owner, or explicit admin of project p (used for GPU job cancel/logs auth).
+// owner, or holds manage_project on project p (D-0366 方案 A; used for GPU job cancel/logs auth).
 func (c *reqCtx) gpuProjectAdmin(p *project.Project) (bool, error) {
 	if c.app.Auth() == nil {
 		return true, nil
@@ -169,16 +169,10 @@ func (c *reqCtx) gpuProjectAdmin(p *project.Project) (bool, error) {
 	if p == nil || p.ID() == demoID || c.app.Org == nil {
 		return false, nil
 	}
-	actor := strings.TrimSpace(c.actor())
-	if actor == "" {
+	if strings.TrimSpace(c.actor()) == "" {
 		return false, nil
 	}
-	perm, err := c.app.Org.ProjectPermission(c.ctx, actor, p.ID())
-	if err != nil {
-		return false, err
-	}
-	rank, known := org.PermissionRank[perm]
-	return known && rank >= org.PermissionRank["admin"], nil
+	return c.projectCapsFor(p.ID()).ManageProject, nil
 }
 
 func (a *App) userTeams(ctx context.Context, actor string) []string {

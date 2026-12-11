@@ -14,7 +14,7 @@ export function settingsViewKey(S = {}) {
   return JSON.stringify({
     project: [project.id || "", project.name || "", project.path || "", Boolean(project.demo), project.settings || null],
     session: [session.user || "", session.role || "", Boolean(session.is_admin), Boolean(session.local),
-      session.project_permission || ""],
+      session.project_permission || "", session.project_capabilities || null],
     theme: S.theme || "",
     palettePresets: S.palettePresets || null,
   });

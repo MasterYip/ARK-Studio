@@ -1,9 +1,9 @@
 # ARK Studio for Android
 
-Single APK for ARK Studio with two selectable modes. Web mode is the default and opens
-the full same-origin WebView workspace. Native mode opens the Android screens for the
-parts implemented natively, with the rest available through the Web button. Both modes
-use the same signed-in device session, so there's no second login.
+Single APK for ARK Studio with three selectable experience modes: Default mode (native
+simple, the default on fresh installs), Advanced mode (native full), and Web mode (the
+full same-origin WebView workspace). All modes share the same signed-in device session,
+so switching never requires a second login.
 
 - Package `com.masteryip.arkstudio`, `versionCode 28` (the ARK release sets `versionName`)
 - minSdk 26, target/compile 33, Java 11, AGP 7.4.2, Gradle 7.6
@@ -11,8 +11,8 @@ use the same signed-in device session, so there's no second login.
   (see `docs/guide/mobile.md` → *Android app*)
 
 The Gradle project has one app module, `:app`, plus the updater sources in
-`shared/update`. The former standalone WebView module is not built. Web and native
-mode selection is stored on the device and defaults to Web mode.
+`shared/update`. The former standalone WebView module is not built. Experience
+mode selection is stored on the device and defaults to Default mode (native simple).
 
 ## Screens
 

@@ -110,6 +110,22 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 	if err != nil {
 		return cards, err
 	}
+	if len(rows) > 0 && len(cards) > 0 {
+		inGroup, err := openReviewGroupPendingUnitIDs(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		if len(inGroup) > 0 {
+			filtered := rows[:0]
+			for _, r := range rows {
+				if r.Str("status") == "review" && inGroup[r.Int("id")] {
+					continue
+				}
+				filtered = append(filtered, r)
+			}
+			rows = filtered
+		}
+	}
 	if len(rows) == 0 {
 		if len(cards) == 0 {
 			return cards, nil

@@ -1,0 +1,90 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
+package server
+
+import (
+	"strings"
+
+	"arkstudio/go/internal/org"
+	"arkstudio/go/internal/project"
+)
+
+// routeCapabilities names the atomic capabilities (any one is enough) that a
+// write to a project-scoped path needs (T-0571).  guardProjectScope enforces
+// them, and checkProjectAccess lets a read grant past the coarse "write" gate
+// only when it holds one of them.  Unlisted paths need edit_graph, so a new
+// route is never open to an unrelated capability.  nil means no capability:
+// the coarse level and the handler's own check decide.
+func routeCapabilities(path string) []string {
+	if rest, ok := strings.CutPrefix(path, "/api/agent/v1/"); ok {
+		path = "/api/" + rest
+	}
+	under := func(prefixes ...string) bool {
+		for _, p := range prefixes {
+			if path == p || strings.HasPrefix(path, p+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case under("/api/presence", "/api/project/archive", "/api/project/unarchive", "/api/project-move",
+		"/api/projects", "/api/local", "/api/shells", "/api/workspace/terminals", "/api/prompts"):
+		return nil
+	case under("/api/workspace", "/api/task-space"):
+		return []string{org.CapEditFiles}
+	case under("/api/agent-sessions", "/api/sessions", "/api/messages", "/api/agent-messages",
+		"/api/agent-conversations", "/api/chat", "/api/session-contexts", "/api/plugins/ai", "/api/task-handoff"):
+		return []string{org.CapRunAgents}
+	case under("/api/gpu"):
+		return []string{org.CapUseGPU, org.CapManageProject}
+	case path == "/api/project" || under("/api/project/settings", "/api/project/schedules", "/api/schedules",
+		"/api/project/branches", "/api/project/model-accounts", "/api/blackbox", "/api/worktrees", "/api/agent-rules"):
+		return []string{org.CapManageProject}
+	}
+	return []string{org.CapEditGraph}
+}
+
+// holdsRouteCapability reports whether the caller holds a capability the
+// current write route accepts on projectID.
+func (c *reqCtx) holdsRouteCapability(projectID string) bool {
+	caps := c.projectCapsFor(projectID)
+	for _, name := range routeCapabilities(c.path) {
+		if caps.Has(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// requireRouteCapability enforces routeCapabilities on the current project.
+func (c *reqCtx) requireRouteCapability() error {
+	names := routeCapabilities(c.path)
+	// GPU writes: the handler's own policy decides, because a person's own
+	// servers and workers need no use_gpu (gpu_servers.yaml scope).
+	gpu := strings.HasPrefix(c.path, "/api/gpu/") || strings.HasPrefix(c.path, "/api/agent/v1/gpu/")
+	if c.app.Auth() == nil || len(names) == 0 || gpu {
+		return nil
+	}
+	caps := c.projectCaps()
+	for _, name := range names {
+		if caps.Has(name) {
+			return nil
+		}
+	}
+	return apiErr(403, capabilityDeniedMessage(names[0]), codeCapabilityForbidden)
+}
+
+// requireManage is require for routine project configuration: readability plus
+// manage_project (D-0366).  Writes already passed guardProjectScope, which
+// refuses archived projects.
+func (c *reqCtx) requireManage() (*project.Project, error) {
+	p, err := c.require("read")
+	if err != nil {
+		return nil, err
+	}
+	if err := c.requireCap(org.CapManageProject); err != nil {
+		return nil, err
+	}
+	return p, nil
+}

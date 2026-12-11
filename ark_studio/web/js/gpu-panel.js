@@ -7,6 +7,7 @@ import { gpuRegistrationNote, openSetupResources } from "./gpu-note.js";
 import { api, cachedThenFresh } from "./api.js";
 import { gpuOwnership, occupiedView, loadOccupiedOnly, saveOccupiedOnly, serverTelemetryMode, jobBadges } from "./gpu-model.js";
 import { openServer, connectionStore } from "./resource-open.js";
+import { canCap } from "./capabilities.js";
 
 let gpuTimer = null;
 export function stopGpuMonitor() {
@@ -311,7 +312,7 @@ export function gpuResourcesPanel(ctx, S, tasks) {
                 const sess = ctx.S.session || {};
                 const me = String(sess.user || "").toLowerCase();
                 const owner = String(job.owner || "").toLowerCase();
-                const canCancel = Boolean(sess.local || sess.is_admin || sess.role === "owner" || sess.project_permission === "admin" || (me && owner && me === owner));
+                const canCancel = Boolean(sess.local || sess.is_admin || sess.role === "owner" || canCap(sess, "manage_project") || (me && owner && me === owner));
                 return sess.authenticated && canCancel && ["queued", "starting", "running"].includes(job.status); // i18n-ignore: API values
               })()
                 ? h("button", {

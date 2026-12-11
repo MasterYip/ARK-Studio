@@ -35,10 +35,16 @@ are rejected and never belong in this register.
 The ARK server's GPU server list is shared by every project, but a project
 only sees, probes and queues on the servers it registers here: a `compute`
 resource of kind `ssh` whose `gpu_server` names a server from the list, in the
-project layer or in any member's own layer (any state). Registering one in your
-own layer makes it visible to every member of the project, so a member with
-write access can opt the project in; the server's address, user and config
-path stay visible only to organization owners/admins (and in local mode).
+project layer. In a multi-user server, other members only see a server once it
+is registered in the project layer **and that layer is confirmed by a project
+admin**; a registration in your own layer (or an unconfirmed project draft)
+has no effect for members (organization owners/admins count the project layer
+plus their own layer only) and never widens the server's `gpu_servers.yaml`
+scope. The server's
+address, user and config path stay visible only to organization owners/admins
+(and in local mode). Whether a member may then probe or submit depends on the
+server's scope and the member's `use_gpu` capability; see
+[permissions-and-gpu-access.md](permissions-and-gpu-access.md#4-axis-3--hardware-policy).
 Without a registration the GPU views show a hint and an **Open Setup** button
 that leads here (they do not list the server names; setup discovery offers
 them). Details and the migration steps for existing projects:

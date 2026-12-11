@@ -7,8 +7,6 @@ package com.masteryip.arkstudio;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.text.Editable;
-import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -334,14 +332,14 @@ final class SessionScrollController {
                 if (hasFocus) onComposerInteraction();
             });
             composer.setOnClickListener(v -> onComposerInteraction());
-            composer.addTextChangedListener(new TextWatcher() {
-                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                    onComposerInteraction();
-                }
-                @Override public void afterTextChanged(Editable s) {}
-            });
         }
+    }
+
+    void syncAfterIncrementalUpdate(boolean appendedTail) {
+        if (appendedTail && state.pinnedToBottom && !state.userTouchActive) {
+            state.pendingAction = State.PendingAction.SCROLL_TO_BOTTOM;
+        }
+        schedulePostLayoutCheck();
     }
 
     void beginRebuild() {
@@ -465,7 +463,12 @@ final class SessionScrollController {
         if (smooth) {
             scroll.smoothScrollTo(0, targetY);
         } else {
-            // Abort any active OverScroller fling/smoothScroll before instant positioning (T-0548).
+            // Abort any active OverScroller fling/smoothScroll before instant positioning (T-0548/T-0575).
+            // AOSP ScrollView.smoothScrollBy(0, 0) calls mScroller.startScroll(x, oldY, 0, 0) when
+            // >250ms have elapsed since mLastScroll, which would otherwise snap scrollTo(0, targetY)
+            // back to oldY on the next computeScroll() frame. Calling it twice guarantees the second
+            // call enters the <=250ms branch and runs mScroller.abortAnimation().
+            scroll.smoothScrollBy(0, 0);
             scroll.smoothScrollBy(0, 0);
             scroll.scrollTo(0, targetY);
         }
@@ -473,6 +476,7 @@ final class SessionScrollController {
     }
 
     private void clearContentFocus() {
+        if (!content.hasFocus()) return;
         View focused = content.findFocus();
         if (focused != null) focused.clearFocus();
     }

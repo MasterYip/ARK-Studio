@@ -11,6 +11,7 @@ import { announceUnitSaved } from "./unit-edit.js";
 import { MOBILE_PERMISSION_STORAGE_KEY } from "./mobile-core.js";
 import { assignChoice, assignNames, sameName } from "./assign-model.js";
 import { displayName, userCard, userLabel } from "./users.js";
+import { canCap } from "./capabilities.js";
 
 // The app ctx, installed once by app.js; the canvas graph has no ctx of its own.
 let appCtx = null;
@@ -18,7 +19,7 @@ export function setAssignContext(ctx) { appCtx = ctx; }
 
 /** False for read-only project members and read-only phone sessions. */
 export function canAssign(S) {
-  if (S?.session?.project_permission === "read") return false;
+  if (!canCap(S?.session, "edit_graph")) return false;
   try {
     if (getMobileToken() && localStorage.getItem(MOBILE_PERMISSION_STORAGE_KEY) === "read_only") return false;
   } catch { /* storage unavailable */ }

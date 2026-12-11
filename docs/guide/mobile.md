@@ -727,11 +727,10 @@ from). The app downloads the APK from GitHub, checks the SHA-256 and compares
 the downloaded APK's version code and signature with the installed app
 before installing. A server does not serve APKs itself.
 
-The release is one APK with two modes. Web mode is the default and opens the full
-same-origin WebView workspace. Native mode opens the native Home, Tasks, Runs, GPU,
-node and notification screens, with links back to the WebView for areas that are not
-native yet. The mode is selected in the native More screen and uses the same device
-session in either mode.
+The release is one APK with selectable experience modes. Default mode (native simple) is
+the default on fresh installs, while Advanced mode (native full) and Web mode (the full
+same-origin WebView workspace) remain selectable at any time from Settings / Me. All modes
+use the same device session, and existing devices keep their saved mode preference.
 
 | Native | WebView (deep-linked hash routes) |
 | --- | --- |

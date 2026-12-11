@@ -22,6 +22,8 @@ func (c *reqCtx) Context() context.Context                       { return c.ctx 
 func (c *reqCtx) Query() pyurl.Values                            { return c.query }
 func (c *reqCtx) OK(data *pyjson.Object)                         { c.ok(data) }
 func (c *reqCtx) Require(level string) (*project.Project, error) { return c.require(level) }
+func (c *reqCtx) HasCap(cap string) bool                         { return c.hasCap(cap) }
+func (c *reqCtx) RequireCap(cap string) error                    { return c.requireCap(cap) }
 func (c *reqCtx) Actor() string                                  { return c.actor() }
 func (c *reqCtx) ReadJSON() (*pyjson.Object, error)              { return c.readJSON() }
 func (c *reqCtx) RequireTaskAgent() (*sessions.Session, error)   { return c.requireTaskAgent() }

@@ -10,16 +10,16 @@ import { h, clear } from "./dom.js";
 import { icon } from "./icons.js";
 import { t } from "./i18n.js";
 import { toast } from "./components.js";
-import { openBookmarkPicker } from "./bookmark-picker.js";
+import { openBookmarkPicker, closeBookmarkPicker, isBookmarkPickerOpenFor } from "./bookmark-picker.js";
 import { markersFor, markerGroups, applyMarkerChange } from "./markers.js";
 import { activeBookmarksForTags } from "./bookmarks-model.js";
 import { batchTagsPayload, undoPayload, changedBefore } from "./selection-model.js";
 import { syncUnitLocally, announceUnitSaved } from "./unit-edit.js";
 
-function publish(ctx, units) {
+function publish(ctx, units, origin = "markers") {
   for (const unit of units || []) {
     syncUnitLocally(ctx, unit);
-    announceUnitSaved(unit, "markers");
+    announceUnitSaved(unit, origin);
   }
 }
 
@@ -29,19 +29,19 @@ function publish(ctx, units) {
  * `{ updated, skipped, undo }`; `undo()` restores the changed units and
  * resolves to their saved rows (null when nothing changed).
  */
-export async function saveMarkerChange(ctx, refs, change) {
+export async function saveMarkerChange(ctx, refs, change, { origin = "markers" } = {}) {
   if (!refs?.length || (!change?.add?.length && !change?.remove?.length)) return null;
   const before = (await api.unitsBatch(refs)).units || [];
   if (!before.length) return null;
   const reply = await api.batchUpdate(batchTagsPayload(before, change));
-  publish(ctx, reply.updated);
+  publish(ctx, reply.updated, origin);
   const changed = changedBefore(before, reply);
   return {
     updated: reply.updated || [],
     skipped: reply.skipped || [],
     undo: changed.length ? async () => {
       const back = await api.batchUpdate(undoPayload(changed, { tags: true }));
-      publish(ctx, back.updated);
+      publish(ctx, back.updated, "markers");
       return back.updated || [];
     } : null,
   };
@@ -133,6 +133,10 @@ export function createMarkerStarButton({
   btn.addEventListener("click", async (event) => {
     event.stopPropagation();
     if (!unitUid || busy) return;
+    if (isBookmarkPickerOpenFor(btn, unitUid)) {
+      closeBookmarkPicker();
+      return;
+    }
     // Always hydrate authoritative server tags before first write so non-marker tags are preserved.
     if (!hydrated) {
       try {

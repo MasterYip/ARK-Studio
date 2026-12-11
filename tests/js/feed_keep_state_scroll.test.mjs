@@ -47,7 +47,7 @@ test("a remote change on Home skips reading/waterfall refresh and never rebuilds
   assert.match(needs, /export async function refreshReplies\(ctx, \{ remote = false \} = \{\}\)/);
   assert.match(needs, /new CustomEvent\(NEEDS_CHANGED, \{ detail: \{ ctx, remote \} \}\)/);
   const simple = read("views/simple-home.js");
-  assert.match(simple, /if \(event\?\.detail\?\.remote && isReadingOrWaterfall\(\)\) return;/);
+  assert.match(simple, /if \(event\?\.detail\?\.remote && isReadingOrWaterfall\(\)\) \{\s*notifyRemoteUpdate\(\);\s*return;\s*\}/);
   const ov = read("views/overview.js");
   assert.match(ov, /if \(hasMountedReadingOrWaterfallFeed\(\)\) return;/);
 });

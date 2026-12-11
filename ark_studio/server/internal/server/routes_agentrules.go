@@ -75,9 +75,9 @@ func (c *reqCtx) agentRulesPayload(p *project.Project) (*pyjson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, writeErr := c.require("write")
+	canEdit := c.refuseArchivedWrite(p, "write") == nil && c.hasCap(org.CapManageProject)
 	return toObject(agentRulesReply{Catalog: cat, Project: proj, Personal: pers,
-		CanEditProject: writeErr == nil && c.hasCap(org.CapManageProject), Effective: cat.Compose(proj, pers)})
+		CanEditProject: canEdit, Effective: cat.Compose(proj, pers)})
 }
 
 // agentRules answers GET and POST /api/agent-rules (people in the project).
@@ -97,22 +97,23 @@ func (c *reqCtx) agentRules() error {
 		return apiErr(403, "Agent rules are changed by people in Settings.", "AGENT_RULES_HUMAN_ONLY")
 	}
 	scope := pytext.Strip(pyjson.Str(orDefault(c.body.Value("scope"), "")))
-	level := "read"
+	var (
+		p   *project.Project
+		err error
+	)
 	switch scope {
 	case "project":
-		level = "write"
+		p, err = c.requireManage()
+		if err == nil {
+			err = c.refuseArchivedWrite(p, "write")
+		}
 	case "personal":
+		p, err = c.require("read")
 	default:
 		return apiErr(400, "scope must be project or personal", "AGENT_RULES_SCOPE")
 	}
-	p, err := c.require(level)
 	if err != nil {
 		return err
-	}
-	if scope == "project" {
-		if err := c.requireCap(org.CapManageProject); err != nil {
-			return err
-		}
 	}
 	if c.actor() == "" {
 		return apiErr(401, "Sign in with an ARK account to continue.", "AUTH_REQUIRED")

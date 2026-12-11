@@ -36,13 +36,16 @@ lists the folding commands too.
 | Changes | left | Git changes; diffs open as Editor tabs |
 | Details | right | The node inspector |
 | Local graph | right | The selected node's neighbourhood |
+| Git Graph | right (off by default) | Registered repositories, branches and recent commits |
 | Assistant | bottom | The Assistant chat |
 | Terminal | bottom | The project terminal |
 
 A view that does not apply to the current workspace is hidden from its
 container (for example Filters in the Editor); an empty container collapses.
 Views are plugins: you can add your own (sandboxed) views, see
-[View plugins](plugins.md).
+[View plugins](plugins.md). **Git Graph** is an official built-in view that is
+off until you enable it in Settings › Plugins; enabling it places it like any
+other view and the place is saved in your layout.
 
 ### Moving and reordering views
 

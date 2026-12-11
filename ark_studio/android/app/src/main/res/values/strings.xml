@@ -204,8 +204,8 @@
     <string name="web_title">ARK web</string>
     <string name="app_mode_heading">App mode</string>
     <string name="app_mode_label">Open ARK with</string>
-    <string name="app_mode_web">Web mode (default)</string>
-    <string name="app_mode_native">Native mode</string>
+    <string name="app_mode_web">Web mode</string>
+    <string name="app_mode_native">Native mode (default)</string>
     <string name="open_native_mode">Native UI</string>
     <string name="notifications">Notifications</string>
     <string name="notify_toggle">Activity notifications</string>
@@ -467,6 +467,8 @@
     <string name="refreshing">Refreshing…</string>
     <string name="server_refreshed">Server refreshed</string>
     <string name="back_again_servers">Press back again for the server list</string>
+    <string name="back_again_servers_button">Press back again for server list</string>
+    <string name="back_again_servers_gesture">Swipe back again for server list</string>
     <string name="project_switch_unsupported">This server does not let phones switch projects yet. Update the ARK server to 2.1.4 or later.</string>
 
     <!-- Cloudflare Tunnel: confirmation and re-link -->

@@ -1734,7 +1734,7 @@ export function createSessionSidebar(ctx) {
       }, withT);
     }
     return sessionLaunchBlock({ permission: ctx.S.session?.project_permission, local: Boolean(ctx.S.session?.local),
-      launch: ctx.S.sessionLaunch }, withT);
+      launch: ctx.S.sessionLaunch, capabilities: ctx.S.session?.project_capabilities || null }, withT);
   }
 
   function paintSend() {

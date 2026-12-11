@@ -47,7 +47,7 @@ async function openHandoff(ctx, session, fork, onOpened, forkAt = "") {
     ? ((ctx.S.projects || []).find((p) => p.id === targetPid)?.permission || "")
     : ctx.S.session?.project_permission;
   const block = sessionLaunchBlock({ permission: projectPerm, local: ctx.S.session?.local,
-    launch: data.launch }, { t });
+    launch: data.launch, capabilities: crossProject ? null : ctx.S.session?.project_capabilities || null }, { t });
   if (block) { ctx.toast(block.message, "err"); return; }
   const available = launchProviders(data.presets).filter((item) => item.id !== "shell");
   if (!available.length) { ctx.toast(t("tasks.launch_no_platforms"), "err"); return; }

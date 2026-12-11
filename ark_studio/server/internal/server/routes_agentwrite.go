@@ -140,6 +140,7 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 		if err != nil {
 			return err
 		}
+		invalidateBoardCache()
 		out := pyjson.NewObject("unit", unit)
 		c.withReviewWarnings(s, pyjson.Str(unit.Value("uid")), body, out) // Go only (routes_reviews.go)
 		c.ok(out)
@@ -193,6 +194,7 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 		if err != nil {
 			return err
 		}
+		invalidateBoardCache()
 		out := pyjson.NewObject("unit", unit)
 		if ownerWarn != "" {
 			out.Set("ownership_warning", ownerWarn)

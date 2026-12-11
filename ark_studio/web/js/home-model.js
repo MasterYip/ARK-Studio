@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip).
 // SPDX-License-Identifier: AGPL-3.0-only
 // Pure rules behind Home's first-run surfaces (views/overview.js,
-// views/onboarding.js, views/welcome.js): the agent connection state, the
-// getting-started checklist and when the Welcome screen shows.  No DOM here,
+// views/onboarding.js): the agent connection state and the
+// getting-started checklist.  No DOM here,
 // so tests/js/home_model.test.mjs covers them.
 
 /** Agents that wrote within this many minutes count as running. */
@@ -251,18 +251,6 @@ export function checklistItems({
     { id: "session", done: Boolean(m.session || Number(sessionsCount) > 0) },
     { id: "mobile", done: Boolean(m.mobile || mobilePaired) },
   ];
-}
-
-/**
- * Show the first-run Welcome?  Once per user (stored = this user's flag),
- * and only where it helps: the current project is an example (a fresh
- * install opens PredActor) or nearly empty (a server started without the
- * demo).  A person already working in a project of their own never sees it.
- */
-export function shouldShowWelcome({ stored = null, project = null, stats = null } = {}) {
-  if (stored) return false;
-  if (!project) return false;
-  return Boolean(project.demo) || contentNodes(stats) <= 1;
 }
 
 /**

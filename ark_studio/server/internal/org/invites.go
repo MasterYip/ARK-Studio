@@ -526,12 +526,24 @@ func joinTx(ctx context.Context, q sqlitedb.Querier, orgID, userID, projectID, p
 			return err
 		}
 	}
-	g, ok, err := sqlitedb.QueryOne(ctx, q, "SELECT permission FROM project_grants WHERE project_id=? AND user_id=?", projectID, userID)
+	g, ok, err := sqlitedb.QueryOne(ctx, q, "SELECT permission, capabilities_json FROM project_grants WHERE project_id=? AND user_id=?", projectID, userID)
 	if err != nil {
 		return err
 	}
-	if ok && PermissionRank[g.Str("permission")] >= PermissionRank[permission] {
-		return nil
+	if ok {
+		existingPerm := g.Str("permission")
+		existingCapsJSON := g.Str("capabilities_json")
+		existingEff := EffectiveGrantCapabilities(existingPerm, existingCapsJSON)
+		inviteEff := EffectiveGrantCapabilities(permission, capsJSON)
+		if PermissionRank[existingPerm] >= PermissionRank[permission] && !capabilitiesUpgrade(existingEff, inviteEff) {
+			return nil
+		}
+		nextPerm := permission
+		if PermissionRank[existingPerm] > PermissionRank[nextPerm] {
+			nextPerm = existingPerm
+		}
+		capsJSON = mergeUpgradedCapabilitiesJSON(existingEff, inviteEff, nextPerm)
+		permission = nextPerm
 	}
 	_, err = q.ExecContext(ctx, "INSERT INTO project_grants(project_id,user_id,permission,capabilities_json,granted_by,created_at) VALUES(?,?,?,?,?,?) "+
 		"ON CONFLICT(project_id,user_id) DO UPDATE SET permission=excluded.permission, capabilities_json=excluded.capabilities_json, granted_by=excluded.granted_by",
@@ -592,17 +604,33 @@ func (m *Manager) AcceptInvite(ctx context.Context, token, username string) (*Jo
 	if err != nil {
 		return nil, err
 	}
+	capsJSON := l.row.Str("capabilities_json")
 	if perm != "" && PermissionRank[perm] >= PermissionRank[res.Permission] {
-		res.AlreadyMember, res.Permission = true, perm
-		return res, nil
+		role, _, rerr := m.RoleFor(ctx, username)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if role == "owner" || role == "admin" || role == "viewer" {
+			res.AlreadyMember, res.Permission = true, perm
+			return res, nil
+		}
+		curCaps, cerr := m.ProjectCapabilities(ctx, username, l.projectID())
+		if cerr != nil {
+			return nil, cerr
+		}
+		inviteCaps := EffectiveGrantCapabilities(res.Permission, capsJSON)
+		if !capabilitiesUpgrade(curCaps, inviteCaps) {
+			res.AlreadyMember, res.Permission = true, perm
+			return res, nil
+		}
+		res.Permission = perm
 	}
 	orgID, now := m.OrgID(ctx), clock.UTCNow()
-	capsJSON := l.row.Str("capabilities_json")
 	err = m.DB.Write(ctx, func(q sqlitedb.Querier) error {
 		if err := consumeInvite(ctx, q, l.row.Str("id"), now); err != nil {
 			return err
 		}
-		return joinTx(ctx, q, orgID, user.Str("id"), l.projectID(), res.Permission, capsJSON, l.row.Str("created_by"), now)
+		return joinTx(ctx, q, orgID, user.Str("id"), l.projectID(), l.row.Str("permission"), capsJSON, l.row.Str("created_by"), now)
 	}, nil)
 	if err != nil {
 		return nil, err

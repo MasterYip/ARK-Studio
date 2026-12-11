@@ -159,11 +159,14 @@ async function mount({ payload, dashboard = null, permission = "write" } = {}) {
   const mindSettings = new vm.SyntheticModule(["getMindSettings"], function () {
     this.setExport("getMindSettings", () => ({ rememberPositions: true }));
   }, { context });
+  const capabilities = new vm.SourceTextModule(
+    await readFile(new URL("../../ark_studio/web/js/capabilities.js", import.meta.url), "utf8"), { context });
+  await capabilities.link(() => { throw new Error("capabilities.js must remain dependency-free"); });
   const modules = { "./dom.js": domModule, "./i18n.js": i18n, "./icons.js": icons, "./api.js": api,
     "./context-menu.js": menu, "./node-graph-layout.js": layout, "./resources-model.js": model,
     "./location-size-model.js": sizeModel, "./location-size.js": sizeDom, "./resource-open.js": resourceOpen,
     "./device-merge.js": deviceMerge, "./rename-dialogs.js": renameDialogs, "./support-model.js": supportModel,
-    "./mind-settings.js": mindSettings };
+    "./mind-settings.js": mindSettings, "./capabilities.js": capabilities };
   await view.link((specifier) => modules[specifier] || (() => { throw new Error(`unexpected import ${specifier}`); })());
   await view.evaluate();
   const panel = view.namespace.resourcesGraphPanel({ toast() {}, navigateWorkspace() {}, S: { session: { project_permission: permission } } });
@@ -348,7 +351,12 @@ test("right-clicking a device card offers Rename this device with its setup id",
     canvas.emit("pointerdown", ev);
     canvas.emit("pointerup", ev);
   };
-  const { panel, state, menus } = await mount({ payload: named });
+  // Renaming a device writes the project's setup (manage_project, T-0571):
+  // write-only members do not see the entry, only admin (or manage_project).
+  const writer = await mount({ payload: named, permission: "write" });
+  rightClick(writer.state, writer.panel, "ark");
+  assert.ok(!writer.menus.at(-1).items.some((entry) => entry?.label === "rename-device"), "write without manage_project: no rename");
+  const { panel, state, menus } = await mount({ payload: named, permission: "admin" });
   rightClick(state, panel, "ark");
   const item = menus.at(-1).items.find((entry) => entry?.label === "rename-device");
   assert.equal(item?.hostId, "fp-server");

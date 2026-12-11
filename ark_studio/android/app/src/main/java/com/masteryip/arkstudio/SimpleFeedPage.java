@@ -27,6 +27,7 @@ import androidx.core.graphics.ColorUtils;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
+import com.masteryip.arkstudio.model.FeedAutoSyncPolicy;
 import com.masteryip.arkstudio.model.FeedHeaderScrollState;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.Transcript;
@@ -112,8 +113,8 @@ final class SimpleFeedPage extends ShellActivity.Page {
     private List<SimpleFeedModel.ProjectOption> projectOptions = Collections.emptyList();
     private String selectedChannel = SimpleFeedModel.FILTER_ALL;
     private String searchQuery = "";
-    private long seenMutationVersion = -1L;
-    private long seenLocalReadVersion = -1L;
+    private long seenMutationVersion = -1L, seenLocalReadVersion = -1L, seenBoardVersion = -1L;
+    private boolean resumedFromAway = false;
     private int channelsScrollX = 0;
     private boolean warmPaintedInLoading = false;
     private int paintGeneration = 0;
@@ -166,7 +167,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
     // without reordering until explicit refresh / pill tap / channel switch.
     private static final long AUTO_SYNC_PERIOD_MS = 15_000L;
     private final Map<String, ZhihuReviewCardView.LiveStateHandle> renderedCardHandles = new HashMap<>();
-    private final Set<String> knownVisibleKeys = new LinkedHashSet<>();
+    private final Map<String, String> knownItemFingerprints = new HashMap<>();
     private ParsedFeed pendingSyncFeed;
     private LinearLayout syncBannerBar;
     private TextView syncBannerLabel;
@@ -221,48 +222,39 @@ final class SimpleFeedPage extends ShellActivity.Page {
     }
 
     @Override
+    boolean shouldReloadOnShow() {
+        return FeedAutoSyncPolicy.shouldReloadOnHomeShow(
+                SystemClock.elapsedRealtime(), lastLoadedAtMs,
+                resumedFromAway ? FeedAutoSyncPolicy.RESUME_MIN_RELOAD_MS : AUTO_SYNC_PERIOD_MS,
+                loaded && seenBoardVersion != SimpleFeedCache.boardVersion(), pendingSyncFeed != null);
+    }
+
+    @Override
     void show() {
         boolean hasMutation = loaded && seenMutationVersion != SimpleFeedDetailActivity.mutationVersion;
         boolean hasLocalRead = loaded && seenLocalReadVersion != SimpleFeedCache.localReadVersion;
-        if (hasMutation) {
-            seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
+        boolean hasNewerBoard = loaded && seenBoardVersion != SimpleFeedCache.boardVersion();
+        if (hasMutation || hasLocalRead || hasNewerBoard) {
+            if (hasMutation) seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
+            else seenLocalReadVersion = SimpleFeedCache.localReadVersion;
+            final boolean applyAsResume = hasNewerBoard || resumedFromAway;
             SimpleFeedCache.Snapshot warm = SimpleFeedCache.peekFast(a.session);
             if (warm != null) {
                 final int myGen = ++asyncSyncGeneration;
                 final AccountSession snapSession = a.session;
-                final String pid = snapSession.projectId;
-                final String pname = snapSession.projectName;
+                final String pid = snapSession.projectId, pname = snapSession.projectName;
                 SimpleFeedCache.runBackground(() -> {
                     try {
                         ParsedFeed parsed = parseSnapshotOffMain(warm, snapSession, pid, pname);
                         Async.main().post(() -> {
                             if (myGen != asyncSyncGeneration || a.isFinishing() || a.isDestroyed()) return;
-                            applyParsedFeed(parsed);
+                            if (hasMutation) applyParsedFeed(parsed);
+                            else applyBackgroundSync(parsed, applyAsResume);
                         });
                     } catch (Throwable ignored) {}
                 });
             }
-            load(true);
-        } else if (hasLocalRead) {
-            seenLocalReadVersion = SimpleFeedCache.localReadVersion;
-            SimpleFeedCache.Snapshot warm = SimpleFeedCache.peekFast(a.session);
-            if (warm != null) {
-                // Returning from reading a card: parse snapshot off main thread, then update unread
-                // dots & badges IN PLACE without blocking the return transition or reordering cards.
-                final int myGen = ++asyncSyncGeneration;
-                final AccountSession snapSession = a.session;
-                final String pid = snapSession.projectId;
-                final String pname = snapSession.projectName;
-                SimpleFeedCache.runBackground(() -> {
-                    try {
-                        ParsedFeed parsed = parseSnapshotOffMain(warm, snapSession, pid, pname);
-                        Async.main().post(() -> {
-                            if (myGen != asyncSyncGeneration || a.isFinishing() || a.isDestroyed()) return;
-                            applyBackgroundSync(parsed);
-                        });
-                    } catch (Throwable ignored) {}
-                });
-            }
+            if (hasMutation) load(true);
         }
         super.show();
     }
@@ -472,6 +464,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
 
     @Override
     void hide() {
+        resumedFromAway = true;
         super.hide();
         resetChannelAnimation();
     }
@@ -510,13 +503,12 @@ final class SimpleFeedPage extends ShellActivity.Page {
         searchInput = null;
         clearSearchBtn = null;
         dynamicBody = null;
-        seenMutationVersion = -1L;
-        seenLocalReadVersion = -1L;
-        warmPaintedInLoading = false;
+        seenMutationVersion = -1L; seenLocalReadVersion = -1L; seenBoardVersion = -1L;
+        resumedFromAway = false; warmPaintedInLoading = false;
         latestHomeBadge = null;
         pendingSyncFeed = null;
         renderedCardHandles.clear();
-        knownVisibleKeys.clear();
+        knownItemFingerprints.clear();
         hideSyncBanner();
     }
 
@@ -549,7 +541,8 @@ final class SimpleFeedPage extends ShellActivity.Page {
                     Log.i("ARK_PERF", "feed_load_ms="
                             + (SystemClock.elapsedRealtime() - startMs) + " source=warm");
                 }
-                if (SimpleFeedCache.isFresh(snapSession)) {
+                if (SimpleFeedCache.isFreshForFeed(snapSession)
+                        && seenBoardVersion == SimpleFeedCache.boardVersion()) {
                     rendered();
                     a.scheduleSimplePreload();
                     return;
@@ -565,6 +558,8 @@ final class SimpleFeedPage extends ShellActivity.Page {
             pendingSyncFeed = null;
             hideSyncBanner();
         }
+        final boolean fromResume = !user && resumedFromAway;
+        resumedFromAway = false;
         final boolean silentRefresh = paintedWarm || (!user && loaded);
         final boolean preserveOrderOnResult = !user && loaded && dynamicBody != null && !allItems.isEmpty();
         fetch(() -> {
@@ -572,7 +567,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
             return parseSnapshotOffMain(data, snapSession, curProjId, curProjName);
         }, parsed -> {
             if (preserveOrderOnResult) {
-                applyBackgroundSync(parsed);
+                applyBackgroundSync(parsed, fromResume);
             } else {
                 pendingSyncFeed = null;
                 hideSyncBanner();
@@ -637,6 +632,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
         hideSyncBanner();
         seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
         seenLocalReadVersion = SimpleFeedCache.localReadVersion;
+        seenBoardVersion = SimpleFeedCache.boardVersion();
         boolean hasBoard = pending.snap != null && pending.snap.board != null;
         if (hasBoard || allItems.isEmpty()) {
             allItems = pending.items;
@@ -662,9 +658,10 @@ final class SimpleFeedPage extends ShellActivity.Page {
      * status chip, comment count, and round/time IN PLACE without ever reordering or shifting scroll.
      * Reordering is deferred behind a sleek "有 N 条新动态 · 点击刷新" pill until user refresh.
      */
-    private void applyBackgroundSync(ParsedFeed fresh) {
+    private void applyBackgroundSync(ParsedFeed fresh, boolean fromResume) {
         if (fresh == null) return;
         seenLocalReadVersion = SimpleFeedCache.localReadVersion;
+        seenBoardVersion = SimpleFeedCache.boardVersion();
         boolean hasBoard = fresh.snap != null && fresh.snap.board != null;
         if (!hasBoard && !allItems.isEmpty()) return;
 
@@ -719,31 +716,28 @@ final class SimpleFeedPage extends ShellActivity.Page {
             }
         }
 
-        // 3. Detect newly arrived items or structural changes -> offer non-intrusive refresh pill
+        // 3. Auto-apply at top or on Home resume; otherwise offer non-intrusive refresh pill
         List<SimpleFeedModel.FeedItem> freshVisible = allProjectsHidden
                 ? Collections.emptyList()
                 : SimpleFeedModel.filterItems(
                         freshItems, visibleProjIds, selectedAssignees, selectedChannel, "", nowMs, feedScope, currentUser);
-        int newItemsCount = 0;
-        for (SimpleFeedModel.FeedItem it : freshVisible) {
-            if (it != null && !knownVisibleKeys.contains(it.stableKey())) {
-                newItemsCount++;
-            }
-        }
-        boolean topChanged = false;
-        int checkN = Math.min(3, Math.min(freshVisible.size(), pagedVisible.size()));
-        for (int i = 0; i < checkN; i++) {
-            if (!freshVisible.get(i).stableKey().equals(pagedVisible.get(i).stableKey())) {
-                topChanged = true;
-                break;
-            }
-        }
-        pendingSyncFeed = fresh;
-        if (newItemsCount > 0) {
-            showSyncBanner(a.getString(R.string.simple_sync_new_items, newItemsCount));
-        } else if (handledCount > 0 || topChanged) {
+        int scrollY = scroll != null ? scroll.getScrollY() : 0;
+        boolean searching = searchQuery != null && !searchQuery.trim().isEmpty();
+        FeedAutoSyncPolicy.Decision decision = FeedAutoSyncPolicy.evaluate(
+                knownItemFingerprints, pagedVisible, freshVisible, handledCount,
+                scrollY, Ui.dp(a, 24), fromResume, searching);
+        if (decision.autoApply) {
+            pendingSyncFeed = null;
+            hideSyncBanner();
+            applyParsedFeed(fresh);
+        } else if (decision.showNewItemsBanner) {
+            pendingSyncFeed = fresh;
+            showSyncBanner(a.getString(R.string.simple_sync_new_items, decision.newOrUpdatedCount));
+        } else if (decision.showListUpdatedBanner) {
+            pendingSyncFeed = fresh;
             showSyncBanner(a.getString(R.string.simple_sync_list_updated));
         } else {
+            pendingSyncFeed = fresh;
             hideSyncBanner();
         }
     }
@@ -766,6 +760,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
     private void applyParsedFeed(ParsedFeed parsed) {
         seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
         seenLocalReadVersion = SimpleFeedCache.localReadVersion;
+        seenBoardVersion = SimpleFeedCache.boardVersion();
         boolean hasBoard = parsed.snap != null && parsed.snap.board != null;
         if (hasBoard || allItems.isEmpty()) {
             allItems = parsed.items;
@@ -1469,9 +1464,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
             return;
         }
         resetFeedPagination();
-        for (SimpleFeedModel.FeedItem it : visible) {
-            if (it != null) knownVisibleKeys.add(it.stableKey());
-        }
+        knownItemFingerprints.putAll(FeedAutoSyncPolicy.snapshotFingerprints(visible));
         if (waterfall && !searching) {
             renderXiaohongshuWaterfall(visible);
         } else {
@@ -1501,7 +1494,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
         pagedRightRendered = 0;
         feedLoadMoreFooter = null;
         renderedCardHandles.clear();
-        knownVisibleKeys.clear();
+        knownItemFingerprints.clear();
     }
 
     private boolean hasAutoLoadableFeedItems() {

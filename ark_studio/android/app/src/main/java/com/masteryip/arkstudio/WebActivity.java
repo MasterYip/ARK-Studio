@@ -32,6 +32,7 @@ import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
@@ -44,7 +45,6 @@ import com.masteryip.arkstudio.data.ServerEntry;
 import com.masteryip.arkstudio.data.ServerIdentity;
 import com.masteryip.arkstudio.data.ServerUrl;
 import com.masteryip.arkstudio.data.SessionStatus;
-import com.masteryip.arkstudio.model.BackGate;
 import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.model.WebTheme;
 import com.masteryip.arkstudio.platform.Accounts;
@@ -76,7 +76,6 @@ public class WebActivity extends BaseActivity {
     private ValueCallback<Uri[]> pendingFiles;
     private String[] pendingDownload;
     private boolean backPending;
-    private final BackGate backGate = new BackGate();
     private boolean checkingLogin;
 
     public static Intent intent(Context c, String route) {
@@ -110,6 +109,12 @@ public class WebActivity extends BaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (!ready()) return;
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                handleWebBack();
+            }
+        });
         String route = getIntent().getStringExtra(EXTRA_ROUTE);
         // Web mode matches the former standalone Web APK: no native toolbar or
         // padding, so the ARK page owns the entire app content viewport.
@@ -450,10 +455,9 @@ public class WebActivity extends BaseActivity {
 
     /**
      * Back first closes web sheets and menus (ARKAndroidBack); at the site's
-     * root a second press within 2.5 s goes to the server list, still signed in.
+     * root a second press or edge-swipe within 2.5 s goes to the server list, still signed in.
      */
-    @Override
-    public void onBackPressed() {
+    private void handleWebBack() {
         if (web == null || (stage != null && stage.indexOfChild(web) < 0)) {
             toServerList();
             return;
@@ -464,17 +468,21 @@ public class WebActivity extends BaseActivity {
             backPending = false;
             if (isFinishing() || isDestroyed()) return;
             if ("true".equals(value)) {
-                backGate.reset();
+                resetServerListBackGate();
                 return;
             }
-            if (backGate.press(System.currentTimeMillis())) toServerList();
-            else Toast.makeText(this, R.string.back_again_servers, Toast.LENGTH_SHORT).show();
+            handleBackToServerList();
         });
+    }
+
+    @Override
+    protected void onLeaveToServerList() {
+        CookieManager.getInstance().flush();
     }
 
     /** The server list without signing out (the device token and cookies stay). */
     private void toServerList() {
-        CookieManager.getInstance().flush();
+        onLeaveToServerList();
         startActivity(MainActivity.serverList(this));
         finish();
     }

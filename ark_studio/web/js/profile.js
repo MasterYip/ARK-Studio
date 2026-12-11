@@ -22,6 +22,7 @@ import { readThemePref, resolveTheme, setDisplayPrefs, systemPrefersDark, writeT
 import { setAppearanceOverrides } from "./appearance-overrides.js";
 import { adoptShortcutPrefs, hasCustomShortcuts, onShortcutsChange, shortcutPrefs } from "./shortcuts.js";
 import { adoptGuidance, guidanceKey, hasGuidanceProgress, onGuidanceChange, readGuidance } from "./guidance-model.js";
+import { onOnboardingChange, syncOnboardingPrefs } from "./onboarding-flow-model.js";
 import { localLayoutBackend } from "./mind-node-state.js";
 import {
   homeFilterEntry, homeFilterFromPrefs, homeFilterIsDefault, homeFilterMigration, homeFilterParams,
@@ -126,6 +127,7 @@ export function initProfilePrefs(profile) {
   if (prefsState.persist) setAppearanceOverrides(prefs.appearance || {}, { replace: true });
   onShortcutsChange((value) => queuePersist({ shortcuts: value }));
   onGuidanceChange((value) => queuePersist({ guidance: value }));
+  onOnboardingChange((value) => queuePersist({ onboarding: value }));
   onSwitchChange((group, value) => queuePersist({ [group]: value }));
   onSessionSteerModeChange((value) => queuePersist({ session_steer_mode: value }));
   adoptSyncedPrefs(prefs);
@@ -155,8 +157,8 @@ function adoptSyncedPrefs(prefs) {
   else if (hasCustomShortcuts()) queuePersist({ shortcuts: shortcutPrefs() });
   if (prefs && Object.hasOwn(prefs, "guidance")) adoptGuidance(storage, key, prefs.guidance);
   else if (hasGuidanceProgress(storage, key)) queuePersist({ guidance: readGuidance(storage, key) });
-  const upload = adoptSwitches(prefs, storage);
-  if (Object.keys(upload).length) queuePersist(upload);
+  const obUpload = syncOnboardingPrefs(prefs, storage, S.session?.user || "local"); if (obUpload) queuePersist(obUpload);
+  const upload = adoptSwitches(prefs, storage); if (Object.keys(upload).length) queuePersist(upload);
   const steerUpload = adoptSessionSteerMode(prefs, storage);
   if (steerUpload) queuePersist(steerUpload);
   const homeFilter = homeFilterMigration(prefs, S.project?.id || "");
@@ -187,6 +189,7 @@ export function refreshAccountPrefs() {
   refreshing ||= api.me({ fresh: true }).then((data) => {
     if (!data?.profile) return;
     prefsState.profile = data.profile;
+    S.profile = data.profile;
     setAppearanceOverrides(data.profile.prefs?.appearance || {}, { replace: true });
     adoptSyncedPrefs(data.profile.prefs || {});
     window.dispatchEvent(new CustomEvent(PROFILE_REFRESHED, { detail: data.profile }));

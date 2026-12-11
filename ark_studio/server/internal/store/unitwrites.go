@@ -873,7 +873,7 @@ func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string
 		if err := writeTags(ctx, q, unitID, tags); err != nil {
 			return err
 		}
-		if err := reviewTransition(w, unitID, oldNeeds, needs, body, actor, reviewNote, reviewKind); err != nil {
+		if err := applyUnitReviewTransition(w, unitID, row.Str("uid"), oldNeeds, needs, body, actor, reviewNote, reviewKind); err != nil {
 			return err
 		}
 		if needs != oldNeeds {

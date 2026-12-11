@@ -1139,7 +1139,7 @@ func (m *Manager) UpdateProfile(ctx context.Context, username string, body *pyjs
 		for _, sync := range []struct {
 			key   string
 			clean func(any) (*pyjson.Object, error)
-		}{{"shortcuts", settings.ShortcutPrefs}, {"guidance", settings.GuidancePrefs},
+		}{{"shortcuts", settings.ShortcutPrefs}, {"guidance", settings.GuidancePrefs}, {"onboarding", settings.OnboardingPrefs},
 			{"editor", settings.EditorPrefs}, {"experiments", settings.ExperimentPrefs}} {
 			if !prefs.Has(sync.key) {
 				continue
@@ -1159,7 +1159,7 @@ func (m *Manager) UpdateProfile(ctx context.Context, username string, body *pyjs
 			if k != "lang" && k != "theme" && k != "display" && k != "appearance" && k != "workbench" && k != "projects" &&
 				k != "mind_layout" && k != "home_filter" && k != "seen_version" && k != "highlight_others_reviews" &&
 				k != "default_session_access" && k != "session_steer_mode" &&
-				k != "shortcuts" && k != "guidance" && k != "editor" && k != "experiments" {
+				k != "shortcuts" && k != "guidance" && k != "onboarding" && k != "editor" && k != "experiments" {
 				extra = append(extra, k)
 			}
 		}

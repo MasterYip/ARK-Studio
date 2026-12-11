@@ -133,7 +133,7 @@ func (c *reqCtx) branchTopicGet() error {
 // agentBranchPrefixPost is POST /api/agent/v1/project/branches: a project
 // admin's agent sets settings.branches (the line tag namespace).
 func (c *reqCtx) agentBranchPrefixPost(body *pyjson.Object, actor string) error {
-	p, err := c.require("admin")
+	p, err := c.requireManage()
 	if err != nil {
 		return err
 	}

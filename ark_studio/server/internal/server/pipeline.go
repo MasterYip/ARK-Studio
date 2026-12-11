@@ -200,14 +200,19 @@ func (c *reqCtx) guardProjectScope() error {
 		level = "read"
 	}
 	if historyRoute.MatchString(path) {
-		_, err := c.nodeHistoryStore(level)
-		return err
+		if _, err := c.nodeHistoryStore(level); err != nil || level == "read" {
+			return err
+		}
+		return c.requireRouteCapability()
 	}
 	_, err := c.require(level)
 	if err != nil && level == "write" && isSessionFeedPath(path) {
 		err = asWriteRequired(err) // session_isolation.go: say what is missing
 	}
-	return err
+	if err != nil || level == "read" {
+		return err
+	}
+	return c.requireRouteCapability()
 }
 
 // currentProject is App.current_project (+ _project_for_request).
@@ -473,20 +478,21 @@ func (c *reqCtx) checkProjectAccess(p *project.Project, level string) error {
 	if user == "" {
 		return apiErr(401, "Sign in with an ARK account to continue.", "AUTH_REQUIRED")
 	}
-	perm := "write" // the tutorial project
-	if p.ID() != demoID {
-		var err error
-		if perm, err = c.app.Org.ProjectPermission(c.ctx, user, p.ID()); err != nil {
-			return err
-		}
+	perm, err := c.projectPermissionFor(p)
+	if err != nil {
+		return err
 	}
 	if perm == "" {
 		return apiErr(404, "Project not found or not accessible for this account.", "PROJECT_NOT_ACCESSIBLE")
 	}
-	if c.mobileSession != nil && c.mobileSession.Permission == "read_only" {
-		perm = "read"
-	}
 	if org.PermissionRank[perm] < org.PermissionRank[level] {
+		// Allow a read-base grant with explicit upward capability overrides through
+		// the outer coarse "write" gate only for a route that accepts one of them
+		// (route_capability.go). Org viewers and read-only phones resolve to
+		// NoneCapabilities(), so they never pass.
+		if level == "write" && perm == "read" && c.holdsRouteCapability(p.ID()) {
+			return nil
+		}
 		return apiErr(403, fmt.Sprintf("This action needs %s access to the project (your access is %s).", level, perm), "PROJECT_FORBIDDEN")
 	}
 	return nil

@@ -89,6 +89,21 @@ modules (`viewHost(id)`). `options` carries the workbench extras only
 first-party views use (`applies`, `badge`, `tooltip`, `actions`, `menu`).
 `api` for built-ins is `{ ctx }`.
 
+The official **Git Graph** view is a built-in that is disabled by default:
+`VIEW_DEFAULTS` carries `enabled: false`, so a fresh layout does not place
+it; a stored slot is kept while it is disabled and comes back when it is
+enabled again. `git-graph-plugin.js` registers it only when the per-browser
+switch is on, and `git-graph-model.js`/`git-graph-view.js` draw it. Its
+read-only endpoint is `GET /api/project/git-graph?limit=50..500` (Go only,
+`internal/gitgraph`): registered repositories and task spaces are resolved
+and de-duplicated by absolute path; each one answers
+`{name, path, root, kind, sources, ok, error, branch, detached, head,
+branches: [{name, tip, current}], tags: [{name, tip}], commits: [{hash,
+short, parents, author, author_email, date, subject, refs: [{name,
+kind}]}]}`. A bad or non-Git path answers `ok: false` in place; one failure
+never fails the other repositories. No write command, checkout or hook is
+ever run.
+
 For a user plugin the host-side implementation is the **sandbox adapter**:
 `mount` creates the iframe (lazily, the first time the view is shown) and
 the grant bar above it, `update` posts the state, `unmount` tells the frame
@@ -289,5 +304,7 @@ registry, manifest validation, bundles, the gate for every method and
 permission, parameter checks, the write plan and its once/session/revoke
 flow, storage cap, events, rate limits, plugin slots in the layout);
 `go test ./internal/server -run 'TestPluginFrameCSP|TestPluginAIChatRoute|TestPluginWriteActor'`,
+`go test ./internal/server -run 'TestGitGraph'` and
+`node --test tests/js/git_graph.test.mjs` (Git Graph),
 `go test ./internal/chat ./internal/api/chat` (the ai:chat loop against a
 fake OpenAI-compatible endpoint).

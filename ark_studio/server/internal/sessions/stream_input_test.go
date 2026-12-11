@@ -516,3 +516,25 @@ func TestClaudeStreamKeepsBusyProcessOpen(t *testing.T) {
 		t.Fatal("the busy process was closed")
 	}
 }
+
+func TestClaudeStreamDefaultLimitsAllowMultiSessionSteer(t *testing.T) {
+	if StreamMax < 64 || StreamMaxPerUser < 32 || StreamMax < StreamMaxPerUser {
+		t.Fatalf("unexpected default stream limits: StreamMax=%d StreamMaxPerUser=%d", StreamMax, StreamMaxPerUser)
+	}
+	m := streamManager(t)
+	// Start 5 concurrent running Claude streams for the same user (previously
+	// degraded on the 5th session when StreamMaxPerUser defaulted to 4).
+	for i := 0; i < 5; i++ {
+		s, err := m.Start(nil, pyjson.NewObject("platform", "claude", "prompt", "slow"), "http://127.0.0.1:1", "frank")
+		if err != nil {
+			t.Fatalf("start %d: %v", i, err)
+		}
+		defer killSession(m, s)
+		if !isStream(s) {
+			t.Fatalf("session %d downgraded to non-stream under default limits (StreamMaxPerUser=%d)", i, StreamMaxPerUser)
+		}
+	}
+	if !m.makeRoom("frank", nil) {
+		t.Fatalf("makeRoom returned false with only 5 active sessions (StreamMax=%d StreamMaxPerUser=%d)", StreamMax, StreamMaxPerUser)
+	}
+}

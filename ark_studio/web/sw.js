@@ -7,10 +7,11 @@
 // The shell list is intentionally explicit.  A Python test compares it with the
 // files under web/js so a new module cannot silently be missing from offline
 // mode.  Bump CACHE_VERSION whenever the shell changes.
-const CACHE_VERSION = "ark-shell-v693";
+const CACHE_VERSION = "ark-shell-v705";
 const SHELL_ASSETS = [
   "./vendor/dompurify/purify.es.js",
   "./vendor/marked/marked.esm.js",
+  "./js/capabilities.js",
   "./js/rich-html.js",
   "./js/markdown.js",
   "./js/inline-md.js",
@@ -47,6 +48,7 @@ const SHELL_ASSETS = [
   "./brand/icon-maskable-512.png",
   "./css/color-tokens.css",
   "./css/app.css",
+  "./css/git-graph.css",
   "./css/bookmarks.css",
   "./css/dsbot-features.css",
   "./css/notifications.css",
@@ -66,6 +68,9 @@ const SHELL_ASSETS = [
   "./js/plugin-store.js",
   "./js/plugin-host.js",
   "./js/plugins-panel.js",
+  "./js/git-graph-model.js",
+  "./js/git-graph-view.js",
+  "./js/git-graph-plugin.js",
   "./plugin-frame.html",
   "./plugins/multi-pane-review/manifest.json",
   "./plugins/multi-pane-review/index.html",
@@ -130,6 +135,8 @@ const SHELL_ASSETS = [
   "./js/feed/feed-parse.js",
   "./js/feed/feed-search.js",
   "./js/feed/feed-view-state.js",
+  "./js/feed/feed-labels.js",
+  "./js/feed/feed-remote-sync.js",
   "./js/widgets/widget-shared.js",
   "./js/widgets/widget-menus.js",
   "./js/widgets/widget-curves.js",
@@ -314,7 +321,9 @@ const SHELL_ASSETS = [
   "./js/unit-menu.js",
   "./js/import-ark.js",
   "./js/board-model.js",
+  "./js/board-prefs.js",
   "./js/board-ui.js",
+  "./js/workspace-routes.js",
   "./js/show-more.js",
   "./js/home-flags.js",
   "./js/home-center.js",
@@ -402,7 +411,6 @@ const SHELL_ASSETS = [
   "./js/views/deploy-command-panel.js",
   "./js/views/tasks.js",
   "./js/views/topics.js",
-  "./js/views/welcome.js",
   "./js/workspace-subtab-cache.js",
 ];
 

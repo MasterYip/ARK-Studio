@@ -2488,7 +2488,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     const mode = composerMode(session);
     const choices = choicesFor(session);
     const block = sessionLaunchBlock({ permission: S.session?.project_permission, local: Boolean(S.session?.local),
-      launch: S.sessionLaunch }, withT);
+      launch: S.sessionLaunch, capabilities: S.session?.project_capabilities || null }, withT);
     const signature = [
       session.id, session.status, mode.mode, block?.code || "", presetsLoaded, presetsError, presetsLoading,
       (session.steer_queue || []).map((item) => `${item.id}:${item.status}:${String(item.text || "").slice(0, 16)}`).join(","),

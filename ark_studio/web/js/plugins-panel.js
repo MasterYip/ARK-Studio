@@ -16,6 +16,8 @@ import { BundleError, parseTextBundle, parseZipBundle, browserInflate } from "./
 import { listPlugins, savePlugin, removePlugin, userPluginsEnabled, setUserPluginsEnabled, persistent } from "./plugin-store.js";
 import { loadUserPlugins, unregisterViewPlugin, forgetPluginData, writeGrants, refreshOfficialPlugins, PLUGINS_CHANGED, PLUGIN_CONFIG_CHANGED } from "./plugin-host.js";
 import { pluginRegistry, loadPluginConfig, setPluginConfigValue } from "./plugin-core.js";
+import { GIT_GRAPH_VIEW_ID, isGitGraphEnabled } from "./git-graph-model.js";
+import { setGitGraphPluginEnabled } from "./git-graph-plugin.js";
 import {
   SHOWCASE_PLUGIN_ID, SHOWCASE_CONFIG_SCHEMA,
   isShowcaseReviewEnabled, setShowcaseReviewEnabled, openMultiPaneReviewStudio,
@@ -252,12 +254,31 @@ export function pluginsPanel(ctx) {
   };
   renderOfficial();
 
-  const builtins = h("div", { class: "plugin-list" },
-    ...BUILTIN_MANIFESTS.map((manifest) => h("div", { class: "plugin-item builtin" },
-      icon(manifest.icon, "sm"),
-      h("div", { class: "plugin-main" }, h("b", null, pluginTitle(manifest, getLang(), t)),
-        h("span", { class: "muted" }, ` · ${locationLabel(manifest.location)}`)),
-      h("span", { class: "pill" }, t("plugins.builtin")))));
+  const builtins = h("div", { class: "plugin-list" });
+  const renderBuiltins = () => {
+    clear(builtins);
+    for (const manifest of BUILTIN_MANIFESTS) {
+      const toggleable = manifest.id === GIT_GRAPH_VIEW_ID;
+      const enabled = toggleable ? isGitGraphEnabled() : true;
+      const toggle = toggleable ? h("input", {
+        type: "checkbox", checked: enabled, "aria-label": t("plugins.enabled"),
+        "data-builtin-enable": manifest.id,
+        onchange: (event) => {
+          const on = setGitGraphPluginEnabled(ctx, event.target.checked);
+          toast(t(on ? "gitgraph.enabled_toast" : "gitgraph.disabled_toast"), "ok");
+          renderBuiltins();
+        },
+      }) : null;
+      builtins.appendChild(h("div", { class: `plugin-item builtin ${enabled ? "" : "off"}`.trim(),
+        dataset: { pluginId: manifest.id } },
+        icon(manifest.icon, "sm"),
+        h("div", { class: "plugin-main" }, h("b", null, pluginTitle(manifest, getLang(), t)),
+          h("span", { class: "muted" }, ` · ${locationLabel(manifest.location)}`)),
+        h("span", { class: "pill" }, t("plugins.builtin")),
+        toggle ? h("label", { class: "plugin-toggle" }, toggle, h("span", null, t("plugins.enabled"))) : null));
+    }
+  };
+  renderBuiltins();
   const mine = h("div", { class: "plugin-user" });
   const optIn = h("input", { type: "checkbox", checked: userPluginsEnabled() });
   const file = h("input", { type: "file", accept: ".zip,.html,.htm,.js", hidden: true });

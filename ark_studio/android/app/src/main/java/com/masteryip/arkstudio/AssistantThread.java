@@ -14,6 +14,7 @@ import com.masteryip.arkstudio.api.ChatStreamRecovery;
 import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.AssistantAttachments;
 import com.masteryip.arkstudio.model.AssistantStreamModel;
+import com.masteryip.arkstudio.model.AssistantWindowPolicy;
 import com.masteryip.arkstudio.model.UnreadBadges;
 
 import org.json.JSONArray;
@@ -138,6 +139,9 @@ public final class AssistantThread {
     boolean busy;
     boolean loaded;
     boolean loading;
+    boolean loadingOlderRemote;
+    boolean serverMayHaveMore;
+    int fetchedLimit;
     boolean sending;
     volatile boolean stopping;
     int revision;
@@ -197,6 +201,9 @@ public final class AssistantThread {
         busy = false;
         loaded = false;
         loading = false;
+        loadingOlderRemote = false;
+        serverMayHaveMore = false;
+        fetchedLimit = 0;
         clearing = false;
         sending = false;
         stopping = false;
@@ -278,61 +285,82 @@ public final class AssistantThread {
     void load(ArkClient client, boolean force) { load(client, force, false); }
 
     void load(ArkClient client, boolean force, boolean preserveTurnError) {
+        load(client, force, preserveTurnError, AssistantWindowPolicy.resolveFetchLimit(fetchedLimit, false));
+    }
+
+    void load(ArkClient client, boolean force, boolean preserveTurnError, int requestedLimit) {
         if (client == null || clearing) return;
         lastClient = client;
         if (loading && !force) return;
-        final int epoch = scopeEpoch;
+        final int safeLimit = requestedLimit > 0 ? requestedLimit : AssistantWindowPolicy.INITIAL_FETCH_LIMIT;
         boolean hadError = loadFailure != null || (!preserveTurnError && turnError != null);
         loading = true;
         loadFailure = null;
         if (!preserveTurnError) turnError = null;
-        if (!loaded || hadError) {
-            revision++;
-            notifyScreen.run();
-        }
+        if (!loaded || hadError) { revision++; notifyScreen.run(); }
+        fetchHistory(client, safeLimit, false);
+    }
+
+    /** Expands remote history window on demand ({@code limit=30 -> 100}) without clearing mounted messages. */
+    void loadOlderHistory(ArkClient client) {
+        if (client == null || clearing || busy || loading || loadingOlderRemote || !serverMayHaveMore) return;
+        lastClient = client;
+        loadingOlderRemote = true;
+        notifyScreen.run();
+        fetchHistory(client, AssistantWindowPolicy.EXPANDED_FETCH_LIMIT, true);
+    }
+
+    private void fetchHistory(ArkClient client, int safeLimit, boolean olderExpand) {
+        final int epoch = scopeEpoch;
         controlPool.execute(() -> {
             try {
-                JSONObject data = client.getFresh("/api/chat?limit=100");
+                JSONObject data = client.getFresh("/api/chat?limit=" + safeLimit);
                 main.post(() -> {
                     if (epoch != scopeEpoch) return;
-                    loading = false;
+                    if (olderExpand) loadingOlderRemote = false; else loading = false;
                     if (busy || clearing) {
-                        if (data.optJSONObject("harness") != null) harness = data.optJSONObject("harness");
-                        if (data.optJSONObject("assistant") != null) config = data.optJSONObject("assistant");
+                        if (!olderExpand) {
+                            if (data.optJSONObject("harness") != null) harness = data.optJSONObject("harness");
+                            if (data.optJSONObject("assistant") != null) config = data.optJSONObject("assistant");
+                        }
                         return;
                     }
                     boolean wasLoaded = loaded;
-                    String prevSig = AssistantStreamModel.historySignature(messages, harness);
+                    boolean prevMore = serverMayHaveMore;
+                    String prevSig = olderExpand ? "" : AssistantStreamModel.historySignature(messages, harness);
                     loaded = true;
+                    fetchedLimit = Math.max(fetchedLimit, safeLimit);
                     applyHistory(data);
-                    String nextSig = AssistantStreamModel.historySignature(messages, harness);
-                    JSONObject activeRun = data.optJSONObject("active_run");
-                    String runStreamId = activeRun == null ? "" : activeRun.optString("stream_id", "").trim();
-                    boolean runStopping = activeRun != null && activeRun.optBoolean("stopping", false);
-                    Object runStartedAt = activeRun == null ? null : activeRun.opt("started_at");
+                    serverMayHaveMore = olderExpand
+                            ? false
+                            : AssistantWindowPolicy.serverMayHaveMore(messages.length(), safeLimit);
                     if (screenActive && activeSession != null) {
                         BadgeStore.get().markAssistantViewed(activeSession, latestAssistantKey());
                     }
-                    if (!wasLoaded || !nextSig.equals(prevSig)) revision++;
+                    if (olderExpand || !wasLoaded || prevMore != serverMayHaveMore
+                            || !AssistantStreamModel.historySignature(messages, harness).equals(prevSig)) {
+                        revision++;
+                    }
                     notifyScreen.run();
-                    if (!runStreamId.isEmpty() && !busy) {
-                        attach(client, runStreamId, runStopping, runStartedAt);
+                    if (!olderExpand) {
+                        JSONObject activeRun = data.optJSONObject("active_run");
+                        String runStreamId = activeRun == null ? "" : activeRun.optString("stream_id", "").trim();
+                        if (!runStreamId.isEmpty() && !busy) {
+                            attach(client, runStreamId, activeRun.optBoolean("stopping", false),
+                                    activeRun.opt("started_at"));
+                        }
                     }
                 });
             } catch (Exception e) {
                 main.post(() -> {
                     if (epoch != scopeEpoch) return;
-                    loading = false;
+                    if (olderExpand) loadingOlderRemote = false; else loading = false;
                     if (busy || clearing) return;
                     ApiException ex = toApiException(e);
-                    if (!loaded && messages.length() == 0) {
-                        loadFailure = ex;
-                    } else {
-                        turnError = ErrorNotice.forReload(ex);
-                    }
-                    if (!screenActive && activeSession != null) {
-                        BadgeStore.get().recordAssistantError(
-                                activeSession, latestAssistantKey(), ex.getMessage());
+                    if (!olderExpand && !loaded && messages.length() == 0) loadFailure = ex;
+                    else turnError = ErrorNotice.forReload(ex);
+                    if (!olderExpand && !screenActive && activeSession != null) {
+                        BadgeStore.get().recordAssistantError(activeSession, latestAssistantKey(), ex.getMessage());
                     }
                     revision++;
                     notifyScreen.run();
@@ -359,6 +387,9 @@ public final class AssistantThread {
                     if (epoch != scopeEpoch || busy) { clearing = false; return; }
                     clearing = false;
                     loading = false;
+                    loadingOlderRemote = false;
+                    serverMayHaveMore = false;
+                    fetchedLimit = 0;
                     messages = new JSONArray();
                     resetLive();
                     if (activeSession != null) {

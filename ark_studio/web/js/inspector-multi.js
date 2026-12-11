@@ -256,6 +256,12 @@ function renderMultiInspector(ctx, initial, { docked, anchor, graph, mobileSheet
 
   // Markers on all / some of the nodes: a chip removes its marker from all;
   // + opens the marker menu (same rules as the graph menu).
+  const addMarkerBtn = h("button", {
+    class: "btn sm ghost", type: "button", "data-marker-add": "",
+    onclick: (event) => openBookmarkPicker({
+      anchor: event.currentTarget, ctx, getNodes: () => units, applyChange: (change) => setTags(change),
+    }),
+  }, icon("plus", "sm"), t("inspector.add_marker"));
   const markersBlock = () => {
     const wrap = h("div", { class: "marker-editor", "data-multi-markers": "" });
     const customPresent = collectCustomFoldersFromUnits(units, markerGroups()).map((name) => ({
@@ -276,12 +282,7 @@ function renderMultiInspector(ctx, initial, { docked, anchor, graph, mobileSheet
       readOnly ? null : h("span", { class: "marker-chip-x", "aria-hidden": "true" }, "×")));
     }
     if (!readOnly) {
-      wrap.appendChild(h("button", {
-        class: "btn sm ghost", type: "button", "data-marker-add": "",
-        onclick: (event) => openBookmarkPicker({
-          anchor: event.currentTarget, ctx, getNodes: () => units, applyChange: (change) => setTags(change),
-        }),
-      }, icon("plus", "sm"), t("inspector.add_marker")));
+      wrap.appendChild(addMarkerBtn);
     } else if (!wrap.children.length) {
       wrap.appendChild(h("span", { class: "muted" }, t("inspector.no_markers")));
     }

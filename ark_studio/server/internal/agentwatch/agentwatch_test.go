@@ -322,3 +322,37 @@ func TestReviewGroupCommentMentions(t *testing.T) {
 		t.Fatalf("code-quoted @coder in review.group.comment should not wake coder: %v", items)
 	}
 }
+
+func TestReviewGroupPartialSendBackIncludesResubmitHint(t *testing.T) {
+	row := store.UpdateRow{
+		ID: 42, At: "2026-12-11T05:00:00+00:00", Actor: "human:MasterYip", Action: "review.group.decide",
+		Detail: detail(
+			"review", "RG-42",
+			"title", "Multi-file plan",
+			"created_by", "agent:MasterYip",
+			"review_kind", "approval",
+			"note", "Fix file B",
+			"members", []any{
+				pyjson.NewObject("uid", "T-0001", "outcome", "accepted"),
+				pyjson.NewObject("uid", "T-0002", "outcome", "sent-back"),
+			},
+		),
+	}
+	v := Viewer{User: "MasterYip", Mine: true}
+	items := Items([]store.UpdateRow{row}, v, nil)
+	if len(items) != 1 {
+		t.Fatalf("expected 1 item, got %v", items)
+	}
+	it := items[0]
+	if pyjson.Str(it.Value("kind")) != KindSentBack {
+		t.Fatalf("kind = %v, want %s", it.Value("kind"), KindSentBack)
+	}
+	summary := pyjson.Str(it.Value("summary"))
+	if !strings.Contains(summary, "POST /api/agent/v1/reviews/RG-42") {
+		t.Fatalf("summary missing resubmit hint: %q", summary)
+	}
+	rev := it.Value("review").(*pyjson.Object)
+	if pyjson.Str(rev.Value("resubmit_endpoint")) != "/api/agent/v1/reviews/RG-42" {
+		t.Fatalf("resubmit_endpoint = %v", rev.Value("resubmit_endpoint"))
+	}
+}

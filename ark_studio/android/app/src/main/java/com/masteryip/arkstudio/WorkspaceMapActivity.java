@@ -29,11 +29,11 @@ public final class WorkspaceMapActivity extends GraphActivity {
     @Override
     protected void registerTabBack() {
         // Registered before ForceSurface.graphBack so 3D, filters, popovers and modals
-        // consume Back first; otherwise Back switches to Home without destroying the live Map.
+        // consume Back first; at the map root, double-back returns to the server list.
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                startActivity(ShellActivity.workspaceTab(WorkspaceMapActivity.this, ShellActivity.TAB_HOME));
+                handleBackToServerList();
             }
         });
     }

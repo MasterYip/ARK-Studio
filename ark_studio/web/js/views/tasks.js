@@ -1168,7 +1168,7 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
 
 // Whether this person may start sessions here (session-model.js).
 function launchBlockFor(ctx, launch) {
-  return sessionLaunchBlock({ permission: ctx.S.session?.project_permission, local: Boolean(ctx.S.session?.local), launch },
+  return sessionLaunchBlock({ permission: ctx.S.session?.project_permission, local: Boolean(ctx.S.session?.local), launch, capabilities: ctx.S.session?.project_capabilities || null },
     { t });
 }
 

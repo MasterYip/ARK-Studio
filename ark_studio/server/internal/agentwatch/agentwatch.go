@@ -617,9 +617,15 @@ func (v Viewer) groupItems(r store.UpdateRow) []*pyjson.Object {
 				}
 			}
 		}
-		it = v.item(r, kind, fmt.Sprintf("%s %s %s: %s", r.Actor, verb, label, excerpt(pyjson.Str(r.Detail.Value("note")))))
-		it.Set("review", pyjson.NewObject("id", ref, "title", r.Detail.Value("title"), "review_kind", reviewKind,
-			"note", r.Detail.Value("note"), "members", r.Detail.Value("members")))
+		summary := fmt.Sprintf("%s %s %s: %s", r.Actor, verb, label, excerpt(pyjson.Str(r.Detail.Value("note"))))
+		revObj := pyjson.NewObject("id", ref, "title", r.Detail.Value("title"), "review_kind", reviewKind,
+			"note", r.Detail.Value("note"), "members", r.Detail.Value("members"))
+		if kind == KindSentBack {
+			summary += fmt.Sprintf(" (after revising, resubmit via POST /api/agent/v1/reviews/%s {\"status\":\"review\",\"review_note\":\"...\"})", ref)
+			revObj.Set("resubmit_endpoint", "/api/agent/v1/reviews/"+ref)
+		}
+		it = v.item(r, kind, summary)
+		it.Set("review", revObj)
 	case "review.group.comment":
 		body := pyjson.Str(r.Detail.Value("body"))
 		kind, verb := KindComment, "commented on review group"

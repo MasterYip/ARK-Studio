@@ -30,7 +30,7 @@ import { connectionStore, openMenuItems } from "./resource-open.js";
 import { renameDeviceItem } from "./rename-dialogs.js";
 import { renameHostId } from "./support-model.js";
 import { getMindSettings } from "./mind-settings.js";
-
+import { canCap } from "./capabilities.js";
 const REFRESH_MS = 30000;
 const FILTER_KEY = "ark.resourcesGraph.filters";
 const COLLAPSED_KEY = "ark.resourcesGraph.collapsed";
@@ -1202,7 +1202,7 @@ export function resourcesGraphPanel(ctx) {
         items.push({ label: t("resources.open_gpu_board"), icon: "cpu", onClick: () => ctx.navigateWorkspace?.("execute", "gpu") });
       }
       // "Rename this device": the name in the person's own setup (rename-dialogs.js).
-      const renameItem = !embedded && !many && ctx.S?.session?.project_permission !== "read"
+      const renameItem = !embedded && !many && canCap(ctx.S?.session, "manage_project")
         ? renameDeviceItem(ctx, { hostId: renameHostId(card.device), label: card.device.label, onDone: () => load() }) : null;
       if (renameItem) items.push(renameItem);
       // A location opens in its folder; a card (or a row without a path) at the device.

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   agentConnection, checklistCard, checklistItems, checklistRestorable, CHECKLIST_DONE_MS, contentNodes, dismissChecklist, restoreChecklist, LIVE_MINUTES, NEW_PROJECT_NODES,
-  runningAgents, shouldShowWelcome, STARTER_TOKEN_LABEL, tutorialChapters, tutorialTopic,
+  runningAgents, STARTER_TOKEN_LABEL, tutorialChapters, tutorialTopic,
 } from "../../ark_studio/web/js/home-model.js";
 
 const NOW = Date.parse("2026-11-16T12:00:00Z");
@@ -158,16 +158,6 @@ test("checklist items tick from existing data", () => {
   assert.equal(checklistItems({ assistantReady: true })[3].done, true);
   // Mobile paired ticks mobile even without manual milestone.
   assert.equal(checklistItems({ mobilePaired: true })[5].done, true);
-});
-
-test("the Welcome shows once, only on an example or an empty project", () => {
-  assert.equal(shouldShowWelcome({ project: { demo: true }, stats: { total: 88 } }), true);
-  assert.equal(shouldShowWelcome({ project: { demo: false }, stats: { total: 1 } }), true);
-  assert.equal(shouldShowWelcome({ project: { demo: false }, stats: { total: 5, by_type: { topic: 4 } } }), true);
-  assert.equal(shouldShowWelcome({ project: { demo: false }, stats: { total: 6 } }), false);
-  assert.equal(shouldShowWelcome({ stored: "2026-11-16", project: { demo: true }, stats: {} }), false);
-  assert.equal(shouldShowWelcome({ stored: "unavailable", project: { demo: true } }), false);
-  assert.equal(shouldShowWelcome({ project: null }), false);
 });
 
 test("tutorial chapters in seq order", () => {

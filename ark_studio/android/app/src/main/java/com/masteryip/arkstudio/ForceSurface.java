@@ -86,7 +86,11 @@ final class ForceSurface extends WebView {
             @Override public void handleOnBackPressed() {
                 if (ready && !released && isShown()) {
                     evaluateJavascript("window.arkForce.back()", result -> {
-                        if ("true".equals(result) || released) return;
+                        if ("true".equals(result)) {
+                            owner.resetServerListBackGate();
+                            return;
+                        }
+                        if (released) return;
                         threeOpen = false;
                         filtersOpen = false;
                         overlayBackEnabled = false;

@@ -120,8 +120,52 @@ public class StreamingPerfAndLoopGuardTest {
                 src.contains("MAX_POST_LAYOUT_RETRIES") && src.contains("postOnAnimation("));
         assertTrue("SessionScrollController.onUserTouchDown() must clear stale PRESERVE_Y",
                 src.contains("PendingAction.PRESERVE_Y") && src.contains("onUserTouchDown()"));
-        assertTrue("SessionScrollController.applyScrollTo() must abort active OverScroller fling via smoothScrollBy(0, 0)",
-                src.contains("scroll.smoothScrollBy(0, 0)"));
+        assertTrue("SessionScrollController.applyScrollTo() must abort active OverScroller fling without starting a stale 250ms snap-back scroller",
+                src.contains("scroll.smoothScrollBy(0, 0);\n            scroll.smoothScrollBy(0, 0);"));
+        assertFalse("SessionScrollController must not attach a per-keystroke composer TextWatcher that yanks scroll on every character",
+                src.contains("composer.addTextChangedListener("));
+    }
+
+    @Test
+    public void assistantInstantEntryNativeRenderAndAsyncBadgeGuards() throws IOException {
+        String assistantSrc = stripComments(readJava("AssistantActivity.java"));
+        String viewsSrc = stripComments(readJava("AssistantMessageViews.java"));
+        String threadSrc = stripComments(readJava("AssistantThread.java"));
+        String badgeSrc = stripComments(readJava("BadgeStore.java"));
+        String baseSrc = stripComments(readJava("BaseActivity.java"));
+
+        int onCreateIdx = assistantSrc.indexOf("protected void onCreate(");
+        int enterIdx = assistantSrc.indexOf("private void enterAfterFirstFrame(");
+        assertTrue("AssistantActivity must define onCreate before enterAfterFirstFrame",
+                onCreateIdx >= 0 && enterIdx > onCreateIdx);
+        String onCreateBlock = assistantSrc.substring(onCreateIdx, enterIdx);
+        assertTrue("AssistantActivity.onCreate() must showLoading() on frame 0 and defer history mount past frame 1",
+                onCreateBlock.contains("showLoading()") && onCreateBlock.contains("root.post(deferredEnter)"));
+        assertFalse("AssistantActivity.onCreate() must not synchronously paint() or reload() on frame 0",
+                onCreateBlock.contains("paint();") || onCreateBlock.contains("reload();"));
+        assertTrue("AssistantActivity.onCreate() must wire SwipeRefreshLayout pull-to-refresh to refreshNow() so users can always fetch new messages",
+                onCreateBlock.contains("refresher.setOnRefreshListener(this::refreshNow)"));
+        assertTrue("AssistantActivity must sync newer server assistant replies via BadgeStore listener",
+                assistantSrc.contains("hasNewerBadgeOnServer(") && assistantSrc.contains("assistantBadgeSyncListener"));
+        assertTrue("AssistantActivity must suppress focus-triggered ScrollView jumps via createContentScrollView()",
+                assistantSrc.contains("requestChildRectangleOnScreen(") && assistantSrc.contains("return false;"));
+        assertTrue("AssistantActivity must guard paint() with !firstFrameReady",
+                assistantSrc.contains("!firstFrameReady"));
+
+        assertTrue("Assistant history renderer must use single-pass MarkdownView.renderNative()",
+                viewsSrc.contains("MarkdownView.renderNative("));
+        assertFalse("Assistant history must never invoke MarkdownView.render() (double parse + inline WebView)",
+                assistantSrc.contains("MarkdownView.render(") || viewsSrc.contains("MarkdownView.render("));
+        assertFalse("Assistant history must never synchronously construct RichDocumentView inside scroll timeline",
+                assistantSrc.contains("new RichDocumentView(") || viewsSrc.contains("new RichDocumentView("));
+
+        assertTrue("AssistantThread must default initial load to lightweight INITIAL_FETCH_LIMIT (30)",
+                threadSrc.contains("INITIAL_FETCH_LIMIT") && threadSrc.contains("EXPANDED_FETCH_LIMIT"));
+
+        assertTrue("BadgeStore must dispatch cross-process launcher/widget sync asynchronously on dedicated EXTERNAL_SYNC_POOL",
+                badgeSrc.contains("syncExternalBadgesAsync(") && badgeSrc.contains("EXTERNAL_SYNC_POOL.execute("));
+        assertFalse("BaseActivity.applyBadges() must not run synchronous BoardWidgetProvider.syncUnread on UI thread",
+                baseSrc.contains("BoardWidgetProvider.syncUnread("));
     }
 
     @Test

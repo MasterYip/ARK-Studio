@@ -34,7 +34,6 @@ export function mountGuidance(ctx) {
   const isSuppressed = () => isPhase2Suppressed({
     onboardingLock: isPhase1Locked(),
     hasWalkthrough: Boolean(typeof document !== "undefined" && document.querySelector("[data-onboarding-walkthrough]")),
-    hasWelcome: Boolean(typeof document !== "undefined" && document.querySelector(".welcome-layer")),
   });
 
   const save = (status) => { state = saveGuidance(storage, key, { status, step }, activeMode()); };
@@ -84,8 +83,8 @@ export function mountGuidance(ctx) {
   function invite() {
     invitation?.remove();
     invitation = null;
-    // Unified guidance: while Phase 1 setup walkthrough is active (or Welcome
-    // modal is open in Full mode), never stack a second corner invitation.
+    // Unified guidance: while Phase 1 setup walkthrough is active,
+    // never stack a second corner invitation.
     if (isSuppressed()) return;
     const mode = activeMode();
     const resume = state.status === "paused";

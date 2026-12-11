@@ -416,6 +416,22 @@ func (s *Store) needsYou(ctx context.Context, q sqlitedb.Querier) ([]any, error)
 	if err != nil {
 		return nil, err
 	}
+	if len(rows) > 0 {
+		inGroup, err := openReviewGroupPendingUnitIDs(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		if len(inGroup) > 0 {
+			filtered := rows[:0]
+			for _, r := range rows {
+				if r.Str("status") == "review" && inGroup[r.Int("id")] {
+					continue
+				}
+				filtered = append(filtered, r)
+			}
+			rows = filtered
+		}
+	}
 	var owners map[int64]assigneeEntry
 	if len(rows) > 0 {
 		if owners, err = s.assigneeIndex(ctx, q); err != nil {

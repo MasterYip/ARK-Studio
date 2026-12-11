@@ -117,17 +117,28 @@ public final class UiModeStore {
         return c.getApplicationContext().getSharedPreferences(PREFS, 0);
     }
 
+    /** Normalizes a persisted UI-mode preference; fresh installs default to {@link #MODE_SIMPLE} (default edition). */
+    public static String normalizeUiMode(String mode) {
+        return MODE_FULL.equals(mode) ? MODE_FULL : MODE_SIMPLE;
+    }
+
+    /** Resolves the unified experience mode from persisted appMode and uiMode preferences. */
+    public static int resolveExperienceMode(String appMode, String uiMode) {
+        if (Accounts.MODE_WEB.equals(Accounts.normalizeAppMode(appMode))) return EXPERIENCE_WEB;
+        return MODE_SIMPLE.equals(normalizeUiMode(uiMode)) ? EXPERIENCE_DEFAULT : EXPERIENCE_ADVANCED;
+    }
+
     public static String getUiMode(Context c) {
         return getUiMode(c, resolveSession(c));
     }
 
     public static String getUiMode(Context c, AccountSession session) {
-        if (c == null) return MODE_FULL;
+        if (c == null) return MODE_SIMPLE;
         SharedPreferences p = prefs(c);
         String prefix = scopePrefix(session);
         String val = prefix.isEmpty() ? null : p.getString(prefix + KEY_MODE, null);
-        if (val == null) val = p.getString(KEY_MODE, MODE_FULL);
-        return MODE_SIMPLE.equals(val) ? MODE_SIMPLE : MODE_FULL;
+        if (val == null) val = p.getString(KEY_MODE, MODE_SIMPLE);
+        return normalizeUiMode(val);
     }
 
     public static boolean isSimpleMode(Context c) {
@@ -606,8 +617,7 @@ public final class UiModeStore {
 
     public static int getExperienceMode(Context c, AccountSession session) {
         if (c == null) return EXPERIENCE_DEFAULT;
-        if (Accounts.MODE_WEB.equals(Accounts.appMode(c))) return EXPERIENCE_WEB;
-        return isSimpleMode(c, session) ? EXPERIENCE_DEFAULT : EXPERIENCE_ADVANCED;
+        return resolveExperienceMode(Accounts.appMode(c), getUiMode(c, session));
     }
 
     /** Display label for the unified experience mode ({@code 默认 / 高级 / Web}). */

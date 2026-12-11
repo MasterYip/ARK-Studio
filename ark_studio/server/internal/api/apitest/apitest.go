@@ -71,7 +71,9 @@ func (f *Ctx) Require(level string) (*project.Project, error) {
 	}
 	return f.Project, nil
 }
-func (f *Ctx) Actor() string { return f.User }
+func (f *Ctx) HasCap(string) bool      { return f.RequireErr == nil }
+func (f *Ctx) RequireCap(string) error { return f.RequireErr }
+func (f *Ctx) Actor() string           { return f.User }
 func (f *Ctx) ReadJSON() (*pyjson.Object, error) {
 	if f.BodyErr != nil {
 		return nil, f.BodyErr

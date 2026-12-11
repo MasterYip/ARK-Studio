@@ -91,6 +91,7 @@ export function pluginViewId(manifest) {
 export const BUILTIN_MANIFESTS = VIEW_DEFAULTS.map((view) => Object.freeze({
   id: view.id, name: view.id, version: String(PLUGIN_API_VERSION), icon: view.icon, location: view.container,
   titleKey: view.titleKey, entry: `builtin:${view.id}`, permissions: [], builtin: true,
+  enabled: view.enabled !== false,
 }));
 
 const str = (value) => (typeof value === "string" ? value.trim() : "");
@@ -564,7 +565,13 @@ export function createRegistry() {
     // Placement entries for workbench-model (built-ins first, in their
     // default order, then user plugins in registration order).
     viewDefaults() {
-      const out = VIEW_DEFAULTS.filter((view) => records.has(view.id));
+      // A built-in that ships off has no workbench view until it is enabled,
+      // but its catalog entry stays so its stored layout slot survives a
+      // disable.  `enabled` tells workbench-model whether to place it in a
+      // default layout.
+      const out = VIEW_DEFAULTS
+        .filter((view) => records.has(view.id) || view.enabled === false)
+        .map((view) => (view.enabled === false ? { ...view, enabled: records.has(view.id) } : view));
       for (const record of records.values()) {
         if (record.manifest.builtin) continue;
         if (!CONTAINERS.includes(record.manifest.location)) continue;

@@ -111,7 +111,7 @@ func (c *reqCtx) blackboxGet() error {
 // blackboxPost handles POST /api/blackbox and /api/blackbox/<id>/restore.
 func (c *reqCtx) blackboxPost(path string, body *pyjson.Object) (bool, error) {
 	if path == "/api/blackbox" {
-		p, err := c.require("admin")
+		p, err := c.requireManage()
 		if err != nil {
 			return true, err
 		}
@@ -130,7 +130,7 @@ func (c *reqCtx) blackboxPost(path string, body *pyjson.Object) (bool, error) {
 	if m == nil {
 		return false, nil
 	}
-	p, err := c.require("admin")
+	p, err := c.requireManage()
 	if err != nil {
 		return true, err
 	}
