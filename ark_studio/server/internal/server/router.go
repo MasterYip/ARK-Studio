@@ -260,6 +260,7 @@ func init() {
 		exact(modelAccountsPath, (*reqCtx).modelAccountsGet),
 		exact(projectModelAccountsPath, (*reqCtx).projectModelAccountsGet),
 		exact(personalModelAccountsPath, (*reqCtx).personalModelAccountsGet),
+		exact(modelAccountsQuotaSummaryPath, (*reqCtx).handleModelAccountsQuotaSummary),
 		match(reModelAccountSocket, (*reqCtx).modelAccountLoginSocket),
 		match(rePersonalModelAccountSocket, (*reqCtx).personalModelAccountLoginSocket),
 		match(reProjectModelAccountSocket, (*reqCtx).projectModelAccountLoginSocket),

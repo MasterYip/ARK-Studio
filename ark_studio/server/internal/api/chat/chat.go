@@ -87,6 +87,7 @@ func (h *Handlers) loadChatHistory(ctx context.Context, p *project.Project, who 
 }
 
 func (h *Handlers) appendChatMessage(ctx context.Context, p *project.Project, who, role, content string, tools []any, meta *pyjson.Object) (*pyjson.Object, error) {
+	content, meta = sanitizeStoredChat(role, content, meta)
 	if h.UserChat != nil {
 		if role == "user" && p != nil && p.Store != nil {
 			if existing, err := h.UserChat.ChatHistory(ctx, who, 1); err == nil && len(existing) == 0 {
@@ -151,6 +152,7 @@ func (h *Handlers) chatGet(c api.Ctx, path string) error {
 		if content := m.Value("content"); pyjson.Truthy(content) {
 			m.Set("content", chat.CleanMessage(pyjson.Str(content)))
 		}
+		sanitizeDeliveredChat(m)
 		h.refreshMessageProposals(m, who)
 		list[i] = m
 	}
@@ -311,6 +313,7 @@ func (h *Handlers) chatSend(c api.Ctx, body *pyjson.Object) error {
 		return chatErr(err)
 	}
 	meta.Set("user", who).Set("project_id", p.ID())
+	applyGuardMeta(meta, result)
 	var assistantMsg *pyjson.Object
 	if !ephemeral {
 		saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(c.Context()), 15*time.Second)
@@ -496,24 +499,15 @@ func (h *Handlers) Stream(c api.Ctx) error {
 	}
 	p, err := c.Require("read")
 	if err != nil {
-		writeLine, stopPing := startNDJSONWriter(c)
-		defer stopPing()
-		writeLine(pyjson.DumpsASCII(pyjson.NewObject("type", "error", "message", pyStr(err))))
-		return nil
+		return writeStreamError(c, err)
 	}
 	message, atts, err := chatInput(body)
 	if err != nil {
-		writeLine, stopPing := startNDJSONWriter(c)
-		defer stopPing()
-		writeLine(pyjson.DumpsASCII(pyjson.NewObject("type", "error", "message", pyStr(err))))
-		return nil
+		return writeStreamError(c, err)
 	}
 	config, err := h.Effective(c)
 	if err != nil {
-		writeLine, stopPing := startNDJSONWriter(c)
-		defer stopPing()
-		writeLine(pyjson.DumpsASCII(pyjson.NewObject("type", "error", "message", pyStr(err))))
-		return nil
+		return writeStreamError(c, err)
 	}
 	who := c.Actor()
 	userMeta := pyjson.NewObject("source", "ui", "stream", true, "project_id", p.ID())
@@ -522,10 +516,7 @@ func (h *Handlers) Stream(c api.Ctx) error {
 	}
 	user, err := h.appendChatMessage(c.Context(), p, who, "user", message, nil, userMeta)
 	if err != nil {
-		writeLine, stopPing := startNDJSONWriter(c)
-		defer stopPing()
-		writeLine(pyjson.DumpsASCII(pyjson.NewObject("type", "error", "message", pyStr(err))))
-		return nil
+		return writeStreamError(c, err)
 	}
 	// Detach request limits BEFORE spawning the detached goroutine so c.ctx
 	// is never mutated or canceled concurrently with background execution, and
@@ -561,10 +552,8 @@ func (h *Handlers) executeDetachedStream(run *ActiveRun, env *chat.Env, p *proje
 			errMeta = pyjson.NewObject("harness", "", "suggestions", []any{}, "refresh", false, "reasoning", "")
 		}
 		errMeta.Set("stream", true).Set("project_id", p.ID()).Set("error", errMsg)
-		answer := ""
-		if v := partial.Value("message"); pyjson.Truthy(v) {
-			answer = pyjson.Str(v)
-		}
+		applyGuardMeta(errMeta, partial)
+		answer := resultMessageText(partial)
 		errMeta.Set("reasoning", orEmptyStr(partial.Value("reasoning")))
 		saveCtx, saveCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		assistantMsg, saveErr := h.appendChatMessage(saveCtx, p, who, "assistant", answer, toolsOf(partial), errMeta)
@@ -582,14 +571,12 @@ func (h *Handlers) executeDetachedStream(run *ActiveRun, env *chat.Env, p *proje
 		return
 	}
 	meta.Set("stream", true).Set("project_id", p.ID())
+	applyGuardMeta(meta, result)
 	interrupted := pyjson.Truthy(result.Value("interrupted"))
 	if interrupted {
 		meta.Set("interrupted", true)
 	}
-	answer := ""
-	if v := result.Value("message"); pyjson.Truthy(v) {
-		answer = pyjson.Str(v)
-	}
+	answer := resultMessageText(result)
 	meta.Set("reasoning", orEmptyStr(result.Value("reasoning")))
 	saveCtx, saveCancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer saveCancel()
@@ -647,13 +634,11 @@ func (h *Handlers) chatEphemeralStream(c api.Ctx, body *pyjson.Object, baseURL s
 		return err
 	}
 	meta.Set("stream", true).Set("ephemeral", true).Set("reasoning", orEmptyStr(result.Value("reasoning")))
+	applyGuardMeta(meta, result)
 	if env.SearchMode {
 		meta.Set("mode", "search")
 	}
-	answer := ""
-	if v := result.Value("message"); pyjson.Truthy(v) {
-		answer = pyjson.Str(v)
-	}
+	answer := resultMessageText(result)
 	assistantMsg := pyjson.NewObject("role", "assistant", "content", answer, "tools", toolsOf(result), "meta", meta)
 	harness, err := chat.HarnessStatus(config)
 	if err != nil {

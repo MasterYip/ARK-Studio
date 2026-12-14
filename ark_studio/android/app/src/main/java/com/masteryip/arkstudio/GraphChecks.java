@@ -111,7 +111,7 @@ final class GraphChecks {
         Button refresh=Ui.button(owner,owner.getString(R.string.checks_refresh),false,false);
         refresh.setOnClickListener(v->render(false));
         body.addView(refresh,Ui.lp(Ui.WRAP,Ui.WRAP));
-        Async.run(owner,()->owner.api.get("/api/assistant/insights"), reply->{
+        Async.run(owner, Async.get(owner.api, "/api/assistant/insights"), reply->{
             if (!drawer.isShowing() || request!=generation) return;
             JSONArray list=reply.optJSONArray("insights");
             if(list==null || list.length()==0) body.addView(Ui.small(owner,owner.getString(R.string.board_no_insights)));
@@ -146,10 +146,10 @@ final class GraphChecks {
             Button apply=Ui.button(owner,owner.getString(R.string.checks_apply),false,false);
             apply.setOnClickListener(v->{
                 apply.setEnabled(false);
-                Async.run(owner,()->owner.api.post("/api/assistant/apply",new JSONObject().put("insight",item)), done->{
+                Async.run(owner, Async.postKv(owner.api, "/api/assistant/apply", "insight", item), done->{
                     owner.reload();
                     if(drawer.isShowing()) render(false);
-                }, e->{apply.setEnabled(true);owner.toastError(e);});
+                }, Async.enableOnFail(apply, owner));
             });
             actions.addView(apply);
         }

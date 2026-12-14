@@ -138,27 +138,24 @@ final class HomeMessages {
                 }
                 if (!a.session.isReadOnly()) {
                     assignedExtra.add(ActionSheet.Item.of("clear_assigned", a.getString(R.string.needs_clear),
-                            R.drawable.ic_pulse_check, 0, () -> Async.run(a, () -> a.api.post("/api/needs/seen",
-                                    new JSONObject().put("clear", new JSONArray().put(targetAssignedKey))), ok -> {
+                            R.drawable.ic_pulse_check, 0, () -> Async.run(a, Async.postKv(a.api, "/api/needs/seen",
+                                    "clear", new JSONArray().put(targetAssignedKey)), ok -> {
                                 a.toast(a.getString(R.string.needs_cleared));
                                 BadgeStore.get().invalidate();
                                 BadgeStore.get().refresh(a.session, a.api, true);
                                 refresh.run();
-                            }, a::toastError)));
+                            }, a)));
                     List<ReviewUi.Action> actions = new ArrayList<>();
                     actions.add(new ReviewUi.Action(R.drawable.ic_pulse_check,
                             a.getString(R.string.needs_clear), false, v -> {
                         v.setEnabled(false);
-                        Async.run(a, () -> a.api.post("/api/needs/seen",
-                                new JSONObject().put("clear", new JSONArray().put(targetAssignedKey))), ok -> {
+                        Async.run(a, Async.postKv(a.api, "/api/needs/seen",
+                                "clear", new JSONArray().put(targetAssignedKey)), ok -> {
                             a.toast(a.getString(R.string.needs_cleared));
                             BadgeStore.get().invalidate();
                             BadgeStore.get().refresh(a.session, a.api, true);
                             refresh.run();
-                        }, err -> {
-                            v.setEnabled(true);
-                            a.toastError(err);
-                        });
+                        }, Async.enableOnFail(v, a));
                     }));
                     card.addView(ReviewUi.actionBar(a, actions));
                 }
@@ -233,16 +230,13 @@ final class HomeMessages {
                         sessionActions.add(new ReviewUi.Action(R.drawable.ic_pulse_check,
                                 a.getString(R.string.needs_approve), true, v -> {
                             v.setEnabled(false);
-                            Async.run(a, () -> a.api.post(
+                            Async.run(a, Async.postKv(a.api,
                                     "/api/agent-sessions/" + ArkClient.enc(id) + "/approvals/" + ArkClient.enc(approvalId),
-                                    new JSONObject().put("decision", "allow").put("message", "")), ok -> {
+                                    "decision", "allow", "message", ""), ok -> {
                                 a.toast(a.getString(R.string.needs_approved));
                                 BadgeStore.get().refresh(a.session, a.api, true);
                                 refresh.run();
-                            }, err -> {
-                                v.setEnabled(true);
-                                a.toastError(err);
-                            });
+                            }, Async.enableOnFail(v, a));
                         }));
                     }
                 }
@@ -363,7 +357,7 @@ final class HomeMessages {
                                                                                                 .getString(
                                                                                                         "key")))),
                                         seen -> refresh.run(),
-                                        a::toastError);
+                                        a);
                             },
                             error -> {
                                 draft.setEnabled(true);

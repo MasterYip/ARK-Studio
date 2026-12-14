@@ -622,7 +622,7 @@ final class BadgeStore {
             }
             if (changed) notifyListeners();
             if (onDone != null) onDone.run();
-        }, a::toastError);
+        }, a);
     }
 
     private static CompletableFuture<JSONObject> bestEffort(ArkClient api, String path, boolean fresh) {

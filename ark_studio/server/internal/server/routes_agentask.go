@@ -107,6 +107,10 @@ func (c *reqCtx) agentAsk(s *store.Store, body *pyjson.Object, actor string, who
 				return err
 			}
 		}
+		invalidateBoardCache()
+		if p := c.optionalCurrentProject(); p != nil {
+			c.app.onUnitNeedsReview(p, unit, c.actor())
+		}
 		uids = append(uids, uid)
 		out = append(out, pyjson.NewObject("uid", uid, "title", q.title))
 	}

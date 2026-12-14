@@ -581,7 +581,7 @@ public final class EditorActivity extends BaseActivity {
     }
 
     private void appendMarkdown(LinearLayout preview, String markdown) {
-        if (!markdown.trim().isEmpty()) preview.addView(MarkdownView.render(this, markdown, href -> Links.open(this, href)));
+        if (!markdown.trim().isEmpty()) preview.addView(MarkdownView.render(this, markdown, Links.opener(this)));
     }
 
     boolean hasDraft(String uid) {

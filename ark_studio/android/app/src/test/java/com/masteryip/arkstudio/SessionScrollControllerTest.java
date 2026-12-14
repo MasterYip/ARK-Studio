@@ -161,6 +161,19 @@ public class SessionScrollControllerTest {
         state.onLayoutChanged(12000, 800, 300);
         state.onUserTouchDown();
         assertTrue(state.onScrollChanged(120, 300, 12000, 800));
+        // Content growth at bottom during streaming must NOT block upward loadOlder near top
+        assertTrue(state.onScrollChanged(60, 120, 12240, 800));
+        state.onUserTouchUp();
+
+        // Pull-down while already at top (scrollY == 0, where onScrollChanged never fires)
+        // triggers loadOlder on the very first pull and debounces until touch-up
+        state.onUserTouchDown();
+        assertFalse(state.onTopPullMove(120f, 100f, 0, 72));
+        assertTrue(state.onTopPullMove(180f, 100f, 0, 72));
+        assertFalse(state.onTopPullMove(260f, 100f, 0, 72));
+        state.onUserTouchUp();
+        state.onUserTouchDown();
+        assertTrue(state.onTopPullMove(190f, 100f, 0, 72));
         state.onUserTouchUp();
     }
 

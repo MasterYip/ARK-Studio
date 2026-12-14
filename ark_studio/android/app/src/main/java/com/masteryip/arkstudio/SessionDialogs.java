@@ -556,13 +556,7 @@ final class SessionDialogs {
                                             title(s),
                                             () ->
                                                     a.call(
-                                                            () ->
-                                                                    a.api.patch(
-                                                                            path,
-                                                                            new JSONObject()
-                                                                                    .put(
-                                                                                            "shared",
-                                                                                            !shared)),
+                                                            com.masteryip.arkstudio.ui.Async.patchKv(a.api, path, "shared", !shared),
                                                             ok -> history()))));
             if (!s.optBoolean("active"))
                 items.add(
@@ -708,12 +702,12 @@ final class SessionDialogs {
                 if (text.isEmpty()) { prompt.setError(a.getString(R.string.run_fork_prompt)); return; }
                 String mode = values.get(access.getSelectedItemPosition());
                 v.setEnabled(false);
-                com.masteryip.arkstudio.ui.Async.run(a, () -> a.api.post(path + "/fork", new JSONObject()
-                        .put("prompt", text).put("access_mode", mode)), ok -> {
+                com.masteryip.arkstudio.ui.Async.run(a, com.masteryip.arkstudio.ui.Async.postKv(a.api,
+                        path + "/fork", "prompt", text, "access_mode", mode), ok -> {
                     dialog.dismiss();
                     JSONObject child = ok.optJSONObject("session");
                     if (child != null) open(child);
-                }, e -> { v.setEnabled(true); a.toastError(e); });
+                }, com.masteryip.arkstudio.ui.Async.enableOnFail(v, a));
             });
         });
     }

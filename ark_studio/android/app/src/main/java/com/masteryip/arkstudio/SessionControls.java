@@ -92,7 +92,7 @@ final class SessionControls {
                             run.optString("task_ref") + " · " + a.getString(R.string.task),
                             0,
                             0,
-                            () -> a.startActivity(TaskActivity.intent(a, run.optString("task_ref")))));
+                            com.masteryip.arkstudio.ui.Async.start(a, TaskActivity.intent(a, run.optString("task_ref")))));
         }
         menu(sheet, R.string.sw_copy_id, 0, () -> a.copyText(id));
         menu(sheet, R.string.sw_copy_replies, 0, () -> {
@@ -129,7 +129,8 @@ final class SessionControls {
                                                     a.reload();
                                                 })));
         menu(sheet, R.string.session_fork, 2, () -> dialogs.confirm(R.string.session_fork, SessionDialogs.title(run),
-                () -> a.call(() -> a.api.post(path + "/fork", new JSONObject().put("mode", "fork")), result -> dialogs.open(result.optJSONObject("session")))));
+                () -> a.call(com.masteryip.arkstudio.ui.Async.postKv(a.api, path + "/fork", "mode", "fork"),
+                        result -> dialogs.open(result.optJSONObject("session")))));
         menu(sheet, R.string.sw_side_chat, 2, () -> dialogs.sideChat(run, path));
         if (!Transcript.isActive(run)) {
             menu(

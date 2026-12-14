@@ -199,7 +199,7 @@ func CheckRedlines(c Candidate) []string {
 	}
 
 	// 6. Self-approval loop guard & consecutive auto-approval circuit breaker.
-	if strings.EqualFold(strings.TrimSpace(c.Actor), ActorName) {
+	if IsAssistantActor(c.Actor) {
 		add(RedlineConsecutiveLimit)
 	} else if c.MaxConsecutiveAuto > 0 && c.ConsecutiveAuto >= c.MaxConsecutiveAuto {
 		add(RedlineConsecutiveLimit)

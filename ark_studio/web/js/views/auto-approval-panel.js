@@ -9,6 +9,8 @@ import { openModal } from "../components.js";
 import {
   getAutoApprovalConfig,
   patchAutoApprovalConfig,
+  getAutoApprovalProjectPolicy,
+  patchAutoApprovalProjectPolicy,
   listAutoApprovalPreferences,
   createAutoApprovalPreference,
   updateAutoApprovalPreference,
@@ -18,10 +20,12 @@ import {
   cancelAutoApprovalRecord,
 } from "../auto-approval-api.js";
 import {
+  AUTO_APPROVAL_SCOPE_MODES,
   THRESHOLD_PRESETS,
   COOLDOWN_OPTIONS,
   normalizeAutoApprovalConfig,
   matchingThresholdPreset,
+  filterVisibleRecords,
   formatMatchChips,
   formatCooldownRemaining,
 } from "../auto-approval-model.js";
@@ -70,7 +74,8 @@ export function autoApprovalPanel(ctx) {
   );
 
   const projectId = () => ctx?.S?.project?.id || "";
-  const cacheKey = () => projectId() || "_default";
+  const userKey = () => ctx?.S?.session?.user || "local";
+  const cacheKey = () => `${userKey()}:${projectId() || "_none"}`;
   const toast = (msg, tone) => ctx?.toast?.(msg, tone);
   const lang = () => (getLang() === "zh" ? "zh" : "en");
 
@@ -79,6 +84,8 @@ export function autoApprovalPanel(ctx) {
   let redlines = cached?.redlines || [];
   let preferences = cached?.preferences || [];
   let records = cached?.records || [];
+  let assistantInfo = cached?.assistantInfo || null;
+  let projectPolicy = cached?.projectPolicy || { enabled: true, can_edit: false };
   let canEdit = cached ? cached.canEdit : true;
   let saving = false;
   let evaluating = false;
@@ -87,7 +94,7 @@ export function autoApprovalPanel(ctx) {
   const setStatus = (msg = "") => { statusEl.textContent = msg; };
 
   const syncCache = () => {
-    panelCache.set(cacheKey(), { config, redlines, canEdit, preferences, records });
+    panelCache.set(cacheKey(), { config, redlines, canEdit, preferences, records, assistantInfo, projectPolicy });
   };
 
   const resolvedRedlines = () => {
@@ -115,7 +122,7 @@ export function autoApprovalPanel(ctx) {
 
   const refreshViews = () => {
     updateDetailsBadge();
-    if (panel.isConnected) render();
+    render();
     if (detailsModalBody?.isConnected) renderDetailsContent(detailsModalBody);
   };
 
@@ -125,13 +132,19 @@ export function autoApprovalPanel(ctx) {
       const [cfgRes, prefRes, recRes] = await Promise.all([
         getAutoApprovalConfig(pid),
         listAutoApprovalPreferences(pid),
-        listAutoApprovalRecords({ limit: 40 }, pid),
+        pid ? listAutoApprovalRecords({ limit: 40 }, pid).catch(() => ({ records: [] })) : Promise.resolve({ records: [] }),
       ]);
       config = normalizeAutoApprovalConfig(cfgRes?.config);
       redlines = Array.isArray(cfgRes?.redlines) ? cfgRes.redlines : [];
       canEdit = cfgRes?.can_edit !== false;
+      assistantInfo = cfgRes?.assistant || null;
+      projectPolicy = cfgRes?.project_policy || { enabled: true, can_edit: false };
       preferences = Array.isArray(prefRes?.preferences) ? prefRes.preferences : [];
-      records = Array.isArray(recRes?.records) ? recRes.records : [];
+      records = filterVisibleRecords(
+        Array.isArray(recRes?.records) ? recRes.records : [],
+        recRes?.config || config,
+        recRes?.project_policy || projectPolicy,
+      );
       syncCache();
       refreshViews();
     } catch (err) {
@@ -149,10 +162,13 @@ export function autoApprovalPanel(ctx) {
         threshold: config.threshold,
         cooldown_sec: config.cooldown_sec,
         max_consecutive_auto: config.max_consecutive_auto,
+        scope_mode: config.scope_mode,
         allowed_kinds: config.allowed_kinds,
       };
       const res = await patchAutoApprovalConfig(payload, projectId());
       config = normalizeAutoApprovalConfig(res?.config || config);
+      if (res?.assistant) assistantInfo = res.assistant;
+      records = filterVisibleRecords(records, config, projectPolicy);
       syncCache();
       setStatus(t("auto_approval.panel.saved"));
       toast(t("auto_approval.panel.saved"), "ok");
@@ -433,6 +449,32 @@ export function autoApprovalPanel(ctx) {
     const disabled = !canEdit;
     const isOff = config.mode === "off";
 
+    // 0. Personal Assistant binding chip & current project policy notice
+    const metaChips = [];
+    if (assistantInfo) {
+      const src = assistantInfo.source || "none";
+      const modelName = assistantInfo.model || "";
+      if (assistantInfo.ready && src === "personal") {
+        metaChips.push(h("span", { class: "aa-assistant-chip is-personal", "data-aa-assistant-chip": "personal" },
+          icon("sparkles", "xs"),
+          t("auto_approval.personal.assistant_personal", { model: modelName || "Personal" })));
+      } else if (assistantInfo.ready) {
+        metaChips.push(h("span", { class: "aa-assistant-chip", "data-aa-assistant-chip": "global" },
+          icon("sparkles", "xs"),
+          t("auto_approval.personal.assistant_global", { model: modelName || "Server" })));
+      } else {
+        metaChips.push(h("span", { class: "aa-assistant-chip is-warn", "data-aa-assistant-chip": "unconfigured" },
+          icon("alert", "xs"),
+          t("auto_approval.personal.assistant_heuristic")));
+      }
+    }
+    if (projectId() && projectPolicy && projectPolicy.enabled === false) {
+      metaChips.push(h("span", { class: "aa-assistant-chip is-warn", "data-aa-project-disabled": "1" },
+        icon("shield", "xs"),
+        t("auto_approval.personal.project_disabled")));
+    }
+    const personalMetaBar = metaChips.length ? h("div", { class: "aa-personal-meta" }, ...metaChips) : null;
+
     // 1. Slim 3-Mode Segmented Control + 1-line micro-hint
     const modeBar = h("div", { class: "aa-mode-bar", role: "radiogroup", "data-aa-mode-group": "1" },
       ...AUTO_APPROVAL_MODES.map((id) => h("button", {
@@ -449,7 +491,7 @@ export function autoApprovalPanel(ctx) {
         },
       }, t(`auto_approval.mode.${id}`))));
 
-    const evalBtn = !isOff ? h("button", {
+    const evalBtn = (!isOff && projectId()) ? h("button", {
       type: "button",
       class: "ghost-btn xs aa-eval-btn",
       "data-aa-eval-now": "1",
@@ -476,7 +518,7 @@ export function autoApprovalPanel(ctx) {
       evalBtn);
 
     if (isOff) {
-      body.append(modeBar, modeMeta);
+      body.append(...[personalMetaBar, modeBar, modeMeta].filter(Boolean));
       return;
     }
 
@@ -575,12 +617,28 @@ export function autoApprovalPanel(ctx) {
         makeKindChip("decision_recommended"),
         makeKindChip("delivery_acceptance")));
 
+    const scopeRow = h("div", { class: "aa-cfg-row aa-cfg-scope" },
+      h("span", { class: "aa-cfg-label", title: t("auto_approval.scope.hint") }, t("auto_approval.scope.title")),
+      h("div", { class: "aa-scope-row", "data-aa-scope-group": "1" },
+        ...AUTO_APPROVAL_SCOPE_MODES.map((mode) => h("button", {
+          type: "button",
+          class: `aa-pill-btn${config.scope_mode === mode ? " is-active" : ""}`,
+          "data-aa-scope-mode": mode,
+          disabled,
+          onclick: () => {
+            if (config.scope_mode === mode) return;
+            config.scope_mode = mode;
+            saveConfig();
+          },
+        }, t(`auto_approval.scope.${mode}`)))));
+
     const configCard = h("div", { class: "aa-config-card", "data-aa-config-card": "1" },
+      scopeRow,
       thresholdRow,
       middleRow,
       kindsRow);
 
-    body.append(modeBar, modeMeta, configCard);
+    body.append(...[personalMetaBar, modeBar, modeMeta, configCard].filter(Boolean));
   };
 
   const onExternalChange = () => {
@@ -595,5 +653,79 @@ export function autoApprovalPanel(ctx) {
   render();
   loadAll();
 
+  return panel;
+}
+
+/**
+ * Compact 1-row team guardrail mounted in Settings > Project > Agents & AI
+ * (Full Mode only, CapManageProject): lets project admins allow or disable
+ * members' personal auto-approval in this project.
+ */
+export function projectAutoApprovalPolicyPanel(ctx) {
+  const panel = h("section", {
+    class: "panel settings-panel aa-settings-panel aa-project-policy-panel",
+    "data-auto-approval-project-policy": "1",
+  });
+  const statusEl = h("span", { class: "settings-status" });
+  const toggleBox = h("input", {
+    type: "checkbox",
+    checked: true,
+    "data-aa-project-policy-toggle": "1",
+  });
+  const goPersonalBtn = h("button", {
+    type: "button",
+    class: "ghost-btn xs",
+    onclick: () => ctx?.openSettingsAt?.("autoApproval"),
+  }, t("auto_approval.project_policy.open_personal"));
+
+  panel.append(
+    h("div", { class: "panel-head aa-panel-head" },
+      h("div", { class: "aa-head-title" },
+        h("h3", null, t("auto_approval.project_policy.title")),
+        statusEl),
+      goPersonalBtn),
+    h("label", { class: "aa-project-policy-row" },
+      h("div", { class: "aa-project-policy-copy" },
+        h("span", { class: "aa-project-policy-title" }, t("auto_approval.project_policy.allow_label")),
+        h("span", { class: "aa-project-policy-hint" }, t("auto_approval.project_policy.allow_hint"))),
+      toggleBox),
+  );
+
+  const pid = () => ctx?.S?.project?.id || "";
+  let saving = false;
+
+  const load = async () => {
+    if (!pid()) return;
+    try {
+      const res = await getAutoApprovalProjectPolicy(pid());
+      const enabled = res?.project_policy?.enabled !== false;
+      const canEdit = res?.can_edit !== false;
+      toggleBox.checked = enabled;
+      toggleBox.disabled = !canEdit;
+    } catch {
+      toggleBox.disabled = true;
+    }
+  };
+
+  toggleBox.onchange = async () => {
+    if (saving || !pid()) return;
+    saving = true;
+    statusEl.textContent = t("auto_approval.panel.saving");
+    try {
+      const res = await patchAutoApprovalProjectPolicy({ enabled: toggleBox.checked }, pid());
+      toggleBox.checked = res?.project_policy?.enabled !== false;
+      statusEl.textContent = t("auto_approval.panel.saved");
+      ctx?.toast?.(t("auto_approval.panel.saved"), "ok");
+      emitAutoApprovalChanged(pid());
+    } catch (err) {
+      toggleBox.checked = !toggleBox.checked;
+      statusEl.textContent = err?.message || t("auto_approval.toast.error");
+      ctx?.toast?.(err?.message || t("auto_approval.toast.error"), "err");
+    } finally {
+      saving = false;
+    }
+  };
+
+  load();
   return panel;
 }

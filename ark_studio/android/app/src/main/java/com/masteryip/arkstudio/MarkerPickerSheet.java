@@ -613,7 +613,7 @@ final class MarkerPickerSheet {
         // Fetch live unit tags if not provided yet
         if (needFetchTags && a.api != null) {
             ArkClient scoped = a.api.forProject(pid);
-            Async.run(a, () -> scoped.get("/api/units/" + ArkClient.enc(unitUid)), res -> {
+            Async.run(a, Async.get(scoped, "/api/units/" + ArkClient.enc(unitUid)), res -> {
                 JSONObject unit = res == null ? null : res.optJSONObject("unit");
                 if (unit != null) {
                     List<String> loaded = NodeMarkers.tagsFromJson(unit);
@@ -636,7 +636,7 @@ final class MarkerPickerSheet {
         if (a.api != null && (lastSync == null || now - lastSync > FOLDER_DISCOVERY_TTL_MS)) {
             FOLDER_DISCOVERY_TS.put(pid, now);
             ArkClient scoped = a.api.forProject(pid).copyWithTimeouts(4000, 8000);
-            Async.run(a, () -> scoped.get("/api/units?limit=300&slim=1&sort=updated"), res -> {
+            Async.run(a, Async.get(scoped, "/api/units?limit=300&slim=1&sort=updated"), res -> {
                 if (res == null) return;
                 JSONArray arr = res.optJSONArray("items");
                 if (arr == null) arr = res.optJSONArray("units");

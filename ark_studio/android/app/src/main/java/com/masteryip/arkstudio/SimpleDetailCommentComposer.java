@@ -563,11 +563,11 @@ final class SimpleDetailCommentComposer {
         final boolean isGroup = host.targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP
                 && !host.reviewGroupId.isEmpty();
         Async.run(host,
-                () -> host.api.forProject(host.effectiveProjectId()).post(
+                Async.postKv(host.api.forProject(host.effectiveProjectId()),
                         isGroup
                                 ? ("/api/reviews/" + ArkClient.enc(host.reviewGroupId) + "/comments/" + commentId + "/resolve")
                                 : ("/api/units/" + ArkClient.enc(host.unitUid) + "/comments/" + commentId + "/resolve"),
-                        new JSONObject().put("resolved", resolved)),
+                        "resolved", resolved),
                 ok -> {
                     ArkClient.clearReadCache();
                     BadgeStore.get().invalidate();

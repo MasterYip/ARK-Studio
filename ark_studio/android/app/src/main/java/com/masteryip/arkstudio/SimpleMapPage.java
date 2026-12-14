@@ -56,7 +56,7 @@ import java.util.concurrent.Future;
  * ({@code 力导图 / 思维图 / 节点图 / 时间节点图 / 甘特图}), and Research Line filtering ({@code 研究线筛选})
  * directly inside {@link ShellActivity} with a full-bleed read-only interactive graph viewport.
  */
-final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.Listener {
+final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.Listener, View.OnClickListener {
     private static final GraphModel.Mode[] MODES = {
             GraphModel.Mode.FORCE,
             GraphModel.Mode.MIND,
@@ -189,7 +189,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                 Ui.dp(a, 6), Ui.dp(a, 6), Gravity.TOP | Gravity.END);
         dotLp.setMargins(0, Ui.dp(a, 5), Ui.dp(a, 4), 0);
         menuWrap.addView(filterActiveDot, dotLp);
-        Ui.clickable(menuWrap, v -> a.openSimpleQuickMenu());
+        menuWrap.setTag("menu");
+        Ui.clickable(menuWrap, this);
         header.addView(menuWrap, Ui.margins(a, Ui.dp(a, 34), Ui.dp(a, 34), 0, 0, 4, 0));
 
         FrameLayout scopeWrap = new FrameLayout(a);
@@ -197,7 +198,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         scopeChip.setGravity(Gravity.CENTER_VERTICAL);
         scopeChip.setPadding(Ui.dp(a, 8), Ui.dp(a, 5), Ui.dp(a, 8), Ui.dp(a, 5));
         scopeChip.setContentDescription(a.getString(R.string.simple_map_scope_title));
-        Ui.clickable(scopeChip, v -> showScopeExplorer());
+        scopeChip.setTag("scope");
+        Ui.clickable(scopeChip, this);
         scopeWrap.addView(scopeChip, new FrameLayout.LayoutParams(
                 Ui.WRAP, Ui.WRAP, Gravity.START | Gravity.CENTER_VERTICAL));
         LinearLayout.LayoutParams scopeLp = Ui.margins(a, 0, Ui.WRAP, 0, 0, 5, 0);
@@ -209,7 +211,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         modeChip.setPadding(Ui.dp(a, 8), Ui.dp(a, 5), Ui.dp(a, 8), Ui.dp(a, 5));
         modeChip.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(a), 0, a, 999));
         modeChip.setContentDescription(a.getString(R.string.simple_map_pick_mode));
-        Ui.clickable(modeChip, v -> showModePicker());
+        modeChip.setTag("mode");
+        Ui.clickable(modeChip, this);
         header.addView(modeChip, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 2, 0));
 
         filterBtnWrap = new FrameLayout(a);
@@ -233,7 +236,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         badgeLp.topMargin = Ui.dp(a, 3);
         badgeLp.setMarginEnd(Ui.dp(a, 2));
         filterBtnWrap.addView(filterBadge, badgeLp);
-        Ui.clickable(filterBtnWrap, v -> openFilters());
+        filterBtnWrap.setTag("filter");
+        Ui.clickable(filterBtnWrap, this);
         header.addView(filterBtnWrap, Ui.lp(Ui.dp(a, 34), Ui.dp(a, 34)));
 
         FrameLayout moreWrap = new FrameLayout(a);
@@ -245,7 +249,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         moreIcon.setColorFilter(ZhihuReviewCardView.zhihuMuted(a));
         moreWrap.addView(moreIcon,
                 new FrameLayout.LayoutParams(Ui.dp(a, 17), Ui.dp(a, 17), Gravity.CENTER));
-        Ui.clickable(moreWrap, v -> showMoreMenu());
+        moreWrap.setTag("more");
+        Ui.clickable(moreWrap, this);
         header.addView(moreWrap, Ui.lp(Ui.dp(a, 34), Ui.dp(a, 34)));
 
         rootView.addView(header, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -1247,7 +1252,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         if (!activeTopicRef.isEmpty()) {
             sheet.add(ActionSheet.Item.of("topic_doc", a.getString(R.string.simple_map_open_topic_doc),
                     R.drawable.ic_web_overview, 0,
-                    () -> a.startActivity(ResearchActivity.topic(a, activeTopicRef))));
+                    Async.start(a, ResearchActivity.topic(a, activeTopicRef))));
         }
         sheet.add(ActionSheet.Item.of("find", a.getString(R.string.graph_find),
                 R.drawable.ic_web_search, 1, this::findNode));
@@ -1736,10 +1741,22 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                     13f, ZhihuReviewCardView.zhihuBlue(a));
             reset.setPadding(Ui.dp(a, 14), Ui.dp(a, 6), Ui.dp(a, 14), Ui.dp(a, 6));
             reset.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 999));
-            Ui.clickable(reset, v -> resetScopeToFullMap());
+            reset.setTag("reset");
+            Ui.clickable(reset, this);
             box.addView(reset, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 10, 0, 0));
         }
         showOverlay(box);
+    }
+
+    @Override
+    public void onClick(View v) {
+        Object t = v.getTag();
+        if ("menu".equals(t)) a.openSimpleQuickMenu();
+        else if ("scope".equals(t)) showScopeExplorer();
+        else if ("mode".equals(t)) showModePicker();
+        else if ("filter".equals(t)) openFilters();
+        else if ("more".equals(t)) showMoreMenu();
+        else if ("reset".equals(t)) resetScopeToFullMap();
     }
 
     private void showOverlay(View v) {

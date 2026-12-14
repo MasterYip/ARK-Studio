@@ -218,4 +218,47 @@ public class AssistantWindowPolicyTest {
         assertFalse(AssistantWindowPolicy.messageFingerprint(optUser)
                 .equals(AssistantWindowPolicy.messageFingerprint(savedUser)));
     }
+
+    @Test
+    public void sanitizeForDisplayCollapsesRepetitionLoopsAndCapsGiantMessages() {
+        // 1. Normal markdown passes through untouched
+        String normal = "### Summary\n\n- Line 1\n- Line 2\n\n```java\nint x = 1;\nint x = 1;\nint x = 1;\n```";
+        AssistantWindowPolicy.SanitizedBody sNormal = AssistantWindowPolicy.sanitizeForDisplay(normal, false);
+        assertEquals(normal, sNormal.text);
+        assertEquals(0, sNormal.collapsedRepeats);
+        assertFalse(sNormal.truncated);
+        assertFalse(sNormal.wasGuarded());
+
+        // 2. Real #331 degeneration loop (~444 KB, 14,798 identical paragraphs) collapses in milliseconds
+        String repeatLine = "后台任务记录已清理，我查一下 ARK 侧的实现逻辑。";
+        StringBuilder loop = new StringBuilder(460_000);
+        loop.append("我来查一下那个后台任务为什么被 interrupted。\n\n\n\n");
+        for (int i = 0; i < 14_798; i++) {
+            loop.append(repeatLine).append("\n\n\n\n");
+        }
+        long t0 = System.nanoTime();
+        AssistantWindowPolicy.SanitizedBody sLoop = AssistantWindowPolicy.sanitizeForDisplay(loop.toString(), false);
+        long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+        assertTrue("Expected collapse < 250ms, took " + elapsedMs + "ms", elapsedMs < 250L);
+        assertTrue(sLoop.wasGuarded());
+        assertEquals(14_797, sLoop.collapsedRepeats);
+        assertFalse(sLoop.truncated);
+        assertTrue("Collapsed text should be < 1024 chars, was " + sLoop.text.length(), sLoop.text.length() < 1024);
+        assertTrue(sLoop.text.contains("已折叠重复内容 ×14797 次"));
+
+        // 3. Giant non-repetitive payload (~80 KB, 400 unique paragraphs) truncates cleanly
+        StringBuilder giant = new StringBuilder(90_000);
+        for (int i = 0; i < 400; i++) {
+            giant.append("Paragraph #").append(i).append(": unique diagnostic trace details for verification.\n\n");
+        }
+        AssistantWindowPolicy.SanitizedBody sGiant = AssistantWindowPolicy.sanitizeForDisplay(giant.toString(), false);
+        assertTrue(sGiant.wasGuarded());
+        assertTrue(sGiant.truncated);
+        assertTrue(sGiant.text.length() <= AssistantWindowPolicy.MAX_INLINE_DISPLAY_CHARS + 16);
+
+        // 4. Live streaming keeps trailing window when huge
+        AssistantWindowPolicy.SanitizedBody sStream = AssistantWindowPolicy.sanitizeForDisplay(giant.toString(), true);
+        assertTrue(sStream.truncated);
+        assertTrue(sStream.text.contains("Paragraph #399"));
+    }
 }

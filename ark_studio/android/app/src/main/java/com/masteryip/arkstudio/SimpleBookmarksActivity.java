@@ -591,7 +591,7 @@ public class SimpleBookmarksActivity extends BaseActivity {
             footer = Ui.label(this,
                     getString(R.string.simple_history_load_more, renderedCount, activeFiltered.size()),
                     12.5f, ZhihuReviewCardView.zhihuBlue(this), true);
-            Ui.clickable(footer, v -> appendNextPage());
+            Ui.clickable(footer, Async.click(this::appendNextPage));
         } else {
             footer = Ui.label(this,
                     getString(R.string.simple_history_all_shown, renderedCount),

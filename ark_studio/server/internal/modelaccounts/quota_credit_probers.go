@@ -40,20 +40,28 @@ func (openRouterQuotaProber) Capabilities(a Account) (QuotaCaps, bool) {
 
 func (openRouterQuotaProber) Probe(in QuotaProbeInput) Quota {
 	now := Now()
-	q := Quota{Kind: QuotaKindCredit, At: now, Source: QuotaSourcePollAPI}
 	apiKey, err := ResolveAPIKey(in.Acct, in.Getenv)
 	if err != nil {
-		q.ProbeState = ProbeStateAuthError
-		q.Error = sanitizeQuotaError(err.Error())
-		return q
+		return Quota{
+			Kind:       QuotaKindCredit,
+			At:         now,
+			Source:     QuotaSourcePollAPI,
+			ProbeState: ProbeStateAuthError,
+			Error:      sanitizeQuotaError(err.Error()),
+		}
 	}
+	return probeOpenRouterCredit(in, apiKey, now)
+}
+
+func probeOpenRouterCredit(in QuotaProbeInput, apiKey string, now time.Time) Quota {
+	q := Quota{Kind: QuotaKindCredit, At: now, Source: QuotaSourcePollAPI}
 	if apiKey == "" {
 		q.ProbeState = ProbeStateAuthError
 		q.Error = "API key is not configured."
 		return q
 	}
 	headers := [][2]string{{"Authorization", "Bearer " + apiKey}, {"Accept", "application/json"}}
-	status, body, err := QuotaHTTPGet(openRouterKeyURL, headers, in.Proxy, in.Direct)
+	status, body, err := quotaProbeHTTPGet(in.Key, openRouterKeyURL, headers, in.Proxy, in.Direct)
 	if err != nil {
 		q.ProbeState = ProbeStateError
 		q.Error = sanitizeQuotaError(err.Error(), apiKey)
@@ -102,7 +110,7 @@ func (openRouterQuotaProber) Probe(in QuotaProbeInput) Quota {
 	}
 	// If key has no per-key cap, query account-level credits endpoint.
 	if credit.Remaining == nil && credit.Total == nil {
-		if st2, b2, err2 := QuotaHTTPGet(openRouterCredsURL, headers, in.Proxy, in.Direct); err2 == nil && st2 >= 200 && st2 < 300 {
+		if st2, b2, err2 := quotaProbeHTTPGet(in.Key, openRouterCredsURL, headers, in.Proxy, in.Direct); err2 == nil && st2 >= 200 && st2 < 300 {
 			var cdoc struct {
 				Data struct {
 					TotalCredits *float64 `json:"total_credits"`
@@ -152,20 +160,28 @@ func (deepseekQuotaProber) Capabilities(a Account) (QuotaCaps, bool) {
 
 func (deepseekQuotaProber) Probe(in QuotaProbeInput) Quota {
 	now := Now()
-	q := Quota{Kind: QuotaKindCredit, At: now, Source: QuotaSourcePollAPI}
 	apiKey, err := ResolveAPIKey(in.Acct, in.Getenv)
 	if err != nil {
-		q.ProbeState = ProbeStateAuthError
-		q.Error = sanitizeQuotaError(err.Error())
-		return q
+		return Quota{
+			Kind:       QuotaKindCredit,
+			At:         now,
+			Source:     QuotaSourcePollAPI,
+			ProbeState: ProbeStateAuthError,
+			Error:      sanitizeQuotaError(err.Error()),
+		}
 	}
+	return probeDeepSeekBalance(in, apiKey, now)
+}
+
+func probeDeepSeekBalance(in QuotaProbeInput, apiKey string, now time.Time) Quota {
+	q := Quota{Kind: QuotaKindCredit, At: now, Source: QuotaSourcePollAPI}
 	if apiKey == "" {
 		q.ProbeState = ProbeStateAuthError
 		q.Error = "API key is not configured."
 		return q
 	}
 	headers := [][2]string{{"Authorization", "Bearer " + apiKey}, {"Accept", "application/json"}}
-	status, body, err := QuotaHTTPGet(deepseekBalanceURL, headers, in.Proxy, in.Direct)
+	status, body, err := quotaProbeHTTPGet(in.Key, deepseekBalanceURL, headers, in.Proxy, in.Direct)
 	if err != nil {
 		q.ProbeState = ProbeStateError
 		q.Error = sanitizeQuotaError(err.Error(), apiKey)
@@ -269,7 +285,7 @@ func (customRelayQuotaProber) Probe(in QuotaProbeInput) Quota {
 	headers := [][2]string{{"Authorization", "Bearer " + apiKey}, {"Accept", "application/json"}}
 
 	// Step 1: New-API GET {origin}/api/usage/token
-	st1, b1, err1 := QuotaHTTPGet(origin+"/api/usage/token", headers, in.Proxy, in.Direct)
+	st1, b1, err1 := quotaProbeHTTPGet(in.Key, origin+"/api/usage/token", headers, in.Proxy, in.Direct)
 	if err1 == nil {
 		if st1 == 401 || st1 == 403 {
 			q.ProbeState = ProbeStateAuthError
@@ -291,7 +307,7 @@ func (customRelayQuotaProber) Probe(in QuotaProbeInput) Quota {
 	}
 
 	// Step 2: One-API GET {origin}/v1/dashboard/billing/subscription (+ usage)
-	st2, b2, err2 := QuotaHTTPGet(origin+"/v1/dashboard/billing/subscription", headers, in.Proxy, in.Direct)
+	st2, b2, err2 := quotaProbeHTTPGet(in.Key, origin+"/v1/dashboard/billing/subscription", headers, in.Proxy, in.Direct)
 	if err2 == nil {
 		if st2 == 401 || st2 == 403 {
 			q.ProbeState = ProbeStateAuthError
@@ -304,7 +320,7 @@ func (customRelayQuotaProber) Probe(in QuotaProbeInput) Quota {
 			return q
 		}
 		if st2 >= 200 && st2 < 300 {
-			if c := parseOneAPIBilling(origin, b2, headers, in.Proxy, in.Direct, now); c != nil {
+			if c := parseOneAPIBilling(in.Key, origin, b2, headers, in.Proxy, in.Direct, now); c != nil {
 				q.Credit = c
 				q.ProbeState = ProbeStateOK
 				return q
@@ -313,7 +329,7 @@ func (customRelayQuotaProber) Probe(in QuotaProbeInput) Quota {
 	}
 
 	// Step 3: Generic GET {origin}/v1/credits
-	st3, b3, err3 := QuotaHTTPGet(origin+"/v1/credits", headers, in.Proxy, in.Direct)
+	st3, b3, err3 := quotaProbeHTTPGet(in.Key, origin+"/v1/credits", headers, in.Proxy, in.Direct)
 	if err3 == nil {
 		if st3 == 401 || st3 == 403 {
 			q.ProbeState = ProbeStateAuthError
@@ -403,7 +419,7 @@ func parseNewAPITokenUsage(body []byte) *CreditQuota {
 	return c
 }
 
-func parseOneAPIBilling(origin string, subBody []byte, headers [][2]string, proxy string, direct bool, now time.Time) *CreditQuota {
+func parseOneAPIBilling(key, origin string, subBody []byte, headers [][2]string, proxy string, direct bool, now time.Time) *CreditQuota {
 	var sub map[string]any
 	if json.Unmarshal(subBody, &sub) != nil {
 		return nil
@@ -422,7 +438,7 @@ func parseOneAPIBilling(origin string, subBody []byte, headers [][2]string, prox
 	start := now.AddDate(0, -3, 0).Format("2006-01-02")
 	end := now.AddDate(0, 0, 1).Format("2006-01-02")
 	u := origin + "/v1/dashboard/billing/usage?start_date=" + start + "&end_date=" + end
-	if st, ub, err := QuotaHTTPGet(u, headers, proxy, direct); err == nil && st >= 200 && st < 300 {
+	if st, ub, err := quotaProbeHTTPGet(key, u, headers, proxy, direct); err == nil && st >= 200 && st < 300 {
 		var udoc map[string]any
 		if json.Unmarshal(ub, &udoc) == nil {
 			if cents, ok := parseJSONFloat(udoc["total_usage"]); ok && cents >= 0 {

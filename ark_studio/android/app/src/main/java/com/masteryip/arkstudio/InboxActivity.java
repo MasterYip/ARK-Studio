@@ -266,7 +266,7 @@ public final class InboxActivity extends BaseActivity {
                         .setView(scroller)
                         .setNegativeButton(R.string.cancel, null)
                         .create();
-        body.addView(MarkdownView.render(this, text(item, "body"), url -> Links.open(this, url)));
+        body.addView(MarkdownView.render(this, text(item, "body"), Links.opener(this)));
         String[] itemKeys = {"source", "channel", "sender", "received_at", "due_at", "note"};
         int[] itemLabels = {R.string.label_source, R.string.in_channel, R.string.in_sender,
                 R.string.in_received, R.string.in_due, R.string.label_note};
@@ -356,7 +356,7 @@ public final class InboxActivity extends BaseActivity {
                                                                                             text(
                                                                                                     item,
                                                                                                     "id")))),
-                                    ok -> reload());
+                                    reloadDone);
                         });
                 button(
                         body,
@@ -388,6 +388,8 @@ public final class InboxActivity extends BaseActivity {
         return id;
     }
 
+    private final com.masteryip.arkstudio.ui.Async.Done<JSONObject> reloadDone = Links.reloadDone(this);
+
     private void confirm(JSONObject item, String path, int label, AlertDialog parent) {
         new ArkDialogs.Compat(this)
                 .setTitle(label)
@@ -397,7 +399,7 @@ public final class InboxActivity extends BaseActivity {
                         label,
                         (d, w) -> {
                             parent.dismiss();
-                            call(com.masteryip.arkstudio.ui.Async.post(api, path, null), ok -> reload());
+                            call(com.masteryip.arkstudio.ui.Async.post(api, path, null), reloadDone);
                         })
                 .show();
     }
@@ -497,7 +499,7 @@ public final class InboxActivity extends BaseActivity {
                                                                                                 * threshold
                                                                                                         .getProgress())
                                                                                 / 100.0)),
-                                        ok -> reload()))
+                                        reloadDone))
                 .show();
     }
 
@@ -514,14 +516,10 @@ public final class InboxActivity extends BaseActivity {
                         (d, w) -> {
                             String instruction = note.getText().toString().trim();
                             call(
-                                    () ->
-                                            api.post(
-                                                    path,
-                                                    instruction.isEmpty()
-                                                            ? new JSONObject()
-                                                            : new JSONObject()
-                                                                    .put("note", instruction)),
-                                    ok -> reload());
+                                    instruction.isEmpty()
+                                            ? com.masteryip.arkstudio.ui.Async.post(api, path, null)
+                                            : com.masteryip.arkstudio.ui.Async.postKv(api, path, "note", instruction),
+                                    reloadDone);
                         })
                 .show();
     }

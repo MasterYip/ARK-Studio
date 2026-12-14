@@ -29,6 +29,7 @@ final class SessionScrollController {
     static final int NEAR_BOTTOM_DP = 48;
     static final int SHOW_JUMP_DP = 180;
     static final int LOAD_OLDER_TOP_DP = 140;
+    static final int TOP_OVERSCROLL_PULL_DP = 36;
     static final int MAX_POST_LAYOUT_RETRIES = 6;
 
     static final class State {
@@ -53,6 +54,7 @@ final class SessionScrollController {
         boolean smoothScrollingToBottom = false;
         boolean rebuilding = false;
         boolean pendingUserToggle = false;
+        boolean topPullTriggered = false;
 
         PendingAction pendingAction = PendingAction.NONE;
         int preservedY = 0;
@@ -82,6 +84,9 @@ final class SessionScrollController {
         }
 
         void onUserTouchDown() {
+            if (!userTouchActive) {
+                topPullTriggered = false;
+            }
             userTouchActive = true;
             userScrollInitiated = true;
             smoothScrollingToBottom = false;
@@ -94,13 +99,31 @@ final class SessionScrollController {
 
         void onUserTouchUp() {
             userTouchActive = false;
+            topPullTriggered = false;
+        }
+
+        /**
+         * Detects a deliberate downward pull while already at (or near) the top of the transcript,
+         * where {@code scrollY} remains {@code 0} and {@code onScrollChanged} never fires.
+         */
+        boolean onTopPullMove(float rawY, float downRawY, int scrollY, int pullThresholdPx) {
+            if (rebuilding || programmaticScroll || !userTouchActive || topPullTriggered) {
+                return false;
+            }
+            if (scrollY <= loadOlderTopPx && (rawY - downRawY) >= Math.max(1, pullThresholdPx)) {
+                topPullTriggered = true;
+                pinnedToBottom = false;
+                return true;
+            }
+            return false;
         }
 
         boolean onScrollChanged(int scrollY, int oldScrollY, int contentHeight, int viewportHeight) {
             int max = maxScroll(contentHeight, viewportHeight);
             int dist = Math.max(0, max - Math.max(0, scrollY));
-            boolean sizeStable = (lastViewportHeight == 0 || viewportHeight == lastViewportHeight)
-                    && (lastContentHeight == 0 || contentHeight == lastContentHeight);
+            boolean viewportStable = lastViewportHeight == 0 || viewportHeight == lastViewportHeight;
+            boolean contentShrank = lastContentHeight > 0 && contentHeight < lastContentHeight;
+            boolean sizeStable = viewportStable && !contentShrank;
 
             if (rebuilding || programmaticScroll) {
                 if (!rebuilding) {
@@ -278,6 +301,9 @@ final class SessionScrollController {
     private final TextView jumpButton;
     private final State state;
     private final Runnable onLoadOlder;
+    private final int topPullPx;
+    private boolean touchDownRecorded = false;
+    private float touchDownRawY = 0f;
     private final Runnable postLayoutCheck = this::runPostLayoutCheck;
     private int postLayoutRetries = 0;
 
@@ -287,6 +313,7 @@ final class SessionScrollController {
         this.scroll = scroll;
         this.content = content;
         this.onLoadOlder = onLoadOlder;
+        this.topPullPx = Ui.dp(host, TOP_OVERSCROLL_PULL_DP);
         this.state = new State(
                 Ui.dp(host, NEAR_BOTTOM_DP),
                 Ui.dp(host, SHOW_JUMP_DP),
@@ -307,9 +334,22 @@ final class SessionScrollController {
 
         scroll.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                touchDownRecorded = true;
+                touchDownRawY = event.getRawY();
                 state.onUserTouchDown();
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                if (!touchDownRecorded) {
+                    touchDownRecorded = true;
+                    touchDownRawY = event.getRawY();
+                }
+                state.onUserTouchDown();
+                if (this.onLoadOlder != null
+                        && state.onTopPullMove(event.getRawY(), touchDownRawY, scroll.getScrollY(), topPullPx)) {
+                    this.onLoadOlder.run();
+                }
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                touchDownRecorded = false;
                 state.onUserTouchUp();
             }
             return false;

@@ -4,6 +4,8 @@
 
 export const AUTO_APPROVAL_MODES = ["off", "shadow", "auto"];
 
+export const AUTO_APPROVAL_SCOPE_MODES = ["assigned_or_owned", "assigned_only"];
+
 export const THRESHOLD_PRESETS = [
   { id: "conservative", value: 90 },
   { id: "balanced", value: 75 },
@@ -24,6 +26,7 @@ export function defaultAutoApprovalConfig() {
     cooldown_sec: 60,
     max_consecutive_auto: 10,
     consecutive_auto: 0,
+    scope_mode: "assigned_or_owned",
   };
 }
 
@@ -46,6 +49,8 @@ export function normalizeAutoApprovalConfig(raw = {}) {
     : def.max_consecutive_auto;
   const curNum = Number(raw?.consecutive_auto);
   const consecutive_auto = Number.isFinite(curNum) && curNum >= 0 ? Math.round(curNum) : 0;
+  const rawScope = String(raw?.scope_mode || "").toLowerCase();
+  const scope_mode = AUTO_APPROVAL_SCOPE_MODES.includes(rawScope) ? rawScope : def.scope_mode;
   const ak = raw?.allowed_kinds || {};
   return {
     mode,
@@ -58,6 +63,7 @@ export function normalizeAutoApprovalConfig(raw = {}) {
     cooldown_sec,
     max_consecutive_auto,
     consecutive_auto,
+    scope_mode,
   };
 }
 
@@ -138,8 +144,21 @@ export function classifyRecordBadge(record, nowMs = Date.now()) {
       kind: "redline_blocked",
       recordId: record.id || "",
       targetRef: record.target_ref || "",
+      confidence,
       redlineHits,
       rationale: record.rationale || "",
+      canCancel: false,
+      canUndo: false,
+    };
+  }
+  if (status === "shadow" && record.decision === "escalate_human") {
+    return {
+      kind: "shadow_escalate",
+      recordId: record.id || "",
+      targetRef: record.target_ref || "",
+      confidence,
+      rationale: record.rationale || "",
+      chosenOption: record.chosen_option || "",
       canCancel: false,
       canUndo: false,
     };
@@ -173,6 +192,59 @@ const STATUS_PRIORITY = {
   undone: 2,
   cancelled: 1,
 };
+
+/**
+ * Normalizes an auto-approval record into one of "decision", "approval", or
+ * "acceptance" — matching Go `autoapprove.EffectiveReviewKind`.
+ */
+export function effectiveRecordReviewKind(record) {
+  if (!record || typeof record !== "object") return "acceptance";
+  const targetKind = String(record.target_kind || "").trim().toLowerCase();
+  const unitType = String(record.unit_type || "").trim().toLowerCase();
+  if (targetKind === "decision" || unitType === "decision") return "decision";
+  const rk = String(record.review_kind || "").trim().toLowerCase();
+  if (rk === "approval" || rk === "approve" || rk === "plan" || rk === "plan_approval") {
+    return "approval";
+  }
+  return "acceptance";
+}
+
+/**
+ * Reports whether `config.allowed_kinds` permits evaluating/surfacing `record`
+ * — matching Go `autoapprove.RecordKindAllowed`.
+ */
+export function isRecordKindAllowed(config, record) {
+  const cfg = normalizeAutoApprovalConfig(config);
+  const kind = effectiveRecordReviewKind(record);
+  if (kind === "decision") return Boolean(cfg.allowed_kinds.decision_recommended);
+  if (kind === "approval") return Boolean(cfg.allowed_kinds.plan_approval);
+  return Boolean(cfg.allowed_kinds.delivery_acceptance);
+}
+
+/**
+ * Filters out inactive or legacy disabled-kind `shadow` records according to
+ * the effective personal `config` and `projectPolicy`, while always preserving
+ * non-shadow records (`pending_cooldown`, `executed`, `undone`, `cancelled`)
+ * so audit history and one-click Undo remain intact.
+ */
+export function filterVisibleRecords(records = [], config = null, projectPolicy = null) {
+  const list = Array.isArray(records) ? records : [];
+  const projDisabled = projectPolicy != null && projectPolicy.enabled === false;
+  const hasCfg = config != null && typeof config === "object";
+  const normCfg = hasCfg ? normalizeAutoApprovalConfig(config) : null;
+  return list.filter((rec) => {
+    if (!rec || typeof rec !== "object") return false;
+    if (rec.status !== "shadow") return true;
+    if (projDisabled) return false;
+    if (normCfg && normCfg.mode === "off") return false;
+    if (normCfg && !isRecordKindAllowed(normCfg, rec)) return false;
+    const rationale = String(rec.rationale || "");
+    if (rationale.includes("当前策略未开启") || rationale.toLowerCase().includes("not enabled in current policy")) {
+      return false;
+    }
+    return true;
+  });
+}
 
 /**
  * Indexes auto-approval records by `target_ref`, keeping the highest-priority
@@ -235,5 +307,61 @@ export function buildFallbackSuggestion(item = {}) {
     },
     source_uid: ref,
     redline_hits: [],
+  };
+}
+
+function normOptText(s) {
+  return String(s || "")
+    .replace(/[*_`~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Matches a record's `chosen_option` against a list of rendered decision options.
+ * Returns the exact option string from `options` if matched, else "".
+ */
+export function matchChosenDecisionOption(options = [], record = null) {
+  if (!record || !Array.isArray(options) || !options.length) return "";
+  const badge = classifyRecordBadge(record);
+  if (!badge || (badge.kind !== "shadow_recommend" && badge.kind !== "pending_cooldown")) return "";
+  const chosen = normOptText(record.chosen_option || badge.chosenOption || "");
+  if (!chosen) return "";
+  for (const opt of options) {
+    if (normOptText(opt) === chosen) return opt;
+  }
+  for (const opt of options) {
+    const n = normOptText(opt);
+    if (n && (n.includes(chosen) || chosen.includes(n))) return opt;
+  }
+  const letter = chosen.match(/^(?:option\s+|方案\s*)?([a-h])(?:[.:：)\s]|$)/i)?.[1]?.toLowerCase();
+  if (letter) {
+    for (const opt of options) {
+      const m = normOptText(opt).match(/^(?:option\s+|方案\s*)?([a-h])(?:[.:：)\s]|$)/i)?.[1]?.toLowerCase();
+      if (m && m === letter) return opt;
+    }
+  }
+  return "";
+}
+
+/**
+ * Computes which action button ("accept" / "decide") should be highlighted as
+ * the assistant's pre-selected suggestion for T-0658.
+ */
+export function resolveSuggestedAction(record = null) {
+  const badge = classifyRecordBadge(record);
+  if (!badge) return null;
+  if (badge.kind !== "shadow_recommend" && badge.kind !== "pending_cooldown") return null;
+  const action = String(record?.action || "").toLowerCase();
+  const isDecision = record?.target_kind === "decision" || record?.review_kind === "decision" || action === "decide";
+  return {
+    kind: badge.kind,
+    targetAction: isDecision ? "decide" : "accept",
+    chosenOption: badge.chosenOption || "",
+    confidence: badge.confidence || 0,
+    rationale: badge.rationale || "",
+    isCooldown: badge.kind === "pending_cooldown",
+    remainingLabel: badge.remainingLabel || "",
   };
 }

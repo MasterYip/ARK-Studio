@@ -46,15 +46,12 @@ final class LinkedRuns {
                                         title,
                                         0,
                                         0,
-                                        () -> a.startActivity(RunActivity.intent(a, id, s.optString("title"))))
+                                        com.masteryip.arkstudio.ui.Async.start(a, RunActivity.intent(a, id, s.optString("title"))))
                                 .withSubtitle(sub));
                     }
                     sheet.show();
                 }
-            }, error -> {
-                button.setEnabled(true);
-                a.toastError(error);
-            });
+            }, Async.enableOnFail(button, a));
         });
         return button;
     }

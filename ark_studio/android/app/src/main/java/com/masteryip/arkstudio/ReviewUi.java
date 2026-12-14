@@ -737,7 +737,7 @@ final class ReviewUi {
         String title = group.optString("title", id);
         noteDialog(a, a.getString(R.string.review_group_comment_title, title), a.getString(R.string.needs_comment_label), false, "",
                 a.getString(R.string.needs_add_comment), text -> a.call(
-                        () -> a.api.post("/api/reviews/" + ArkClient.enc(id) + "/comments", new JSONObject().put("body", text)),
+                        com.masteryip.arkstudio.ui.Async.postKv(a.api, "/api/reviews/" + ArkClient.enc(id) + "/comments", "body", text),
                         out -> {
                             a.toast(a.getString(R.string.needs_commented, id));
                             if (done != null) done.run();
@@ -879,8 +879,8 @@ final class ReviewUi {
                 return;
             }
             if (addRef[0].view != null) addRef[0].view.setEnabled(false);
-            com.masteryip.arkstudio.ui.Async.run(a, () -> a.api.post("/api/units/" + ArkClient.enc(uid) + "/comments",
-                    new JSONObject().put("body", text).put("kind", "comment")), result -> {
+            com.masteryip.arkstudio.ui.Async.run(a, com.masteryip.arkstudio.ui.Async.postKv(a.api,
+                    "/api/units/" + ArkClient.enc(uid) + "/comments", "body", text, "kind", "comment"), result -> {
                 if (addRef[0].view != null) addRef[0].view.setEnabled(true);
                 a.toast(a.getString(R.string.needs_commented, uid));
                 if (box.getText().toString().trim().equals(text)) box.setText("");
@@ -964,7 +964,7 @@ final class ReviewUi {
                     ? commentBody.substring(0, 300).trim() + "…" : commentBody;
             LinearLayout bodyWrap = Ui.column(a);
             bodyWrap.addView(com.masteryip.arkstudio.ui.MarkdownView.render(
-                    a, isLong ? shortPreview : commentBody, href -> Links.open(a, href),
+                    a, isLong ? shortPreview : commentBody, Links.opener(a),
                     (href, caption, target) -> NodeActivity.loadMarkdownImage(a, href, caption, target)));
             if (resolved) bodyWrap.setAlpha(0.72f);
             card.addView(bodyWrap);
@@ -977,7 +977,7 @@ final class ReviewUi {
                     expanded[0] = !expanded[0];
                     bodyWrap.removeAllViews();
                     bodyWrap.addView(com.masteryip.arkstudio.ui.MarkdownView.render(
-                            a, expanded[0] ? commentBody : shortPreview, href -> Links.open(a, href),
+                            a, expanded[0] ? commentBody : shortPreview, Links.opener(a),
                             (href, caption, target) -> NodeActivity.loadMarkdownImage(a, href, caption, target)));
                     toggle.setText(expanded[0] ? R.string.ni_comment_show_less : R.string.ni_comment_show_more);
                 });
@@ -1014,8 +1014,9 @@ final class ReviewUi {
     }
 
     private static void toggleResolveComment(BaseActivity a, String uid, long commentId, boolean resolved, Done done) {
-        a.call(() -> a.api.post("/api/units/" + ArkClient.enc(uid) + "/comments/" + commentId + "/resolve",
-                new JSONObject().put("resolved", resolved)), ok -> {
+        a.call(com.masteryip.arkstudio.ui.Async.postKv(a.api,
+                "/api/units/" + ArkClient.enc(uid) + "/comments/" + commentId + "/resolve",
+                "resolved", resolved), ok -> {
             if (done != null) done.run();
         });
     }

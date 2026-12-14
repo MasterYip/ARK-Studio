@@ -152,7 +152,7 @@ func (c *reqCtx) reviewsPost(path string) error {
 	case reReviewDecide.MatchString(path):
 		g, err := s.DecideReviewGroup(c.ctx, reReviewDecide.FindStringSubmatch(path)[1], body, c.actor(), c.writer, c.who(p))
 		if err == nil && c.app.AutoApprove != nil {
-			c.app.AutoApprove.ResetConsecutive(p.Path)
+			c.app.resetUserConsecutiveAuto(c.ctx, c.actor())
 		}
 		return c.reviewReply(g, err)
 	case reReviewComments.MatchString(path):

@@ -6,6 +6,22 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-14
+
+### Added
+
+- **Personal auto-approval settings & pre-selection highlights (`T-0663`, `T-0658`, `T-0666`)**: moved assistant auto-approval settings from project settings to each user's personal AI settings (with `assigned_or_owned` / `assigned_only` scope selection), kept a project-level admin kill switch, triggered evaluation immediately when review/decision state changes, and added pre-selection highlights and redline notices in Full-mode Home and detail views across Web and Android.
+- **Model account quota visibility & low-quota avoidance (`T-0634`)**: added OpenCode subscription quota probing (`auth.json` only, without opening session DBs), passive rate-limit/header capture during API calls and streams, `GET /api/model-accounts/quota-summary`, a compact quota health strip on Project Home and Global Board, and an optional "avoid low-quota accounts" switching toggle with configurable threshold (default 10%, with automatic fallback when all candidates are low).
+- **Desktop local settings layout (`T-0664`)**: updated the standalone Desktop local settings window to use the same sidebar + single-page layout as Web Settings.
+- **Hide empty Project Model Accounts sections (`T-0667`)**: automatically hides the "Project Defaults" and "Bound Server Accounts" sections when no accounts or server candidates exist.
+
+### Fixed
+
+- **DeepSeek assistant repetition guard & 3-layer history size limits (`T-0672`, `T-0673`, `T-0674`, `T-0671`, `D-0511`)**: added real-time prose repetition detection with early SSE abort and trailing collapse, capped single-turn answers (64K chars) and consecutive `length` continuations (12), added size guardrails on storage (120K), prompt history injection (16K/msg, 180K total), and `GET /api/chat` delivery (64K read-only), and added O(N) collapse/truncation before Markdown rendering on Android so giant repetition loops cannot freeze the app.
+- **Skip & hide unchecked auto-approval review kinds (`T-0668`, `T-0669`, `T-0670`, `T-0671`)**: when auto-approval is disabled at personal/project level or a review kind (such as delivery acceptance) is unchecked, the backend skips evaluation and Web/Android filter out inactive shadow suggestions, redline banners, and pre-selection highlights while preserving executed history and undo.
+- **Android fixes (`T-0666`, `T-0671`, `vc101`)**: fixed Home unread counts being cleared during list rendering, tightened Recommend tab pull-to-refresh gesture handling, improved single-pull load-older reliability in sessions and assistant chats, and invalidated all project auto-approval caches immediately after personal config changes.
+- **Circular send button alignment (`T-0665`)**: centered spinner and icons cleanly inside circular composer send buttons.
+
 ## [2.4.0] - 2026-12-14
 
 ### Added

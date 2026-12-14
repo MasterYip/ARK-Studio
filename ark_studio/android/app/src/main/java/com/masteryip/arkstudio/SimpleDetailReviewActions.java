@@ -20,6 +20,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.model.AutoApprovalModel;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
@@ -80,8 +81,18 @@ final class SimpleDetailReviewActions {
         }
 
         if (quickOptions != null && !quickOptions.isEmpty()) {
+            AutoApprovalModel.Record aaRec = AutoApprovalUi.lookupChecked(
+                    host.session, host.effectiveProjectId(), host.unitUid, host.initialKind);
+            String matchedOpt = AutoApprovalModel.matchChosenDecisionOption(quickOptions, aaRec);
+            boolean zh = AutoApprovalUi.isZh(host);
             for (String opt : quickOptions) {
-                Button pick = Ui.segment(host, opt, false);
+                boolean isMatched = !matchedOpt.isEmpty() && matchedOpt.equals(opt);
+                String btnLabel = isMatched
+                        ? opt + "  [" + (aaRec != null && aaRec.isPendingCooldown()
+                                ? AutoApprovalModel.tr(zh, "即将自动选择", "Auto-picking")
+                                : AutoApprovalModel.tr(zh, "助手预选", "Pre-selected")) + "]"
+                        : opt;
+                Button pick = Ui.segment(host, btnLabel, isMatched);
                 pick.setSingleLine(false);
                 pick.setMaxLines(2);
                 pick.setEllipsize(TextUtils.TruncateAt.END);
@@ -493,14 +504,14 @@ final class SimpleDetailReviewActions {
         Ui.clickable(btn, v -> {
             btn.setEnabled(false);
             Async.main().removeCallbacks(host.undoHideTask);
-            Async.run(host, () -> host.api.forProject(projectId).patch(
-                    "/api/units/" + ArkClient.enc(uid), new JSONObject().put("status", prevStatus)),
+            Async.run(host, Async.patchKv(host.api.forProject(projectId),
+                    "/api/units/" + ArkClient.enc(uid), "status", prevStatus),
                     ok -> {
                         bar.setVisibility(View.GONE);
                         bumpMutation(true);
                         host.toast(host.getString(R.string.simple_action_undone));
                         host.reload();
-                    }, err -> { btn.setEnabled(true); host.toastError(err); });
+                    }, Async.enableOnFail(btn, host));
         });
         bar.setVisibility(View.VISIBLE);
         bar.bringToFront();

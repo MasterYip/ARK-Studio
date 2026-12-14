@@ -152,7 +152,7 @@ final class HomePulse {
             case LINKS: case MEDIA:
                 break; // Bootstrap totals have no corresponding list.
             default:
-                Ui.clickable(card, v -> a.startActivity(NodeBrowserActivity.filteredMap(a, metric.key, a.getString(metric.label))));
+                Ui.clickable(card, com.masteryip.arkstudio.ui.Async.startClick(a, NodeBrowserActivity.filteredMap(a, metric.key, a.getString(metric.label))));
         }
         return card;
     }
@@ -198,7 +198,7 @@ final class HomePulse {
         axis.addView(Ui.label(a, date, 10, Ui.muted(a), false), Ui.lp(0, Ui.WRAP, 1));
         axis.addView(Ui.label(a, a.getString(R.string.home_today), 10, Ui.muted(a), false));
         card.addView(axis);
-        Ui.clickable(card, v -> a.startActivity(NodeBrowserActivity.filteredMap(a, "trend", a.getString(R.string.home_trend))));
+        Ui.clickable(card, com.masteryip.arkstudio.ui.Async.startClick(a, NodeBrowserActivity.filteredMap(a, "trend", a.getString(R.string.home_trend))));
         return card;
     }
 

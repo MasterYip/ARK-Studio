@@ -352,14 +352,15 @@ func TestAutoApprovalCooldownCancelAndExpire(t *testing.T) {
 	}
 	u2Cmts := gpuCall(t, app, "GET", "/api/units/"+u2UID+"/comments", nil, owner)
 	foundAutoComment := false
+	wantActor := autoapprove.ActorForUser("owner")
 	for _, raw := range u2Cmts.body["comments"].([]any) {
 		cm := raw.(map[string]any)
-		if cm["author"] == autoapprove.ActorName && cm["kind"] == "accepted" {
+		if cm["author"] == wantActor && cm["kind"] == "accepted" {
 			foundAutoComment = true
 		}
 	}
 	if !foundAutoComment {
-		t.Fatalf("expected accepted comment by %s, got %v", autoapprove.ActorName, u2Cmts.body["comments"])
+		t.Fatalf("expected accepted comment by %s, got %v", wantActor, u2Cmts.body["comments"])
 	}
 
 	d2After := gpuCall(t, app, "GET", "/api/units/"+d2UID, nil, owner)
@@ -499,6 +500,7 @@ func TestAutoApprovalPreferenceLearningAndUndoRoundTrip(t *testing.T) {
 func TestAutoApprovalGoOnlyRoutesListed(t *testing.T) {
 	want := map[string]bool{
 		"goonly:exact:" + autoApprovalConfigPath:                     true,
+		"goonly:exact:" + autoApprovalProjectPolicyPath:              true,
 		"goonly:exact:" + autoApprovalPrefsPath:                      true,
 		"goonly:exact:" + autoApprovalPrefSuggestPath:                true,
 		`goonly:regex:^/api/auto-approval/preferences/([^/]+)$`:      true,
@@ -519,27 +521,34 @@ func TestAutoApprovalConfigModeChangeCancelsCooldownsAndManageProjectOnlyCap(t *
 	app, projectID := authDesktopApp(t)
 	owner := hdrWithProject(sessionCookie(app, "owner"), projectID)
 
-	// G-P1-3: A member with manage_project=true and edit_graph=false must be able to PATCH /api/auto-approval/config.
+	// T-0663: Personal config is editable by the caller for themselves, while
+	// /api/auto-approval/project-policy requires manage_project.
 	createTestUser(t, app, "mgr_only", "member")
 	grantUserCaps(t, app, projectID, "mgr_only", "read", map[string]any{"manage_project": true, "edit_graph": false})
 	mgrHdr := hdrWithProject(sessionCookie(app, "mgr_only"), projectID)
 
+	rPol := gpuCall(t, app, "PATCH", autoApprovalProjectPolicyPath, map[string]any{"enabled": true}, mgrHdr)
+	if rPol.code != 200 || rPol.body["project_policy"].(map[string]any)["enabled"] != true {
+		t.Fatalf("manage_project-only member PATCH /api/auto-approval/project-policy: want 200, got %d %s", rPol.code, rPol.raw)
+	}
+
+	// Verify routeCapabilities maps /api/auto-approval/project-policy to manage_project.
+	caps := routeCapabilities(autoApprovalProjectPolicyPath)
+	if len(caps) != 1 || caps[0] != "manage_project" {
+		t.Fatalf("routeCapabilities(%q) = %v, want [manage_project]", autoApprovalProjectPolicyPath, caps)
+	}
+
+	// Enable owner's personal auto-approval with a long cooldown.
 	r := gpuCall(t, app, "PATCH", autoApprovalConfigPath, map[string]any{
 		"mode":         "auto",
 		"threshold":    70,
 		"cooldown_sec": 30,
-	}, mgrHdr)
+	}, owner)
 	if r.code != 200 || r.body["config"].(map[string]any)["mode"] != "auto" {
-		t.Fatalf("manage_project-only member PATCH /api/auto-approval/config: want 200, got %d %s", r.code, r.raw)
+		t.Fatalf("owner PATCH /api/auto-approval/config: want 200, got %d %s", r.code, r.raw)
 	}
 
-	// Verify routeCapabilities maps /api/auto-approval/config to manage_project.
-	caps := routeCapabilities(autoApprovalConfigPath)
-	if len(caps) != 1 || caps[0] != "manage_project" {
-		t.Fatalf("routeCapabilities(%q) = %v, want [manage_project]", autoApprovalConfigPath, caps)
-	}
-
-	// G-P1-2: Schedule a pending cooldown record, then switch mode off -> must cancel pending cooldown!
+	// G-P1-2: Schedule a pending cooldown record, then switch owner's mode off -> must cancel pending cooldown!
 	app.AutoApprove.mu.Lock()
 	app.AutoApprove.cooldownFn = func(int) time.Duration { return 5 * time.Second }
 	app.AutoApprove.mu.Unlock()
@@ -566,8 +575,8 @@ func TestAutoApprovalConfigModeChangeCancelsCooldownsAndManageProjectOnlyCap(t *
 		t.Fatalf("expected pending_cooldown, got %+v", rec)
 	}
 
-	// Switch config mode to shadow via PATCH -> pending cooldown must transition to cancelled.
-	off := gpuCall(t, app, "PATCH", autoApprovalConfigPath, map[string]any{"mode": "shadow"}, mgrHdr)
+	// Switch owner's personal config mode to shadow via PATCH -> pending cooldown must transition to cancelled.
+	off := gpuCall(t, app, "PATCH", autoApprovalConfigPath, map[string]any{"mode": "shadow"}, owner)
 	if off.code != 200 {
 		t.Fatalf("switch mode shadow: %d %s", off.code, off.raw)
 	}
@@ -578,7 +587,7 @@ func TestAutoApprovalConfigModeChangeCancelsCooldownsAndManageProjectOnlyCap(t *
 	}
 
 	// G-P1-2: Direct re-check in executeAutoApproveRecordLocked cancels if a negative preference was added during cooldown.
-	_ = gpuCall(t, app, "PATCH", autoApprovalConfigPath, map[string]any{"mode": "auto"}, mgrHdr)
+	_ = gpuCall(t, app, "PATCH", autoApprovalConfigPath, map[string]any{"mode": "auto"}, owner)
 	ev2 := gpuCall(t, app, "POST", autoApprovalEvaluatePath, map[string]any{"uid": uid}, owner)
 	rec2ID := ev2.body["records"].([]any)[0].(map[string]any)["id"].(string)
 	_ = gpuCall(t, app, "POST", autoApprovalPrefsPath, map[string]any{
@@ -676,5 +685,146 @@ func TestAutoApprovalF10DefenseInDepth(t *testing.T) {
 	}
 	if !foundHighRisk {
 		t.Fatalf("expected review group member body to trigger high_risk_domain redline, got hits=%v body=%q", hits, rgCand.Body)
+	}
+}
+
+func TestAutoApprovalPersonalIsolationImmediateTriggerAndProjectKillSwitch(t *testing.T) {
+	app, projectID := authDesktopApp(t)
+	owner := hdrWithProject(sessionCookie(app, "owner"), projectID)
+
+	createTestUser(t, app, "reviewer_b", "member")
+	grantUserCaps(t, app, projectID, "reviewer_b", "write", map[string]any{"edit_graph": true, "manage_project": false})
+	ana := hdrWithProject(sessionCookie(app, "reviewer_b"), projectID)
+
+	// Both owner and ana enable their own personal auto-approval settings independently.
+	if r := gpuCall(t, app, "PATCH", autoApprovalConfigPath, map[string]any{
+		"mode":         "shadow",
+		"threshold":    70,
+		"cooldown_sec": 60,
+	}, owner); r.code != 200 {
+		t.Fatalf("owner PATCH personal config: %d %s", r.code, r.raw)
+	}
+	if r := gpuCall(t, app, "PATCH", autoApprovalConfigPath, map[string]any{
+		"mode":         "auto",
+		"threshold":    70,
+		"cooldown_sec": 0,
+		"scope_mode":   autoapprove.ScopeAssignedOnly,
+	}, ana); r.code != 200 {
+		t.Fatalf("ana PATCH personal config: %d %s", r.code, r.raw)
+	}
+
+	// 1. Task explicitly assigned to ana: immediately triggers ana's personal auto-approval (NOT owner's)!
+	uAna := gpuCall(t, app, "POST", "/api/units", map[string]any{
+		"type":        "task",
+		"title":       "Ana assigned low-risk tweak",
+		"body":        "# Plan\nTidy button spacing.",
+		"status":      "review",
+		"review_kind": "approval",
+		"importance":  "p3",
+		"assignee":    "reviewer_b",
+	}, owner)
+	if uAna.code != 200 {
+		t.Fatalf("create ana task: %d %s", uAna.code, uAna.raw)
+	}
+	anaUID := uAna.body["unit"].(map[string]any)["uid"].(string)
+
+	// Wait for immediate debounced trigger (120ms) to auto-execute for ana without calling /evaluate!
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cur := gpuCall(t, app, "GET", "/api/units/"+anaUID, nil, ana)
+		if cur.body["unit"].(map[string]any)["status"] == "active" {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	curAna := gpuCall(t, app, "GET", "/api/units/"+anaUID, nil, ana)
+	if curAna.body["unit"].(map[string]any)["status"] != "active" {
+		t.Fatalf("expected immediate trigger to auto-approve ana's task to active, got %v", curAna.body["unit"].(map[string]any)["status"])
+	}
+	// Owner must NOT see ana's personal record and cannot evaluate ana's assigned item.
+	ownerRecs := gpuCall(t, app, "GET", autoApprovalRecordsPath, nil, owner)
+	for _, raw := range ownerRecs.body["records"].([]any) {
+		if raw.(map[string]any)["target_ref"] == anaUID {
+			t.Fatalf("owner records leaked ana's record: %+v", raw)
+		}
+	}
+
+	// 2. POST /api/agent/v1/ask creating an open decision with (推荐) MUST immediately trigger owner's shadow evaluation!
+	parentTask := gpuCall(t, app, "POST", "/api/units", map[string]any{
+		"type":  "task",
+		"title": "Parent task for ask",
+	}, owner)
+	parentUID := parentTask.body["unit"].(map[string]any)["uid"].(string)
+
+	// Issue a personal agent token for owner so /api/agent/v1/ask authenticates as owner's agent!
+	tokResp := gpuCall(t, app, "POST", "/api/personal/agent-tokens", map[string]any{
+		"label": "owner-agent",
+		"scope": "write",
+	}, owner)
+	if tokResp.code != 200 {
+		t.Fatalf("create personal token: %d %s", tokResp.code, tokResp.raw)
+	}
+	tokVal := tokResp.body["token"].(string)
+	ownerAgent := map[string]string{
+		"Authorization": "Bearer " + tokVal,
+		"X-ARK-Project": projectID,
+	}
+
+	askResp := gpuCall(t, app, "POST", "/api/agent/v1/ask", map[string]any{
+		"task": parentUID,
+		"questions": []any{
+			map[string]any{
+				"title":   "Choose animation easing",
+				"context": "Low risk UI transition timing.",
+				"options": []any{"Option A: ease-out (推荐)", "Option B: linear"},
+			},
+		},
+	}, ownerAgent)
+	if askResp.code != 200 {
+		t.Fatalf("POST /api/agent/v1/ask: %d %s", askResp.code, askResp.raw)
+	}
+	decUID := askResp.body["decisions"].([]any)[0].(map[string]any)["uid"].(string)
+
+	foundAskRec := false
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		recs := gpuCall(t, app, "GET", autoApprovalRecordsPath, nil, owner)
+		for _, raw := range recs.body["records"].([]any) {
+			r := raw.(map[string]any)
+			if r["target_ref"] == decUID && r["status"] == autoapprove.StatusShadow && r["decision"] == autoapprove.DecisionAutoAct {
+				foundAskRec = true
+				break
+			}
+		}
+		if foundAskRec {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !foundAskRec {
+		t.Fatalf("expected POST /api/agent/v1/ask to immediately trigger personal shadow decision for %s", decUID)
+	}
+
+	// 3. Project admin kill-switch disables personal auto-approval in this project (and non-admin gets 403).
+	if r := gpuCall(t, app, "PATCH", autoApprovalProjectPolicyPath, map[string]any{"enabled": false}, ana); r.code != 403 {
+		t.Fatalf("non-admin PATCH project-policy: want 403, got %d %s", r.code, r.raw)
+	}
+	if r := gpuCall(t, app, "PATCH", autoApprovalProjectPolicyPath, map[string]any{"enabled": false}, owner); r.code != 200 {
+		t.Fatalf("admin PATCH project-policy disable: want 200, got %d %s", r.code, r.raw)
+	}
+	uBlocked := gpuCall(t, app, "POST", "/api/units", map[string]any{
+		"type":        "task",
+		"title":       "Blocked by project kill-switch",
+		"body":        "# Plan\nMinor tweak.",
+		"status":      "review",
+		"review_kind": "approval",
+		"importance":  "p3",
+		"assignee":    "reviewer_b",
+	}, owner)
+	bUID := uBlocked.body["unit"].(map[string]any)["uid"].(string)
+	time.Sleep(260 * time.Millisecond)
+	curBlocked := gpuCall(t, app, "GET", "/api/units/"+bUID, nil, ana)
+	if curBlocked.body["unit"].(map[string]any)["status"] != "review" {
+		t.Fatalf("project kill-switch must prevent auto-approval, got status=%v", curBlocked.body["unit"].(map[string]any)["status"])
 	}
 }

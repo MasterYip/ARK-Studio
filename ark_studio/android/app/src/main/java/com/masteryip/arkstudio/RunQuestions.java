@@ -55,15 +55,12 @@ final class RunQuestions {
             handled.setEnabled(!"read_only".equals(a.session.permission));
             handled.setOnClickListener(v -> {
                 handled.setEnabled(false);
-                Async.run(a, () -> a.api.post("/api/agent-sessions/notices",
-                        new JSONObject().put("seen", new JSONArray().put(id))), ok -> {
+                Async.run(a, Async.postKv(a.api, "/api/agent-sessions/notices",
+                        "seen", new JSONArray().put(id)), ok -> {
                     BadgeStore.get().markSessionSeen(a.session, a.api, id);
                     card.setVisibility(View.GONE);
                     refresh.run();
-                }, err -> {
-                    handled.setEnabled(true);
-                    a.toastError(err);
-                });
+                }, Async.enableOnFail(handled, a));
             });
             actions.addView(handled, Ui.lp(0, Ui.WRAP, 1));
             card.addView(actions);

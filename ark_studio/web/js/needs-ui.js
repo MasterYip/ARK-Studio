@@ -32,7 +32,7 @@ import { openReviewGroupCommentsModal } from "./review-comments.js";
 import { openConversation } from "./agent-messages.js";
 import { revealElement } from "./comment-reveal.js";
 import { currentUsername, displayName } from "./users.js";
-import { assigneeChip } from "./assignee.js";
+import { assigneeChip } from "./assignee.js"; import { attachNeedsAutoApproval, decorateNeedsOptionButtons } from "./auto-approval-ui.js";
 import { preserveLineFoldScroll } from "./line-fold-scroll.js";
 import { attachChipGroupMenu } from "./filter-chip-menu.js";
 import { needsGroupAction } from "./filter-group-model.js";
@@ -667,18 +667,13 @@ export function needsRow(ctx, item, { select = null, lines = [], plus = false, i
   const comment = h("button", { class: "btn sm ghost", type: "button", onclick: () => commentUnit(ctx, item) },
     icon("message", "sm"), t("needs.comment"));
   const reviewStage = kind === "review" ? reviewKindOf(item) : "";
+  const primaryBtn = kind === "decision"
+    ? h("button", { class: "btn sm primary", type: "button", onclick: () => decideUnit(ctx, item) }, icon("check", "sm"), t("needs.decide"))
+    : h("button", { class: "btn sm primary", type: "button", onclick: () => acceptUnit(ctx, item) }, icon("check", "sm"), t(reviewAcceptLabelKey(item)));
+  const aaStrip = attachNeedsAutoApproval(ctx, { uid: item.uid }, primaryBtn, kind === "decision" ? "decide" : "accept", { toast, onChanged: () => refreshNeeds(ctx) });
   const actions = inline ? [inlineComposer(ctx, item, kind, open)] : kind === "decision"
-    ? [
-      h("button", { class: "btn sm primary", type: "button", onclick: () => decideUnit(ctx, item) }, icon("check", "sm"), t("needs.decide")),
-      comment,
-      h("button", { class: "btn sm ghost", type: "button", onclick: open }, t("needs.open")),
-    ]
-    : [
-      h("button", { class: "btn sm primary", type: "button", onclick: () => acceptUnit(ctx, item) }, icon("check", "sm"), t(reviewAcceptLabelKey(item))),
-      h("button", { class: "btn sm ghost", type: "button", onclick: () => sendBackUnit(ctx, item) }, icon("arrowLeft", "sm"), t("needs.send_back")),
-      comment,
-      h("button", { class: "btn sm ghost", type: "button", onclick: open }, t("needs.open")),
-    ];
+    ? [primaryBtn, comment, h("button", { class: "btn sm ghost", type: "button", onclick: open }, t("needs.open"))]
+    : [primaryBtn, h("button", { class: "btn sm ghost", type: "button", onclick: () => sendBackUnit(ctx, item) }, icon("arrowLeft", "sm"), t("needs.send_back")), comment, h("button", { class: "btn sm ghost", type: "button", onclick: open }, t("needs.open"))];
   const media = (item.media || []).filter((m) => previewKind(m));
   // Unresolved user comments: what the agent still has to act on.
   const notes = item.comments_open || 0;
@@ -716,6 +711,7 @@ export function needsRow(ctx, item, { select = null, lines = [], plus = false, i
           relativeTime(item.review_since || item.updated_at)),
         // The owner last, at the far right of the row.
         assigneeChip(item)),
+      aaStrip,
       kind === "review" && "review_note" in item ? reviewFocus(ctx, item, open)
         : item.excerpt ? h("div", { class: "needs-excerpt", onclick: open }, item.excerpt_plain || stripMd(item.excerpt)) : null,
       kind === "review" ? previousRoundLine(item.review_prev) : null,
@@ -745,10 +741,10 @@ export function inlineComposer(ctx, item, kind, open) {
   if (decision) {
     const key = `${ctx.S.project?.id || ""}|${item.uid}|${item.updated_at || ""}`;
     const show = (options) => {
-      picks.replaceChildren(...options.slice(0, 6).map((o) => h("button", {
-        class: "needs-inline-option", type: "button", title: o,
-        onclick: () => { note.value = o; note.dispatchEvent(new Event("input")); note.focus(); },
-      }, optionMarkdownNodes(o))));
+      const sliced = options.slice(0, 6);
+      const btns = sliced.map((o) => h("button", { class: "needs-inline-option", type: "button", title: o, onclick: () => { note.value = o; note.dispatchEvent(new Event("input")); note.focus(); } }, optionMarkdownNodes(o)));
+      decorateNeedsOptionButtons(ctx, item.uid, btns, sliced);
+      picks.replaceChildren(...btns);
       picks.hidden = !options.length;
     };
     if (decisionBodies.has(key)) show(decisionBodies.get(key));
@@ -827,10 +823,9 @@ export function inlineComposer(ctx, item, kind, open) {
       onclick: (ev) => { ev.stopPropagation(); openInspectorAt("media"); },
     }, icon("paperclip", "sm"), mediaCnt > 0 ? h("span", { class: "sf-util-cnt" }, String(mediaCnt)) : null)) : null;
 
-  const wrap = h("div", { class: "needs-inline" }, picks, note, h("div", { class: "needs-inline-actions" },
-    decision
-      ? btn(t("needs.decide"), primary, { cls: "primary", iconName: "check", action: "decide" })
-      : btn(t(reviewAcceptLabelKey(item)), primary, { cls: "primary", iconName: "check", action: "accept" }),
+  const primaryInlineBtn = decision ? btn(t("needs.decide"), primary, { cls: "primary", iconName: "check", action: "decide" }) : btn(t(reviewAcceptLabelKey(item)), primary, { cls: "primary", iconName: "check", action: "accept" });
+  attachNeedsAutoApproval(ctx, { uid: item.uid }, primaryInlineBtn, decision ? "decide" : "accept");
+  const wrap = h("div", { class: "needs-inline" }, picks, note, h("div", { class: "needs-inline-actions" }, primaryInlineBtn,
     decision ? null : btn(t("needs.send_back"), () => write("sent_back", reviewSendBackStatus(item), "needs.sent_back", { required: true }), { iconName: "arrowLeft", action: "send-back" }),
     btn(t("needs.comment"), () => write("comment", null, "needs.commented", { required: true }), { iconName: "pen", action: "comment" }),
     utils,
@@ -998,10 +993,9 @@ export function noteDialog(ctx, item, {
     threads.map((thread) => h("div", { class: "needs-history-thread" },
       line(thread.comment),
       thread.replies.map((reply) => h("div", { class: "needs-history-reply" }, line(reply)))))) : null;
-  const picks = options.length ? h("div", { class: "needs-options" }, options.map((option) => h("button", {
-    class: "btn sm ghost", type: "button",
-    onclick: () => { input.value = option; input.focus(); },
-  }, optionMarkdownNodes(option)))) : null;
+  const optBtns = options.map((option) => h("button", { class: "btn sm ghost", type: "button", onclick: () => { input.value = option; input.focus(); } }, optionMarkdownNodes(option)));
+  decorateNeedsOptionButtons(ctx, item?.uid, optBtns, options);
+  const picks = options.length ? h("div", { class: "needs-options" }, optBtns) : null;
   openModal({
     title,
     body: h("div", null,
@@ -1502,6 +1496,8 @@ function reviewGroupCard(ctx, group) {
   const keys = cardKeys(group);
   const dot = unseenDot(ctx, keys);
   const stage = reviewKindOf(group);
+  const rgAcceptBtn = h("button", { class: "btn sm primary", type: "button", disabled: !pending.length, onclick: () => reviewGroupDialog(ctx, group, true) }, icon("check", "sm"), t(reviewAcceptLabelKey(group)));
+  const aaStrip = attachNeedsAutoApproval(ctx, { targetKind: "review_group", reviewGroupId: group.id }, rgAcceptBtn, "accept", { toast, onChanged: () => refreshNeeds(ctx) });
   return attachSeenMenu(ctx, h("article", {
     class: `needs-row needs-group review-group kind-review stage-${stage} ${dot ? "unseen" : ""}`.trim(),
     dataset: { unitRef: group.id, needsKind: "review", reviewKind: stage, reviewGroup: group.id },
@@ -1516,6 +1512,7 @@ function reviewGroupCard(ctx, group) {
         icon("message", "sm"), String(group.comments_open)) : null,
       h("span", { class: "needs-round" }, t("review_req.round", { n: group.round || 1 })),
       h("span", { class: "needs-age", title: fmtDateTime(group.opened_at) }, relativeTime(group.opened_at))),
+    aaStrip,
     group.summary ? h("div", { class: "needs-group-summary" }, stripMd(group.summary)) : null,
     group.review_note
       ? h("div", { class: "needs-note" }, h("b", { class: "needs-note-label" }, t("review_req.look_here")),
@@ -1528,8 +1525,7 @@ function reviewGroupCard(ctx, group) {
     memberTable(ctx, members, { outcome: true, reviewKind: stage }),
     h("div", { class: "needs-foot" },
       h("div", { class: "needs-actions" },
-        h("button", { class: "btn sm primary", type: "button", disabled: !pending.length,
-          onclick: () => reviewGroupDialog(ctx, group, true) }, icon("check", "sm"), t(reviewAcceptLabelKey(group))),
+        rgAcceptBtn,
         h("button", { class: "btn sm ghost", type: "button", disabled: !pending.length,
           onclick: () => reviewGroupDialog(ctx, group, false) }, icon("arrowLeft", "sm"), t("needs.send_back")),
         h("button", { class: "btn sm ghost", type: "button", onclick: () => reviewGroupComment(ctx, group) },

@@ -218,3 +218,121 @@ func TestRefreshQuotaMultiGroupPartialDoesNotCooldownAndClearsStale(t *testing.T
 		t.Fatalf("expected exhausted / 0%% summary when all groups exhausted, got %+v", sumFull)
 	}
 }
+
+func TestLowQuotaAvoidance(t *testing.T) {
+	t.Setenv("ARK_PRIVATE_DIR", t.TempDir())
+	ResetQuotaCache()
+	t.Cleanup(func() {
+		ResetQuotaCache()
+		for _, id := range []string{"ma_low001", "ma_exh001", "ma_ok0001", "ma_unk001", "ma_crd001"} {
+			NoteCooldown(id, time.Time{})
+		}
+	})
+
+	// 1. Threshold validation & defaults.
+	if _, err := CheckSwitchPolicy(SwitchPolicy{AvoidLowQuota: true, LowQuotaThreshold: -1}); err == nil {
+		t.Fatal("negative threshold must be rejected")
+	}
+	if _, err := CheckSwitchPolicy(SwitchPolicy{AvoidLowQuota: true, LowQuotaThreshold: MaxLowQuotaThreshold + 1}); err == nil {
+		t.Fatal("threshold > MaxLowQuotaThreshold must be rejected")
+	}
+	if p, err := CheckSwitchPolicy(SwitchPolicy{AvoidLowQuota: true, LowQuotaThreshold: 0}); err != nil || EffectiveLowQuotaThreshold(p) != DefaultLowQuotaThreshold {
+		t.Fatalf("0 threshold should default to %d: %+v err=%v", DefaultLowQuotaThreshold, p, err)
+	}
+	if p, err := CheckSwitchPolicy(SwitchPolicy{AvoidLowQuota: true, LowQuotaThreshold: 25}); err != nil || EffectiveLowQuotaThreshold(p) != 25 {
+		t.Fatalf("valid threshold 25: %+v err=%v", p, err)
+	}
+	if got := EffectiveLowQuotaThreshold(SwitchPolicy{LowQuotaThreshold: 99}); got != MaxLowQuotaThreshold {
+		t.Fatalf("effective threshold clamp: got %d, want %d", got, MaxLowQuotaThreshold)
+	}
+
+	// SwitchFor inheritance for AvoidLowQuota and LowQuotaThreshold.
+	d := Data{
+		SwitchDefault: SwitchPolicy{Mode: SwitchAuto, AvoidLowQuota: true, LowQuotaThreshold: 15},
+		Switching: map[string]SwitchPolicy{
+			"codex": {Order: []string{"ma_low001", "ma_ok0001"}},
+			"claude": {AvoidLowQuota: true, LowQuotaThreshold: 30},
+		},
+	}
+	if got := d.SwitchFor("codex"); !got.AvoidLowQuota || got.LowQuotaThreshold != 15 {
+		t.Fatalf("codex should inherit avoid_low_quota/threshold from default: %+v", got)
+	}
+	if got := d.SwitchFor("claude"); !got.AvoidLowQuota || got.LowQuotaThreshold != 30 {
+		t.Fatalf("claude should use own threshold: %+v", got)
+	}
+	if got := d.SwitchFor("gemini"); !got.AvoidLowQuota || got.LowQuotaThreshold != 15 {
+		t.Fatalf("gemini should inherit default: %+v", got)
+	}
+
+	// Seed cached quotas: low (5%), exhausted (0%), healthy (65%), credit-only low ($0.50), unknown (none).
+	mkWin := func(rem float64, status string) *pyjson.Object {
+		return pyjson.NewObject(
+			"status", status,
+			"windows", []any{pyjson.NewObject("name", "5h", "remaining_percent", rem)},
+		)
+	}
+	RecordStreamQuota("ma_low001", mkWin(5, "allowed_warning"), QuotaSourceStream)
+	RecordStreamQuota("ma_exh001", mkWin(0, "rejected"), QuotaSourceStream)
+	RecordStreamQuota("ma_ok0001", mkWin(65, "allowed"), QuotaSourceStream)
+	lowRem := 0.50
+	quotaCache.Lock()
+	quotaCache.m["ma_crd001"] = Quota{
+		Kind:       QuotaKindCredit,
+		Credit:     &CreditQuota{Currency: "USD", Remaining: &lowRem},
+		ProbeState: ProbeStateOK,
+		Source:     QuotaSourcePollAPI,
+		At:         Now(),
+	}
+	quotaCache.Unlock()
+
+	if !IsLowQuota("codex", "ma_low001", 10) {
+		t.Fatal("5% remaining must be low-quota at threshold 10")
+	}
+	if IsLowQuota("codex", "ma_low001", 4) {
+		t.Fatal("5% remaining must NOT be low-quota at threshold 4")
+	}
+	if !IsLowQuota("codex", "ma_exh001", 10) {
+		t.Fatal("0% exhausted must be low-quota")
+	}
+	if IsLowQuota("codex", "ma_ok0001", 10) {
+		t.Fatal("65% remaining must NOT be low-quota")
+	}
+	if IsLowQuota("codex", "ma_unk001", 10) {
+		t.Fatal("QuotaHealthUnknown (unprobed) must NEVER be low-quota")
+	}
+	if !IsLowQuota("codex", "ma_crd001", 10) {
+		t.Fatal("credit-only QuotaHealthLow without Total must be low-quota")
+	}
+
+	allUsable := func(string) bool { return true }
+	cands := []string{"ma_low001", "ma_exh001", "ma_ok0001"}
+
+	// 2. AvoidLowQuota=false -> behavior unchanged (picks ma_low001 first).
+	uOff := PreferHealthyCandidates("codex", cands, allUsable, false, 10)
+	if got := PickLeastUsedOf(cands, uOff, func(string) int64 { return 0 }); got != "ma_low001" {
+		t.Fatalf("avoidLow=false picked %q, want ma_low001", got)
+	}
+
+	// 3. AvoidLowQuota=true -> skips low and exhausted candidates when healthy candidate exists.
+	uOn := PreferHealthyCandidates("codex", cands, allUsable, true, 10)
+	if got := PickLeastUsedOf(cands, uOn, func(string) int64 { return 0 }); got != "ma_ok0001" {
+		t.Fatalf("avoidLow=true picked %q, want ma_ok0001", got)
+	}
+	if got := NextAfter(cands, "ma_exh001", nil, uOn); got != "ma_ok0001" {
+		t.Fatalf("NextAfter avoidLow=true picked %q, want ma_ok0001", got)
+	}
+
+	// 4. QuotaHealthUnknown (unprobed) is NOT skipped when competing with low-quota candidates.
+	candsWithUnk := []string{"ma_low001", "ma_unk001"}
+	uUnk := PreferHealthyCandidates("codex", candsWithUnk, allUsable, true, 10)
+	if got := PickLeastUsedOf(candsWithUnk, uUnk, func(string) int64 { return 0 }); got != "ma_unk001" {
+		t.Fatalf("unprobed candidate should not be skipped: got %q, want ma_unk001", got)
+	}
+
+	// 5. All usable candidates low -> gracefully falls back to picking one rather than returning empty.
+	allLow := []string{"ma_low001", "ma_exh001"}
+	uFallback := PreferHealthyCandidates("codex", allLow, allUsable, true, 10)
+	if got := PickLeastUsedOf(allLow, uFallback, func(string) int64 { return 0 }); got != "ma_low001" {
+		t.Fatalf("all-low fallback got %q, want ma_low001", got)
+	}
+}

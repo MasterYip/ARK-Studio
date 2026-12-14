@@ -56,7 +56,7 @@ final class NodeTopics {
     static void choose(BaseActivity a, String projectId, String uid, Runnable onChanged) {
         String pid = (projectId == null || projectId.trim().isEmpty()) ? a.session.projectId : projectId.trim();
         ArkClient client = pid.equals(a.session.projectId) ? a.api : a.api.forProject(pid);
-        a.call(() -> client.getFresh("/api/topics"), result -> {
+        a.call(com.masteryip.arkstudio.ui.Async.getFresh(client, "/api/topics"), result -> {
             List<JSONObject> topics = ResearchModel.rows(result.optJSONArray("items"));
             LinearLayout form = Ui.column(a), list = Ui.column(a);
             EditText search = Ui.input(a, a.getString(R.string.ni_topic_search), InputType.TYPE_CLASS_TEXT);
@@ -82,7 +82,7 @@ final class NodeTopics {
                             dialog.dismiss();
                             if (onChanged != null) onChanged.run();
                             else a.reload();
-                        }, error -> { row.setEnabled(true); a.toastError(error); });
+                        }, Async.enableOnFail(row, a));
                     });
                     list.addView(row);
                 }
@@ -123,7 +123,7 @@ final class NodeTopics {
                             if (projectId == null || projectId.equals(a.session.projectId)) {
                                 a.startActivity(ResearchActivity.topic(a, result.optString("uid")));
                             }
-                        }, error -> { save.setEnabled(true); a.toastError(error); });
+                        }, Async.enableOnFail(save, a));
             });
         });
         dialog.show();

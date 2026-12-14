@@ -382,5 +382,6 @@
     <string name="setp_about_issues">Issues &amp; feedback</string>
     <string name="setp_about_affiliations">Affiliations</string>
     <string name="prefs_auto_approval">Assistant auto-approval</string>
+    <string name="prefs_project_auto_approval_policy">Project auto-approval policy</string>
     <string name="aa_reduce_similar">Reduce similar pushes (auto-approve)</string>
 </resources>

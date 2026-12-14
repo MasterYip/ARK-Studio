@@ -15,10 +15,10 @@ import android.view.View;
 import android.widget.FrameLayout;
 import com.masteryip.arkstudio.model.WebRoutes;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.widget.NestedScrollView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.masteryip.arkstudio.api.ApiException;
@@ -114,7 +114,7 @@ public class ShellActivity extends BaseActivity {
         protected final LinearLayout content;
         protected boolean loaded;
         protected long lastLoadedAtMs;
-        protected final ScrollView scroll;
+        protected final NestedScrollView scroll;
         private int requestVersion;
         private boolean fetching;
         private int restoreScroll;
@@ -130,7 +130,7 @@ public class ShellActivity extends BaseActivity {
                 SimpleFeedCache.markStale();
                 load(true);
             });
-            scroll = new ScrollView(a);
+            scroll = new NestedScrollView(a);
             scroll.setFillViewport(true);
             content = Ui.column(a);
             content.setPadding(Ui.dp(a, 14), Ui.dp(a, 6), Ui.dp(a, 14), Ui.dp(a, 24));

@@ -2,14 +2,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package server
 
-// Assistant Auto-Approval & Bidirectional Preference Learning routes (Go only, T-0598 / D-0423 Option A):
+// Assistant Auto-Approval & Bidirectional Preference Learning routes (Go only,
+// T-0598 / D-0423 Option A + T-0663 Personal AI Agent Settings):
 //
+// Personal scope (works with or without an open project):
 //   GET    /api/auto-approval/config
 //   PATCH  /api/auto-approval/config
 //   GET    /api/auto-approval/preferences
 //   POST   /api/auto-approval/preferences
 //   PATCH  /api/auto-approval/preferences/{id}
 //   DELETE /api/auto-approval/preferences/{id}
+//
+// Project scope (bound to current project):
+//   GET    /api/auto-approval/project-policy
+//   PATCH  /api/auto-approval/project-policy
 //   POST   /api/auto-approval/preferences/suggest
 //   GET    /api/auto-approval/records
 //   POST   /api/auto-approval/evaluate
@@ -24,16 +30,18 @@ import (
 	"arkstudio/go/internal/autoapprove"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/org"
+	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/sqlitedb"
 	"arkstudio/go/internal/store"
 )
 
 const (
-	autoApprovalConfigPath      = "/api/auto-approval/config"
-	autoApprovalPrefsPath       = "/api/auto-approval/preferences"
-	autoApprovalPrefSuggestPath = "/api/auto-approval/preferences/suggest"
-	autoApprovalRecordsPath     = "/api/auto-approval/records"
-	autoApprovalEvaluatePath    = "/api/auto-approval/evaluate"
+	autoApprovalConfigPath        = "/api/auto-approval/config"
+	autoApprovalProjectPolicyPath = "/api/auto-approval/project-policy"
+	autoApprovalPrefsPath         = "/api/auto-approval/preferences"
+	autoApprovalPrefSuggestPath   = "/api/auto-approval/preferences/suggest"
+	autoApprovalRecordsPath       = "/api/auto-approval/records"
+	autoApprovalEvaluatePath      = "/api/auto-approval/evaluate"
 )
 
 var (
@@ -44,6 +52,7 @@ var (
 
 var autoApprovalRoutesGoOnly = []PortedRoute{
 	{"goonly:exact:" + autoApprovalConfigPath, "GET,HEAD,PATCH"},
+	{"goonly:exact:" + autoApprovalProjectPolicyPath, "GET,HEAD,PATCH"},
 	{"goonly:exact:" + autoApprovalPrefsPath, "GET,HEAD,POST"},
 	{"goonly:exact:" + autoApprovalPrefSuggestPath, "POST"},
 	{`goonly:regex:^/api/auto-approval/preferences/([^/]+)$`, "PATCH,DELETE"},
@@ -55,8 +64,17 @@ var autoApprovalRoutesGoOnly = []PortedRoute{
 
 func init() { GoOnlyRoutes = append(GoOnlyRoutes, autoApprovalRoutesGoOnly...) }
 
+// isPersonalAutoApprovalPath reports whether path operates on the caller's own
+// personal auto-approval settings (valid even when no project is open).
+func isPersonalAutoApprovalPath(path string) bool {
+	return path == autoApprovalConfigPath || path == autoApprovalPrefsPath || reAutoApprovalPref.MatchString(path)
+}
+
 func isAutoApprovalGetPath(path string) bool {
-	return path == autoApprovalConfigPath || path == autoApprovalPrefsPath || path == autoApprovalRecordsPath
+	return path == autoApprovalConfigPath ||
+		path == autoApprovalProjectPolicyPath ||
+		path == autoApprovalPrefsPath ||
+		path == autoApprovalRecordsPath
 }
 
 func isAutoApprovalPostPath(path string) bool {
@@ -68,7 +86,9 @@ func isAutoApprovalPostPath(path string) bool {
 }
 
 func isAutoApprovalPatchPath(path string) bool {
-	return path == autoApprovalConfigPath || reAutoApprovalPref.MatchString(path)
+	return path == autoApprovalConfigPath ||
+		path == autoApprovalProjectPolicyPath ||
+		reAutoApprovalPref.MatchString(path)
 }
 
 func isAutoApprovalDeletePath(path string) bool {
@@ -87,32 +107,137 @@ func toPyJSON(v any) any {
 	return out
 }
 
+func (c *reqCtx) personalAutoApproveUser() (string, error) {
+	if c.app.Auth() != nil {
+		user := normalizeHumanUser(c.actor())
+		if user == "" {
+			return "", apiErr(401, "Sign in required", "AUTH_REQUIRED")
+		}
+		return user, nil
+	}
+	return c.app.defaultAutoApproveUser(c.actor()), nil
+}
+
+func (c *reqCtx) canEditPersonalAutoApproval() bool {
+	if c.mobileSession != nil && strings.EqualFold(strings.TrimSpace(c.mobileSession.Permission), "read_only") {
+		return false
+	}
+	if c.token != nil && c.tokenBelow("write") {
+		return false
+	}
+	if c.app.Auth() != nil && normalizeHumanUser(c.actor()) == "" {
+		return false
+	}
+	return true
+}
+
+func (c *reqCtx) requirePersonalAutoApprovalWrite() (string, error) {
+	user, err := c.personalAutoApproveUser()
+	if err != nil {
+		return "", err
+	}
+	if !c.canEditPersonalAutoApproval() {
+		return "", apiErr(403, "Read-only session cannot change personal auto-approval settings", codeCapabilityForbidden)
+	}
+	return user, nil
+}
+
+func (c *reqCtx) optionalCurrentProject() *project.Project {
+	if c.routeProject != nil {
+		return c.routeProject
+	}
+	p, err := c.currentProject()
+	if err != nil || p == nil {
+		return nil
+	}
+	if c.app.Auth() != nil {
+		if _, err := c.require("read"); err != nil {
+			return nil
+		}
+	}
+	return p
+}
+
 func (c *reqCtx) autoApprovalGet(path string) error {
-	p, err := c.require("read")
-	if err != nil {
-		return err
-	}
-	st, err := c.app.AutoApprove.store.Load(p.Path)
-	if err != nil {
-		return err
-	}
 	switch path {
 	case autoApprovalConfigPath:
-		canEdit := c.requireAutoApprovalConfigEdit(p) == nil
+		user, err := c.personalAutoApproveUser()
+		if err != nil {
+			return err
+		}
+		pst := c.app.loadPersonalAutoApprove(c.ctx, user)
+		_, assistantInfo := c.app.personalAutoApproveModelConfig(c.ctx, user)
+		projPolicy := autoapprove.DefaultProjectPolicy()
+		canEditProject := false
+		if p := c.optionalCurrentProject(); p != nil {
+			projPolicy.Enabled = c.app.AutoApprove.store.ProjectEnabled(p.Path)
+			canEditProject = c.requireAutoApprovalConfigEdit(p) == nil
+		}
 		c.ok(pyjson.NewObject(
-			"config", toPyJSON(st.Config),
+			"scope", "personal",
+			"owner_user", user,
+			"config", toPyJSON(pst.Config),
 			"redlines", toPyJSON(autoapprove.RedlineCatalog()),
-			"can_edit", canEdit,
+			"can_edit", c.canEditPersonalAutoApproval(),
+			"assistant", assistantInfo,
+			"project_policy", pyjson.NewObject(
+				"enabled", projPolicy.Enabled,
+				"can_edit", canEditProject,
+			),
 		))
 		return nil
-	case autoApprovalPrefsPath:
-		c.ok(pyjson.NewObject("preferences", toPyJSON(st.Preferences)))
+
+	case autoApprovalProjectPolicyPath:
+		p, err := c.require("read")
+		if err != nil {
+			return err
+		}
+		pol := autoapprove.ProjectPolicy{Enabled: c.app.AutoApprove.store.ProjectEnabled(p.Path)}
+		c.ok(pyjson.NewObject(
+			"project_policy", toPyJSON(pol),
+			"can_edit", c.requireAutoApprovalConfigEdit(p) == nil,
+		))
 		return nil
+
+	case autoApprovalPrefsPath:
+		user, err := c.personalAutoApproveUser()
+		if err != nil {
+			return err
+		}
+		pst := c.app.loadPersonalAutoApprove(c.ctx, user)
+		c.ok(pyjson.NewObject(
+			"scope", "personal",
+			"owner_user", user,
+			"preferences", toPyJSON(pst.Preferences),
+		))
+		return nil
+
 	case autoApprovalRecordsPath:
+		p, err := c.require("read")
+		if err != nil {
+			return err
+		}
+		user, err := c.personalAutoApproveUser()
+		if err != nil {
+			return err
+		}
+		pst := c.app.loadPersonalAutoApprove(c.ctx, user)
+		st, err := c.app.AutoApprove.store.Load(p.Path)
+		if err != nil {
+			return err
+		}
+		projPolicy := st.EffectiveProjectPolicy()
 		limit := int(c.qInt("limit", 80, 1, 200))
 		statusFilter := strings.ToLower(strings.TrimSpace(c.query.First("status", "")))
 		filtered := make([]autoapprove.Record, 0, len(st.Records))
 		for _, r := range st.Records {
+			// Isolate records to the current user (legacy records with empty OwnerUser remain readable).
+			if r.OwnerUser != "" && !strings.EqualFold(r.OwnerUser, user) {
+				continue
+			}
+			if !autoapprove.IsShadowRecordActive(pst.Config, projPolicy, r) {
+				continue
+			}
 			if statusFilter != "" && strings.ToLower(r.Status) != statusFilter {
 				continue
 			}
@@ -122,8 +247,10 @@ func (c *reqCtx) autoApprovalGet(path string) error {
 			}
 		}
 		c.ok(pyjson.NewObject(
+			"owner_user", user,
 			"records", toPyJSON(filtered),
-			"config", toPyJSON(st.Config),
+			"config", toPyJSON(pst.Config),
+			"project_policy", toPyJSON(projPolicy),
 		))
 		return nil
 	}
@@ -131,23 +258,18 @@ func (c *reqCtx) autoApprovalGet(path string) error {
 }
 
 func (c *reqCtx) autoApprovalPatch(path string) error {
-	p := c.routeProject
-	if p == nil {
-		var err error
-		if p, err = c.require("write"); err != nil {
-			return err
-		}
-	}
 	body := c.body
 	if body == nil {
 		body = pyjson.NewObject()
 	}
 
 	if path == autoApprovalConfigPath {
-		if err := c.requireAutoApprovalConfigEdit(p); err != nil {
+		user, err := c.requirePersonalAutoApprovalWrite()
+		if err != nil {
 			return err
 		}
-		cfg, err := c.app.AutoApprove.store.UpdateConfig(p.Path, func(cfg *autoapprove.Config) {
+		pst, err := c.app.mutatePersonalAutoApprove(c.ctx, user, func(st *autoapprove.PersonalState) error {
+			cfg := &st.Config
 			if v, ok := body.Get("mode"); ok && v != nil {
 				cfg.Mode = pyjson.Str(v)
 			}
@@ -166,6 +288,9 @@ func (c *reqCtx) autoApprovalPatch(path string) error {
 					cfg.MaxConsecutiveAuto = n
 				}
 			}
+			if v, ok := body.Get("scope_mode"); ok && v != nil {
+				cfg.ScopeMode = pyjson.Str(v)
+			}
 			if v, ok := body.Get("allowed_kinds"); ok {
 				if obj, ok := v.(*pyjson.Object); ok {
 					if x, has := obj.Get("plan_approval"); has {
@@ -179,39 +304,83 @@ func (c *reqCtx) autoApprovalPatch(path string) error {
 					}
 				}
 			}
+			return nil
 		})
 		if err != nil {
 			return err
 		}
-		if cfg.Mode != autoapprove.ModeAuto {
+		curProjPath := ""
+		if p := c.optionalCurrentProject(); p != nil {
+			curProjPath = p.Path
+			_ = p.Store.LogActivity(c.ctx, c.writeActor(), "assistant.auto_approve.config", nil,
+				pyjson.NewObject("owner_user", user, "mode", pst.Config.Mode, "threshold", int64(pst.Config.Threshold),
+					"cooldown_sec", int64(pst.Config.CooldownSec), "scope_mode", pst.Config.ScopeMode))
+		}
+		c.app.reconcileUserConfigChange(curProjPath, user, pst.Config)
+		_, assistantInfo := c.app.personalAutoApproveModelConfig(c.ctx, user)
+		c.ok(pyjson.NewObject(
+			"scope", "personal",
+			"owner_user", user,
+			"config", toPyJSON(pst.Config),
+			"assistant", assistantInfo,
+		))
+		return nil
+	}
+
+	if path == autoApprovalProjectPolicyPath {
+		p := c.routeProject
+		if p == nil {
+			var err error
+			if p, err = c.require("write"); err != nil {
+				return err
+			}
+		}
+		if err := c.requireAutoApprovalConfigEdit(p); err != nil {
+			return err
+		}
+		enabled := true
+		if v, ok := body.Get("enabled"); ok && v != nil {
+			enabled = pyjson.Truthy(v)
+		}
+		pol, err := c.app.AutoApprove.store.SetProjectEnabled(p.Path, enabled)
+		if err != nil {
+			return err
+		}
+		if !pol.Enabled {
 			c.app.cancelPendingCooldownsForProject(p.Path)
 		}
-		_ = p.Store.LogActivity(c.ctx, c.writeActor(), "assistant.auto_approve.config", nil,
-			pyjson.NewObject("mode", cfg.Mode, "threshold", int64(cfg.Threshold), "cooldown_sec", int64(cfg.CooldownSec)))
-		c.ok(pyjson.NewObject("config", toPyJSON(cfg)))
+		_ = p.Store.LogActivity(c.ctx, c.writeActor(), "assistant.auto_approve.project_policy", nil,
+			pyjson.NewObject("enabled", pol.Enabled))
+		c.ok(pyjson.NewObject("project_policy", toPyJSON(pol)))
 		return nil
 	}
 
 	if m := reAutoApprovalPref.FindStringSubmatch(path); m != nil {
-		if err := c.requireCap(org.CapEditGraph); err != nil {
+		user, err := c.requirePersonalAutoApprovalWrite()
+		if err != nil {
 			return err
 		}
 		id := m[1]
-		pref, all, err := c.app.AutoApprove.store.UpdatePreference(p.Path, id, func(pref *autoapprove.Preference) {
-			if v, ok := body.Get("rule_text"); ok && v != nil {
-				pref.RuleText = pyjson.Str(v)
-			}
-			if v, ok := body.Get("polarity"); ok && v != nil {
-				pref.Polarity = pyjson.Str(v)
-			}
-			if v, ok := body.Get("enabled"); ok && v != nil {
-				pref.Enabled = pyjson.Truthy(v)
-			}
-			if v, ok := body.Get("match"); ok {
-				if obj, ok := v.(*pyjson.Object); ok {
-					pref.Match = decodePreferenceMatch(obj)
+		var updated autoapprove.Preference
+		pst, err := c.app.mutatePersonalAutoApprove(c.ctx, user, func(st *autoapprove.PersonalState) error {
+			var perr error
+			updated, perr = autoapprove.PatchPersonalPreference(st, id, func(pref *autoapprove.Preference) {
+				if v, ok := body.Get("rule_text"); ok && v != nil {
+					pref.RuleText = pyjson.Str(v)
 				}
-			}
+				if v, ok := body.Get("polarity"); ok && v != nil {
+					pref.Polarity = pyjson.Str(v)
+				}
+				if v, ok := body.Get("enabled"); ok && v != nil {
+					pref.Enabled = pyjson.Truthy(v)
+				}
+				if v, ok := body.Get("match"); ok {
+					if obj, ok := v.(*pyjson.Object); ok {
+						pref.Match = decodePreferenceMatch(obj)
+					}
+				}
+			})
+			return perr
 		})
 		if err != nil {
 			if errIsNotFound(err) {
@@ -219,52 +388,44 @@ func (c *reqCtx) autoApprovalPatch(path string) error {
 			}
 			return err
 		}
-		c.ok(pyjson.NewObject("preference", toPyJSON(pref), "preferences", toPyJSON(all)))
+		c.ok(pyjson.NewObject("preference", toPyJSON(updated), "preferences", toPyJSON(pst.Preferences)))
 		return nil
 	}
 	return apiErr(404, "Unknown endpoint: "+path, "")
 }
 
 func (c *reqCtx) autoApprovalDelete(path string) error {
-	p := c.routeProject
-	if p == nil {
-		var err error
-		if p, err = c.require("write"); err != nil {
-			return err
-		}
-	}
-	if err := c.requireCap(org.CapEditGraph); err != nil {
-		return err
-	}
 	m := reAutoApprovalPref.FindStringSubmatch(path)
 	if m == nil {
 		return apiErr(404, "Unknown endpoint: "+path, "")
 	}
+	user, err := c.requirePersonalAutoApprovalWrite()
+	if err != nil {
+		return err
+	}
 	id := m[1]
-	all, err := c.app.AutoApprove.store.DeletePreference(p.Path, id)
+	pst, err := c.app.mutatePersonalAutoApprove(c.ctx, user, func(st *autoapprove.PersonalState) error {
+		return autoapprove.RemovePersonalPreference(st, id)
+	})
 	if err != nil {
 		if errIsNotFound(err) {
 			return apiErr(404, "Preference not found: "+id, "")
 		}
 		return err
 	}
-	c.ok(pyjson.NewObject("deleted", id, "preferences", toPyJSON(all)))
+	c.ok(pyjson.NewObject("deleted", id, "preferences", toPyJSON(pst.Preferences)))
 	return nil
 }
 
 func (c *reqCtx) autoApprovalPost(path string) error {
-	p, err := c.require("write")
-	if err != nil {
-		return err
-	}
 	body := c.body
 	if body == nil {
 		body = pyjson.NewObject()
 	}
 
-	switch {
-	case path == autoApprovalPrefsPath:
-		if err := c.requireCap(org.CapEditGraph); err != nil {
+	if path == autoApprovalPrefsPath {
+		user, err := c.requirePersonalAutoApprovalWrite()
+		if err != nil {
 			return err
 		}
 		ruleText := optStr(body, "rule_text")
@@ -279,22 +440,39 @@ func (c *reqCtx) autoApprovalPost(path string) error {
 		if obj, ok := body.Value("match").(*pyjson.Object); ok {
 			match = decodePreferenceMatch(obj)
 		}
-		pref, all, err := c.app.AutoApprove.store.CreatePreference(p.Path, autoapprove.Preference{
-			Polarity:  optStr(body, "polarity"),
-			RuleText:  ruleText,
-			SourceUID: optStr(body, "source_uid"),
-			Match:     match,
-			Enabled:   enabled,
+		var pref autoapprove.Preference
+		pst, err := c.app.mutatePersonalAutoApprove(c.ctx, user, func(st *autoapprove.PersonalState) error {
+			pref = autoapprove.AddPersonalPreference(st, autoapprove.Preference{
+				Polarity:  optStr(body, "polarity"),
+				RuleText:  ruleText,
+				SourceUID: optStr(body, "source_uid"),
+				Match:     match,
+				Enabled:   enabled,
+			})
+			return nil
 		})
 		if err != nil {
 			return err
 		}
-		_ = p.Store.LogActivity(c.ctx, c.writeActor(), "assistant.auto_approve.preference", nil,
-			pyjson.NewObject("id", pref.ID, "polarity", pref.Polarity, "source_uid", pref.SourceUID))
-		c.ok(pyjson.NewObject("preference", toPyJSON(pref), "preferences", toPyJSON(all)))
+		if p := c.optionalCurrentProject(); p != nil {
+			_ = p.Store.LogActivity(c.ctx, c.writeActor(), "assistant.auto_approve.preference", nil,
+				pyjson.NewObject("owner_user", user, "id", pref.ID, "polarity", pref.Polarity, "source_uid", pref.SourceUID))
+		}
+		c.ok(pyjson.NewObject("preference", toPyJSON(pref), "preferences", toPyJSON(pst.Preferences)))
 		return nil
+	}
 
+	p, err := c.require("write")
+	if err != nil {
+		return err
+	}
+
+	switch {
 	case path == autoApprovalPrefSuggestPath:
+		user, err := c.personalAutoApproveUser()
+		if err != nil {
+			return err
+		}
 		uid := optStr(body, "uid")
 		reviewID := optStr(body, "review_id")
 		ref := uid
@@ -306,15 +484,11 @@ func (c *reqCtx) autoApprovalPost(path string) error {
 		if ref == "" {
 			return apiErr(400, "uid or review_id is required", "")
 		}
-		st, err := c.app.AutoApprove.store.Load(p.Path)
+		pst := c.app.loadPersonalAutoApprove(c.ctx, user)
+		cand, _, err := c.app.buildAutoApproveCandidate(c.ctx, p, kind, ref, pst.Config)
 		if err != nil {
 			return err
 		}
-		cand, _, err := c.app.buildAutoApproveCandidate(c.ctx, p, kind, ref, st.Config)
-		if err != nil {
-			return err
-		}
-		// Allow suggesting a preference even if the unit is no longer waiting (e.g. from feed/history).
 		if cand.TargetRef == "" && kind == "unit" {
 			u, uerr := p.Store.GetUnit(c.ctx, ref)
 			if uerr != nil {
@@ -331,6 +505,7 @@ func (c *reqCtx) autoApprovalPost(path string) error {
 				Body:       optStr(u, "body"),
 				Tags:       tags,
 				Branches:   extractBranches(tags),
+				Assignee:   optStr(u, "assignee"),
 			}
 		}
 		ruleText, match := autoapprove.SuggestPreference(cand)
@@ -350,11 +525,15 @@ func (c *reqCtx) autoApprovalPost(path string) error {
 		if err := c.requireCap(org.CapEditGraph); err != nil {
 			return err
 		}
+		user, err := c.requirePersonalAutoApprovalWrite()
+		if err != nil {
+			return err
+		}
 		uid := optStr(body, "uid")
 		reviewID := optStr(body, "review_id")
 		records := []autoapprove.Record{}
 		if uid != "" {
-			rec, err := c.app.evaluateAutoApproveTarget(c.ctx, p, "unit", uid, c.actor(), true)
+			rec, err := c.app.evaluateAutoApproveTarget(c.ctx, p, "unit", uid, user, "", true)
 			if err != nil {
 				return err
 			}
@@ -362,7 +541,7 @@ func (c *reqCtx) autoApprovalPost(path string) error {
 				records = append(records, *rec)
 			}
 		} else if reviewID != "" {
-			rec, err := c.app.evaluateAutoApproveTarget(c.ctx, p, "review_group", reviewID, c.actor(), true)
+			rec, err := c.app.evaluateAutoApproveTarget(c.ctx, p, "review_group", reviewID, user, "", true)
 			if err != nil {
 				return err
 			}
@@ -390,7 +569,7 @@ func (c *reqCtx) autoApprovalPost(path string) error {
 				} else if card.Kind == "decision" {
 					kind = "decision"
 				}
-				rec, err := c.app.evaluateAutoApproveTarget(c.ctx, p, kind, card.Ref, c.actor(), true)
+				rec, err := c.app.evaluateAutoApproveTarget(c.ctx, p, kind, card.Ref, user, "", true)
 				if err == nil && rec != nil {
 					records = append(records, *rec)
 				}
@@ -403,8 +582,12 @@ func (c *reqCtx) autoApprovalPost(path string) error {
 		if err := c.requireCap(org.CapEditGraph); err != nil {
 			return err
 		}
+		user, err := c.requirePersonalAutoApprovalWrite()
+		if err != nil {
+			return err
+		}
 		id := reAutoApprovalRecordCancel.FindStringSubmatch(path)[1]
-		rec, err := c.app.cancelAutoApproveRecord(p, id)
+		rec, err := c.app.cancelAutoApproveRecord(c.ctx, p, id, user)
 		if err != nil {
 			if errIsNotFound(err) {
 				return apiErr(404, "Record not found: "+id, "")
@@ -418,10 +601,14 @@ func (c *reqCtx) autoApprovalPost(path string) error {
 		if err := c.requireCap(org.CapEditGraph); err != nil {
 			return err
 		}
+		user, err := c.requirePersonalAutoApprovalWrite()
+		if err != nil {
+			return err
+		}
 		id := reAutoApprovalRecordUndo.FindStringSubmatch(path)[1]
 		reason := optStr(body, "reason")
 		restoreStatus := optStr(body, "restore_status")
-		rec, negPref, demoted, err := c.app.undoAutoApproveRecord(c.ctx, p, id, reason, restoreStatus, c.actor(), c.writeActor())
+		rec, negPref, demoted, err := c.app.undoAutoApproveRecord(c.ctx, p, id, reason, restoreStatus, user, c.writeActor())
 		if err != nil {
 			if errIsNotFound(err) {
 				return apiErr(404, "Record not found: "+id, "")

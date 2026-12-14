@@ -107,8 +107,8 @@ final class WorkspaceImport {
             apply.setEnabled(false);
             preview.setEnabled(false);
             path.setEnabled(false);
-            Async.run(a,() -> a.api.post("/api/import/infohub", new JSONObject().put("path",value)
-                    .put("mode",selected).put("update",replace)),data -> {
+            Async.run(a, Async.postKv(a.api, "/api/import/infohub", "path", value,
+                    "mode", selected, "update", replace), data -> {
                 dialog.dismiss();
                 a.toast(a.getString(R.string.wi_done,data.optInt("imported"),data.optInt("skipped"),data.optInt("links")));
                 a.refreshNow();

@@ -47,11 +47,11 @@ final class NodeAttachments {
                 String value=kind.getText().toString().trim();
                 String format=value.isEmpty() ? (href.matches("(?i).*\\.(png|webp|jpe?g|gif|svg)([?#].*)?") ? "image" : "link") : value;
                 submit.setEnabled(false);
-                Async.run(a, () -> a.api.post("/api/media",new JSONObject().put("unit",a.uid)
-                        .put("url",href).put("kind",format).put("caption",description)), result -> {
+                Async.run(a, Async.postKv(a.api, "/api/media", "unit", a.uid,
+                        "url", href, "kind", format, "caption", description), result -> {
                     dialog.dismiss();
                     a.changed();
-                }, error -> { submit.setEnabled(true); a.toastError(error); });
+                }, Async.enableOnFail(submit, a));
             });
         });
         dialog.show();

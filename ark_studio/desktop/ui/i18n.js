@@ -3,6 +3,12 @@
 // Strings of the bundled desktop pages (English, Simplified Chinese).
 const EN = {
   "settings.window_title": "ARK Studio · App settings",
+  "nav.aria": "Settings navigation",
+  "nav.group.connection": "Connection & Server",
+  "nav.group.app": "App & Network",
+  "nav.group.about": "About",
+  "nav.trusted": "Trusted folders",
+  "nav.about_updates": "Version & updates",
   "scope.title": "Settings of this app",
   "scope.lead": "Servers, start-up, data and updates of ARK Studio on this computer. Project, personal and admin settings belong to each ARK server: open them from Settings in ARK.",
   "scope.open_web": "Open the settings of this computer's ARK",
@@ -172,6 +178,12 @@ const EN = {
 
 const ZH = {
   "settings.window_title": "ARK Studio · 应用设置",
+  "nav.aria": "设置导航",
+  "nav.group.connection": "连接与服务器",
+  "nav.group.app": "应用与网络",
+  "nav.group.about": "关于",
+  "nav.trusted": "信任文件夹",
+  "nav.about_updates": "版本与更新",
   "scope.title": "此应用的设置",
   "scope.lead": "本机 ARK Studio 的服务器、启动、数据和更新。项目、个人和管理设置属于各个 ARK 服务器，在 ARK 页面的「设置」里打开。",
   "scope.open_web": "打开本机 ARK 的设置",
@@ -349,4 +361,5 @@ export function t(key, vars = {}) {
 export function applyI18n(root = document) {
   document.documentElement.lang = table === ZH ? "zh-CN" : "en";
   for (const el of root.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+  for (const el of root.querySelectorAll("[data-i18n-aria-label]")) el.setAttribute("aria-label", t(el.dataset.i18nAriaLabel));
 }

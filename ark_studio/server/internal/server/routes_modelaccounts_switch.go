@@ -9,12 +9,13 @@ package server
 // server's own setup.
 
 import (
+	"math"
 	"strings"
 	"time"
 
 	"arkstudio/go/internal/compat/pyjson"
-
 	"arkstudio/go/internal/compat/pyos"
+	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/modelaccounts"
 	"arkstudio/go/internal/providers"
 	"arkstudio/go/internal/sessions"
@@ -87,7 +88,28 @@ func (c *reqCtx) modelAccountSwitch(actor, platform, current string, tried []str
 	if p.Mode != modelaccounts.SwitchAuto {
 		return p.Mode, "", ""
 	}
-	next := modelaccounts.NextAfter(d.Candidates(platform), current, tried, c.accountUsable(d, actor, platform))
+	candidates := d.Candidates(platform)
+	baseUsable := c.accountUsable(d, actor, platform)
+	skip := map[string]bool{}
+	cur := current
+	if cur == "" {
+		cur = modelaccounts.AccountServer
+	}
+	skip[cur] = true
+	for _, id := range tried {
+		if id == "" {
+			id = modelaccounts.AccountServer
+		}
+		skip[id] = true
+	}
+	eligible := make([]string, 0, len(candidates))
+	for _, id := range candidates {
+		if !skip[id] {
+			eligible = append(eligible, id)
+		}
+	}
+	usable := modelaccounts.PreferHealthyCandidates(platform, eligible, baseUsable, p.AvoidLowQuota, modelaccounts.EffectiveLowQuotaThreshold(p))
+	next := modelaccounts.NextAfter(candidates, current, tried, usable)
 	label := ""
 	if a, ok := d.Find(next); ok {
 		label = a.Label
@@ -118,6 +140,7 @@ func (c *reqCtx) modelAccountPick(actor, platform string) string {
 		}
 		return anyUsable(id)
 	}
+	usable = modelaccounts.PreferHealthyCandidates(platform, candidates, usable, p.AvoidLowQuota, modelaccounts.EffectiveLowQuotaThreshold(p))
 	switch p.NewSessions {
 	case modelaccounts.PickRoundRobin:
 		return modelaccounts.PickRoundRobinOf(platform, candidates, usable)
@@ -151,7 +174,7 @@ func (c *reqCtx) modelAccountServer(platform string) *modelaccounts.Launch {
 
 func policyPublic(p modelaccounts.SwitchPolicy) *pyjson.Object {
 	return pyjson.NewObject("mode", p.Mode, "order", anyStrings(p.Order), "exclude", anyStrings(p.Exclude),
-		"new_sessions", p.NewSessions)
+		"new_sessions", p.NewSessions, "avoid_low_quota", p.AvoidLowQuota, "low_quota_threshold", int64(p.LowQuotaThreshold))
 }
 
 func anyStrings(in []string) []any {
@@ -169,7 +192,10 @@ func switchingPublic(d modelaccounts.Data) *pyjson.Object {
 	for _, h := range modelaccounts.Harnesses {
 		eff := d.SwitchFor(h)
 		out.Set(h, policyPublic(d.Switching[h]).Set("effective_mode", eff.Mode).
-			Set("effective_new_sessions", eff.NewSessions).Set("candidates", anyStrings(d.Candidates(h))))
+			Set("effective_new_sessions", eff.NewSessions).
+			Set("effective_avoid_low_quota", eff.AvoidLowQuota).
+			Set("effective_low_quota_threshold", int64(modelaccounts.EffectiveLowQuotaThreshold(eff))).
+			Set("candidates", anyStrings(d.Candidates(h))))
 	}
 	return out
 }
@@ -206,7 +232,7 @@ func serverProxy(d modelaccounts.Data, harness string) (string, bool) {
 // ---------------------------------------------------------------- settings
 
 // applySwitching applies {default?: policy, <harness>?: policy} (a policy
-// is {mode, order, exclude, new_sessions}; null clears it).
+// is {mode, order, exclude, new_sessions, avoid_low_quota, low_quota_threshold}; null clears it).
 func applySwitching(d *modelaccounts.Data, wanted *pyjson.Object) error {
 	for _, key := range wanted.Keys() {
 		raw := wanted.Value(key)
@@ -216,6 +242,16 @@ func applySwitching(d *modelaccounts.Data, wanted *pyjson.Object) error {
 			p.NewSessions = pyjson.Str(orEmpty(obj.Value("new_sessions")))
 			p.Order = stringsFrom(obj.Value("order"))
 			p.Exclude = stringsFrom(obj.Value("exclude"))
+			if v, ok := obj.Get("avoid_low_quota"); ok {
+				p.AvoidLowQuota = pyBoolArg(v)
+			}
+			if v, ok := obj.Get("low_quota_threshold"); ok && v != nil {
+				n, okNum := pytext.FloatValue(v)
+				if !okNum || math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
+					return &modelaccounts.Error{Message: "Low-quota threshold must be an integer between 0 and 50.", Status: 400, Code: "MODEL_ACCOUNT_SWITCH"}
+				}
+				p.LowQuotaThreshold = int(n)
+			}
 		} else if raw != nil {
 			return &modelaccounts.Error{Message: "A switching policy is an object.", Status: 400, Code: "MODEL_ACCOUNT_SWITCH"}
 		}
@@ -234,7 +270,7 @@ func applySwitching(d *modelaccounts.Data, wanted *pyjson.Object) error {
 		if d.Switching == nil {
 			d.Switching = map[string]modelaccounts.SwitchPolicy{}
 		}
-		if p.Mode == "" && p.NewSessions == "" && len(p.Order) == 0 && len(p.Exclude) == 0 {
+		if p.Mode == "" && p.NewSessions == "" && len(p.Order) == 0 && len(p.Exclude) == 0 && !p.AvoidLowQuota && p.LowQuotaThreshold == 0 {
 			delete(d.Switching, key)
 		} else {
 			d.Switching[key] = p

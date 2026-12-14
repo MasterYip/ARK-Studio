@@ -43,9 +43,11 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
+	"arkstudio/go/internal/modelaccounts"
 	"arkstudio/go/internal/sessionstart"
 )
 
@@ -274,11 +276,15 @@ func geminiResultOutcome(obj *pyjson.Object) (string, string) {
 func (m *Manager) observeGemini(s *Session, stream, text string) {
 	m.mu.Lock()
 	gemini := strOr(s.Meta.Value("platform")) == "gemini"
+	acctID := strOr(s.Meta.Value("model_account"))
 	m.mu.Unlock()
 	if !gemini {
 		return
 	}
 	if stream == "stderr" {
+		if isQuotaOrRateLimitError(text) {
+			noteLiveQuotaCooldown(modelaccounts.HarnessGemini, acctID, text, time.Time{})
+		}
 		if geminiStderrKind(text) != "error" {
 			return
 		}
@@ -315,6 +321,12 @@ func (m *Manager) observeGemini(s *Session, stream, text string) {
 			m.saveLocked(s)
 		}
 		m.mu.Unlock()
+		if outcome == "error" {
+			noteLiveQuotaCooldown(modelaccounts.HarnessGemini, acctID, geminiResultQuotaText(obj, reason), time.Time{})
+		}
+		if stats, ok := obj.Value("stats").(*pyjson.Object); ok && stats != nil {
+			invalidateSessionUsageCache(s.ID)
+		}
 	}
 }
 

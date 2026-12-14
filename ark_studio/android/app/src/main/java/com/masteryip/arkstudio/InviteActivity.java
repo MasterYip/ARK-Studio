@@ -90,10 +90,7 @@ public final class InviteActivity extends BaseActivity {
                                                     ShellActivity.intent(
                                                             this, ShellActivity.TAB_HOME));
                                         },
-                                        error -> {
-                                            join.setEnabled(true);
-                                            toastError(error);
-                                        });
+                                        com.masteryip.arkstudio.ui.Async.enableOnFail(join, this));
                             });
                 },
                 this::showError);

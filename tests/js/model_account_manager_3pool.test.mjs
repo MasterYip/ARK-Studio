@@ -16,9 +16,12 @@ import {
   groupAccountsByHarness,
   effectiveResolutionEntries,
   effectiveResolutionText,
+} from "../../ark_studio/web/js/model-accounts-model.js";
+import {
   projectDefaultChoices,
   unboundServerAccounts,
-} from "../../ark_studio/web/js/model-accounts-model.js";
+  projectModelAccountsSectionVisibility,
+} from "../../ark_studio/web/js/model-accounts-project-model.js";
 import { EN } from "../../ark_studio/web/js/i18n-en.js";
 import { ZH } from "../../ark_studio/web/js/i18n-zh.js";
 import { SERVER_EN } from "../../ark_studio/web/js/i18n_server.js";
@@ -270,6 +273,7 @@ test("D-0402 / D-0403 UI contracts, legacy retirement, and MODEL_ACCOUNT_REQUIRE
   assert.doesNotMatch(panelSrc, /model_accounts\.project_default["']/, "Server panel must not offer cross-scope set-project-default menu action");
   assert.match(panelSrc, /defaultInCount\(account\)/);
   assert.match(panelSrc, /unboundServerAccounts\(data\)/);
+  assert.match(panelSrc, /projectModelAccountsSectionVisibility\(data,\s*harnesses\)/);
   assert.match(panelSrc, /data-project-owned-accounts/);
   assert.match(panelSrc, /data-project-bound-accounts/);
   assert.match(panelSrc, /data-pools-independent-hint/);
@@ -319,4 +323,49 @@ test("bilingual EN and ZH i18n dictionaries maintain exact key parity", () => {
   const sZhKeys = new Set(Object.keys(SERVER_ZH));
   assert.deepEqual([...sEnKeys].filter((k) => !sZhKeys.has(k)), []);
   assert.deepEqual([...sZhKeys].filter((k) => !sEnKeys.has(k)), []);
+});
+
+test("T-0667 projectModelAccountsSectionVisibility hides empty defaults & bound server shells", () => {
+  // 1. Completely empty project (single-user / no server shared accounts): both hidden
+  assert.deepEqual(projectModelAccountsSectionVisibility({
+    can_edit: true,
+    bound_server_accounts: [],
+    available_server_accounts: [],
+    project_owned_accounts: [],
+    defaults: {},
+  }), { showProjectDefaults: false, showBoundServer: false });
+
+  // 2. Unbound server shared account exists: admin sees bound section (+ bind picker), non-editor does not
+  assert.deepEqual(projectModelAccountsSectionVisibility({
+    can_edit: true,
+    bound_server_accounts: [],
+    available_server_accounts: [{ id: "ma_s1", label: "Team Claude", harness: "claude", scope: "server", bound: false }],
+    project_owned_accounts: [],
+    defaults: {},
+  }), { showProjectDefaults: false, showBoundServer: true });
+  assert.deepEqual(projectModelAccountsSectionVisibility({
+    can_edit: false,
+    bound_server_accounts: [],
+    available_server_accounts: [{ id: "ma_s1", label: "Team Claude", harness: "claude", scope: "server", bound: false }],
+    project_owned_accounts: [],
+    defaults: {},
+  }), { showProjectDefaults: false, showBoundServer: false });
+
+  // 3. Bound server account exists: both project defaults and bound server sections show
+  assert.deepEqual(projectModelAccountsSectionVisibility({
+    can_edit: false,
+    bound_server_accounts: [{ id: "ma_s1", label: "Team Claude", harness: "claude", scope: "server" }],
+    available_server_accounts: [],
+    project_owned_accounts: [],
+    defaults: {},
+  }), { showProjectDefaults: true, showBoundServer: true });
+
+  // 4. Project-owned account exists (no server accounts): project defaults shows, bound server stays hidden
+  assert.deepEqual(projectModelAccountsSectionVisibility({
+    can_edit: true,
+    bound_server_accounts: [],
+    available_server_accounts: [],
+    project_owned_accounts: [{ id: "ma_p1", label: "Proj Key", harness: "codex", scope: "project" }],
+    defaults: {},
+  }), { showProjectDefaults: true, showBoundServer: false });
 });

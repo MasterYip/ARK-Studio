@@ -35,7 +35,8 @@ import org.json.JSONObject;
 import java.util.List;
 
 /**
- * Project -> Agents -> Assistant Auto-Approval native settings section (T-0602 / T-0598).
+ * Personal -> My coding agents -> Assistant Auto-Approval & Project -> Agents -> Project
+ * Auto-Approval Policy native settings section (T-0602 / T-0598 / T-0663 / T-0666).
  * Uses zero-lambda single dispatchers to stay lean on DEX classes and bytes.
  */
 final class SettingsAutoApprovalSection implements View.OnClickListener,
@@ -45,6 +46,7 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
     private Config currentConfig;
     private boolean canEditPolicy;
     private boolean isStandalone;
+    private boolean projectPolicyOnly;
     private LinearLayout hostContainer;
     private TextView thresholdValueView;
 
@@ -55,6 +57,10 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
 
     private String tr(String z, String e) {
         return zh ? z : e;
+    }
+
+    private boolean hasProject() {
+        return a.session != null && a.session.projectId != null && !a.session.projectId.isEmpty();
     }
 
     private void addSegmentRow(LinearLayout card, String[] labels, String prefix, String[] values, String active) {
@@ -70,33 +76,39 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
         card.addView(row, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
     }
 
-    void renderStandalone() {
-        if (UiModeStore.isSimpleMode(a, a.session)) {
+    void renderStandalone() { renderEntry(true, false); }
+    void renderCard() { renderEntry(false, false); }
+    void renderProjectPolicyStandalone() { renderEntry(true, true); }
+    void renderProjectPolicyCard() { renderEntry(false, true); }
+
+    private void renderEntry(boolean standalone, boolean policyOnly) {
+        if (standalone && UiModeStore.isSimpleMode(a, a.session)) {
             a.doneRefreshing();
             SettingsUi.infoNote(a, a.content, AutoApprovalModel.tr(zh,
                     "简单模式隐藏此项，请切换高级模式配置。",
                     "Hidden in Simple Mode. Switch to Advanced mode."));
             return;
         }
-        isStandalone = true;
-        mountSlot();
-        runTask(Task.LOAD, a.generation, true, null, null, null);
-    }
-
-    void renderCard() {
-        isStandalone = false;
-        mountSlot();
-        runTask(Task.LOAD, a.generation, false, null, null, null);
-    }
-
-    private void mountSlot() {
+        isStandalone = standalone;
+        projectPolicyOnly = policyOnly;
         hostContainer = Ui.column(a);
         a.content.addView(hostContainer, Ui.lp(Ui.MATCH, Ui.WRAP));
+        runTask(policyOnly ? Task.LOAD_POLICY : Task.LOAD, a.generation, standalone, null, null, null);
     }
 
     private void refreshInPlace() {
         if (a.isFinishing() || a.isDestroyed()) return;
-        runTask(Task.LOAD, a.generation, isStandalone, null, null, null);
+        runTask(projectPolicyOnly ? Task.LOAD_POLICY : Task.LOAD, a.generation, isStandalone, null, null, null);
+    }
+
+    private void replaceSlot(LinearLayout prev, LinearLayout fresh) {
+        int idx = prev != null ? a.content.indexOfChild(prev) : -1;
+        if (idx >= 0) {
+            a.content.removeViewAt(idx);
+            a.content.addView(fresh, idx, Ui.lp(Ui.MATCH, Ui.WRAP));
+        } else {
+            a.content.addView(fresh, Ui.lp(Ui.MATCH, Ui.WRAP));
+        }
     }
 
     private LinearLayout sectionCard(
@@ -118,20 +130,12 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
 
     private static final class Task implements Async.Work<JSONObject>, Async.Done<JSONObject>,
             Async.Failed, DialogInterface.OnShowListener, View.OnClickListener {
-        static final int LOAD = 1;
-        static final int PATCH = 2;
-        static final int POST = 3;
-        static final int DELETE = 4;
-        static final int EVAL = 5;
-        static final int DIALOG = 6;
-
+        static final int LOAD = 1, PATCH = 2, POST = 3, DELETE = 4, EVAL = 5, DIALOG = 6, LOAD_POLICY = 7, PATCH_POLICY = 8;
         final SettingsAutoApprovalSection host;
-        final int op;
-        final int gen;
+        final int op, gen;
         final boolean standalone;
-        final String path;
+        final String path, toastMsg;
         final JSONObject payload;
-        final String toastMsg;
         AlertDialog dialog;
         Preference existing;
         CheckBox negBox;
@@ -139,13 +143,8 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
 
         Task(SettingsAutoApprovalSection host, int op, int gen, boolean standalone,
              String path, JSONObject payload, String toastMsg) {
-            this.host = host;
-            this.op = op;
-            this.gen = gen;
-            this.standalone = standalone;
-            this.path = path;
-            this.payload = payload;
-            this.toastMsg = toastMsg;
+            this.host = host; this.op = op; this.gen = gen; this.standalone = standalone;
+            this.path = path; this.payload = payload; this.toastMsg = toastMsg;
         }
 
         @Override
@@ -161,24 +160,38 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
                     return bundle;
                 }
                 try { bundle.put("prefs", host.a.api.getFresh("/api/auto-approval/preferences")); } catch (Exception ignored) {}
-                try { bundle.put("recs", host.a.api.getFresh("/api/auto-approval/records?limit=40")); } catch (Exception ignored) {}
+                if (host.hasProject()) {
+                    try { bundle.put("recs", host.a.api.getFresh("/api/auto-approval/records?limit=40")); } catch (Exception ignored) {}
+                }
                 return bundle;
             }
-            if (op == PATCH) return host.a.api.patch(path, payload);
+            if (op == LOAD_POLICY) {
+                JSONObject bundle = new JSONObject();
+                try {
+                    bundle.put("policy", host.a.api.getFresh("/api/auto-approval/project-policy"));
+                } catch (ApiException e) {
+                    bundle.put("err_status", e.getStatus());
+                    bundle.put("err_code", e.getCode() == null ? "" : e.getCode());
+                    bundle.put("err_msg", e.getMessage() == null ? "" : e.getMessage());
+                }
+                return bundle;
+            }
+            if (op == PATCH || op == PATCH_POLICY) return host.a.api.patch(path, payload);
             if (op == DELETE) return host.a.api.delete(path);
             return host.a.api.post(path, payload);
         }
 
         @Override
         public void ok(JSONObject resp) {
-            if (op == LOAD) {
+            if (op == LOAD || op == LOAD_POLICY) {
                 if (gen != host.a.generation || host.a.isFinishing() || host.a.isDestroyed()) return;
                 if (standalone) host.a.doneRefreshing();
-                host.onLoaded(resp);
+                if (op == LOAD_POLICY) host.onPolicyLoaded(resp);
+                else host.onLoaded(resp);
                 return;
             }
             if (dialog != null && dialog.isShowing()) dialog.dismiss();
-            AutoApprovalUi.invalidateProject(host.a.session, AutoApprovalUi.effectivePid(host.a.session, ""));
+            AutoApprovalUi.invalidateAll(host.a.session);
             if (op == EVAL) {
                 int n = resp.optInt("evaluated", 0);
                 host.a.toast(AutoApprovalModel.tr(host.zh,
@@ -193,7 +206,7 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
 
         @Override
         public void error(ApiException err) {
-            if (op == LOAD) {
+            if (op == LOAD || op == LOAD_POLICY) {
                 if (gen == host.a.generation && standalone) host.a.showError(err);
                 return;
             }
@@ -201,6 +214,10 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
             }
             host.a.toastError(err);
+            if (op == PATCH_POLICY && gen == host.a.generation
+                    && !host.a.isFinishing() && !host.a.isDestroyed()) {
+                host.refreshInPlace();
+            }
         }
 
         @Override
@@ -258,15 +275,71 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
             renderPolicyCard(cfg);
             renderRedlinesCard(cfg);
             renderPreferencesCard(AutoApprovalModel.parsePreferences(bundle.optJSONObject("prefs")));
-            renderRecentRecordsCard(AutoApprovalModel.parseRecords(bundle.optJSONObject("recs")));
+            if (hasProject()) {
+                renderRecentRecordsCard(AutoApprovalModel.filterVisibleRecords(
+                        AutoApprovalModel.parseRecords(bundle.optJSONObject("recs")), cfg, cfg.projectPolicy));
+            }
         }
-        int idx = prev != null ? a.content.indexOfChild(prev) : -1;
-        if (idx >= 0) {
-            a.content.removeViewAt(idx);
-            a.content.addView(fresh, idx, Ui.lp(Ui.MATCH, Ui.WRAP));
+        replaceSlot(prev, fresh);
+    }
+
+    private void onPolicyLoaded(JSONObject bundle) {
+        LinearLayout prev = hostContainer;
+        LinearLayout fresh = Ui.column(a);
+        hostContainer = fresh;
+        int errStatus = bundle.optInt("err_status", 0);
+        if (errStatus != 0) {
+            LinearLayout card = sectionCard(
+                    a.getString(R.string.prefs_project_auto_approval_policy), null, null, 0, 0);
+            if (AutoApprovalModel.isUnsupportedStatus(errStatus, bundle.optString("err_code", ""))) {
+                SettingsUi.desktopScopeNote(a, card, AutoApprovalModel.tr(zh,
+                        "当前服务器尚未开放项目自动审批总开关接口（403/404），升级服务端后即可配置。",
+                        "This server has not enabled the project auto-approval policy route yet (403/404). Update the server to unlock it."));
+            } else {
+                SettingsUi.infoNote(a, card, bundle.optString("err_msg", a.getString(R.string.prefs_restricted)));
+            }
+            addOpenPersonalButton(card);
         } else {
-            a.content.addView(fresh, Ui.lp(Ui.MATCH, Ui.WRAP));
+            AutoApprovalModel.ProjectPolicy pol =
+                    AutoApprovalModel.parseProjectPolicyResponse(bundle.optJSONObject("policy"));
+            boolean canEdit = pol.canEdit && (a.session == null || !a.session.isReadOnly());
+            LinearLayout card = sectionCard(
+                    a.getString(R.string.prefs_project_auto_approval_policy),
+                    AutoApprovalModel.tr(zh,
+                            "关闭后，所有成员的个人助手均不会对本项目的待审批项执行自动评估或自动通过。",
+                            "When off, no member's personal Assistant can evaluate or auto-approve items in this project."),
+                    pol.enabled ? tr("允许启用", "Allowed") : tr("已禁用", "Disabled"),
+                    pol.enabled ? Ui.ok(a) : Ui.danger(a),
+                    pol.enabled ? Ui.okSoft(a) : Ui.dangerSoft(a));
+
+            CheckBox allowBox = new CheckBox(a);
+            allowBox.setText(tr(
+                    "允许项目成员在本项目启用个人自动审批",
+                    "Allow members to use personal auto-approval in this project"));
+            allowBox.setTextColor(Ui.text(a));
+            allowBox.setTextSize(13.5f);
+            allowBox.setChecked(pol.enabled);
+            allowBox.setEnabled(canEdit);
+            allowBox.setTag("proj_policy_toggle");
+            allowBox.setOnClickListener(this);
+            card.addView(allowBox, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 2, 0, 4));
+
+            if (!canEdit) {
+                SettingsUi.infoNote(a, card, AutoApprovalModel.tr(zh,
+                        "仅项目管理员可在读写模式下修改项目自动审批总开关；个人自动审批策略请在个人设置中调整。",
+                        "Only project admins in read-write mode can change this switch. Configure your own rules in Personal settings."));
+            }
+            addOpenPersonalButton(card);
         }
+        replaceSlot(prev, fresh);
+    }
+
+    private void addOpenPersonalButton(LinearLayout card) {
+        Button openPersonal = Ui.button(a,
+                tr("前往个人自动审批设置", "Personal auto-approval settings"), false, false);
+        openPersonal.setTag("open_personal");
+        openPersonal.setOnClickListener(this);
+        card.addView(openPersonal, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 6, 0, 2));
     }
 
     private void renderPolicyCard(Config cfg) {
@@ -283,15 +356,41 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
         LinearLayout card = sectionCard(
                 a.getString(R.string.prefs_auto_approval),
                 AutoApprovalModel.tr(zh,
-                        "由助手根据置信阈值与硬安全红线自动处理低风险常规事项，支持 60s 冷静期叫停与一键撤回。",
-                        "Let the Assistant triage low-risk items using confidence thresholds, hard redlines, cooldowns, and one-tap undo."),
+                        "使用你的个人助手，按置信度与冷静期仅自动处理归属你负责的低风险审批项，严格遵守硬安全红线并双向学习个人偏好。",
+                        "Use your personal Assistant to evaluate and handle low-risk approvals assigned to you, strictly bounded by hard safety redlines and personal preferences."),
                 pill, pillFg, pillBg);
+
+        if (cfg.assistant != null) {
+            String modelName = cfg.assistant.model.isEmpty() ? "AI" : cfg.assistant.model;
+            boolean isP = cfg.assistant.isPersonal(), isG = cfg.assistant.isGlobal();
+            String chipText = isP ? tr("使用个人助手 · ", "Personal Assistant · ") + modelName
+                    : isG ? tr("使用服务器助手 · ", "Server Assistant · ") + modelName
+                            + tr("（建议在上方配置个人助手）", " (configure Personal Assistant above)")
+                    : tr("未配置个人助手（当前仅使用确定性规则评估）",
+                            "Personal Assistant not configured (deterministic heuristic only)");
+            int chipFg = isP ? Ui.ok(a) : isG ? Ui.accent(a) : Ui.semWarn(a);
+            int chipBg = isP ? Ui.okSoft(a) : isG ? Ui.accentSoft(a) : Ui.semWarnBg(a);
+            TextView asstChip = Ui.label(a, chipText, 12f, chipFg, true);
+            asstChip.setBackground(Ui.rounded(chipBg, 0, a, 8));
+            asstChip.setPadding(Ui.dp(a, 10), Ui.dp(a, 6), Ui.dp(a, 10), Ui.dp(a, 6));
+            card.addView(asstChip, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
+        }
+
+        if (hasProject() && !cfg.projectPolicy.enabled) {
+            TextView disabledBanner = Ui.label(a,
+                    tr("当前项目管理员已禁用本项目自动审批",
+                            "Project admin disabled auto-approval for this project"),
+                    12.5f, Ui.semWarn(a), true);
+            disabledBanner.setBackground(Ui.rounded(Ui.semWarnBg(a), Ui.semWarn(a), a, 8));
+            disabledBanner.setPadding(Ui.dp(a, 10), Ui.dp(a, 7), Ui.dp(a, 10), Ui.dp(a, 7));
+            card.addView(disabledBanner, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+        }
 
         canEditPolicy = cfg.canEdit && (a.session == null || !a.session.isReadOnly());
         if (!canEditPolicy) {
             SettingsUi.infoNote(a, card, AutoApprovalModel.tr(zh,
-                    "当前账号或只读设备无权修改项目自动审批策略（仍可查看红线与偏好）。",
-                    "Read-only policy view: project management permission is required to modify mode or thresholds."));
+                    "当前只读设备或受限会话无权修改个人自动审批策略（仍可查看红线与偏好）。",
+                    "Read-only session cannot modify personal auto-approval policy (redlines and preferences remain visible)."));
         }
 
         card.addView(Ui.small(a, tr("运行模式", "Mode")),
@@ -301,6 +400,21 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
                 "mode:",
                 new String[]{AutoApprovalModel.MODE_OFF, AutoApprovalModel.MODE_SHADOW, AutoApprovalModel.MODE_AUTO},
                 cfg.mode);
+
+        card.addView(Ui.small(a, tr("负责范围", "Scope")),
+                Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 2, 0, 2));
+        card.addView(Ui.small(a, tr(
+                        "仅评估归属你负责的待审批项，绝不越权审批他人的任务或决策。",
+                        "Only evaluates pending approvals you are responsible for; never touches items assigned to teammates.")),
+                Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
+        addSegmentRow(card,
+                new String[]{
+                        tr("指派给我 + 我发起的会话", "Assigned + my sessions"),
+                        tr("仅明确指派给我", "Assigned only")
+                },
+                "scope:",
+                new String[]{AutoApprovalModel.SCOPE_ASSIGNED_OR_OWNED, AutoApprovalModel.SCOPE_ASSIGNED_ONLY},
+                cfg.scopeMode);
 
         LinearLayout thrHead = Ui.row(a);
         thrHead.addView(Ui.small(a, tr("自动置信阈值", "Confidence threshold")),
@@ -350,9 +464,9 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
         addKindCheck(card, "decision_recommended", tr("带推荐选项的开放决策", "Decisions with recommended option"), cfg.decisionRecommended, canEditPolicy);
         addKindCheck(card, "delivery_acceptance", tr("成果验收（acceptance）", "Delivery acceptance"), cfg.deliveryAcceptance, canEditPolicy);
 
-        if (a.session == null || !a.session.isReadOnly()) {
-            Button evalBtn = Ui.button(a, tr("立即评估待处理项", "Evaluate waiting items now"), true, false);
-            evalBtn.setEnabled(!AutoApprovalModel.MODE_OFF.equals(cfg.mode));
+        if (hasProject() && (a.session == null || !a.session.isReadOnly())) {
+            Button evalBtn = Ui.button(a, tr("立即评估当前项目", "Evaluate current project"), true, false);
+            evalBtn.setEnabled(!AutoApprovalModel.MODE_OFF.equals(cfg.mode) && cfg.projectPolicy.enabled);
             evalBtn.setTag("eval");
             evalBtn.setOnClickListener(this);
             card.addView(evalBtn, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 8, 0, 2));
@@ -575,12 +689,26 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
         String cmd = (String) tag;
         if ("refresh".equals(cmd)) {
             refreshInPlace();
+        } else if ("open_personal".equals(cmd)) {
+            a.openSetting("autoApproval");
+        } else if ("proj_policy_toggle".equals(cmd) && v instanceof CheckBox) {
+            boolean enabled = ((CheckBox) v).isChecked();
+            try {
+                runTask(Task.PATCH_POLICY, a.generation, isStandalone,
+                        "/api/auto-approval/project-policy",
+                        new JSONObject().put("enabled", enabled),
+                        enabled
+                                ? tr("已允许本项目使用个人自动审批", "Project auto-approval enabled")
+                                : tr("已禁用本项目自动审批", "Project auto-approval disabled"));
+            } catch (Exception ignored) {}
         } else if ("pref_add".equals(cmd)) {
             showPreferenceDialog(null);
         } else if ("eval".equals(cmd)) {
             runTask(Task.EVAL, a.generation, false, "/api/auto-approval/evaluate", new JSONObject(), "");
         } else if (cmd.startsWith("mode:")) {
             patchConfig("mode", cmd.substring(5));
+        } else if (cmd.startsWith("scope:")) {
+            patchConfig("scope_mode", cmd.substring(6));
         } else if (cmd.startsWith("thr:")) {
             patchConfig("threshold", Integer.parseInt(cmd.substring(4)));
         } else if (cmd.startsWith("cd:")) {
@@ -641,12 +769,8 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
                 .setPositiveButton(R.string.node_save, null)
                 .create();
         Task dlg = new Task(this, Task.DIALOG, 0, false, null, null, "");
-        dlg.dialog = dialog;
-        dlg.existing = existing;
-        dlg.negBox = negBox;
-        dlg.ruleIn = ruleIn;
-        dlg.brIn = brIn;
-        dlg.tagIn = tagIn;
+        dlg.dialog = dialog; dlg.existing = existing; dlg.negBox = negBox;
+        dlg.ruleIn = ruleIn; dlg.brIn = brIn; dlg.tagIn = tagIn;
         dialog.setOnShowListener(dlg);
         dialog.show();
     }
@@ -656,21 +780,16 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
         if ("executed".equals(s)) return tr("已自动处理", "Executed");
         if ("shadow".equals(s)) return tr("影子建议", "Shadow");
         if ("cancelled".equals(s)) return tr("已叫停", "Stopped");
-        if ("undone".equals(s)) return tr("已撤回", "Undone");
-        return s;
+        return "undone".equals(s) ? tr("已撤回", "Undone") : s;
     }
 
     private int statusFg(String s) {
-        if ("pending_cooldown".equals(s)) return Ui.semWarn(a);
-        if ("executed".equals(s)) return Ui.semOk(a);
-        if ("shadow".equals(s)) return Ui.semInfo(a);
-        return Ui.muted(a);
+        return "pending_cooldown".equals(s) ? Ui.semWarn(a) : "executed".equals(s) ? Ui.semOk(a)
+                : "shadow".equals(s) ? Ui.semInfo(a) : Ui.muted(a);
     }
 
     private int statusBg(String s) {
-        if ("pending_cooldown".equals(s)) return Ui.semWarnBg(a);
-        if ("executed".equals(s)) return Ui.semOkBg(a);
-        if ("shadow".equals(s)) return Ui.semInfoBg(a);
-        return Ui.codeBg(a);
+        return "pending_cooldown".equals(s) ? Ui.semWarnBg(a) : "executed".equals(s) ? Ui.semOkBg(a)
+                : "shadow".equals(s) ? Ui.semInfoBg(a) : Ui.codeBg(a);
     }
 }

@@ -70,6 +70,7 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
     private boolean forcePainted;
     private TextView layoutButton, filterButton;
     private SharedPreferences prefs;
+    private final Async.Done<JSONObject> reloadDone = Links.reloadDone(this);
     private int fetchGeneration, layoutGeneration;
     private String snapshotSignature = "";
     private Bundle savedCamera;
@@ -424,8 +425,7 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
                 if (node == null || session.isReadOnly()) return;
                 String title = event.optString("title").trim();
                 if (title.isEmpty()) rename(node);
-                else call(() -> api.patch("/api/units/" + ArkClient.enc(uid),
-                        new JSONObject().put("title", title)), ignored -> reload());
+                else call(Async.patchKv(api, "/api/units/" + ArkClient.enc(uid), "title", title), reloadDone);
                 return;
             case "link":
                 if (node == null || session.isReadOnly()) return;
@@ -442,7 +442,7 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
                             .setMessage(edge.source.uid + " → " + edge.target.uid + " · " + Labels.of(this, edge.kind))
                             .setNegativeButton(android.R.string.cancel, null)
                             .setPositiveButton(R.string.delete, (d, i) ->
-                                    call(Async.delete(api, "/api/links/" + id), ignored -> reload())).show();
+                                    call(Async.delete(api, "/api/links/" + id), reloadDone)).show();
                     break;
                 }
                 return;
@@ -1046,14 +1046,8 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
                             names.toArray(new String[0]),
                             i ->
                                     call(
-                                            () ->
-                                                    api.post(
-                                                            "/api/links",
-                                                            new JSONObject()
-                                                                    .put("source", source)
-                                                                    .put("target", target)
-                                                                    .put("relation", keys.get(i))),
-                                            done -> reload()));
+                                            Async.postKv(api, "/api/links", "source", source, "target", target, "relation", keys.get(i)),
+                                            reloadDone));
                 });
     }
 
@@ -1070,12 +1064,7 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
                         (d, i) -> {
                             String title = input.getText().toString().trim();
                             if (!title.isEmpty() && !title.equals(n.title))
-                                call(
-                                        () ->
-                                                api.patch(
-                                                        "/api/units/" + ArkClient.enc(n.uid),
-                                                        new JSONObject().put("title", title)),
-                                        done -> reload());
+                                call(Async.patchKv(api, "/api/units/" + ArkClient.enc(n.uid), "title", title), reloadDone);
                         })
                 .show();
     }

@@ -21,10 +21,129 @@ const FileName = "auto_approval.json"
 var ErrNotFound = errors.New("not found")
 
 // State is the serialized per-project auto-approval file payload.
+// Since T-0663, Config & Preferences live per user in PersonalState (org.sqlite3),
+// while per-project auto_approval.json holds ProjectPolicy and audit Records
+// (legacy Config/Preferences fields are preserved read-only for compatibility).
 type State struct {
-	Config      Config       `json:"config"`
-	Preferences []Preference `json:"preferences"`
-	Records     []Record     `json:"records"`
+	ProjectPolicy *ProjectPolicy `json:"project_policy,omitempty"`
+	Config        Config         `json:"config"`
+	Preferences   []Preference   `json:"preferences"`
+	Records       []Record       `json:"records"`
+}
+
+// EffectiveProjectPolicy returns the project's policy, defaulting to Enabled=true.
+func (st State) EffectiveProjectPolicy() ProjectPolicy {
+	if st.ProjectPolicy == nil {
+		return DefaultProjectPolicy()
+	}
+	return *st.ProjectPolicy
+}
+
+// DefaultPersonalState returns a safe initialized PersonalState.
+func DefaultPersonalState() PersonalState {
+	return PersonalState{
+		Config:      DefaultConfig(),
+		Preferences: []Preference{},
+	}
+}
+
+// DecodePersonalState parses JSON into a normalized PersonalState.
+func DecodePersonalState(raw string) (PersonalState, error) {
+	st := DefaultPersonalState()
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "{}" {
+		return st, nil
+	}
+	if err := json.Unmarshal([]byte(trimmed), &st); err != nil {
+		return st, err
+	}
+	st.Config = NormalizeConfig(st.Config)
+	if st.Preferences == nil {
+		st.Preferences = []Preference{}
+	}
+	return st, nil
+}
+
+// EncodePersonalState serializes a normalized PersonalState to JSON.
+func EncodePersonalState(st PersonalState) (string, error) {
+	st.Config = NormalizeConfig(st.Config)
+	if st.Preferences == nil {
+		st.Preferences = []Preference{}
+	}
+	if len(st.Preferences) > MaxPreferences {
+		st.Preferences = st.Preferences[:MaxPreferences]
+	}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+// AddPersonalPreference prepends a new normalized preference rule to st.
+func AddPersonalPreference(st *PersonalState, pref Preference) Preference {
+	now := utcNow()
+	pref.ID = newID("pref")
+	pref.Polarity = normalizePolarity(pref.Polarity)
+	pref.RuleText = strings.TrimSpace(pref.RuleText)
+	pref.SourceUID = strings.TrimSpace(pref.SourceUID)
+	pref.Match.UnitType = strings.TrimSpace(pref.Match.UnitType)
+	pref.Match.ReviewKind = strings.TrimSpace(pref.Match.ReviewKind)
+	pref.Match.Branches = cleanUnique(pref.Match.Branches)
+	pref.Match.Tags = cleanUnique(pref.Match.Tags)
+	pref.CreatedAt = now
+	pref.UpdatedAt = now
+	st.Preferences = append([]Preference{pref}, st.Preferences...)
+	if len(st.Preferences) > MaxPreferences {
+		st.Preferences = st.Preferences[:MaxPreferences]
+	}
+	return pref
+}
+
+// PatchPersonalPreference updates an existing preference rule in st by ID.
+func PatchPersonalPreference(st *PersonalState, id string, patch func(*Preference)) (Preference, error) {
+	for i := range st.Preferences {
+		if st.Preferences[i].ID == id {
+			patch(&st.Preferences[i])
+			st.Preferences[i].Polarity = normalizePolarity(st.Preferences[i].Polarity)
+			st.Preferences[i].RuleText = strings.TrimSpace(st.Preferences[i].RuleText)
+			st.Preferences[i].Match.Branches = cleanUnique(st.Preferences[i].Match.Branches)
+			st.Preferences[i].Match.Tags = cleanUnique(st.Preferences[i].Match.Tags)
+			st.Preferences[i].UpdatedAt = utcNow()
+			return st.Preferences[i], nil
+		}
+	}
+	return Preference{}, ErrNotFound
+}
+
+// RemovePersonalPreference deletes a preference rule in st by ID.
+func RemovePersonalPreference(st *PersonalState, id string) error {
+	for i := range st.Preferences {
+		if st.Preferences[i].ID == id {
+			st.Preferences = append(st.Preferences[:i], st.Preferences[i+1:]...)
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+// IncrementPersonalPreferenceHits increments hit counts for matched rule IDs.
+func IncrementPersonalPreferenceHits(st *PersonalState, ids []string) bool {
+	if len(ids) == 0 {
+		return false
+	}
+	hitSet := map[string]bool{}
+	for _, id := range ids {
+		hitSet[id] = true
+	}
+	changed := false
+	for i := range st.Preferences {
+		if hitSet[st.Preferences[i].ID] {
+			st.Preferences[i].Hits++
+			changed = true
+		}
+	}
+	return changed
 }
 
 // Store manages thread-safe atomic persistence of <project>/auto_approval.json
@@ -132,6 +251,27 @@ func (s *Store) Mutate(projectDir string, fn func(*State) error) (State, error) 
 	return st, nil
 }
 
+// ProjectEnabled reports whether personal auto-approval is allowed in projectDir.
+func (s *Store) ProjectEnabled(projectDir string) bool {
+	st, err := s.Load(projectDir)
+	if err != nil {
+		return true
+	}
+	return st.EffectiveProjectPolicy().Enabled
+}
+
+// SetProjectEnabled updates the per-project team guardrail (CapManageProject).
+func (s *Store) SetProjectEnabled(projectDir string, enabled bool) (ProjectPolicy, error) {
+	var out ProjectPolicy
+	_, err := s.Mutate(projectDir, func(st *State) error {
+		pol := ProjectPolicy{Enabled: enabled}
+		st.ProjectPolicy = &pol
+		out = pol
+		return nil
+	})
+	return out, err
+}
+
 // UpdateConfig merges partial config updates and persists.
 func (s *Store) UpdateConfig(projectDir string, patch func(*Config)) (Config, error) {
 	st, err := s.Mutate(projectDir, func(st *State) error {
@@ -233,9 +373,10 @@ func (s *Store) UpsertRecord(projectDir string, rec Record) (Record, error) {
 				}
 			}
 		}
-		// Replace an existing non-terminal record for the same targetRef to avoid duplicates.
+		// Replace an existing non-terminal record for the same (owner_user, targetRef) to avoid duplicates.
 		for i := range st.Records {
 			if st.Records[i].TargetRef == rec.TargetRef &&
+				strings.EqualFold(strings.TrimSpace(st.Records[i].OwnerUser), strings.TrimSpace(rec.OwnerUser)) &&
 				(st.Records[i].Status == StatusShadow || st.Records[i].Status == StatusPendingCooldown) {
 				rec.ID = st.Records[i].ID
 				rec.CreatedAt = st.Records[i].CreatedAt

@@ -188,7 +188,7 @@ public class WorkspaceFilesActivity extends BaseActivity {
         Async.run(this, () -> {
             copyDocument(this, api, endpoint("raw", "/download", path), destination);
             return true;
-        }, ok -> toast(getString(R.string.run_file_saved)), this::toastError);
+        }, Async.toastDone(this, R.string.run_file_saved), this);
     }
 
     static void copyDocument(Context context, ArkClient api, String endpoint, Uri destination) throws IOException, ApiException {

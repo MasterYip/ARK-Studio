@@ -91,18 +91,23 @@ func TestPhoneAutoApprovalPermissionsD0431(t *testing.T) {
 		t.Fatalf("D-0366 regression: admin full phone PATCH /api/project/settings should be 403 CAPABILITY_FORBIDDEN, got %d %s", otherMgmt.code, otherMgmt.raw)
 	}
 
-	// 2. Write-only collaborator's full phone: cannot edit config, CAN manage preferences.
+	// 2. Write-only collaborator's full phone: CAN edit their own personal
+	//    auto-approval config & preferences (T-0663), CANNOT toggle project-policy.
 	anaTok, _ := pairPhone(t, app, "ana", team, "full")
 	anaPhone := mobileHeader(anaTok)
 	anaPhone["X-ARK-Project"] = team
 
 	anaCfg := gpuCall(t, app, "GET", "/api/auto-approval/config", nil, anaPhone)
-	if anaCfg.code != 200 || anaCfg.body["can_edit"] != false {
-		t.Fatalf("write-only full phone GET /api/auto-approval/config: expected can_edit=false, got %d %s", anaCfg.code, anaCfg.raw)
+	if anaCfg.code != 200 || anaCfg.body["can_edit"] != true {
+		t.Fatalf("write-only full phone GET /api/auto-approval/config: expected can_edit=true, got %d %s", anaCfg.code, anaCfg.raw)
 	}
-	anaPatch := gpuCall(t, app, "PATCH", "/api/auto-approval/config", map[string]any{"mode": "auto"}, anaPhone)
-	if anaPatch.code != 403 || anaPatch.errCode() != codeCapabilityForbidden {
-		t.Fatalf("write-only full phone PATCH /api/auto-approval/config: expected 403 CAPABILITY_FORBIDDEN, got %d %s", anaPatch.code, anaPatch.raw)
+	anaPatch := gpuCall(t, app, "PATCH", "/api/auto-approval/config", map[string]any{"mode": "shadow"}, anaPhone)
+	if anaPatch.code != 200 {
+		t.Fatalf("write-only full phone PATCH personal /api/auto-approval/config: expected 200, got %d %s", anaPatch.code, anaPatch.raw)
+	}
+	anaProjPolicy := gpuCall(t, app, "PATCH", "/api/auto-approval/project-policy", map[string]any{"enabled": false}, anaPhone)
+	if anaProjPolicy.code != 403 || anaProjPolicy.errCode() != codeCapabilityForbidden {
+		t.Fatalf("write-only full phone PATCH /api/auto-approval/project-policy: expected 403 CAPABILITY_FORBIDDEN, got %d %s", anaProjPolicy.code, anaProjPolicy.raw)
 	}
 	prefCreate := gpuCall(t, app, "POST", "/api/auto-approval/preferences", map[string]any{
 		"polarity":  "positive",

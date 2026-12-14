@@ -7,204 +7,240 @@
   <link rel="stylesheet" href="desktop.css">
   <script type="module" src="settings.js"></script>
 </head>
-<body>
+<body class="settings-page">
   <div class="frame">
   <header class="titlebar" data-tauri-drag-region="deep"><span class="titlebar-name" data-i18n="settings.window_title">ARK Studio · App settings</span></header>
-  <div class="content settings-content" data-tauri-drag-region="deep">
-  <main class="shell settings-shell">
-    <header class="brand">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="brand/ark-lockup-loading-dark.svg">
-        <img src="brand/ark-lockup-loading.svg" alt="ARK Studio" height="44">
-      </picture>
-    </header>
-
-    <section id="sec-scope" class="card scope-card" aria-labelledby="scope-title">
-      <h2 id="scope-title" data-i18n="scope.title">Settings of this app</h2>
-      <p class="lead" data-i18n="scope.lead">Servers, start-up, data and updates of ARK Studio on this computer. Project, personal and admin settings belong to each ARK server: open them from Settings in ARK.</p>
-      <div class="row">
-        <button type="button" id="open-web-settings" class="btn" data-i18n="scope.open_web">Open the settings of this computer's ARK</button>
+  <div class="settings-layout">
+    <aside class="settings-nav" aria-label="Settings navigation" data-i18n-aria-label="nav.aria">
+      <div class="settings-nav-brand">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="brand/ark-lockup-loading-dark.svg">
+          <img src="brand/ark-lockup-loading.svg" alt="ARK Studio" height="24">
+        </picture>
       </div>
-    </section>
-
-    <div id="notice" class="note hidden" role="status"></div>
-
-    <section id="sec-local" class="card" aria-labelledby="local-title">
-      <div class="section-title">
-        <h2 id="local-title" data-i18n="local.title">This computer</h2>
-        <span id="local-state" class="badge"></span>
-      </div>
-      <p class="lead" data-i18n="local.lead">ARK runs on this computer and opens its Home when ARK Studio starts.</p>
-      <form id="panel-local" class="panel" autocomplete="off">
-        <label class="field">
-          <span data-i18n="local.folder">Local server root folder</span>
-          <span class="row">
-            <input id="local-root" class="input" type="text" spellcheck="false">
-            <button type="button" id="browse" class="btn" data-i18n="local.browse">Browse…</button>
-          </span>
-          <small class="hint"><span data-i18n="local.folder_hint">Stores the local ARK server's organization database and default data (requires restarting the local server). To choose where newly created projects are saved immediately without moving the database, use Settings › Admin › Project storage in ARK.</span> <button type="button" id="use-default" class="link" data-i18n="local.use_default">Use the default folder</button></small>
-        </label>
-        <label class="field narrow">
-          <span data-i18n="local.port">Port</span>
-          <input id="local-port" class="input" type="number" min="1024" max="65535" inputmode="numeric">
-          <small class="hint" data-i18n="local.port_hint">If this port is busy, ARK picks a free one.</small>
-        </label>
-        <p id="layout-note" class="warn hidden"></p>
-        <p id="git-missing" class="warn hidden" data-i18n="local.git_missing">Git was not found on this computer. Node history and project history need Git; install it from git-scm.com and restart ARK Studio.</p>
-        <p id="server-missing" class="err hidden" data-i18n="local.server_missing">The bundled ark-server is missing. Reinstall ARK Studio.</p>
-        <button type="submit" id="start-local" class="btn primary wide" data-i18n="local.apply">Apply and open the local Home</button>
-      </form>
-      <div id="local-status" class="status hidden" role="alert">
-        <p id="local-status-text"></p>
-        <pre id="local-status-log" class="log hidden"></pre>
-        <div class="row end">
-          <button type="button" id="show-log" class="btn hidden" data-i18n="log.show">Show server log</button>
+      <nav class="settings-nav-groups" aria-label="Settings navigation" data-i18n-aria-label="nav.aria">
+        <div class="settings-nav-section">
+          <div class="settings-nav-group">
+            <svg class="icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="4.5" rx="1.5"/><rect x="2" y="9" width="12" height="4.5" rx="1.5"/><circle cx="4.5" cy="4.75" r=".6" fill="currentColor" stroke="none"/><circle cx="4.5" cy="11.25" r=".6" fill="currentColor" stroke="none"/></svg>
+            <span class="settings-nav-group-label" data-i18n="nav.group.connection">Connection &amp; Server</span>
+          </div>
+          <div class="settings-nav-items">
+            <a class="settings-nav-item active" href="#sec-local" data-target="sec-local" aria-current="location"><span class="settings-nav-label" data-i18n="local.title">This computer</span></a>
+            <a class="settings-nav-item" href="#sec-servers" data-target="sec-servers"><span class="settings-nav-label" data-i18n="servers.title">Servers</span></a>
+            <a class="settings-nav-item" href="#sec-trusted" data-target="sec-trusted"><span class="settings-nav-label" data-i18n="nav.trusted">Trusted folders</span></a>
+          </div>
         </div>
-      </div>
-    </section>
-
-    <section id="sec-servers" class="card" aria-labelledby="servers-title">
-      <div class="section-title"><h2 id="servers-title" data-i18n="servers.title">Servers</h2></div>
-      <p class="lead" data-i18n="servers.lead">Saved ARK servers appear in the project switcher of the local Home and in the tray. You sign in on each server's own page; ARK Studio stores no passwords.</p>
-      <ul id="recent" class="recent" aria-labelledby="servers-title"></ul>
-      <form id="panel-remote" class="panel" autocomplete="off">
-        <label class="field">
-          <span data-i18n="remote.connect_title">Connect to a server…</span>
-          <span class="row">
-            <input id="remote-url" class="input" type="text" list="remote-history" placeholder="https://ark.example.com" spellcheck="false" inputmode="url">
-            <button type="submit" id="connect-remote" class="btn primary" data-i18n="remote.connect">Connect</button>
-          </span>
-          <datalist id="remote-history"></datalist>
-          <small class="hint" data-i18n="remote.hint">The address is saved and opened in the main window.</small>
-        </label>
-      </form>
-      <div id="remote-status" class="status hidden" role="alert">
-        <p id="remote-status-text"></p>
-        <div class="row end">
-          <button type="button" id="open-anyway" class="btn hidden" data-i18n="remote.open_anyway">Open anyway</button>
+        <div class="settings-nav-section">
+          <div class="settings-nav-group">
+            <svg class="icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/><circle cx="5.5" cy="4" r="1.5" fill="var(--bg2)"/><circle cx="10.5" cy="8" r="1.5" fill="var(--bg2)"/><circle cx="7" cy="12" r="1.5" fill="var(--bg2)"/></svg>
+            <span class="settings-nav-group-label" data-i18n="nav.group.app">App &amp; Network</span>
+          </div>
+          <div class="settings-nav-items">
+            <a class="settings-nav-item" href="#sec-window" data-target="sec-window"><span class="settings-nav-label" data-i18n="settings.window">Window</span></a>
+            <a class="settings-nav-item" href="#sec-downloads" data-target="sec-downloads"><span class="settings-nav-label" data-i18n="settings.downloads">Downloads</span></a>
+            <a class="settings-nav-item" href="#sec-proxy" data-target="sec-proxy"><span class="settings-nav-label" data-i18n="proxy.title">Proxy</span></a>
+            <a class="settings-nav-item" href="#sec-data" data-target="sec-data"><span class="settings-nav-label" data-i18n="settings.data">Data</span></a>
+          </div>
         </div>
-      </div>
-    </section>
-
-    <section id="sec-trusted" class="card" aria-labelledby="trusted-title">
-      <div class="section-title"><h2 id="trusted-title" data-i18n="settings.trusted">Folders remote servers may open</h2></div>
-      <p class="lead" data-i18n="settings.trusted_hint">A remote ARK page can ask to open a local file (for example a file:// link in a note). Inside these folders it opens directly; anywhere else ARK Studio asks you first.</p>
-      <ul id="roots" class="recent"></ul>
-      <div class="row"><button type="button" id="add-root" class="btn" data-i18n="settings.add_folder">Add folder…</button></div>
-    </section>
-
-    <section id="sec-window" class="card" aria-labelledby="window-title">
-      <div class="section-title"><h2 id="window-title" data-i18n="settings.window">Window</h2></div>
-      <label class="check">
-        <input id="close-to-tray" type="checkbox">
-        <span data-i18n="settings.close_to_tray">Keep running in the tray when the window is closed</span>
-      </label>
-      <div id="webkit-accel-row" class="field hidden">
-        <span id="webkit-accel-title" data-i18n="settings.webkit_accel">Hardware acceleration</span>
-        <div class="choices" role="radiogroup" aria-labelledby="webkit-accel-title">
-          <label class="check"><input type="radio" name="webkit-accel" value="auto"><span data-i18n="settings.webkit_auto">Automatic</span></label>
-          <label class="check"><input type="radio" name="webkit-accel" value="on"><span data-i18n="settings.webkit_on">On</span></label>
-          <label class="check"><input type="radio" name="webkit-accel" value="off"><span data-i18n="settings.webkit_off">Off</span></label>
+        <div class="settings-nav-section">
+          <div class="settings-nav-group">
+            <svg class="icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 7.5v3.5"/><circle cx="8" cy="5.2" r=".7" fill="currentColor" stroke="none"/></svg>
+            <span class="settings-nav-group-label" data-i18n="nav.group.about">About</span>
+          </div>
+          <div class="settings-nav-items">
+            <a class="settings-nav-item" href="#sec-about" data-target="sec-about"><span class="settings-nav-label" data-i18n="nav.about_updates">Version &amp; updates</span></a>
+          </div>
         </div>
-        <small id="webkit-hint" class="hint" data-i18n="settings.webkit_hint">Automatic uses the GPU, a compatible mode with NVIDIA drivers older than 555, and the CPU in virtual machines or without a usable GPU driver; if the window stops drawing, ARK Studio restarts once without acceleration. Off: graphs draw on the CPU and run slower.</small>
-        <p id="webkit-note" class="hint hidden"></p>
-        <div class="row">
-          <button type="button" id="webkit-restart" class="btn hidden" data-i18n="proxy.restart">Restart ARK Studio</button>
-          <button type="button" id="webkit-diagnostics" class="btn" data-i18n="settings.webkit_copy_diag">Copy diagnostics</button>
-          <small id="webkit-diagnostics-status" class="hint" role="status"></small>
+      </nav>
+      <footer class="settings-nav-foot">
+        <button type="button" id="open-web-settings" class="btn small settings-nav-action" data-i18n="scope.open_web">Open the settings of this computer's ARK</button>
+        <div class="settings-nav-meta">
+          <button type="button" id="go-home" class="link" data-i18n="settings.go_home">Open the local Home</button>
+          <span id="version" class="settings-nav-version"></span>
         </div>
-      </div>
-    </section>
+      </footer>
+    </aside>
 
-    <section id="sec-downloads" class="card" aria-labelledby="downloads-title">
-      <div class="section-title"><h2 id="downloads-title" data-i18n="settings.downloads">Downloads</h2></div>
-      <p class="lead" data-i18n="settings.downloads_lead">Files you download in ARK are saved in this folder and listed in Downloads (also in the tray menu).</p>
-      <div class="field">
-        <span data-i18n="settings.download_folder">Download folder</span>
-        <span class="row">
-          <code id="download-dir" class="grow"></code>
-          <button type="button" id="download-dir-change" class="btn small" data-i18n="dl.change">Change…</button>
-        </span>
-        <small class="hint"><button type="button" id="download-dir-reset" class="link hidden" data-i18n="dl.reset">Use the Downloads folder</button></small>
-      </div>
-      <label class="check">
-        <input id="download-ask" type="checkbox">
-        <span data-i18n="settings.download_ask">Ask where to save each file</span>
-      </label>
-      <div class="row"><button type="button" id="open-downloads" class="btn" data-i18n="settings.download_open">Open Downloads</button></div>
-    </section>
+    <main id="settings-scroll" class="content settings-content settings-main">
+      <div class="settings-main-inner">
+        <header id="sec-scope" class="settings-page-head" aria-labelledby="scope-title">
+          <h1 id="scope-title" class="settings-title" data-i18n="scope.title">Settings of this app</h1>
+          <p class="settings-desc" data-i18n="scope.lead">Servers, start-up, data and updates of ARK Studio on this computer. Project, personal and admin settings belong to each ARK server: open them from Settings in ARK.</p>
+        </header>
 
-    <section id="sec-proxy" class="card" aria-labelledby="proxy-title">
-      <div class="section-title"><h2 id="proxy-title" data-i18n="proxy.title">Proxy</h2></div>
-      <p class="lead" data-i18n="proxy.lead">How ARK Studio reaches ARK servers and update checks, and how the local ARK reaches the internet.</p>
-      <form id="panel-proxy" class="panel" autocomplete="off" novalidate>
-        <div class="choices" role="radiogroup" aria-labelledby="proxy-title">
-          <label class="check"><input type="radio" name="proxy-mode" value="system"><span data-i18n="proxy.system">Use the system proxy</span></label>
-          <label class="check"><input type="radio" name="proxy-mode" value="direct"><span data-i18n="proxy.direct">No proxy</span></label>
-          <label class="check"><input type="radio" name="proxy-mode" value="custom"><span data-i18n="proxy.custom">Custom proxy</span></label>
-        </div>
-        <div id="proxy-custom" class="panel hidden">
-          <label class="field">
-            <span data-i18n="proxy.url">Proxy address</span>
-            <input id="proxy-url" class="input" type="text" placeholder="http://127.0.0.1:7890" spellcheck="false" inputmode="url">
-            <small class="hint" data-i18n="proxy.url_hint">http://, https:// or socks5://, for example http://127.0.0.1:7890 or socks5://127.0.0.1:1080.</small>
+        <div id="notice" class="note hidden" role="status"></div>
+
+        <section id="sec-local" class="panel settings-panel" aria-labelledby="local-title">
+          <div class="panel-head section-title">
+            <h2 id="local-title" data-i18n="local.title">This computer</h2>
+            <span id="local-state" class="badge"></span>
+          </div>
+          <p class="lead" data-i18n="local.lead">ARK runs on this computer and opens its Home when ARK Studio starts.</p>
+          <form id="panel-local" class="panel" autocomplete="off">
+            <label class="field">
+              <span data-i18n="local.folder">Local server root folder</span>
+              <span class="row">
+                <input id="local-root" class="input" type="text" spellcheck="false">
+                <button type="button" id="browse" class="btn" data-i18n="local.browse">Browse…</button>
+              </span>
+              <small class="hint"><span data-i18n="local.folder_hint">Stores the local ARK server's organization database and default data (requires restarting the local server). To choose where newly created projects are saved immediately without moving the database, use Settings › Admin › Project storage in ARK.</span> <button type="button" id="use-default" class="link" data-i18n="local.use_default">Use the default folder</button></small>
+            </label>
+            <label class="field narrow">
+              <span data-i18n="local.port">Port</span>
+              <input id="local-port" class="input" type="number" min="1024" max="65535" inputmode="numeric">
+              <small class="hint" data-i18n="local.port_hint">If this port is busy, ARK picks a free one.</small>
+            </label>
+            <p id="layout-note" class="warn hidden"></p>
+            <p id="git-missing" class="warn hidden" data-i18n="local.git_missing">Git was not found on this computer. Node history and project history need Git; install it from git-scm.com and restart ARK Studio.</p>
+            <p id="server-missing" class="err hidden" data-i18n="local.server_missing">The bundled ark-server is missing. Reinstall ARK Studio.</p>
+            <button type="submit" id="start-local" class="btn primary wide" data-i18n="local.apply">Apply and open the local Home</button>
+          </form>
+          <div id="local-status" class="status hidden" role="alert">
+            <p id="local-status-text"></p>
+            <pre id="local-status-log" class="log hidden"></pre>
+            <div class="row end">
+              <button type="button" id="show-log" class="btn hidden" data-i18n="log.show">Show server log</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="sec-servers" class="panel settings-panel" aria-labelledby="servers-title">
+          <div class="panel-head section-title"><h2 id="servers-title" data-i18n="servers.title">Servers</h2></div>
+          <p class="lead" data-i18n="servers.lead">Saved ARK servers appear in the project switcher of the local Home and in the tray. You sign in on each server's own page; ARK Studio stores no passwords.</p>
+          <ul id="recent" class="recent" aria-labelledby="servers-title"></ul>
+          <form id="panel-remote" class="panel" autocomplete="off">
+            <label class="field">
+              <span data-i18n="remote.connect_title">Connect to a server…</span>
+              <span class="row">
+                <input id="remote-url" class="input" type="text" list="remote-history" placeholder="https://ark.example.com" spellcheck="false" inputmode="url">
+                <button type="submit" id="connect-remote" class="btn primary" data-i18n="remote.connect">Connect</button>
+              </span>
+              <datalist id="remote-history"></datalist>
+              <small class="hint" data-i18n="remote.hint">The address is saved and opened in the main window.</small>
+            </label>
+          </form>
+          <div id="remote-status" class="status hidden" role="alert">
+            <p id="remote-status-text"></p>
+            <div class="row end">
+              <button type="button" id="open-anyway" class="btn hidden" data-i18n="remote.open_anyway">Open anyway</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="sec-trusted" class="panel settings-panel" aria-labelledby="trusted-title">
+          <div class="panel-head section-title"><h2 id="trusted-title" data-i18n="settings.trusted">Folders remote servers may open</h2></div>
+          <p class="lead" data-i18n="settings.trusted_hint">A remote ARK page can ask to open a local file (for example a file:// link in a note). Inside these folders it opens directly; anywhere else ARK Studio asks you first.</p>
+          <ul id="roots" class="recent"></ul>
+          <div class="row"><button type="button" id="add-root" class="btn" data-i18n="settings.add_folder">Add folder…</button></div>
+        </section>
+
+        <section id="sec-window" class="panel settings-panel" aria-labelledby="window-title">
+          <div class="panel-head section-title"><h2 id="window-title" data-i18n="settings.window">Window</h2></div>
+          <label class="check">
+            <input id="close-to-tray" type="checkbox">
+            <span data-i18n="settings.close_to_tray">Keep running in the tray when the window is closed</span>
           </label>
-          <label class="field">
-            <span data-i18n="proxy.bypass">Connect directly to (optional)</span>
-            <input id="proxy-bypass" class="input" type="text" placeholder="192.168.0.0/16, .example.com" spellcheck="false">
-            <small class="hint" data-i18n="proxy.bypass_hint">Host names, IP addresses or ranges, separated by commas. A host name also covers its subdomains.</small>
+          <div id="webkit-accel-row" class="field hidden">
+            <span id="webkit-accel-title" data-i18n="settings.webkit_accel">Hardware acceleration</span>
+            <div class="choices" role="radiogroup" aria-labelledby="webkit-accel-title">
+              <label class="check"><input type="radio" name="webkit-accel" value="auto"><span data-i18n="settings.webkit_auto">Automatic</span></label>
+              <label class="check"><input type="radio" name="webkit-accel" value="on"><span data-i18n="settings.webkit_on">On</span></label>
+              <label class="check"><input type="radio" name="webkit-accel" value="off"><span data-i18n="settings.webkit_off">Off</span></label>
+            </div>
+            <small id="webkit-hint" class="hint" data-i18n="settings.webkit_hint">Automatic uses the GPU, a compatible mode with NVIDIA drivers older than 555, and the CPU in virtual machines or without a usable GPU driver; if the window stops drawing, ARK Studio restarts once without acceleration. Off: graphs draw on the CPU and run slower.</small>
+            <p id="webkit-note" class="hint hidden"></p>
+            <div class="row">
+              <button type="button" id="webkit-restart" class="btn hidden" data-i18n="proxy.restart">Restart ARK Studio</button>
+              <button type="button" id="webkit-diagnostics" class="btn" data-i18n="settings.webkit_copy_diag">Copy diagnostics</button>
+              <small id="webkit-diagnostics-status" class="hint" role="status"></small>
+            </div>
+          </div>
+        </section>
+
+        <section id="sec-downloads" class="panel settings-panel" aria-labelledby="downloads-title">
+          <div class="panel-head section-title"><h2 id="downloads-title" data-i18n="settings.downloads">Downloads</h2></div>
+          <p class="lead" data-i18n="settings.downloads_lead">Files you download in ARK are saved in this folder and listed in Downloads (also in the tray menu).</p>
+          <div class="field">
+            <span data-i18n="settings.download_folder">Download folder</span>
+            <span class="row">
+              <code id="download-dir" class="grow"></code>
+              <button type="button" id="download-dir-change" class="btn small" data-i18n="dl.change">Change…</button>
+            </span>
+            <small class="hint"><button type="button" id="download-dir-reset" class="link hidden" data-i18n="dl.reset">Use the Downloads folder</button></small>
+          </div>
+          <label class="check">
+            <input id="download-ask" type="checkbox">
+            <span data-i18n="settings.download_ask">Ask where to save each file</span>
           </label>
-        </div>
-        <small class="hint" data-i18n="proxy.local_hint">localhost, 127.0.0.1 and ::1 always connect directly, in every mode.</small>
-        <p id="proxy-platform" class="hint hidden"></p>
-        <div class="row"><button type="submit" id="proxy-save" class="btn primary" data-i18n="proxy.save">Save</button></div>
-      </form>
-      <div id="proxy-status" class="status hidden" role="status">
-        <p id="proxy-status-text"></p>
-        <div class="row end">
-          <button type="button" id="proxy-restart" class="btn hidden" data-i18n="proxy.restart">Restart ARK Studio</button>
-        </div>
-      </div>
-    </section>
+          <div class="row"><button type="button" id="open-downloads" class="btn" data-i18n="settings.download_open">Open Downloads</button></div>
+        </section>
 
-    <section id="sec-data" class="card" aria-labelledby="data-title">
-      <div class="section-title"><h2 id="data-title" data-i18n="settings.data">Data</h2></div>
-      <p class="lead"><span data-i18n="settings.data_hint">Local projects, private keys, logs and these settings are stored in</span> <code id="data-dir"></code></p>
-      <p class="lead"><span data-i18n="settings.projects_hint">Default project folder:</span> <code id="projects-dir"></code> <span id="layout-kind"></span></p>
-      <div class="row">
-        <button type="button" id="open-data" class="btn" data-i18n="settings.open_data">Open data folder</button>
-        <button type="button" id="open-log" class="btn" data-i18n="log.show">Show server log</button>
-      </div>
-    </section>
+        <section id="sec-proxy" class="panel settings-panel" aria-labelledby="proxy-title">
+          <div class="panel-head section-title"><h2 id="proxy-title" data-i18n="proxy.title">Proxy</h2></div>
+          <p class="lead" data-i18n="proxy.lead">How ARK Studio reaches ARK servers and update checks, and how the local ARK reaches the internet.</p>
+          <form id="panel-proxy" class="panel" autocomplete="off" novalidate>
+            <div class="choices" role="radiogroup" aria-labelledby="proxy-title">
+              <label class="check"><input type="radio" name="proxy-mode" value="system"><span data-i18n="proxy.system">Use the system proxy</span></label>
+              <label class="check"><input type="radio" name="proxy-mode" value="direct"><span data-i18n="proxy.direct">No proxy</span></label>
+              <label class="check"><input type="radio" name="proxy-mode" value="custom"><span data-i18n="proxy.custom">Custom proxy</span></label>
+            </div>
+            <div id="proxy-custom" class="panel hidden">
+              <label class="field">
+                <span data-i18n="proxy.url">Proxy address</span>
+                <input id="proxy-url" class="input" type="text" placeholder="http://127.0.0.1:7890" spellcheck="false" inputmode="url">
+                <small class="hint" data-i18n="proxy.url_hint">http://, https:// or socks5://, for example http://127.0.0.1:7890 or socks5://127.0.0.1:1080.</small>
+              </label>
+              <label class="field">
+                <span data-i18n="proxy.bypass">Connect directly to (optional)</span>
+                <input id="proxy-bypass" class="input" type="text" placeholder="192.168.0.0/16, .example.com" spellcheck="false">
+                <small class="hint" data-i18n="proxy.bypass_hint">Host names, IP addresses or ranges, separated by commas. A host name also covers its subdomains.</small>
+              </label>
+            </div>
+            <small class="hint" data-i18n="proxy.local_hint">localhost, 127.0.0.1 and ::1 always connect directly, in every mode.</small>
+            <p id="proxy-platform" class="hint hidden"></p>
+            <div class="row"><button type="submit" id="proxy-save" class="btn primary" data-i18n="proxy.save">Save</button></div>
+          </form>
+          <div id="proxy-status" class="status hidden" role="status">
+            <p id="proxy-status-text"></p>
+            <div class="row end">
+              <button type="button" id="proxy-restart" class="btn hidden" data-i18n="proxy.restart">Restart ARK Studio</button>
+            </div>
+          </div>
+        </section>
 
-    <section id="sec-about" class="card" aria-labelledby="about-title">
-      <div class="section-title">
-        <h2 id="about-title" data-i18n="about.title">About</h2>
-        <span id="about-version" class="badge"></span>
-      </div>
-      <p id="update-text" class="lead hidden" role="status"></p>
-      <div id="update-progress" class="update-progress hidden">
-        <div id="update-progress-bar" class="update-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span id="update-progress-fill" class="update-progress-fill"></span></div>
-        <div class="update-progress-meta"><span id="update-progress-size"></span><span id="update-progress-speed"></span></div>
-      </div>
-      <div class="row">
-        <button type="button" id="install-update" class="btn primary hidden" data-i18n="about.install">Update and restart</button>
-        <button type="button" id="download-update" class="btn primary hidden" data-i18n="about.download">Download</button>
-        <button type="button" id="check-update" class="btn hidden" data-i18n="about.check">Check for updates</button>
-        <button type="button" id="open-releases" class="link" data-i18n="about.releases">Releases on GitHub</button>
-      </div>
-      <label id="auto-check-row" class="check hidden">
-        <input id="auto-check" type="checkbox">
-        <span data-i18n="about.auto_check">Check for updates automatically (at start and every 12 hours)</span>
-      </label>
-    </section>
+        <section id="sec-data" class="panel settings-panel" aria-labelledby="data-title">
+          <div class="panel-head section-title"><h2 id="data-title" data-i18n="settings.data">Data</h2></div>
+          <p class="lead"><span data-i18n="settings.data_hint">Local projects, private keys, logs and these settings are stored in</span> <code id="data-dir"></code></p>
+          <p class="lead"><span data-i18n="settings.projects_hint">Default project folder:</span> <code id="projects-dir"></code> <span id="layout-kind"></span></p>
+          <div class="row">
+            <button type="button" id="open-data" class="btn" data-i18n="settings.open_data">Open data folder</button>
+            <button type="button" id="open-log" class="btn" data-i18n="log.show">Show server log</button>
+          </div>
+        </section>
 
-    <footer class="foot">
-      <button type="button" id="go-home" class="link" data-i18n="settings.go_home">Open the local Home</button>
-      <span aria-hidden="true">·</span>
-      <span id="version"></span>
-    </footer>
-  </main>
+        <section id="sec-about" class="panel settings-panel" aria-labelledby="about-title">
+          <div class="panel-head section-title">
+            <h2 id="about-title" data-i18n="about.title">About</h2>
+            <span id="about-version" class="badge"></span>
+          </div>
+          <p id="update-text" class="lead hidden" role="status"></p>
+          <div id="update-progress" class="update-progress hidden">
+            <div id="update-progress-bar" class="update-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span id="update-progress-fill" class="update-progress-fill"></span></div>
+            <div class="update-progress-meta"><span id="update-progress-size"></span><span id="update-progress-speed"></span></div>
+          </div>
+          <div class="row">
+            <button type="button" id="install-update" class="btn primary hidden" data-i18n="about.install">Update and restart</button>
+            <button type="button" id="download-update" class="btn primary hidden" data-i18n="about.download">Download</button>
+            <button type="button" id="check-update" class="btn hidden" data-i18n="about.check">Check for updates</button>
+            <button type="button" id="open-releases" class="link" data-i18n="about.releases">Releases on GitHub</button>
+          </div>
+          <label id="auto-check-row" class="check hidden">
+            <input id="auto-check" type="checkbox">
+            <span data-i18n="about.auto_check">Check for updates automatically (at start and every 12 hours)</span>
+          </label>
+        </section>
+      </div>
+    </main>
   </div>
   </div>
 </body>

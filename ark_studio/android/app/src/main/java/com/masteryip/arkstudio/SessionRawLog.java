@@ -70,7 +70,7 @@ final class SessionRawLog {
         row.addView(follow);
         button(row,R.string.run_log_copy, () -> {
             String selected = stream;
-            Async.run(a, () -> collect(selected), a::copyText, a::toastError);
+            Async.run(a, () -> collect(selected), a::copyText, a);
         });
         button(row,R.string.run_log_save, () -> {
             saveStream = stream;
@@ -113,7 +113,7 @@ final class SessionRawLog {
                 out.write(log.getBytes(StandardCharsets.UTF_8));
             }
             return true;
-        }, ok -> a.toast(a.getString(R.string.run_file_saved)), a::toastError);
+        }, Async.toastDone(a, R.string.run_file_saved), a);
     }
 
     private void button(LinearLayout row, int title, Runnable action) {

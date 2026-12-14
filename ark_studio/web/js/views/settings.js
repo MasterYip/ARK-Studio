@@ -50,7 +50,7 @@ import { inboxTokensPanel } from "./inbox-tokens.js";
 import { terminalAccountPanel } from "./terminal-account-panel.js";
 import { trashPanel } from "./trash-panel.js";
 import { agentRulesPanel } from "./agent-rules-panel.js";
-import { autoApprovalPanel } from "./auto-approval-panel.js";
+import { autoApprovalPanel, projectAutoApprovalPolicyPanel } from "./auto-approval-panel.js";
 import { archivePanel } from "./archive-panel.js"; import { projectInfoPanel } from "./project-info-panel.js";
 import { projectsListPanel } from "./projects-list-panel.js";
 import {
@@ -3957,6 +3957,7 @@ export function renderSettings(host, ctx) {
     personalAgents: [personalModelAccountsPanel(ctx), personalAgentsPanel],
     sessionDefaults: [sessionDefaultsPanel()],
     assistant: [assistantPanel],
+    autoApproval: !simpleMode ? [autoApprovalPanel(ctx)] : [],
     personalAgentRules: [agentRulesPanel(ctx, "personal", {
       onDirtyChange: (dirty) => setInlineDirty("personalAgentRules", "personalAgentRules", dirty),
     })],
@@ -3988,7 +3989,7 @@ export function renderSettings(host, ctx) {
       onDirtyChange: (dirty) => setInlineDirty("agentRules", "agentRules", dirty),
     })]),
     projectAssistant: projectOnly([projectAssistantPanel]),
-    autoApproval: !simpleMode ? projectOnly([autoApprovalPanel(ctx)]) : [],
+    projectAutoApprovalPolicy: !simpleMode ? projectOnly([projectAutoApprovalPolicyPanel(ctx)]) : [],
     skills: projectOnly([skillsPanel]),
     worktrees: projectOnly([worktreesPanel]),
     setupResources: projectOnly(setupResPanels ? setupResPanels.project : []),

@@ -21,6 +21,7 @@ import {
 } from "./widgets/widget-shared.js";
 import { renderAgentsWidget } from "./widgets/widget-agents.js";
 import { renderDevicesWidget, renderGpuWidget } from "./widgets/widget-gpu-devices.js";
+import { renderQuotaHealthWidget } from "./widgets/widget-quota.js";
 import {
   applyTokenSeriesToPulse, fetchTokenSeriesWindow, getCachedTokenSeries,
   resolveTokenSeriesScope, scheduleTokenSeriesPrefetch, seedTokenSeries,
@@ -405,6 +406,13 @@ export function runtimeCommandPanel(ctx, {
     return deck;
   };
 
+  let quotaWidget = null;
+  const ensureQuotaWidget = () => {
+    if (!showMonitors) return null;
+    if (!quotaWidget) quotaWidget = renderQuotaHealthWidget(ctx, { projectId, compact });
+    return quotaWidget;
+  };
+
   const render = () => {
     clear(root);
     const stats = explicitStats || ctx?.S?.stats || {};
@@ -446,6 +454,8 @@ export function runtimeCommandPanel(ctx, {
             onRefresh: () => triggerRefresh(null, { fresh: true }),
           }) : null));
       }
+      const qw = ensureQuotaWidget();
+      if (qw) root.appendChild(qw);
     }
 
     if (showSummary && !compact && ov) {

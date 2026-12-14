@@ -405,8 +405,8 @@ final class SessionProperties {
         if (busy != null && (busy.optInt("background") > 0 || busy.optInt("subagents") > 0)
                 && !a.session.isReadOnly()) {
             action(a.getString(R.string.run_stop_background), () -> dialogs.confirm(R.string.run_stop_background,
-                    SessionDialogs.title(run), () -> a.call(() -> a.api.post(path + "/steer",
-                            new JSONObject().put("text", a.getString(R.string.run_stop_background_prompt))), ok -> {
+                    SessionDialogs.title(run), () -> a.call(com.masteryip.arkstudio.ui.Async.postKv(a.api,
+                            path + "/steer", "text", a.getString(R.string.run_stop_background_prompt)), ok -> {
                         dialog.dismiss();
                         a.reload();
                     })),false);
@@ -465,7 +465,7 @@ final class SessionProperties {
 
     private void artifacts() {
         action(a.getString(R.string.run_stored_files),
-                () -> a.startActivity(WorkspaceFilesActivity.forRun(a,run.optString("id"))),false);
+                com.masteryip.arkstudio.ui.Async.start(a, WorkspaceFilesActivity.forRun(a,run.optString("id"))),false);
         String task = SessionJobs.text(run,"task_ref");
         if (task.isEmpty()) return;
         heading(R.string.run_linked_outputs);

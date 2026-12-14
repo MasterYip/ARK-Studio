@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -78,6 +79,7 @@ var (
 		agyQuotaProber{},
 		claudeOAuthQuotaProber{},
 		codexWhamQuotaProber{},
+		openCodeQuotaProber{},
 		openRouterQuotaProber{},
 		deepseekQuotaProber{},
 		customRelayQuotaProber{},
@@ -110,6 +112,27 @@ func matchQuotaProber(a Account) (QuotaProber, QuotaCaps, bool) {
 // QuotaHTTPGet performs a safe, bounded GET request for quota probing (tests replace it).
 // Enforces 9s timeout, 256 KB response limit, account proxy, and blocks cross-host redirects.
 var QuotaHTTPGet = defaultQuotaHTTPGet
+
+var (
+	defaultQuotaHTTPGetPtr  = reflect.ValueOf(defaultQuotaHTTPGet).Pointer()
+	quotaHTTPGetWithHeaders = defaultQuotaHTTPGetHook
+)
+
+func defaultQuotaHTTPGetHook(raw string, headers [][2]string, proxy string, direct bool) (int, http.Header, []byte, error) {
+	if QuotaHTTPGet != nil && reflect.ValueOf(QuotaHTTPGet).Pointer() != defaultQuotaHTTPGetPtr {
+		status, body, err := QuotaHTTPGet(raw, headers, proxy, direct)
+		return status, nil, body, err
+	}
+	return defaultQuotaHTTPGetWithHeaders(raw, headers, proxy, direct)
+}
+
+func quotaProbeHTTPGet(key, raw string, headers [][2]string, proxy string, direct bool) (int, []byte, error) {
+	status, respHdr, body, err := quotaHTTPGetWithHeaders(raw, headers, proxy, direct)
+	if err == nil && key != "" && respHdr != nil {
+		RecordHeaderQuota(key, respHdr, status)
+	}
+	return status, body, err
+}
 
 var (
 	errCrossHostRedirect  = errors.New("cross-host redirect blocked")
@@ -174,12 +197,17 @@ func safeProbeDialContext(ctx context.Context, network, addr string) (net.Conn, 
 }
 
 func defaultQuotaHTTPGet(raw string, headers [][2]string, proxy string, direct bool) (int, []byte, error) {
+	status, _, body, err := defaultQuotaHTTPGetWithHeaders(raw, headers, proxy, direct)
+	return status, body, err
+}
+
+func defaultQuotaHTTPGetWithHeaders(raw string, headers [][2]string, proxy string, direct bool) (int, http.Header, []byte, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-		return 0, nil, errors.New("invalid probe URL")
+		return 0, nil, nil, errors.New("invalid probe URL")
 	}
 	if ip := net.ParseIP(u.Hostname()); ip != nil && isBlockedMetadataIP(ip) {
-		return 0, nil, errBlockedProbeTarget
+		return 0, nil, nil, errBlockedProbeTarget
 	}
 	transport := &http.Transport{
 		Proxy:             http.ProxyFromEnvironment,
@@ -214,18 +242,18 @@ func defaultQuotaHTTPGet(raw string, headers [][2]string, proxy string, direct b
 	}
 	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	for _, h := range headers {
 		req.Header.Set(h[0], h[1])
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, quotaMaxBody))
-	return resp.StatusCode, body, err
+	return resp.StatusCode, resp.Header.Clone(), body, err
 }
 
 var (
@@ -386,6 +414,10 @@ func (claudeOAuthQuotaProber) Probe(in QuotaProbeInput) Quota {
 	now := Now()
 	dir := probeDirForAccount(in.Root, in.Acct)
 	token := readClaudeOAuthToken(dir)
+	return probeClaudeOAuthUsage(in, token, now)
+}
+
+func probeClaudeOAuthUsage(in QuotaProbeInput, token string, now time.Time) Quota {
 	q := Quota{Kind: QuotaKindWindow, At: now, Source: QuotaSourcePollAPI}
 	preserveFallback := func(state, errMsg string) Quota {
 		q.ProbeState = state
@@ -405,7 +437,7 @@ func (claudeOAuthQuotaProber) Probe(in QuotaProbeInput) Quota {
 		{"anthropic-beta", "oauth-2025-04-20"},
 		{"Accept", "application/json"},
 	}
-	status, body, err := QuotaHTTPGet(claudeOAuthUsageURL, headers, in.Proxy, in.Direct)
+	status, body, err := quotaProbeHTTPGet(in.Key, claudeOAuthUsageURL, headers, in.Proxy, in.Direct)
 	if err != nil {
 		return preserveFallback(ProbeStateError, err.Error())
 	}
@@ -502,6 +534,10 @@ func (codexWhamQuotaProber) Probe(in QuotaProbeInput) Quota {
 	now := Now()
 	dir := probeDirForAccount(in.Root, in.Acct)
 	token, acctID := readCodexOAuthTokens(dir)
+	return probeCodexWhamUsage(in, token, acctID, dir, now)
+}
+
+func probeCodexWhamUsage(in QuotaProbeInput, token, acctID, rolloutDir string, now time.Time) Quota {
 	q := Quota{Kind: QuotaKindWindow, At: now, Source: QuotaSourcePollAPI}
 
 	fallback := func(state, errMsg string) Quota {
@@ -513,8 +549,8 @@ func (codexWhamQuotaProber) Probe(in QuotaProbeInput) Quota {
 			best = in.Prev.Limits.Copy()
 			src = in.Prev.Source
 		}
-		if dir != "" {
-			if rl := providers.CodexHomeRateLimits(dir); rl != nil {
+		if rolloutDir != "" {
+			if rl := providers.CodexHomeRateLimits(rolloutDir); rl != nil {
 				rlAt, _ := rl.Value("at").(string)
 				bestAt := ""
 				if best != nil {
@@ -537,8 +573,8 @@ func (codexWhamQuotaProber) Probe(in QuotaProbeInput) Quota {
 	}
 
 	if token == "" {
-		if dir != "" {
-			if rl := providers.CodexHomeRateLimits(dir); rl != nil {
+		if rolloutDir != "" {
+			if rl := providers.CodexHomeRateLimits(rolloutDir); rl != nil {
 				q.Limits = rl
 				q.Source = QuotaSourceRollout
 				q.ProbeState = ProbeStateOK
@@ -554,7 +590,7 @@ func (codexWhamQuotaProber) Probe(in QuotaProbeInput) Quota {
 	if acctID != "" {
 		headers = append(headers, [2]string{"ChatGPT-Account-Id", acctID})
 	}
-	status, body, err := QuotaHTTPGet(codexWhamUsageURL, headers, in.Proxy, in.Direct)
+	status, body, err := quotaProbeHTTPGet(in.Key, codexWhamUsageURL, headers, in.Proxy, in.Direct)
 	if err != nil {
 		return fallback(ProbeStateError, err.Error())
 	}

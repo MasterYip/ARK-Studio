@@ -185,7 +185,7 @@ public final class AttachmentActivity extends BaseActivity {
                                 ? "```mermaid\n" + doc.text + "\n```"
                                 : doc.text;
                         content.addView(com.masteryip.arkstudio.ui.MarkdownView.render(
-                                this, renderedSource, href -> Links.open(this, href)));
+                                this, renderedSource, Links.opener(this)));
                         return;
                     }
                     TextView text =
@@ -278,8 +278,8 @@ public final class AttachmentActivity extends BaseActivity {
                     WorkspaceFilesActivity.copyDocument(this, scoped, path, out);
                     return true;
                 },
-                ok -> toast(getString(R.string.run_file_saved)),
-                this::toastError);
+                Async.toastDone(this, R.string.run_file_saved),
+                this);
     }
 
     @Override

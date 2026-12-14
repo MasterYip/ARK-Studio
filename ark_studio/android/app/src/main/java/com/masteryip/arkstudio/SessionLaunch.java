@@ -68,7 +68,11 @@ import java.util.UUID;
  *       selector rows, clearable task autocomplete, and summary-backed collapsible Advanced card.</li>
  * </ul>
  */
-final class SessionLaunch {
+final class SessionLaunch implements View.OnClickListener {
+    @Override public void onClick(View v) {
+        Object t = v.getTag();
+        if ("submit".equals(t)) submit(); else if ("worker".equals(t)) chooseWorker(); else if ("refresh_w".equals(t)) refreshWorkers();
+    }
     private final SessionDialogs dialogs;
     private final BaseActivity a;
     private final String parentId;
@@ -455,8 +459,7 @@ final class SessionLaunch {
         footer.addView(cancelBtn, Ui.margins(a, 0, Ui.WRAP, 0, 0, 10, 0));
         ((LinearLayout.LayoutParams) cancelBtn.getLayoutParams()).weight = 1f;
 
-        launchButton = Ui.button(a, s(R.string.sl_launch), true, false);
-        launchButton.setOnClickListener(v -> submit());
+        launchButton = Ui.button(a, s(R.string.sl_launch), true, false); launchButton.setTag("submit"); launchButton.setOnClickListener(this);
         footer.addView(launchButton, Ui.lp(0, Ui.WRAP, 1.5f));
         sheet.addView(footer, Ui.lp(Ui.MATCH, Ui.WRAP));
 
@@ -580,7 +583,7 @@ final class SessionLaunch {
         pickerArea.addView(workerValueView, Ui.margins(a, 0, Ui.WRAP, 10, 0, 4, 0));
         ((LinearLayout.LayoutParams) workerValueView.getLayoutParams()).weight = 1f;
         pickerArea.addView(Ui.label(a, "▾", 13f, Ui.faint(a), true), Ui.lp(Ui.WRAP, Ui.WRAP));
-        Ui.clickable(pickerArea, v -> chooseWorker());
+        pickerArea.setTag("worker"); Ui.clickable(pickerArea, this);
         topRow.addView(pickerArea, Ui.lp(0, Ui.WRAP, 1f));
 
         workerRefreshBtn = Ui.oneLine(Ui.label(a, s(R.string.sl_worker_refresh), 12f, accent, true));
@@ -588,7 +591,8 @@ final class SessionLaunch {
                 ColorUtils.setAlphaComponent(accent, dark ? 36 : 20),
                 ColorUtils.setAlphaComponent(accent, dark ? 92 : 52), a, 999));
         workerRefreshBtn.setPadding(Ui.dp(a, 10), Ui.dp(a, 5), Ui.dp(a, 10), Ui.dp(a, 5));
-        Ui.clickable(workerRefreshBtn, v -> refreshWorkers());
+        workerRefreshBtn.setTag("refresh_w");
+        Ui.clickable(workerRefreshBtn, this);
         topRow.addView(workerRefreshBtn, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
         card.addView(topRow, Ui.lp(Ui.MATCH, Ui.WRAP));
 
@@ -782,7 +786,7 @@ final class SessionLaunch {
     private void mintWorkerToken(TextView btn) {
         btn.setEnabled(false);
         btn.setAlpha(0.55f);
-        Async.run(a, () -> a.api.post("/api/workers/token", new JSONObject().put("name", "cli")), res -> {
+        Async.run(a, Async.postKv(a.api, "/api/workers/token", "name", "cli"), res -> {
             btn.setEnabled(true);
             btn.setAlpha(1f);
             if (dialog == null || !dialog.isShowing()) return;

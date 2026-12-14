@@ -143,8 +143,10 @@ public class StreamingPerfAndLoopGuardTest {
                 onCreateBlock.contains("showLoading()") && onCreateBlock.contains("root.post(deferredEnter)"));
         assertFalse("AssistantActivity.onCreate() must not synchronously paint() or reload() on frame 0",
                 onCreateBlock.contains("paint();") || onCreateBlock.contains("reload();"));
-        assertTrue("AssistantActivity.onCreate() must wire SwipeRefreshLayout pull-to-refresh to refreshNow() so users can always fetch new messages",
-                onCreateBlock.contains("refresher.setOnRefreshListener(this::refreshNow)"));
+        assertTrue("AssistantActivity.onCreate() must wire SwipeRefreshLayout pull-to-refresh to loadOlderMessages() when older exist and refreshNow() otherwise",
+                onCreateBlock.contains("refresher.setOnRefreshListener(")
+                        && onCreateBlock.contains("loadOlderMessages()")
+                        && onCreateBlock.contains("refreshNow()"));
         assertTrue("AssistantActivity must sync newer server assistant replies via BadgeStore listener",
                 assistantSrc.contains("hasNewerBadgeOnServer(") && assistantSrc.contains("assistantBadgeSyncListener"));
         assertTrue("AssistantActivity must suppress focus-triggered ScrollView jumps via createContentScrollView()",

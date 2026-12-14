@@ -83,7 +83,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         scroll.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(a));
         scroll.setClipToPadding(false);
         content.setPadding(0, 0, 0, Ui.dp(a, 32));
-        scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
+        scroll.setOnScrollChangeListener((androidx.core.widget.NestedScrollView.OnScrollChangeListener) (v, sx, sy, osx, osy) -> {
             if (sy > osy && renderedSessionCount < paginatedSessions.size() && activeListSurface != null) {
                 int maxScroll = Math.max(0, content.getHeight() - scroll.getHeight());
                 if (maxScroll - sy <= Ui.dp(a, 180)) {

@@ -359,6 +359,163 @@ public final class AssistantWindowPolicy {
         return ReconcilePlan.fullRebuild();
     }
 
+    /** Max inline characters passed into native Markdown rendering for one assistant message (D-0511). */
+    public static final int MAX_INLINE_DISPLAY_CHARS = 16_000;
+    /** Max non-empty lines/paragraphs passed into native Markdown rendering per message (D-0511). */
+    public static final int MAX_INLINE_DISPLAY_BLOCKS = 180;
+    /** Consecutive identical trimmed non-empty lines required before collapsing degeneration loops. */
+    public static final int MIN_REPEAT_COLLAPSE_RUN = 3;
+    /** Min trimmed length of a line eligible for repetition collapse (skips short dividers/braces). */
+    private static final int MIN_REPEAT_LINE_CHARS = 4;
+
+    /** Result of sanitizing an assistant message body against repetition loops and huge payloads. */
+    public static final class SanitizedBody {
+        public final String text;
+        public final int originalChars;
+        public final int collapsedRepeats;
+        public final boolean truncated;
+
+        public SanitizedBody(String text, int originalChars, int collapsedRepeats, boolean truncated) {
+            this.text = text == null ? "" : text;
+            this.originalChars = Math.max(0, originalChars);
+            this.collapsedRepeats = Math.max(0, collapsedRepeats);
+            this.truncated = truncated;
+        }
+
+        public boolean wasGuarded() {
+            return collapsedRepeats > 0 || truncated;
+        }
+    }
+
+    /**
+     * Single-pass O(N) anti-freeze guard for assistant messages (D-0511):
+     * collapses consecutive repeated lines/paragraphs (e.g., LLM degeneration loops) and enforces
+     * bounded inline character/block limits before native Markdown View inflation on the UI thread.
+     */
+    public static SanitizedBody sanitizeForDisplay(String raw, boolean streaming) {
+        if (raw == null || raw.isEmpty()) return new SanitizedBody("", 0, 0, false);
+        int origLen = raw.length();
+        // Fast path: small normal messages with <= 2 newlines never need collapse or truncation.
+        if (origLen <= 256 && raw.indexOf('\n') < 0) {
+            return new SanitizedBody(raw, origLen, 0, false);
+        }
+        StringBuilder out = new StringBuilder(Math.min(origLen, MAX_INLINE_DISPLAY_CHARS + 256));
+        int i = 0;
+        int collapsed = 0;
+        int blocks = 0;
+        boolean truncated = false;
+        boolean inFence = false;
+        char fenceChar = 0;
+        int fenceLen = 0;
+        String prevTrim = null;
+        int repeatRun = 0;
+        int pendingBlanks = 0;
+
+        while (i < origLen) {
+            int nl = raw.indexOf('\n', i);
+            int next = nl >= 0 ? nl + 1 : origLen;
+            int end = nl >= 0 ? nl : origLen;
+            if (end > i && raw.charAt(end - 1) == '\r') end--;
+
+            int tStart = i;
+            while (tStart < end && (raw.charAt(tStart) == ' ' || raw.charAt(tStart) == '\t')) tStart++;
+            int tEnd = end;
+            while (tEnd > tStart && (raw.charAt(tEnd - 1) == ' ' || raw.charAt(tEnd - 1) == '\t')) tEnd--;
+
+            if (tStart == tEnd) {
+                pendingBlanks++;
+                i = next;
+                continue;
+            }
+
+            // Track fenced code blocks so normal code indentation is preserved.
+            if (!inFence && tEnd - tStart >= 3 && (raw.charAt(tStart) == '`' || raw.charAt(tStart) == '~')) {
+                char ch = raw.charAt(tStart);
+                int run = 0;
+                while (tStart + run < tEnd && raw.charAt(tStart + run) == ch) run++;
+                if (run >= 3) {
+                    inFence = true;
+                    fenceChar = ch;
+                    fenceLen = run;
+                }
+            } else if (inFence && raw.charAt(tStart) == fenceChar) {
+                int run = 0;
+                while (tStart + run < tEnd && raw.charAt(tStart + run) == fenceChar) run++;
+                if (run >= fenceLen && tStart + run == tEnd) {
+                    inFence = false;
+                    fenceChar = 0;
+                    fenceLen = 0;
+                }
+            }
+
+            String trimmed = raw.substring(tStart, tEnd);
+            boolean canCollapse = !inFence && trimmed.length() >= MIN_REPEAT_LINE_CHARS;
+            if (canCollapse && trimmed.equals(prevTrim)) {
+                repeatRun++;
+                i = next;
+                continue;
+            }
+
+            if (repeatRun > 0) {
+                collapsed += flushRepeatRun(out, prevTrim, repeatRun);
+                repeatRun = 0;
+            }
+
+            if (!streaming && (blocks >= MAX_INLINE_DISPLAY_BLOCKS || out.length() >= MAX_INLINE_DISPLAY_CHARS)) {
+                truncated = true;
+                break;
+            }
+
+            if (out.length() > 0) {
+                out.append(pendingBlanks > 0 ? "\n\n" : "\n");
+            }
+            pendingBlanks = 0;
+
+            int lineLen = end - i;
+            if (!streaming && out.length() + lineLen > MAX_INLINE_DISPLAY_CHARS) {
+                int take = Math.max(0, MAX_INLINE_DISPLAY_CHARS - out.length());
+                if (take > 0) out.append(raw, i, i + take);
+                truncated = true;
+                break;
+            }
+            out.append(raw, i, end);
+            blocks++;
+            prevTrim = canCollapse ? trimmed : null;
+            i = next;
+        }
+
+        if (repeatRun > 0) {
+            collapsed += flushRepeatRun(out, prevTrim, repeatRun);
+        }
+
+        if (streaming && out.length() > MAX_INLINE_DISPLAY_CHARS) {
+            int cut = out.length() - MAX_INLINE_DISPLAY_CHARS;
+            int nlPos = out.indexOf("\n", cut);
+            if (nlPos > cut && nlPos < cut + 256) cut = nlPos + 1;
+            String tail = out.substring(cut);
+            return new SanitizedBody("…\n\n" + tail, origLen, collapsed, true);
+        }
+
+        if (collapsed == 0 && !truncated) {
+            return new SanitizedBody(raw, origLen, 0, false);
+        }
+        if (truncated) {
+            out.append("\n\n…");
+        }
+        return new SanitizedBody(out.toString(), origLen, collapsed, truncated);
+    }
+
+    private static int flushRepeatRun(StringBuilder out, String prevTrim, int repeatRun) {
+        if (repeatRun >= MIN_REPEAT_COLLAPSE_RUN - 1) {
+            out.append("\n\n> *[已折叠重复内容 ×").append(repeatRun).append(" 次]*");
+            return repeatRun;
+        }
+        for (int k = 0; k < repeatRun; k++) {
+            out.append('\n').append(prevTrim);
+        }
+        return 0;
+    }
+
     private static int prefixMatchLength(List<String> prevKeys, List<String> nextAllKeys, int offset) {
         int m = prevKeys.size();
         int avail = nextAllKeys.size() - offset;

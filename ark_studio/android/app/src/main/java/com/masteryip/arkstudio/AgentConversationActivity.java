@@ -50,7 +50,7 @@ public final class AgentConversationActivity extends BaseActivity {
     private List<JSONObject> latest = new ArrayList<>();
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::reload;
-    private boolean loading, visible, more, loaded;
+    private boolean loading, visible, more, loaded, pendingOlder;
     private int before;
 
     static String label(BaseActivity a, JSONObject row) {
@@ -140,6 +140,7 @@ public final class AgentConversationActivity extends BaseActivity {
         if (target == null || target.isEmpty()) { finish(); return; }
         title = getIntent().getStringExtra("label");
         RunsPage.buildFrame(this);
+        refresher.setOnRefreshListener(() -> { if (more) fetch(true); else refreshNow(); });
         LinearLayout header=Ui.row(this);
         header.setGravity(android.view.Gravity.CENTER_VERTICAL);
         Button switcher=Ui.button(this,"☰",false,false);
@@ -218,12 +219,17 @@ public final class AgentConversationActivity extends BaseActivity {
 
     @Override protected void reload() { fetch(false); }
     private void fetch(boolean old) {
-        if (loading || target == null) return;
+        if (target == null) return;
+        if (loading) {
+            if (old) pendingOlder = true;
+            return;
+        }
         loading = true;
+        if (old) pendingOlder = false;
         timer.removeCallbacks(tick);
         String url = "/api/agent-conversations/thread?target=" + ArkClient.enc(target) +
                 (old ? "&before=" + before : "&seen=1" + (version.isEmpty() ? "" : "&known="+ArkClient.enc(version)));
-        Async.run(this, Async.get(api, url), data -> {
+        Async.run(this, old ? Async.getFresh(api, url) : Async.get(api, url), data -> {
             loading = false;
             doneRefreshing();
             if (!data.optBoolean("unchanged")) {
@@ -247,12 +253,14 @@ public final class AgentConversationActivity extends BaseActivity {
                 render(old);
                 loaded = true;
             }
+            if (pendingOlder && more) { pendingOlder = false; fetch(true); return; }
             schedule();
         }, error -> {
             loading = false;
             doneRefreshing();
             if (!loaded || error.isSignedOut()) showError(error);
             else if (old) toastError(error);
+            if (pendingOlder && more) { pendingOlder = false; fetch(true); return; }
             schedule();
         });
     }
@@ -404,6 +412,6 @@ public final class AgentConversationActivity extends BaseActivity {
         }, ok -> {
             if(draft.getText().toString().trim().equals(text)) draft.setText("");
             refs.removeAll(attached);renderRefs();send.setEnabled(true);reload();
-        }, error -> {send.setEnabled(true);toastError(error);});
+        }, Async.enableOnFail(send, this));
     }
 }

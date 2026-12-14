@@ -319,12 +319,8 @@ final class ResearchGraph implements GraphCanvas.Listener {
                 if (n == null || preview != null || owner.session.isReadOnly()) break;
                 String title = event.optString("title").trim();
                 if (!title.isEmpty())
-                    owner.call(
-                            () ->
-                                    owner.api.patch(
-                                            "/api/units/" + ArkClient.enc(n.uid),
-                                            new JSONObject().put("title", title)),
-                            ok -> owner.reload());
+                    owner.call(Async.patchKv(owner.api, "/api/units/" + ArkClient.enc(n.uid), "title", title),
+                            Links.reloadDone(owner));
                 break;
             case "edge":
                 GraphModel.Node other = model.nodes.get(event.optString("other"));
@@ -391,8 +387,8 @@ final class ResearchGraph implements GraphCanvas.Listener {
                 .setPositiveButton(R.string.graph_apply, (d, i) -> {
                     String title = input.getText().toString().trim();
                     if (!title.isEmpty() && !title.equals(node.title)) {
-                        owner.call(() -> owner.api.patch("/api/units/" + ArkClient.enc(node.uid),
-                                new JSONObject().put("title", title)), ok -> owner.reload());
+                        owner.call(Async.patchKv(owner.api, "/api/units/" + ArkClient.enc(node.uid), "title", title),
+                                Links.reloadDone(owner));
                     }
                 }).show();
     }

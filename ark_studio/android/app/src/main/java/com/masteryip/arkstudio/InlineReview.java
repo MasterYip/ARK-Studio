@@ -81,7 +81,7 @@ final class InlineReview {
     }
 
     private ReviewUi.Action action(int icon, int title, boolean primary, Runnable run) {
-        ReviewUi.Action item = new ReviewUi.Action(icon, a.getString(title), primary, v -> run.run());
+        ReviewUi.Action item = new ReviewUi.Action(icon, a.getString(title), primary, Async.click(run));
         actions.add(item);
         return item;
     }

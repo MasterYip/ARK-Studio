@@ -571,9 +571,15 @@ export const PROVIDER_DOCS = {
 export const SWITCH_MODES = ["ask", "auto", "never"];
 export const NEW_SESSION_PICKS = ["", "round_robin", "least_used"];
 
+export function clampLowQuotaThreshold(value) {
+  const n = Number(value);
+  return Math.max(1, Math.min(50, Math.round(Number.isFinite(n) && n !== 0 ? n : 10)));
+}
+
 /**
  * The switching setting of a harness for its editor: { mode, ownMode,
- * newSessions, ownNewSessions, defaultMode, defaultNewSessions, rows }
+ * newSessions, ownNewSessions, defaultMode, defaultNewSessions,
+ * avoidLowQuota, lowQuotaThreshold, rows }
  * where rows are the candidates in order ({ id, label, excluded }); the
  * server's own setup is "server".  `serverLabel` names it.
  */
@@ -590,6 +596,10 @@ export function switchState(data = {}, harness = "", { serverLabel = "server" } 
   (Array.isArray(own.order) ? own.order : []).forEach(push);
   push(ACCOUNT_SERVER);
   accounts.forEach((a) => push(a.id));
+  const rawAvoid = own.avoid_low_quota !== undefined ? own.avoid_low_quota : def.avoid_low_quota;
+  const rawThreshold = own.low_quota_threshold !== undefined && own.low_quota_threshold !== null && own.low_quota_threshold !== 0
+    ? own.low_quota_threshold
+    : def.low_quota_threshold;
   return {
     mode: str(own.effective_mode) || str(own.mode) || str(def.mode) || "ask",
     ownMode: str(own.mode),
@@ -597,6 +607,8 @@ export function switchState(data = {}, harness = "", { serverLabel = "server" } 
     ownNewSessions: str(own.new_sessions),
     defaultMode: str(def.mode) || "ask",
     defaultNewSessions: str(def.new_sessions),
+    avoidLowQuota: Boolean(rawAvoid),
+    lowQuotaThreshold: clampLowQuotaThreshold(rawThreshold || 10),
     rows: order.map((id) => ({ id, label: label(id), excluded: excluded.has(id) })),
   };
 }
@@ -613,13 +625,18 @@ export function moveItem(list = [], from = 0, to = 0) {
 
 /**
  * The settings request of a harness's switching from the editor: rows in
- * their order ({ id, excluded }), mode ("" = the server-wide default) and
- * newSessions ("" = the default).
+ * their order ({ id, excluded }), mode ("" = the server-wide default),
+ * newSessions ("" = the default), and optional low-quota avoidance settings.
  */
-export function switchRequest(harness, { mode = "", newSessions = "", rows = [] } = {}) {
+export function switchRequest(harness, { mode = "", newSessions = "", rows = [], avoidLowQuota, lowQuotaThreshold } = {}) {
   const order = rows.map((r) => r.id);
   const exclude = rows.filter((r) => r.excluded).map((r) => r.id);
-  return { switching: { [harness]: { mode: str(mode), new_sessions: str(newSessions), order, exclude } } };
+  const entry = { mode: str(mode), new_sessions: str(newSessions), order, exclude };
+  if (avoidLowQuota !== undefined) entry.avoid_low_quota = Boolean(avoidLowQuota);
+  if (Boolean(avoidLowQuota) || lowQuotaThreshold !== undefined) {
+    entry.low_quota_threshold = clampLowQuotaThreshold(lowQuotaThreshold || 10);
+  }
+  return { switching: { [harness]: entry } };
 }
 
 /** "resets 14:00" style line while an account cools down ("" when not). */
@@ -768,31 +785,4 @@ export function effectiveResolutionText(entry = {}, t = (key) => key) {
     return t("model_accounts.effective.overrides", { label: name, pool, other: overName, other_pool: overPool });
   }
   return t("model_accounts.effective.active", { label: name, pool });
-}
-
-/** Eligible accounts for a project's harness default (bound server + project-owned; never personal). */
-export function projectDefaultChoices(data = {}, harness = "") {
-  const h = str(harness);
-  const seen = new Set();
-  const out = [];
-  const push = (item, fallbackScope) => {
-    if (!item || !str(item.id) || (h && str(item.harness) !== h)) return;
-    const scope = str(item.scope) || fallbackScope;
-    if (scope === "personal" || seen.has(item.id)) return;
-    seen.add(item.id);
-    out.push({ ...item, scope });
-  };
-  const bound = Array.isArray(data.bound_server_accounts) ? data.bound_server_accounts : (Array.isArray(data.project_accounts) ? data.project_accounts : []);
-  for (const item of (Array.isArray(data.project_owned_accounts) ? data.project_owned_accounts : [])) push(item, "project");
-  for (const item of bound) push(item, "server");
-  for (const item of (Array.isArray(data.choices) ? data.choices : [])) push(item, "server");
-  return out;
-}
-
-/** Server accounts eligible for binding that are not yet bound to this project. */
-export function unboundServerAccounts(data = {}) {
-  const bound = Array.isArray(data.bound_server_accounts) ? data.bound_server_accounts : (Array.isArray(data.project_accounts) ? data.project_accounts : []);
-  const boundIds = new Set(bound.map((item) => item && item.id).filter(Boolean));
-  const pool = Array.isArray(data.available_server_accounts) ? data.available_server_accounts : (data.choices || []).filter((item) => item && item.scope === "server");
-  return pool.filter((item) => item && item.id && !item.bound && !boundIds.has(item.id));
 }

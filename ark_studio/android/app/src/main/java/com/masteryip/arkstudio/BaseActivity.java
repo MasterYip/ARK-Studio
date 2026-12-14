@@ -43,7 +43,7 @@ import com.masteryip.arkstudio.ui.Ui;
  * and loading/offline/error states with Retry. Leaves to the server list when
  * the device token is revoked or missing.
  */
-public abstract class BaseActivity extends AppCompatActivity {
+public abstract class BaseActivity extends AppCompatActivity implements Async.Failed {
     protected AccountSession session;
     protected ArkClient api;
     protected LinearLayout root;
@@ -581,8 +581,8 @@ public abstract class BaseActivity extends AppCompatActivity {
         if (session.projectId.equals(id)) { startActivity(destination); return; }
         boolean simple = UiModeStore.isSimpleMode(this, session);
         new ArkDialogs.Compat(this).setTitle(R.string.switch_project).setMessage(projectName)
-                .setPositiveButton(android.R.string.ok,(d,w) -> call(() -> api.post("/api/mobile/session/project",
-                        new org.json.JSONObject().put("project_id",id).put("permission",session.permission)), data -> {
+                .setPositiveButton(android.R.string.ok,(d,w) -> call(com.masteryip.arkstudio.ui.Async.postKv(api, "/api/mobile/session/project",
+                        "project_id", id, "permission", session.permission), data -> {
                     session = session.withProject(id,data.optString("project",projectName),
                             data.optString("permission",session.permission),data.optString("access"));
                     api = Accounts.client(session);
@@ -866,9 +866,8 @@ public abstract class BaseActivity extends AppCompatActivity {
                 : error.isUnreachable() ? getString(R.string.state_offline) : error.getMessage());
     }
 
-    protected <T> void call(Async.Work<T> work, Async.Done<T> done) {
-        Async.run(this, work, done, this::toastError);
-    }
+    @Override public void error(ApiException error) { toastError(error); }
+    protected <T> void call(Async.Work<T> work, Async.Done<T> done) { Async.run(this, work, done, this); }
 
     /** Token revoked or expired: forget it and go back to the server list. */
     protected void signedOut() {

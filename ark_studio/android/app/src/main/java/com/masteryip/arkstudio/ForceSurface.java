@@ -204,7 +204,7 @@ final class ForceSurface extends WebView {
                                         error -> graphReply(localPort, id, null, error.getMessage()));
                             } else if (!resources && "activity".equals(event.optString("type"))) {
                                 int days = Math.min(365, Math.max(1, event.optInt("days", 7)));
-                                Async.run(owner, () -> owner.api.get("/api/graph/activity?days=" + days),
+                                Async.run(owner, Async.get(owner.api, "/api/graph/activity?days=" + days),
                                         reply -> activity(days, reply), error -> activity(days, new JSONObject()));
                             } else events.accept(event);
                         } catch (JSONException ignored) { /* A malformed event has no action. */ }

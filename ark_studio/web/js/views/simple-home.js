@@ -25,7 +25,14 @@ import { replyPayload } from "../comments-model.js";
 import { commentsSection } from "../comments.js"; import { reviewGroupCommentsSection } from "../review-comments.js";
 import { mediaKinds } from "../node-model.js";
 import { reviewAcceptLabelKey, reviewAcceptStatus, reviewSendBackStatus, reviewAcceptedToastKey } from "../review-model.js"; import { createClaimChecksCompact } from "../review-claims.js";
-import { reduceSimilarMenuItem, renderAutoApprovalCardStrip, createAutoApprovalRecordTracker, AUTO_APPROVAL_CHANGED } from "../auto-approval-ui.js";
+import {
+  reduceSimilarMenuItem,
+  renderAutoApprovalCardStrip,
+  createAutoApprovalRecordTracker,
+  decorateDecisionOptionButton,
+  decorateAutoApprovalActionButton,
+  AUTO_APPROVAL_CHANGED,
+} from "../auto-approval-ui.js";
 import { createMarkerStarButton } from "../marker-actions.js"; import { openSubmitterSession, extractSubmitterSessionId, extractSubmitterSessionProject } from "../submitter-session.js";
 import {
   NEEDS_CHANGED, REVIEW_SEEN, acceptUnit, sendBackUnit, decideUnit, commentUnit,
@@ -1745,16 +1752,23 @@ export function renderSimpleHome(ctx, ov, {
   /** Builds the full NeedsYou-equivalent action buttons for any FeedItem (Research Lines semantics). */
   const buildCardActions = (item, cardEl, { compact = false, onOpenModal = null, composer = null } = {}) => {
     const pCtx = targetCtxFor(item);
+    const aaRec = aaTracker.getForItem(item, currentProjectId);
     const stop = (fn) => (e) => { e.stopPropagation(); fn(e); };
     const sizeCls = compact ? "xs" : "sm";
-    const mkBtn = (label, fn, { primary = false, active = false, iconName = "", action = "", title = "", hideLabelOnCompact = false } = {}) => h("button", {
-      class: `${primary ? "primary-btn" : "ghost-btn"} ${sizeCls} sf-act-btn${active ? " is-active" : ""}${hideLabelOnCompact ? " is-icon-compact" : ""}`.trim(),
-      type: "button",
-      title: title || label,
-      "aria-label": title || label,
-      dataset: action ? { sfAction: action } : {},
-      onclick: stop(fn),
-    }, iconName ? icon(iconName, compact ? "xs" : "sm") : null, h("span", { class: "sf-btn-lbl" }, label));
+    const mkBtn = (label, fn, { primary = false, active = false, iconName = "", action = "", title = "", hideLabelOnCompact = false } = {}) => {
+      const btn = h("button", {
+        class: `${primary ? "primary-btn" : "ghost-btn"} ${sizeCls} sf-act-btn${active ? " is-active" : ""}${hideLabelOnCompact ? " is-icon-compact" : ""}`.trim(),
+        type: "button",
+        title: title || label,
+        "aria-label": title || label,
+        dataset: action ? { sfAction: action } : {},
+        onclick: stop(fn),
+      }, iconName ? icon(iconName, compact ? "xs" : "sm") : null, h("span", { class: "sf-btn-lbl" }, label));
+      if (aaRec && (action === "accept" || action === "decide")) {
+        decorateAutoApprovalActionButton(btn, action, aaRec);
+      }
+      return btn;
+    };
 
     const onMutated = () => {
       dropItemLocal(item);
@@ -3209,6 +3223,7 @@ export function renderSimpleHome(ctx, ov, {
       if (item.kind !== "decision" || !composer) return null;
       const options = decisionOptions(bodyText || "");
       if (!options.length) return null;
+      const aaRec = aaTracker.getForItem(item, currentProjectId);
       const buttons = [];
       const syncSelected = () => {
         const cur = composer.input.value.trim();
@@ -3241,6 +3256,7 @@ export function renderSimpleHome(ctx, ov, {
             },
               h("span", { class: "sf-decision-opt-dot", "aria-hidden": "true" }),
               h("span", { class: "sf-decision-opt-text" }, optionMarkdownNodes(opt)));
+            if (aaRec) decorateDecisionOptionButton(btn, opt, options, aaRec);
             buttons.push(btn);
             return btn;
           })));
@@ -3699,6 +3715,7 @@ export function renderSimpleHome(ctx, ov, {
       const paintWfOpts = (bodyText) => {
         const opts = decisionOptions(bodyText || "");
         if (!opts.length) { wfOptHost.remove(); return; }
+        const aaRec = aaTracker.getForItem(item, currentProjectId);
         const btns = [];
         const syncSel = () => {
           const cur = wfComposer.input.value.trim();
@@ -3728,6 +3745,7 @@ export function renderSimpleHome(ctx, ov, {
               },
                 h("span", { class: "sf-decision-opt-dot", "aria-hidden": "true" }),
                 h("span", { class: "sf-decision-opt-text" }, optionMarkdownNodes(opt)));
+              if (aaRec) decorateDecisionOptionButton(b, opt, opts, aaRec);
               btns.push(b);
               return b;
             })));

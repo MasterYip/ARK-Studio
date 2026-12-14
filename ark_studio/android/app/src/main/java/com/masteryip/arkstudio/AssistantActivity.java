@@ -119,6 +119,9 @@ public final class AssistantActivity extends BaseActivity {
     private boolean renderedLiveBusy;
     private String renderedSteerErrorSig = "";
     private boolean pendingRemoteOlderPrepend;
+    private boolean pendingOlderLoadAfterLayout;
+    private boolean pendingOlderLoadAfterRefresh;
+    private final Runnable olderLoadAction = this::loadOlderMessages;
     private final Runnable deferredEnter = () -> {
         if (isFinishing() || isDestroyed() || root == null) return;
         root.post(this::enterAfterFirstFrame);
@@ -188,9 +191,16 @@ public final class AssistantActivity extends BaseActivity {
             buildComposer(state);
         }
 
-        refresher.setOnRefreshListener(this::refreshNow);
+        refresher.setOnRefreshListener(() -> {
+            if (hasOlderMessagesAvailable() && !loadingOlder) {
+                refresher.setRefreshing(false);
+                loadOlderMessages();
+            } else {
+                refreshNow();
+            }
+        });
         scrollController = new SessionScrollController(
-                this, stage, scroll, content, message, null);
+                this, stage, scroll, content, message, olderLoadAction);
 
         // Align first frame with RunActivity: enter immediately with loading state, defer history mount past frame 1.
         showLoading();
@@ -495,7 +505,7 @@ public final class AssistantActivity extends BaseActivity {
                 renderAttachmentTray();
                 paintControls();
             }
-        }, this::toastError);
+        }, this);
     }
 
     private String queryDisplayName(Uri uri, String mime) {
@@ -813,10 +823,23 @@ public final class AssistantActivity extends BaseActivity {
     }
 
     private void loadOlderMessages() {
-        if (thread == null || loadingOlder || content.isLayoutRequested()) return;
+        if (thread == null || loadingOlder || isFinishing() || isDestroyed()) return;
+        if (content.isLayoutRequested()) {
+            if (!pendingOlderLoadAfterLayout && scroll != null) {
+                pendingOlderLoadAfterLayout = true;
+                scroll.postOnAnimation(olderLoadAction);
+            }
+            return;
+        }
+        pendingOlderLoadAfterLayout = false;
         int start = renderedStart >= 0
                 ? renderedStart
                 : AssistantWindowPolicy.windowStart(thread.messages.length(), visibleLimit);
+        if (thread.loading && !thread.loadingOlderRemote && !thread.busy
+                && AssistantWindowPolicy.hasOlderAvailable(start, thread.serverMayHaveMore)) {
+            pendingOlderLoadAfterRefresh = true;
+            return;
+        }
         AssistantWindowPolicy.OlderAction action = AssistantWindowPolicy.resolveOlderAction(
                 start, thread.serverMayHaveMore, thread.busy, thread.loading || thread.loadingOlderRemote);
         if (action == AssistantWindowPolicy.OlderAction.PREPEND_LOCAL) {
@@ -898,7 +921,7 @@ public final class AssistantActivity extends BaseActivity {
         olderBannerBtn = Ui.mediumLabel(this, getString(R.string.session_older), 12f, Ui.accent(this));
         olderBannerBtn.setBackground(Ui.rounded(Ui.cardColor(this), Ui.border(this), this, 999));
         olderBannerBtn.setPadding(dp(14), dp(6), dp(14), dp(6));
-        Ui.clickable(olderBannerBtn, v -> loadOlderMessages());
+        Ui.clickable(olderBannerBtn, Async.click(olderLoadAction));
         olderBannerRow.addView(olderBannerBtn, Ui.lp(Ui.WRAP, Ui.WRAP));
         olderBannerRow.setVisibility(View.GONE);
         content.addView(olderBannerRow, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -1067,6 +1090,10 @@ public final class AssistantActivity extends BaseActivity {
                 if (renderedStart > 0) {
                     prependLocalOlder();
                 }
+            }
+            if (pendingOlderLoadAfterRefresh && !thread.loading && !thread.loadingOlderRemote) {
+                pendingOlderLoadAfterRefresh = false;
+                if (hasOlderMessagesAvailable()) loadOlderMessages();
             }
         }
         if (thread.busy && liveUi != null && liveUi.isMounted()) {

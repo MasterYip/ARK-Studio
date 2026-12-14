@@ -59,9 +59,10 @@ final class LineSettings {
                     return;
                 }
                 save.setEnabled(false);
-                Async.run(a, () -> a.api.patch("/api/project/settings", new JSONObject().put("branches",
-                        "branch".equals(proposed) ? JSONObject.NULL : new JSONObject().put("prefix",proposed))),
-                        ok -> a.reload(), error -> {save.setEnabled(true); a.toastError(error);});
+                Object branchVal = "branch".equals(proposed) ? JSONObject.NULL
+                        : new JSONObject(java.util.Collections.singletonMap("prefix", proposed));
+                Async.run(a, Async.patchKv(a.api, "/api/project/settings", "branches", branchVal),
+                        Links.reloadDone(a), Async.enableOnFail(save, a));
             });
         }
         List<JSONObject> branches = new ArrayList<>(SessionThread.objects(data.optJSONArray("items")));
@@ -160,7 +161,7 @@ final class LineSettings {
             LinearLayout actions=Ui.row(a);
             card.addView(actions);
             Button open=Ui.button(a,a.getString(R.string.open),false,false);
-            open.setOnClickListener(v -> a.startActivity(NodeActivity.intent(a,row.units.get(0))));
+            open.setOnClickListener(Async.startClick(a, NodeActivity.intent(a,row.units.get(0))));
             actions.addView(open);
             Button apply=Ui.button(a,a.getString(R.string.ls_apply),false,false);
             apply.setOnClickListener(v -> confirm(dialog,Collections.singletonList(row)));actions.addView(apply);
@@ -186,7 +187,7 @@ final class LineSettings {
                     a.call(() -> {
                         for(JSONArray batch:batches(selected)) a.api.post("/api/units/batch",new JSONObject().put("updates",batch));
                         return true;
-                    },ok -> a.reload());
+                    },Links.reloadDone(a));
                 }).show();
     }
 }

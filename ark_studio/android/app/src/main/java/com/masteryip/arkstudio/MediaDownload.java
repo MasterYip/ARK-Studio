@@ -84,7 +84,7 @@ public final class MediaDownload {
         a.toast(a.getString(R.string.media_downloading, displayName));
         Async.run(a, () -> downloadToDevice(a, resolvedUrl, caption, kind, projectId),
                 res -> a.toast(a.getString(R.string.media_downloaded_to, res.displayPath)),
-                a::toastError);
+                a);
     }
 
     /** Downloads an authenticated copy to cache and opens Android's share sheet. */
@@ -106,7 +106,7 @@ public final class MediaDownload {
                     .putExtra(Intent.EXTRA_SUBJECT, cached.filename)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             a.startActivity(Intent.createChooser(send, a.getString(R.string.media_action_share)));
-        }, a::toastError);
+        }, a);
     }
 
     /** Returns true when a downloaded attachment is an Android APK package. */
@@ -159,7 +159,7 @@ public final class MediaDownload {
             } catch (ActivityNotFoundException none) {
                 a.toast(a.getString(R.string.media_no_app, cached.filename));
             }
-        }, a::toastError);
+        }, a);
     }
 
     private static final class CachedFile {

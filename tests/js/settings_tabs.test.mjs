@@ -40,13 +40,13 @@ test("each setting sits in the scope it applies to", () => {
     common: "home", about: "about",
     // Personal: the account on this server.
     profile: "personal", account: "personal", environment: "personal",
-    personalAgents: "personal", sessionDefaults: "personal", assistant: "personal", personalAgentRules: "personal",
+    personalAgents: "personal", sessionDefaults: "personal", assistant: "personal", autoApproval: "personal", personalAgentRules: "personal",
     display: "personal", homeFilter: "personal",
     uiTheme: "personal", graph: "personal", notifications: "personal", othersReviews: "personal", agentAccess: "personal",
     mobile: "personal", myProjects: "personal", shortcuts: "personal", guidance: "personal", experimental: "personal",
     // Project, including the "Just me" view of shared settings.
     markers: "project", lines: "project", schedules: "project", projectAgents: "project", projectModelAccounts: "project",
-    agentRules: "project", projectAssistant: "project", autoApproval: "project", skills: "project", worktrees: "project",
+    agentRules: "project", projectAssistant: "project", projectAutoApprovalPolicy: "project", skills: "project", worktrees: "project",
     projectInfo: "project", data: "project", sessionUploads: "project", blackbox: "project", archiveProject: "project", deleteProject: "project",
     trash: "project", members: "project", setupResources: "project", personalResources: "project",
     // Admin: organization and server.
@@ -67,9 +67,9 @@ test("Resources has a Just me view on its project page; Agents & AI no longer ov
   assert.ok(!tabHasViews("display"));
   assert.ok(!tabHasViews("nope"));
   assert.deepEqual(tabSections("agents"),
-    ["projectAgents", "projectModelAccounts", "projectAssistant", "autoApproval", "agentRules", "skills", "worktrees"]);
+    ["projectAgents", "projectModelAccounts", "projectAssistant", "projectAutoApprovalPolicy", "agentRules", "skills", "worktrees"]);
   assert.deepEqual(tabSections("personalAgents"),
-    ["personalAgents", "sessionDefaults", "assistant", "personalAgentRules"]);
+    ["personalAgents", "sessionDefaults", "assistant", "autoApproval", "personalAgentRules"]);
   assert.deepEqual(tabSections("resources"), ["setupResources", "personalResources"]);
   assert.deepEqual(tabSections("nope"), []);
   assert.equal(sectionView("personalResources"), "mine");
@@ -81,7 +81,7 @@ test("Resources has a Just me view on its project page; Agents & AI no longer ov
   for (const id of ["appearanceOverride", "graphOverride", "projectAgents", "projectModelAccounts", "projectAssistant", "agentRules", "localWorker", "plugins"]) {
     assert.ok(!personal.includes(id), id);
   }
-  for (const id of ["personalAgents", "sessionDefaults", "assistant", "personalAgentRules"]) {
+  for (const id of ["personalAgents", "sessionDefaults", "assistant", "autoApproval", "personalAgentRules"]) {
     assert.ok(personal.includes(id), id);
   }
   assert.deepEqual(OVERRIDE_GROUPS, ["palette", "graph", "arrows", "graph_display"]);
@@ -199,7 +199,7 @@ test("which scopes a session sees", () => {
   assert.equal(isTabVisibleInMode("mobile", true), true);
   assert.equal(isTabVisibleInMode("projectInfo", true), true);
   assert.equal(isTabVisibleInMode("projectInfo", false), true);
-  for (const hiddenId of ["autoApproval", "agentRules", "personalAgentRules", "skills", "worktrees", "homeFilter"]) {
+  for (const hiddenId of ["autoApproval", "projectAutoApprovalPolicy", "agentRules", "personalAgentRules", "skills", "worktrees", "homeFilter"]) {
     assert.ok(SIMPLE_HIDDEN_SECTION_IDS.has(hiddenId), hiddenId);
     assert.equal(isSectionVisibleInMode(hiddenId, true), false, hiddenId);
     assert.equal(isSectionVisibleInMode(hiddenId, false), true, hiddenId);
@@ -210,14 +210,18 @@ test("which scopes a session sees", () => {
     ["projectAgents", "projectModelAccounts", "projectAssistant"],
   );
   assert.ok(
-    visibleSections(agentsTab.sections, { local: true }, { simpleMode: false }).includes("autoApproval"),
-    "autoApproval must be visible in Full Mode",
+    visibleSections(agentsTab.sections, { local: true }, { simpleMode: false }).includes("projectAutoApprovalPolicy"),
+    "projectAutoApprovalPolicy must be visible in Full Mode",
   );
   assert.equal(agentsTab.mine, undefined);
   const personalAgentsTab = SETTINGS_TABS.find((t) => t.id === "personalAgents");
   assert.deepEqual(
     visibleSections(personalAgentsTab.sections, { local: true }, { simpleMode: true }),
     ["personalAgents", "sessionDefaults", "assistant"],
+  );
+  assert.ok(
+    visibleSections(personalAgentsTab.sections, { local: true }, { simpleMode: false }).includes("autoApproval"),
+    "autoApproval must be visible in Full Mode under personalAgents",
   );
   const displayTab = SETTINGS_TABS.find((t) => t.id === "display");
   assert.deepEqual(

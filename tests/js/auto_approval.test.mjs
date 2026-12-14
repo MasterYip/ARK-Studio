@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
+  AUTO_APPROVAL_SCOPE_MODES,
   THRESHOLD_PRESETS,
   COOLDOWN_OPTIONS,
   defaultAutoApprovalConfig,
@@ -13,9 +14,14 @@ import {
   matchingThresholdPreset,
   formatCooldownRemaining,
   classifyRecordBadge,
+  effectiveRecordReviewKind,
+  isRecordKindAllowed,
+  filterVisibleRecords,
   indexRecordsByTarget,
   formatMatchChips,
   buildFallbackSuggestion,
+  matchChosenDecisionOption,
+  resolveSuggestedAction,
 } from "../../ark_studio/web/js/auto-approval-model.js";
 import { ZH } from "../../ark_studio/web/js/i18n-zh.js";
 import { EN } from "../../ark_studio/web/js/i18n-en.js";
@@ -176,4 +182,197 @@ test("i18n symmetry, sw.js shell registration, and Home card right-click wiring"
   assert.match(panelSrc, /data-aa-details-btn/, "auto-approval-panel.js must expose View Details button");
   assert.match(panelSrc, /data-aa-details-modal/, "auto-approval-panel.js must render View Details modal");
   assert.match(panelSrc, /data-aa-config-card/, "auto-approval-panel.js must group active config in compact card");
+  assert.match(panelSrc, /projectAutoApprovalPolicyPanel/, "auto-approval-panel.js must export projectAutoApprovalPolicyPanel");
+
+  const needsSrc = fs.readFileSync(path.join(root, "ark_studio/web/js/needs-ui.js"), "utf8");
+  assert.match(needsSrc, /decorateNeedsOptionButtons/, "needs-ui.js must wire T-0658 decision option highlight");
+  assert.match(needsSrc, /attachNeedsAutoApproval/, "needs-ui.js must wire T-0658 approve/decide highlight");
+});
+
+test("T-0663 scope_mode normalization and T-0658 decision option & action pre-selection matching", () => {
+  assert.deepEqual(AUTO_APPROVAL_SCOPE_MODES, ["assigned_or_owned", "assigned_only"]);
+  assert.equal(defaultAutoApprovalConfig().scope_mode, "assigned_or_owned");
+  assert.equal(normalizeAutoApprovalConfig({ scope_mode: "assigned_only" }).scope_mode, "assigned_only");
+  assert.equal(normalizeAutoApprovalConfig({ scope_mode: "weird" }).scope_mode, "assigned_or_owned");
+
+  const opts = ["Option A: ease-out (推荐)", "Option B: linear"];
+  const shadowDec = {
+    id: "aa_d1",
+    target_kind: "decision",
+    review_kind: "decision",
+    status: "shadow",
+    decision: "auto_act",
+    action: "decide",
+    chosen_option: "Option A: ease-out (推荐)",
+    confidence: 86,
+    rationale: "Recommended low-risk option",
+  };
+  assert.equal(matchChosenDecisionOption(opts, shadowDec), "Option A: ease-out (推荐)");
+  assert.equal(matchChosenDecisionOption(opts, { ...shadowDec, chosen_option: "Option A" }), "Option A: ease-out (推荐)");
+  assert.equal(matchChosenDecisionOption(opts, { ...shadowDec, decision: "escalate_human" }), "");
+
+  const sugDec = resolveSuggestedAction(shadowDec);
+  assert.equal(sugDec.targetAction, "decide");
+  assert.equal(sugDec.isCooldown, false);
+
+  const cdPlan = resolveSuggestedAction({
+    id: "aa_p1",
+    target_kind: "unit",
+    review_kind: "approval",
+    status: "pending_cooldown",
+    decision: "auto_act",
+    action: "accept",
+    confidence: 84,
+    execute_at: new Date(Date.now() + 45_000).toISOString(),
+  });
+  assert.equal(cdPlan.targetAction, "accept");
+  assert.equal(cdPlan.isCooldown, true);
+
+  const escalate = classifyRecordBadge({
+    id: "aa_e1",
+    status: "shadow",
+    decision: "escalate_human",
+    confidence: 52,
+    rationale: "Below threshold",
+  });
+  assert.equal(escalate.kind, "shadow_escalate");
+});
+
+test("T-0668/T-0670 effectiveRecordReviewKind, isRecordKindAllowed, and filterVisibleRecords", () => {
+  assert.equal(effectiveRecordReviewKind({ target_kind: "decision", review_kind: "" }), "decision");
+  assert.equal(effectiveRecordReviewKind({ target_kind: "unit", unit_type: "decision" }), "decision");
+  assert.equal(effectiveRecordReviewKind({ target_kind: "unit", review_kind: "approval" }), "approval");
+  assert.equal(effectiveRecordReviewKind({ target_kind: "review_group", review_kind: "plan_approval" }), "approval");
+  assert.equal(effectiveRecordReviewKind({ target_kind: "unit", review_kind: "acceptance" }), "acceptance");
+  assert.equal(effectiveRecordReviewKind({ target_kind: "review_group", review_kind: "" }), "acceptance");
+
+  const cfgNoAccept = {
+    mode: "shadow",
+    allowed_kinds: { plan_approval: true, decision_recommended: true, delivery_acceptance: false },
+  };
+  assert.equal(isRecordKindAllowed(cfgNoAccept, { target_kind: "unit", review_kind: "approval" }), true);
+  assert.equal(isRecordKindAllowed(cfgNoAccept, { target_kind: "decision" }), true);
+  assert.equal(isRecordKindAllowed(cfgNoAccept, { target_kind: "unit", review_kind: "acceptance" }), false);
+  assert.equal(isRecordKindAllowed(cfgNoAccept, { target_kind: "review_group", review_kind: "acceptance" }), false);
+
+  const sampleRecords = [
+    {
+      id: "r_acc_shadow",
+      target_kind: "unit",
+      target_ref: "T-0053",
+      review_kind: "acceptance",
+      status: "shadow",
+      decision: "escalate_human",
+      confidence: 0,
+      rationale: "Below threshold",
+    },
+    {
+      id: "r_acc_redline",
+      target_kind: "review_group",
+      target_ref: "RG-100",
+      review_kind: "acceptance",
+      status: "shadow",
+      decision: "escalate_human",
+      confidence: 0,
+      redline_hits: ["high_risk_domain"],
+      rationale: "Redline hit",
+    },
+    {
+      id: "r_plan_shadow",
+      target_kind: "unit",
+      target_ref: "T-0668",
+      review_kind: "approval",
+      status: "shadow",
+      decision: "auto_act",
+      confidence: 88,
+      rationale: "Low risk plan",
+    },
+    {
+      id: "r_dec_shadow",
+      target_kind: "decision",
+      target_ref: "D-0508",
+      review_kind: "decision",
+      status: "shadow",
+      decision: "auto_act",
+      confidence: 86,
+      rationale: "Recommended option",
+    },
+    {
+      id: "r_legacy_disabled",
+      target_kind: "unit",
+      target_ref: "T-0099",
+      review_kind: "approval",
+      status: "shadow",
+      decision: "escalate_human",
+      confidence: 0,
+      rationale: "当前策略未开启「approval」类型的自动审批，保留人工处理。",
+    },
+    {
+      id: "r_acc_executed",
+      target_kind: "unit",
+      target_ref: "T-0010",
+      review_kind: "acceptance",
+      status: "executed",
+      decision: "auto_act",
+      confidence: 92,
+    },
+    {
+      id: "r_acc_undone",
+      target_kind: "unit",
+      target_ref: "T-0011",
+      review_kind: "acceptance",
+      status: "undone",
+      undo_reason: "manual review",
+    },
+    {
+      id: "r_acc_cancelled",
+      target_kind: "unit",
+      target_ref: "T-0012",
+      review_kind: "acceptance",
+      status: "cancelled",
+    },
+    {
+      id: "r_plan_cooldown",
+      target_kind: "unit",
+      target_ref: "T-0013",
+      review_kind: "approval",
+      status: "pending_cooldown",
+    },
+  ];
+
+  // 1. delivery_acceptance disabled: hides acceptance shadows and legacy placeholder, keeps approval/decision shadows + all audit records
+  const f1 = filterVisibleRecords(sampleRecords, cfgNoAccept, { enabled: true }).map((r) => r.id);
+  assert.deepEqual(f1, ["r_plan_shadow", "r_dec_shadow", "r_acc_executed", "r_acc_undone", "r_acc_cancelled", "r_plan_cooldown"]);
+
+  // 2. mode = off: hides ALL shadows, keeps executed/undone/cancelled/pending_cooldown
+  const fOff = filterVisibleRecords(sampleRecords, { ...cfgNoAccept, mode: "off" }, { enabled: true }).map((r) => r.id);
+  assert.deepEqual(fOff, ["r_acc_executed", "r_acc_undone", "r_acc_cancelled", "r_plan_cooldown"]);
+
+  // 3. projectPolicy.enabled = false: hides ALL shadows, keeps audit records
+  const fProjOff = filterVisibleRecords(
+    sampleRecords,
+    { mode: "shadow", allowed_kinds: { plan_approval: true, decision_recommended: true, delivery_acceptance: true } },
+    { enabled: false },
+  ).map((r) => r.id);
+  assert.deepEqual(fProjOff, ["r_acc_executed", "r_acc_undone", "r_acc_cancelled", "r_plan_cooldown"]);
+
+  // 4. All kinds enabled still suppresses legacy "当前策略未开启" placeholder shadow
+  const fAllOn = filterVisibleRecords(
+    sampleRecords,
+    { mode: "shadow", allowed_kinds: { plan_approval: true, decision_recommended: true, delivery_acceptance: true } },
+    { enabled: true },
+  ).map((r) => r.id);
+  assert.ok(!fAllOn.includes("r_legacy_disabled"), "legacy disabled-kind shadow placeholder must stay hidden");
+  assert.ok(fAllOn.includes("r_acc_shadow") && fAllOn.includes("r_acc_redline"));
+
+  // 5. Purity & UI wiring checks
+  const root = path.resolve(import.meta.dirname, "../..");
+  const modelSrc = fs.readFileSync(path.join(root, "ark_studio/web/js/auto-approval-model.js"), "utf8");
+  assert.doesNotMatch(modelSrc, /^\s*import\s/m, "auto-approval-model.js must remain dependency-free");
+
+  const uiSrc = fs.readFileSync(path.join(root, "ark_studio/web/js/auto-approval-ui.js"), "utf8");
+  assert.match(uiSrc, /filterVisibleRecords/, "auto-approval-ui.js must filter records using filterVisibleRecords");
+
+  const panelSrc = fs.readFileSync(path.join(root, "ark_studio/web/js/views/auto-approval-panel.js"), "utf8");
+  assert.match(panelSrc, /filterVisibleRecords/, "auto-approval-panel.js must filter records using filterVisibleRecords");
 });

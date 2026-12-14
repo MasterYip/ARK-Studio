@@ -77,6 +77,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         "projectAgents",
         "projectAssistant",
         "autoApproval",
+        "projectAutoApprovalPolicy",
         "projectModelAccounts",
         "skills",
         "worktrees",
@@ -124,6 +125,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         R.string.prefs_project_agents,
         R.string.prefs_project_assistant,
         R.string.prefs_auto_approval,
+        R.string.prefs_project_auto_approval_policy,
         R.string.prefs_model_accounts,
         R.string.prefs_skills,
         R.string.prefs_worktrees,
@@ -392,6 +394,9 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                 break;
             case "autoApproval":
                 new SettingsAutoApprovalSection(this).renderStandalone();
+                break;
+            case "projectAutoApprovalPolicy":
+                new SettingsAutoApprovalSection(this).renderProjectPolicyStandalone();
                 break;
             case "data":
                 new SettingsProjectSections(this).renderData();
@@ -672,6 +677,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                             R.string.setp_ma_personal_title,
                             R.string.setp_agents_personal_agents,
                             R.string.setp_agents_personal_assistant,
+                            R.string.prefs_auto_approval,
                             R.string.setp_agents_rules_personal
                         };
                 break;
@@ -779,7 +785,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                             R.string.prefs_model_accounts,
                             R.string.setp_agents_rules_project,
                             R.string.prefs_project_assistant,
-                            R.string.prefs_auto_approval,
+                            R.string.prefs_project_auto_approval_policy,
                             R.string.prefs_skills,
                             R.string.prefs_worktrees
                         };
@@ -969,10 +975,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                                 toast(getString(R.string.setp_saved));
                                 reload();
                             },
-                            err -> {
-                                save.setEnabled(true);
-                                toastError(err);
-                            });
+                            Async.enableOnFail(save, this));
                 });
         form.addView(save);
     }

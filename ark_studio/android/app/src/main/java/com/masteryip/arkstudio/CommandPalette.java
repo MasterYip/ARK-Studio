@@ -172,13 +172,13 @@ final class CommandPalette {
         for(Entry cmd:commands) if(cmd.title.toLowerCase(Locale.ROOT).contains(lower)) shown.add(cmd);
         repaint();
         if (lower.isEmpty()) return;
-        pending=() -> Async.run(owner,() -> owner.api.get("/api/units?q="+ArkClient.enc(value)+"&limit=8&facets=0"),
+        pending=() -> Async.run(owner, Async.get(owner.api, "/api/units?q="+ArkClient.enc(value)+"&limit=8&facets=0"),
                 data -> {
                     if(ticket!=generation || !sheet.isShowing()) return;
                     for(JSONObject unit:SessionThread.objects(data.optJSONArray("items"))) {
                         String uid=unit.optString("uid");
                         Entry item=new Entry(uid+" · "+unit.optString("title"),
-                                () -> owner.startActivity(NodeActivity.intent(owner,uid)));
+                                Async.start(owner, NodeActivity.intent(owner,uid)));
                         item.unit=unit;shown.add(item);
                     }
                     repaint();

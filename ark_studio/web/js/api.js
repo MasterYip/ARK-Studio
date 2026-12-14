@@ -1077,6 +1077,11 @@ export const api = {
     `/api/server/model-accounts/login/${encodeURIComponent(terminal)}/kill`, { method: "POST", body: {}, write: false }),
   projectModelAccounts: () => request("/api/project/model-accounts", { noCache: true }),
   saveProjectModelAccounts: (defaults, accounts) => request("/api/project/model-accounts", { method: "POST", body: accounts ? { project_accounts: accounts, accounts } : { defaults } }),
+  modelAccountsQuotaSummary: (projectId = "") => {
+    const pid = String(projectId || "").trim();
+    const q = pid.startsWith("prj_") ? `?project=${encodeURIComponent(pid)}` : "";
+    return request(`/api/model-accounts/quota-summary${q}`, { noCache: true });
+  },
   setupConfirm: (body) => request("/api/skills/setup/confirm", { method: "POST", body }),
   // Multi-user setup (docs/operations/multi-user-setup.md): resource, remove, location,
   // host, propose, verify, request-access, draft.

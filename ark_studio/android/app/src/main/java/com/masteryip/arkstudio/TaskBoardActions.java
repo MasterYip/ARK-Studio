@@ -56,10 +56,12 @@ final class TaskBoardActions {
             title.setEnabled(false);
             body.setEnabled(false);
             dialog.setCancelable(false);
-            Async.run(a, () -> api.post("/api/units", new JSONObject().put("type", "task").put("status", "open")
-                    .put("title", name).put("body", text)).getJSONObject("unit").getString("uid"), uid -> {
+            Async.run(a, Async.postKv(api, "/api/units", "type", "task", "status", "open",
+                    "title", name, "body", text), res -> {
                 dialog.dismiss();
-                if (a.api == api) a.startActivity(TaskActivity.intent(a, uid));
+                JSONObject u = res == null ? null : res.optJSONObject("unit");
+                String uid = u == null ? "" : u.optString("uid");
+                if (a.api == api && !uid.isEmpty()) a.startActivity(TaskActivity.intent(a, uid));
             }, error -> {
                 create.setEnabled(true);
                 cancel.setEnabled(true);

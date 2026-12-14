@@ -882,11 +882,11 @@ func (a *App) inboxAccept(ctx context.Context, user, userID, id string, choice *
 		data.Set("links", []any{pyjson.NewObject("target", parent, "relation", "part_of")})
 	}
 	c := a.scheduleCtx(ctx, p, user)
-	actor := "inbox:" + inboxOr(source, "api")
-	unit, err := p.Store.CreateUnit(ctx, data, actor, c.who(p))
+	unit, err := p.Store.CreateUnit(ctx, data, "inbox:"+inboxOr(source, "api"), c.who(p))
 	if err != nil {
 		return nil, err
 	}
+	a.onUnitNeedsReview(p, unit, user)
 	uid := pyjson.Str(unit.Value("uid"))
 	if _, err := a.Org.FileInboxItem(ctx, userID, id, projectID, uid, by); err != nil {
 		return nil, err

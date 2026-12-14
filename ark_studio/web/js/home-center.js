@@ -33,6 +33,7 @@ import {
   needsFilterBar, needsFilterFor, needsProjectKey, saveNeedsFilter, closeNeedsFilters,
   refreshAssigned, refreshBranches, refreshNeedsNew, registerLineTree, replyRow, watchNeedsSeen, REVIEW_SEEN, markNoticesRead,
 } from "./needs-ui.js";
+import { sharedAutoApprovalTracker, AUTO_APPROVAL_CHANGED } from "./auto-approval-ui.js";
 import {
   cardKeys, cardUnseen, countBubble, groupNeeds, groupNeedsTree, lineLabel, treeItems, needsFacets, needsFacetValues,
   needsFilterActive, normalizeNeedsFilter,
@@ -222,6 +223,23 @@ export function homeCenterPanel(ctx, opts = {}) {
   }
   const fresh = needsNewKeys(ctx);
   if (!fresh) refreshNeedsNew(ctx);
+  const aaPid = S.project?.id || "";
+  if (aaPid) {
+    sharedAutoApprovalTracker.refresh([aaPid]).then((changed) => {
+      if (changed) redraw(ctx);
+    }).catch(() => {});
+  }
+  if (!homeCenterPanel._aaBound && typeof document !== "undefined") {
+    homeCenterPanel._aaBound = true;
+    document.addEventListener(AUTO_APPROVAL_CHANGED, (ev) => {
+      const pid = String(ev?.detail?.project || "");
+      const targets = pid ? [pid] : [...new Set([...panels.values()].map((p) => p?.ctx?.S?.project?.id).filter(Boolean))];
+      if (!targets.length) return;
+      sharedAutoApprovalTracker.refresh(targets).then((changed) => {
+        if (changed) redrawAll();
+      }).catch(() => {});
+    });
+  }
   const sessions = boardSessions(ctx);
   const uids = [
     ...(S.needsReplies || []).filter((r) => r?.new).map((r) => r.uid),
@@ -593,7 +611,14 @@ function renderEntries(ctx, entries, linesOf, plus) {
         const lines = linesOf(first);
         const isNew = members.some((m) => byUid.get(m.uid)?.new);
         const picked = select ? members.map((m) => select.has(m.uid)) : null;
-        out.push(spec(["n", first.key, members.map(needsSig), lines, plus, isNew, picked],
+        const aaSig = members.map((m) => {
+          const r = sharedAutoApprovalTracker.getForItem(
+            m?.kind === "review_group" ? { targetKind: "review_group", reviewGroupId: m.id } : { uid: m.uid },
+            ctx?.S?.project?.id || "",
+          );
+          return r ? `${r.id}:${r.status}:${r.decision}:${r.updated_at || ""}` : "";
+        });
+        out.push(spec(["n", first.key, members.map(needsSig), lines, plus, isNew, picked, aaSig],
           () => centerItem(first, needsEntryCard(ctx, g, { lines, plus, inline: true, select }))));
       }
       continue;

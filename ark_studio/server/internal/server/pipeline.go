@@ -198,7 +198,7 @@ func (c *reqCtx) guardProjectScope() error {
 	if !strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/api/task-agent/") {
 		return nil
 	}
-	if globalAPIPaths[path] || isGlobalGPUAdminPath(path) || isPersonalModelAccountsPath(path) {
+	if globalAPIPaths[path] || isGlobalGPUAdminPath(path) || isPersonalModelAccountsPath(path) || isPersonalAutoApprovalPath(path) {
 		return nil
 	}
 	// Go-only desktop-link routes check their own access (routes_desktop.go).

@@ -21,7 +21,7 @@ test("personalAgents is a top-level Personal tab available without an open proje
   const tab = SETTINGS_TABS.find((item) => item.id === "personalAgents");
   assert.ok(tab, "personalAgents tab exists");
   assert.equal(tab.scope, "personal");
-  assert.deepEqual(tab.sections, ["personalAgents", "sessionDefaults", "assistant", "personalAgentRules"]);
+  assert.deepEqual(tab.sections, ["personalAgents", "sessionDefaults", "assistant", "autoApproval", "personalAgentRules"]);
   assert.equal(sectionScope("personalAgents"), "personal");
   assert.equal(sectionScope("assistant"), "personal");
   assert.equal(sectionScope("sessionDefaults"), "personal");

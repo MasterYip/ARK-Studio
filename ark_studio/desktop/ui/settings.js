@@ -390,8 +390,131 @@ function renderWebkit() {
   $("webkit-restart").classList.toggle("hidden", !w.restartNeeded);
 }
 
+const VIEW_SECTIONS = {
+  connect: "sec-servers",
+  servers: "sec-servers",
+  local: "sec-local",
+  trusted: "sec-trusted",
+  window: "sec-window",
+  downloads: "sec-downloads",
+  proxy: "sec-proxy",
+  data: "sec-data",
+  about: "sec-about",
+};
+
+function setupNav() {
+  const scroller = $("settings-scroll");
+  const nav = document.querySelector(".settings-nav");
+  const links = [...document.querySelectorAll(".settings-nav-item[data-target]")];
+  const sections = links.map((a) => $(a.dataset.target)).filter(Boolean);
+  if (!scroller || !links.length || !sections.length) {
+    return { jump: () => {} };
+  }
+  const linkById = new Map(links.map((a) => [a.dataset.target, a]));
+  const visible = new Set();
+  let activeId = "";
+  let scrollLockUntil = 0;
+  let scrollLockTimer = 0;
+
+  const setActive = (id, { reveal = false } = {}) => {
+    if (!id || !linkById.has(id) || activeId === id) return;
+    activeId = id;
+    for (const a of links) {
+      const on = a.dataset.target === id;
+      a.classList.toggle("active", on);
+      if (on) a.setAttribute("aria-current", "location");
+      else a.removeAttribute("aria-current");
+    }
+    if (reveal && nav && (nav.scrollWidth > nav.clientWidth + 1 || nav.scrollHeight > nav.clientHeight + 1)) {
+      linkById.get(id)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  };
+
+  const atBottom = () => scroller.scrollHeight > scroller.clientHeight + 4
+    && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 8;
+
+  const pickActive = () => {
+    if (Date.now() < scrollLockUntil) return;
+    if (atBottom()) {
+      setActive(sections[sections.length - 1].id, { reveal: true });
+      return;
+    }
+    if (scroller.scrollTop <= 8) {
+      setActive(sections[0].id, { reveal: true });
+      return;
+    }
+    for (const sec of sections) {
+      if (visible.has(sec.id)) {
+        setActive(sec.id, { reveal: true });
+        return;
+      }
+    }
+    const scrollerTop = scroller.getBoundingClientRect().top;
+    let current = sections[0].id;
+    for (const sec of sections) {
+      if (sec.getBoundingClientRect().top <= scrollerTop + 72) current = sec.id;
+      else break;
+    }
+    setActive(current, { reveal: true });
+  };
+
+  const lockScrollSpy = (ms) => {
+    scrollLockUntil = Date.now() + ms;
+    clearTimeout(scrollLockTimer);
+    scrollLockTimer = setTimeout(() => { scrollLockUntil = 0; }, ms);
+  };
+
+  const releaseLock = () => {
+    scrollLockUntil = 0;
+    clearTimeout(scrollLockTimer);
+  };
+
+  const jump = (id, { instant = false } = {}) => {
+    const target = $(id);
+    if (!target) return;
+    setActive(id, { reveal: true });
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const smooth = !instant && !reduced;
+    lockScrollSpy(smooth ? 800 : 250);
+    target.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+  };
+
+  for (const a of links) {
+    a.addEventListener("click", (event) => {
+      event.preventDefault();
+      jump(a.dataset.target);
+    });
+  }
+
+  if (typeof IntersectionObserver === "function") {
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) visible.add(entry.target.id);
+        else visible.delete(entry.target.id);
+      }
+      pickActive();
+    }, { root: scroller, rootMargin: "-8% 0px -65% 0px", threshold: [0, 0.05] });
+    for (const sec of sections) observer.observe(sec);
+  }
+
+  let raf = 0;
+  scroller.addEventListener("scroll", () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      pickActive();
+    });
+  }, { passive: true });
+  scroller.addEventListener("wheel", releaseLock, { passive: true });
+  scroller.addEventListener("touchstart", releaseLock, { passive: true });
+
+  setActive(sections[0].id);
+  return { jump };
+}
+
 async function init() {
   applyI18n();
+  const nav = setupNav();
   state = await invoke("get_state");
   const s = state.settings;
   $("version").textContent = `ARK Studio ${state.version}`;
@@ -503,22 +626,14 @@ async function init() {
   });
 
   const view = params.get("view");
-  if (view === "connect" || view === "servers") {
-    $("sec-servers").scrollIntoView({ block: "start" });
-    $("remote-url").focus({ preventScroll: true });
-  } else if (view === "local") {
-    $("sec-local").scrollIntoView({ block: "start" });
-    $("local-root").focus({ preventScroll: true });
-  } else if (view === "about") {
-    $("sec-about").scrollIntoView({ block: "start" });
-  } else if (view === "window") {
-    $("sec-window").scrollIntoView({ block: "start" });
-  } else if (view === "data") {
-    $("sec-data").scrollIntoView({ block: "start" });
-  } else if (view === "proxy") {
-    $("sec-proxy").scrollIntoView({ block: "start" });
-  } else if (view === "downloads") {
-    $("sec-downloads").scrollIntoView({ block: "start" });
+  const targetSection = view ? VIEW_SECTIONS[view] : null;
+  if (targetSection) {
+    nav.jump(targetSection, { instant: true });
+    if (view === "connect" || view === "servers") {
+      $("remote-url").focus({ preventScroll: true });
+    } else if (view === "local") {
+      $("local-root").focus({ preventScroll: true });
+    }
   }
 }
 

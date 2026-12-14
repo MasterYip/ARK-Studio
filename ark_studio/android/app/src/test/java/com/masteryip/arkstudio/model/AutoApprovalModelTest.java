@@ -118,4 +118,175 @@ public class AutoApprovalModelTest {
         assertEquals("T-0009", prefBody.getString("source_uid"));
         assertEquals("approval", prefBody.getJSONObject("match").getString("review_kind"));
     }
+
+    @Test
+    public void parsePersonalScopeConfigAssistantAndProjectPolicy() throws Exception {
+        JSONObject resp = new JSONObject()
+                .put("scope", "personal")
+                .put("owner_user", "alice")
+                .put("can_edit", true)
+                .put("assistant", new JSONObject()
+                        .put("ready", true)
+                        .put("source", "personal")
+                        .put("model", "gpt-5.4-mini")
+                        .put("personal_configured", true))
+                .put("project_policy", new JSONObject()
+                        .put("enabled", false)
+                        .put("can_edit", true))
+                .put("config", new JSONObject()
+                        .put("mode", "shadow")
+                        .put("threshold", 80)
+                        .put("cooldown_sec", 60)
+                        .put("max_consecutive_auto", 10)
+                        .put("scope_mode", "assigned_only"));
+
+        AutoApprovalModel.Config cfg = AutoApprovalModel.parseConfigResponse(resp);
+        assertEquals("personal", cfg.scope);
+        assertEquals("alice", cfg.ownerUser);
+        assertEquals(AutoApprovalModel.SCOPE_ASSIGNED_ONLY, cfg.scopeMode);
+        assertNotNull(cfg.assistant);
+        assertTrue(cfg.assistant.isPersonal());
+        assertFalse(cfg.assistant.isGlobal());
+        assertEquals("gpt-5.4-mini", cfg.assistant.model);
+        assertNotNull(cfg.projectPolicy);
+        assertFalse(cfg.projectPolicy.enabled);
+        assertTrue(cfg.projectPolicy.canEdit);
+
+        JSONObject patch = cfg.toPatchJson();
+        assertEquals(AutoApprovalModel.SCOPE_ASSIGNED_ONLY, patch.getString("scope_mode"));
+
+        JSONObject polResp = new JSONObject()
+                .put("can_edit", false)
+                .put("project_policy", new JSONObject().put("enabled", true));
+        AutoApprovalModel.ProjectPolicy pol = AutoApprovalModel.parseProjectPolicyResponse(polResp);
+        assertTrue(pol.enabled);
+        assertFalse(pol.canEdit);
+
+        assertEquals(AutoApprovalModel.SCOPE_ASSIGNED_OR_OWNED,
+                AutoApprovalModel.normalizeScopeMode("unknown_value"));
+    }
+
+    @Test
+    public void preSelectionHighlightAndRedlineEscalateHelpers() throws Exception {
+        JSONObject resp = new JSONObject().put("records", new JSONArray()
+                .put(new JSONObject()
+                        .put("id", "aa_dec")
+                        .put("owner_user", "alice")
+                        .put("project_id", "prj_1")
+                        .put("target_kind", "decision")
+                        .put("target_ref", "D-0100")
+                        .put("decision", "auto_act")
+                        .put("action", "decide")
+                        .put("chosen_option", "Option B")
+                        .put("confidence", 88)
+                        .put("status", "shadow"))
+                .put(new JSONObject()
+                        .put("id", "aa_rl")
+                        .put("owner_user", "alice")
+                        .put("project_id", "prj_1")
+                        .put("target_kind", "unit_review")
+                        .put("target_ref", "T-0101")
+                        .put("decision", "escalate_human")
+                        .put("confidence", 40)
+                        .put("status", "shadow")
+                        .put("redline_hits", new JSONArray().put("p0_importance").put("high_risk_domain")))
+                .put(new JSONObject()
+                        .put("id", "aa_esc")
+                        .put("owner_user", "alice")
+                        .put("project_id", "prj_1")
+                        .put("target_kind", "unit_review")
+                        .put("target_ref", "T-0102")
+                        .put("decision", "escalate_human")
+                        .put("confidence", 52)
+                        .put("status", "shadow")));
+
+        List<AutoApprovalModel.Record> recs = AutoApprovalModel.parseRecords(resp);
+        AutoApprovalModel.Record decRec = recs.get(0);
+        AutoApprovalModel.Record rlRec = recs.get(1);
+        AutoApprovalModel.Record escRec = recs.get(2);
+
+        assertEquals("alice", decRec.ownerUser);
+        assertEquals("prj_1", decRec.projectId);
+        assertTrue(decRec.isHighlightable());
+        assertEquals("decide", AutoApprovalModel.resolveSuggestedAction(decRec));
+
+        List<String> opts = Arrays.asList(
+                "Option A: Keep legacy",
+                "Option B (Recommended): Move to personal settings");
+        assertEquals(opts.get(1), AutoApprovalModel.matchChosenDecisionOption(opts, decRec));
+
+        assertTrue(rlRec.isRedlineBlocked());
+        assertFalse(rlRec.isShadowEscalate());
+        assertFalse(rlRec.isHighlightable());
+        assertEquals("", AutoApprovalModel.resolveSuggestedAction(rlRec));
+        assertEquals("P0 高优 · 高风险操作",
+                AutoApprovalModel.formatRedlineHitsShort(rlRec.redlineHits, true));
+        assertEquals("P0 priority · High-risk domain",
+                AutoApprovalModel.formatRedlineHitsShort(rlRec.redlineHits, false));
+
+        assertTrue(escRec.isShadowEscalate());
+        assertFalse(escRec.isRedlineBlocked());
+        assertFalse(escRec.isHighlightable());
+    }
+
+    @Test
+    public void filterVisibleRecordsHidesDisabledKindShadowsAndKeepsAuditHistory() throws Exception {
+        JSONObject resp = new JSONObject()
+                .put("config", new JSONObject()
+                        .put("mode", "shadow")
+                        .put("allowed_kinds", new JSONObject()
+                                .put("plan_approval", true)
+                                .put("decision_recommended", true)
+                                .put("delivery_acceptance", false)))
+                .put("project_policy", new JSONObject().put("enabled", true))
+                .put("records", new JSONArray()
+                        .put(new JSONObject().put("id", "r_acc_shadow").put("target_kind", "unit_review")
+                                .put("target_ref", "T-0053").put("review_kind", "acceptance")
+                                .put("decision", "auto_act").put("confidence", 85).put("status", "shadow"))
+                        .put(new JSONObject().put("id", "r_acc_redline").put("target_kind", "review_group")
+                                .put("target_ref", "RG-100").put("review_kind", "acceptance")
+                                .put("decision", "escalate_human").put("confidence", 0).put("status", "shadow")
+                                .put("redline_hits", new JSONArray().put("high_risk_domain")))
+                        .put(new JSONObject().put("id", "r_legacy_zero").put("target_kind", "unit_review")
+                                .put("target_ref", "T-0054").put("review_kind", "approval")
+                                .put("decision", "escalate_human").put("confidence", 0).put("status", "shadow")
+                                .put("rationale", "当前策略未开启「acceptance」类型的自动审批，保留人工处理。"))
+                        .put(new JSONObject().put("id", "r_plan_shadow").put("target_kind", "unit_review")
+                                .put("target_ref", "T-0060").put("review_kind", "approval")
+                                .put("decision", "auto_act").put("confidence", 90).put("status", "shadow"))
+                        .put(new JSONObject().put("id", "r_dec_shadow").put("target_kind", "decision")
+                                .put("target_ref", "D-0010").put("unit_type", "decision")
+                                .put("decision", "auto_act").put("confidence", 88).put("status", "shadow"))
+                        .put(new JSONObject().put("id", "r_acc_exec").put("target_kind", "unit_review")
+                                .put("target_ref", "T-0055").put("review_kind", "acceptance")
+                                .put("decision", "auto_act").put("confidence", 92).put("status", "executed"))
+                        .put(new JSONObject().put("id", "r_acc_undone").put("target_kind", "unit_review")
+                                .put("target_ref", "T-0056").put("review_kind", "acceptance")
+                                .put("decision", "auto_act").put("confidence", 90).put("status", "undone")));
+
+        AutoApprovalModel.Config cfg = AutoApprovalModel.parseRecordsConfig(resp);
+        AutoApprovalModel.ProjectPolicy pol = AutoApprovalModel.parseRecordsProjectPolicy(resp);
+        List<AutoApprovalModel.Record> all = AutoApprovalModel.parseRecords(resp);
+        List<AutoApprovalModel.Record> visible = AutoApprovalModel.filterVisibleRecords(all, cfg, pol);
+
+        assertEquals(4, visible.size());
+        assertEquals("r_plan_shadow", visible.get(0).id);
+        assertEquals("r_dec_shadow", visible.get(1).id);
+        assertEquals("r_acc_exec", visible.get(2).id);
+        assertEquals("r_acc_undone", visible.get(3).id);
+
+        // When project_policy is disabled or mode=off, all shadow records hide while audit records stay
+        AutoApprovalModel.ProjectPolicy offPol = new AutoApprovalModel.ProjectPolicy(false, true);
+        List<AutoApprovalModel.Record> projOff = AutoApprovalModel.filterVisibleRecords(all, cfg, offPol);
+        assertEquals(2, projOff.size());
+        assertEquals("r_acc_exec", projOff.get(0).id);
+        assertEquals("r_acc_undone", projOff.get(1).id);
+
+        // Fallback feedKind guard hides legacy acceptance records missing review_kind
+        AutoApprovalModel.Record missingKind = new AutoApprovalModel.Record(
+                "r_old", "alice", "prj_1", "unit_review", "T-0099", "Old", "", "",
+                "auto_act", "accept", "", 85, "low", "ok", "shadow", "", "", "", "", null, null);
+        assertFalse(AutoApprovalModel.isRecordVisible(missingKind, cfg, pol, "acceptance"));
+        assertTrue(AutoApprovalModel.isRecordVisible(missingKind, cfg, pol, "approval"));
+    }
 }

@@ -219,6 +219,8 @@ func (c *reqCtx) taskSpaceDecision(p *project.Project, env *setup.Env, v *setup.
 	if err := env.RegisterTaskSpaceDecision(v, uid, key, label, options, rec); err != nil {
 		return setupAPIErr(err)
 	}
+	invalidateBoardCache()
+	c.app.onUnitNeedsReview(p, unit, v.User)
 	c.ok(pyjson.NewObject("ok", true, "unit", unit, "decision", pyjson.NewObject("uid", uid, "host_id", v.HostID,
 		"resource", key, "state", "open"),
 		"next", "wait for the person's answer; GET /api/agent/v1/setup/paths shows the task space once it is chosen"))

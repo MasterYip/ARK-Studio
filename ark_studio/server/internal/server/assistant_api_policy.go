@@ -224,6 +224,7 @@ func isExplicitTier3Denied(method, path string) bool {
 		}
 	}
 	if hasPathPrefix(path, "/api/server") ||
+		hasPathPrefix(path, "/api/model-accounts") ||
 		hasPathPrefix(path, "/api/personal/model-accounts") ||
 		hasPathPrefix(path, "/api/project/model-accounts") ||
 		hasPathPrefix(path, "/api/gpu/admin") ||

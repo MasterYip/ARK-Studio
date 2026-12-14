@@ -170,7 +170,7 @@ final class ResearchDetail {
                                     a.getString(R.string.rs_open_graph),
                                     0,
                                     0,
-                                    () -> a.startActivity(GraphActivity.topic(a, ref, a.exact))));
+                                    com.masteryip.arkstudio.ui.Async.start(a, GraphActivity.topic(a, ref, a.exact))));
                     if (a.topicGraph != null) {
                         sheet.add(
                                 ActionSheet.Item.of(
@@ -315,7 +315,7 @@ final class ResearchDetail {
                 });
         article.addView(articleTitle);
         if (a.topicBodyOpen && !bodyText.isEmpty())
-            article.addView(MarkdownView.render(a, bodyText, href -> Links.open(a, href)));
+            article.addView(MarkdownView.render(a, bodyText, Links.opener(a)));
         article.addView(Ui.divider(a));
         List<JSONObject> shown = new ArrayList<>();
         int hiddenDepth = Integer.MAX_VALUE;
@@ -395,7 +395,7 @@ final class ResearchDetail {
                                         + "  ·  "
                                         + Labels.of(a, text(m, "status"))));
             if (a.showMemberBody && !closed.contains(uid) && !body.isEmpty())
-                section.addView(MarkdownView.render(a, body, href -> Links.open(a, href)));
+                section.addView(MarkdownView.render(a, body, Links.opener(a)));
             if (a.showMemberBody && !closed.contains(uid))
                 for (JSONObject media : rows(m.optJSONArray("media")))
                     if (media.optInt("id") > 0) {
@@ -405,7 +405,7 @@ final class ResearchDetail {
                                 "caption",
                                 media.optString("name", a.getString(R.string.rs_attachment)));
                         String mKind = media.optString("kind", "");
-                        Runnable openMedia = () -> a.startActivity(MediaActivity.intent(a, url, cap, mKind.isEmpty() ? null : mKind));
+                        Runnable openMedia = com.masteryip.arkstudio.ui.Async.start(a, MediaActivity.intent(a, url, cap, mKind.isEmpty() ? null : mKind));
                         Button btn = a.button(section, cap, openMedia);
                         MediaMenu.attach(a, btn, url, cap, mKind, "media:" + mediaId, true, openMedia, null);
                     }
@@ -460,7 +460,7 @@ final class ResearchDetail {
                         (d, w) ->
                                 a.call(
                                         () -> changeMember(a.api, ref, a.branches, uid, false),
-                                        result -> a.reload()))
+                                        Links.reloadDone(a)))
                 .show();
     }
 

@@ -3,6 +3,8 @@
 package server
 
 import (
+	"strings"
+
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/compat/pyurl"
@@ -231,10 +233,12 @@ func (c *reqCtx) storePatch(p *project.Project, path string, body *pyjson.Object
 			return true, err
 		}
 		invalidateBoardCache()
-		if pyjson.Str(unit.Value("status")) == "review" {
+		uStatus := strings.ToLower(pyjson.Str(unit.Value("status")))
+		uType := strings.ToLower(pyjson.Str(unit.Value("type")))
+		if uStatus == "review" || (uType == "decision" && !store.IsClosedStatus(uStatus)) {
 			c.app.onUnitNeedsReview(p, unit, c.actor())
 		} else if !store.IsAgentActor(actor) && c.app.AutoApprove != nil {
-			c.app.AutoApprove.ResetConsecutive(p.Path)
+			c.app.resetUserConsecutiveAuto(c.ctx, c.actor())
 		}
 		out = pyjson.NewObject("unit", unit)
 		if ownerWarn != "" {

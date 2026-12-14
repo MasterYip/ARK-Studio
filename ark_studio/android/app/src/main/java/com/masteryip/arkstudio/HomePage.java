@@ -338,10 +338,10 @@ final class HomePage extends ShellActivity.Page {
             String nextDesc = desc.getText().toString().trim();
             if (nextName.isEmpty()) { name.setError(a.getString(R.string.prefs_name)); return; }
             save.setEnabled(false);
-            Async.run(a, () -> a.api.patch("/api/project", new JSONObject().put("name", nextName).put("description", nextDesc)), result -> {
+            Async.run(a, Async.patchKv(a.api, "/api/project", "name", nextName, "description", nextDesc), result -> {
                 dialog.dismiss();
                 a.refreshNow();
-            }, error -> { save.setEnabled(true); a.toastError(error); });
+            }, Async.enableOnFail(save, a));
         });
     }
 
@@ -461,9 +461,8 @@ final class HomePage extends ShellActivity.Page {
         AlertDialog pending = new ArkDialogs.Platform(a).setMessage(R.string.switching_project)
                 .setCancelable(false).show();
         String devicePermission = a.session.permission;
-        Async.run(a, () -> api.post("/api/mobile/session/project", new JSONObject()
-                        .put("project_id", id)
-                        .put("permission", devicePermission)),
+        Async.run(a, Async.postKv(api, "/api/mobile/session/project",
+                        "project_id", id, "permission", devicePermission),
                 result -> {
                     pending.dismiss();
                     AccountSession updated = a.session.withProject(result.optString("project_id", id),

@@ -19,9 +19,12 @@ import { toPersonalMenuItem, addHostButton } from "./model-accounts-host.js";
 import {
   HARNESSES, KIND_API, harnessLabel, loginReady, accountKind, whoLine, accountStatus,
   harnessInfo, accountProblem, ACCOUNT_SERVER, SWITCH_MODES, NEW_SESSION_PICKS, switchState,
-  moveItem, switchRequest, cooldownLine, scopeGroups, serverSetupRow, defaultInCount,
-  groupAccountsByHarness, projectDefaultChoices, unboundServerAccounts,
+  moveItem, switchRequest, clampLowQuotaThreshold, cooldownLine, scopeGroups, serverSetupRow,
+  defaultInCount, groupAccountsByHarness,
 } from "./model-accounts-model.js";
+import {
+  projectDefaultChoices, unboundServerAccounts, projectModelAccountsSectionVisibility,
+} from "./model-accounts-project-model.js";
 import {
   serverPoolAdapter, projectOwnedPoolAdapter, notifyModelAccountsChanged, runAccountAction,
   menuButton, kindChip, defaultBadge, scopeBadge, cooldownMeta, quotaError,
@@ -152,6 +155,46 @@ async function saveSwitching(body, reload) {
   }
 }
 
+function lowQuotaRow(scopeKey, { checked = false, threshold = 10 } = {}) {
+  const avoid = h("input", {
+    type: "checkbox",
+    checked: Boolean(checked),
+    "data-switch-avoid-low-quota": scopeKey,
+    "aria-label": t("model_accounts.switch.avoid_low_quota"),
+  });
+  const thresholdInput = h("input", {
+    type: "number",
+    class: "input sm switch-threshold-input",
+    min: "1",
+    max: "50",
+    step: "1",
+    value: String(clampLowQuotaThreshold(threshold)),
+    disabled: !checked,
+    "data-switch-low-quota-threshold": scopeKey,
+    "aria-label": t("model_accounts.switch.low_quota_threshold"),
+  });
+  const thresholdWrap = h("span", { class: `switch-threshold-wrap${checked ? "" : " is-muted"}` },
+    thresholdInput,
+    h("span", { class: "switch-threshold-unit", "aria-hidden": "true" }, "%"));
+  const sync = () => {
+    thresholdInput.disabled = !avoid.checked;
+    thresholdWrap.classList.toggle("is-muted", !avoid.checked);
+  };
+  avoid.addEventListener("change", sync);
+  const read = () => {
+    const clamped = clampLowQuotaThreshold(thresholdInput.value);
+    thresholdInput.value = String(clamped);
+    return { avoidLowQuota: avoid.checked, lowQuotaThreshold: clamped };
+  };
+  const el = h("div", { class: "harness-switching-low-quota", title: t("model_accounts.switch.avoid_low_quota_hint") },
+    h("label", { class: "check harness-switching-check" },
+      avoid,
+      h("span", null, t("model_accounts.switch.avoid_low_quota"))),
+    thresholdWrap,
+    h("span", { class: "harness-switching-hint muted" }, t("model_accounts.switch.avoid_low_quota_hint")));
+  return { avoid, thresholdInput, el, sync, read };
+}
+
 function switchingFields(harness, state) {
   const mode = h("select", { class: "select sm", "data-switch-mode": harness, "aria-label": t("model_accounts.switch.title") },
     h("option", { value: "" }, t("model_accounts.switch.inherit", { mode: modeLabel(state.defaultMode) })),
@@ -161,17 +204,19 @@ function switchingFields(harness, state) {
     h("option", { value: "" }, t("model_accounts.switch.inherit", { mode: pickLabel(state.defaultNewSessions) })),
     ...NEW_SESSION_PICKS.filter(Boolean).map((p) => h("option", { value: p }, pickLabel(p))));
   pick.value = state.ownNewSessions;
+  const lowQuota = lowQuotaRow(harness, { checked: state.avoidLowQuota, threshold: state.lowQuotaThreshold });
   const fields = [
     h("label", { class: "harness-switching-field" }, h("span", null, t("model_accounts.switch.title")), mode),
     h("label", { class: "harness-switching-field" }, h("span", null, t("model_accounts.switch.new_title")), pick),
+    lowQuota.el,
   ];
-  return { mode, pick, fields };
+  return { mode, pick, lowQuota, fields };
 }
 
 /** The order editor: drag a row or use the arrows; untick to leave one out. */
 export function openSwitchOrder(data, harness, reload) {
   const state = switchState(data, harness, { serverLabel: t("model_accounts.server_row") });
-  const { mode, pick, fields } = switchingFields(harness, state);
+  const { mode, pick, lowQuota, fields } = switchingFields(harness, state);
   const acctById = new Map((data.accounts || []).filter((a) => a && a.harness === harness).map((a) => [a.id, a]));
   const setupItem = (data.default_setup || []).find((s) => s && s.harness === harness) || { harness };
   const rowKind = (row) => accountKind(row.id === ACCOUNT_SERVER ? setupItem : (acctById.get(row.id) || { harness }));
@@ -213,17 +258,19 @@ export function openSwitchOrder(data, harness, reload) {
     body: h("div", { class: "model-account-form" }, h("div", { class: "harness-switching" }, fields), h("p", { class: "settings-lead" }, t("model_accounts.switch.order_lead")), list),
     actions: [
       { label: t("action.cancel"), ghost: true },
-      { label: t("action.save"), primary: true, onClick: () => saveSwitching(switchRequest(harness, { mode: mode.value, newSessions: pick.value, rows }), reload) },
+      { label: t("action.save"), primary: true, onClick: () => saveSwitching(switchRequest(harness, { mode: mode.value, newSessions: pick.value, rows, ...lowQuota.read() }), reload) },
     ],
   });
 }
 
 function switchingControl(data, harness, reload) {
   const state = switchState(data, harness, { serverLabel: t("model_accounts.server_row") });
-  const { mode, pick, fields } = switchingFields(harness, state);
-  const save = () => saveSwitching(switchRequest(harness, { mode: mode.value, newSessions: pick.value, rows: state.rows }), reload);
+  const { mode, pick, lowQuota, fields } = switchingFields(harness, state);
+  const save = () => saveSwitching(switchRequest(harness, { mode: mode.value, newSessions: pick.value, rows: state.rows, ...lowQuota.read() }), reload);
   mode.addEventListener("change", save);
   pick.addEventListener("change", save);
+  lowQuota.avoid.addEventListener("change", save);
+  lowQuota.thresholdInput.addEventListener("change", save);
   const used = state.rows.filter((r) => !r.excluded).length;
   return h("div", { class: "harness-switching", "data-harness-switching": harness },
     ...fields,
@@ -240,22 +287,41 @@ export function switchDefaultField(getData, reload) {
     ...SWITCH_MODES.map((m) => h("option", { value: m }, modeLabel(m))));
   const pick = h("select", { class: "select", "data-switch-default-new": "", "aria-label": t("model_accounts.switch.new_title") },
     ...NEW_SESSION_PICKS.map((p) => h("option", { value: p }, pickLabel(p))));
-  const save = () => saveSwitching({ switching: { default: { mode: mode.value, new_sessions: pick.value } } }, reload);
+  const lowQuota = lowQuotaRow("default", { checked: false, threshold: 10 });
+  const save = () => {
+    const lq = lowQuota.read();
+    return saveSwitching({
+      switching: {
+        default: {
+          mode: mode.value,
+          new_sessions: pick.value,
+          avoid_low_quota: lq.avoidLowQuota,
+          low_quota_threshold: lq.lowQuotaThreshold,
+        },
+      },
+    }, reload);
+  };
   mode.addEventListener("change", save);
   pick.addEventListener("change", save);
+  lowQuota.avoid.addEventListener("change", save);
+  lowQuota.thresholdInput.addEventListener("change", save);
   const el = h("div", { class: "settings-row", "data-switch-default": "" },
     h("div", { class: "settings-row-main" },
       h("div", { class: "settings-row-title" }, t("model_accounts.switch.default_title")),
       h("div", { class: "settings-row-desc" }, t("model_accounts.switch.default_hint"))),
     h("div", { class: "settings-row-control harness-switching" },
       h("label", { class: "harness-switching-field" }, h("span", null, t("model_accounts.switch.title")), mode),
-      h("label", { class: "harness-switching-field" }, h("span", null, t("model_accounts.switch.new_title")), pick)));
+      h("label", { class: "harness-switching-field" }, h("span", null, t("model_accounts.switch.new_title")), pick),
+      lowQuota.el));
   return {
     el,
     paint() {
       const def = getData()?.switching?.default || {};
       mode.value = def.mode || "ask";
       pick.value = def.new_sessions || "";
+      lowQuota.avoid.checked = Boolean(def.avoid_low_quota);
+      lowQuota.thresholdInput.value = String(clampLowQuotaThreshold(def.low_quota_threshold || 10));
+      lowQuota.sync();
     },
   };
 }
@@ -383,7 +449,9 @@ export function projectModelAccountsPanel() {
     });
     if (preview) host.append(preview);
 
-    // 2. Project Defaults per harness (bound server + project-owned)
+    const sectionVis = projectModelAccountsSectionVisibility(data, harnesses);
+
+    // 2. Project Defaults per harness (bound server + project-owned; hidden when empty — T-0667)
     const defaultRows = [];
     for (const harness of harnesses) {
       const options = projectDefaultChoices(data, harness);
@@ -426,61 +494,64 @@ export function projectModelAccountsPanel() {
         h("div", { class: "settings-row-main" }, h("div", { class: "settings-row-title" }, harnessLabel(harness, t))),
         h("div", { class: "settings-row-control" }, select)));
     }
-    host.append(h("div", { class: "project-pool-section", "data-project-defaults": "" },
-      h("div", { class: "project-pool-head" },
-        h("h4", null, t("model_accounts.project_defaults.title"))),
-      h("div", { class: "settings-list" },
-        ...(defaultRows.length ? defaultRows : [h("div", { class: "muted", style: { padding: "6px 2px" } }, t("model_accounts.project_none"))]))));
-
-    // 3. Bound Server Accounts (shared AccountRow + bind picker + unlink)
-    const saveBound = async (next) => {
-      try {
-        const out = await api.saveProjectModelAccounts(null, next);
-        toast(t("model_accounts.saved"), "ok");
-        await reload(out);
-      } catch (err) { toast(err.message, "err"); }
-    };
-    let bindPicker = null;
-    if (canEdit && availableServer.length) {
-      const select = h("select", { class: "select sm", "data-project-account-add": "", "aria-label": t("model_accounts.bound_server.bind") },
-        h("option", { value: "" }, t("model_accounts.bound_server.bind")),
-        ...availableServer.map((item) => h("option", { value: item.id }, `${harnessLabel(item.harness, t)} · ${item.label}`)));
-      select.addEventListener("change", () => { if (select.value) saveBound([...boundIds, select.value]); });
-      bindPicker = select;
+    if (sectionVis.showProjectDefaults && defaultRows.length) {
+      host.append(h("div", { class: "project-pool-section", "data-project-defaults": "" },
+        h("div", { class: "project-pool-head" },
+          h("h4", null, t("model_accounts.project_defaults.title"))),
+        h("div", { class: "settings-list" }, ...defaultRows)));
     }
-    const boundGroups = groupAccountsByHarness(bound, harnesses);
-    const boundBody = boundGroups.length
-      ? boundGroups.map(({ harness, accounts: rows }) => h("div", { class: "harness-accounts", "data-project-bound-harness": harness },
-        h("div", { class: "harness-accounts-head" },
-          h("span", { class: "harness-accounts-title" }, harnessLabel(harness, t)),
-          h("span", { class: "harness-accounts-count" }, t("model_accounts.section_count", { n: rows.length }))),
-        h("div", { class: "harness-accounts-list" },
-          ...rows.map((account) => {
-            const unlink = () => saveBound(boundIds.filter((id) => id !== account.id));
-            return accountRow(data, account, reload, {
-              adapter: serverAdapter,
-              harness,
-              canEdit,
-              readOnly: true,
-              isDefault: data.defaults?.[harness] === account.id,
-              defaultTitle: t("model_accounts.project_default_badge"),
-              extraBadges: [scopeBadge("server")],
-              onSetDefault: canEdit ? (on) => setProjectDefault(harness, on ? account.id : "") : null,
-              onUnlink: canEdit ? unlink : null,
-              extraActions: canEdit ? [h("button", {
-                class: "btn sm ghost", type: "button", "data-project-account-remove": account.id, onclick: unlink,
-              }, icon("x", "sm"), t("model_accounts.bound_server.unlink"))] : [],
-              rowAttrs: { "data-project-account": account.id },
-            });
-          }))))
-      : [h("div", { class: "muted", style: { padding: "6px 2px" } }, t("model_accounts.bound_server.none"))];
-    host.append(h("div", { class: "project-pool-section", "data-project-bound-accounts": "", "data-project-accounts": "" },
-      h("div", { class: "project-pool-head" },
-        h("h4", null, t("model_accounts.bound_server.title")),
-        h("span", { class: "harness-accounts-count" }, t("model_accounts.section_count", { n: bound.length })),
-        bindPicker),
-      h("p", { class: "settings-lead" }, t("model_accounts.bound_server.lead")),
-      ...boundBody));
+
+    // 3. Bound Server Accounts (hidden when nothing is bound AND no server account can be bound — T-0667)
+    if (sectionVis.showBoundServer) {
+      const saveBound = async (next) => {
+        try {
+          const out = await api.saveProjectModelAccounts(null, next);
+          toast(t("model_accounts.saved"), "ok");
+          await reload(out);
+        } catch (err) { toast(err.message, "err"); }
+      };
+      let bindPicker = null;
+      if (canEdit && availableServer.length) {
+        const select = h("select", { class: "select sm", "data-project-account-add": "", "aria-label": t("model_accounts.bound_server.bind") },
+          h("option", { value: "" }, t("model_accounts.bound_server.bind")),
+          ...availableServer.map((item) => h("option", { value: item.id }, `${harnessLabel(item.harness, t)} · ${item.label}`)));
+        select.addEventListener("change", () => { if (select.value) saveBound([...boundIds, select.value]); });
+        bindPicker = select;
+      }
+      const boundGroups = groupAccountsByHarness(bound, harnesses);
+      const boundBody = boundGroups.length
+        ? boundGroups.map(({ harness, accounts: rows }) => h("div", { class: "harness-accounts", "data-project-bound-harness": harness },
+          h("div", { class: "harness-accounts-head" },
+            h("span", { class: "harness-accounts-title" }, harnessLabel(harness, t)),
+            h("span", { class: "harness-accounts-count" }, t("model_accounts.section_count", { n: rows.length }))),
+          h("div", { class: "harness-accounts-list" },
+            ...rows.map((account) => {
+              const unlink = () => saveBound(boundIds.filter((id) => id !== account.id));
+              return accountRow(data, account, reload, {
+                adapter: serverAdapter,
+                harness,
+                canEdit,
+                readOnly: true,
+                isDefault: data.defaults?.[harness] === account.id,
+                defaultTitle: t("model_accounts.project_default_badge"),
+                extraBadges: [scopeBadge("server")],
+                onSetDefault: canEdit ? (on) => setProjectDefault(harness, on ? account.id : "") : null,
+                onUnlink: canEdit ? unlink : null,
+                extraActions: canEdit ? [h("button", {
+                  class: "btn sm ghost", type: "button", "data-project-account-remove": account.id, onclick: unlink,
+                }, icon("x", "sm"), t("model_accounts.bound_server.unlink"))] : [],
+                rowAttrs: { "data-project-account": account.id },
+              });
+            }))))
+        : [h("div", { class: "muted", style: { padding: "6px 2px" } }, t("model_accounts.bound_server.none"))];
+      host.append(h("div", { class: "project-pool-section", "data-project-bound-accounts": "", "data-project-accounts": "" },
+        h("div", { class: "project-pool-head" },
+          h("h4", null, t("model_accounts.bound_server.title")),
+          h("span", { class: "harness-accounts-count" }, t("model_accounts.section_count", { n: bound.length })),
+          bindPicker),
+        h("p", { class: "settings-lead" }, t("model_accounts.bound_server.lead")),
+        ...boundBody));
+    }
 
     // 4. Project-Owned Accounts (scope="project", shared AccountRow + openAccountForm + OAuth Login Terminal)
     const openOwnedForm = (fixedHarness = "") => openAccountForm(data, null, reload, {

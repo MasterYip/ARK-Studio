@@ -69,7 +69,7 @@ public class TaskActivity extends NodeActivity {
     }
 
     private void setStatus(String status) {
-        call(() -> api.patch("/api/units/" + ArkClient.enc(uid), new JSONObject().put("status", status)),
+        call(com.masteryip.arkstudio.ui.Async.patchKv(api, "/api/units/" + ArkClient.enc(uid), "status", status),
                 result -> {
                     toast(getString(R.string.status_changed, TasksPage.statusLabel(this, status)));
                     reload();
@@ -85,7 +85,7 @@ public class TaskActivity extends NodeActivity {
             String text = note.getText().toString().trim();
             if (text.isEmpty()) return;
             save.setEnabled(false);
-            call(() -> api.post("/api/units", Board.noteFor(unit, text)), result -> {
+            call(com.masteryip.arkstudio.ui.Async.post(api, "/api/units", Board.noteFor(unit, text)), result -> {
                 note.setText("");
                 save.setEnabled(true);
                 toast(getString(R.string.note_added));

@@ -154,10 +154,7 @@ final class ResearchIdeas {
                                                     a.reload();
                                                     checks(a);
                                                 },
-                                                e -> {
-                                                    apply.setEnabled(true);
-                                                    a.toastError(e);
-                                                });
+                                                Async.enableOnFail(apply, a));
                                     });
                         }
                     }

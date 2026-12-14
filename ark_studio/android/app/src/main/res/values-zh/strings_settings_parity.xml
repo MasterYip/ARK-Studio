@@ -382,5 +382,6 @@
     <string name="setp_about_issues">问题与反馈</string>
     <string name="setp_about_affiliations">支持与合作机构</string>
     <string name="prefs_auto_approval">助手自动审批</string>
+    <string name="prefs_project_auto_approval_policy">项目自动审批总开关</string>
     <string name="aa_reduce_similar">减少类似推送（自动审批）</string>
 </resources>

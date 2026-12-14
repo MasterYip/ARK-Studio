@@ -285,6 +285,42 @@ public class AndroidCodeHealthGuardTest {
         }
     }
 
+    /**
+     * Consistency-gate user-interaction guards (F-0190 / D-0500 / D-0503):
+     * prevents Home unread-on-render disappearance and Recommend pull-to-refresh interception/stale bugs.
+     */
+    @Test
+    public void homeFeedUnreadAndPullToRefreshInteractionGuardsHold() throws IOException {
+        Path javaRoot = resolveAppMainDir().resolve("java/com/masteryip/arkstudio");
+        String detailSrc = readUtf8(javaRoot.resolve("SimpleFeedDetailActivity.java"));
+        int intentStart = detailSrc.indexOf("public static Intent intent(Context c, SimpleFeedModel.FeedItem item)");
+        int intentEnd = detailSrc.indexOf("public static Intent intentWithAction(", intentStart);
+        assertTrue("SimpleFeedDetailActivity.intent() must stay pure (never mark items read during card layout)",
+                intentStart > 0 && intentEnd > intentStart
+                        && !detailSrc.substring(intentStart, intentEnd).contains("markFeedItemRead")
+                        && !detailSrc.substring(intentStart, intentEnd).contains("/api/needs/seen"));
+        assertTrue("SimpleFeedDetailActivity.onCreate() must mark unread read only on actual open",
+                detailSrc.contains("EXTRA_UNREAD") && detailSrc.contains("markFeedKeysReadAsync("));
+
+        String shellSrc = readUtf8(javaRoot.resolve("ShellActivity.java"));
+        assertTrue("ShellActivity.Page must use NestedScrollView for seamless SwipeRefreshLayout handoff",
+                shellSrc.contains("androidx.core.widget.NestedScrollView")
+                        && shellSrc.contains("new NestedScrollView(a)"));
+
+        String feedSrc = readUtf8(javaRoot.resolve("SimpleFeedPage.java"));
+        assertTrue("SwipeChannelFrame must guard against intercepting diagonal pulls, refreshing, or no-target edges",
+                feedSrc.contains("hasChannelTarget(dx)")
+                        && feedSrc.contains("!refresher.isRefreshing()")
+                        && feedSrc.contains("absY * 1.45f")
+                        && feedSrc.contains("syncProgressOffset("));
+
+        String cacheSrc = readUtf8(javaRoot.resolve("SimpleFeedCache.java"));
+        assertTrue("SimpleFeedCache.fetchParallel(forceFresh) must use getFresh and surface board errors",
+                cacheSrc.contains("forceFresh ? bounded.getFresh(\"/api/bootstrap\")")
+                        && cacheSrc.contains("forceFresh ? sc.getFresh(\"/api/needs/new\")")
+                        && cacheSrc.contains("if (forceFresh && board == null && firstError != null) throw firstError;"));
+    }
+
     private static Map<String, String> parseXmlKeyMap(List<Path> xmlFiles, String tagName) throws Exception {
         Map<String, String> out = new HashMap<>();
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -396,5 +432,63 @@ public class AndroidCodeHealthGuardTest {
         assertTrue("Expected >250 Java files checked for license header, got " + checked, checked > 250);
         assertTrue("Owned Java files missing standard Copyright/SPDX header (run scripts/apply_license_headers.py):\n"
                 + String.join("\n", missing), missing.isEmpty());
+    }
+
+    @Test
+    public void conversationPullToLoadOlderInteractionGuardsHold() throws IOException {
+        Path pkg = resolveAppMainDir().resolve("java/com/masteryip/arkstudio");
+        String scrollCtrl = readUtf8(pkg.resolve("SessionScrollController.java"));
+        assertTrue("SessionScrollController must detect downward top pull when already at scrollY==0",
+                scrollCtrl.contains("onTopPullMove"));
+
+        String runSrc = readUtf8(pkg.resolve("RunActivity.java"));
+        assertTrue("RunActivity.poll() must not cancel an in-flight triggerLoadOlder() request",
+                runSrc.contains("if (!polling || loadingOlder) return;"));
+        assertTrue("RunActivity.reload() must bypass read cache (getFresh) when loading older transcript",
+                runSrc.contains("client.getFresh(path + query)"));
+        assertTrue("RunActivity.triggerLoadOlder() must cancel pending poller callbacks",
+                runSrc.contains("Async.main().removeCallbacks(poller);"));
+
+        String asstSrc = readUtf8(pkg.resolve("AssistantActivity.java"));
+        assertTrue("AssistantActivity must wire SessionScrollController onLoadOlder callback",
+                asstSrc.contains("new SessionScrollController(\n                this, stage, scroll, content, message, olderLoadAction)"));
+        assertTrue("AssistantActivity pull-to-refresh must load older messages when available",
+                asstSrc.contains("hasOlderMessagesAvailable() && !loadingOlder"));
+        assertTrue("AssistantActivity must defer loadOlderMessages on next frame instead of dropping during layout",
+                asstSrc.contains("pendingOlderLoadAfterLayout"));
+
+        String convSrc = readUtf8(pkg.resolve("AgentConversationActivity.java"));
+        assertTrue("AgentConversationActivity must queue pendingOlder when poll is in flight",
+                convSrc.contains("pendingOlder"));
+        assertTrue("AgentConversationActivity pull-to-refresh must fetch earlier messages when more is true",
+                convSrc.contains("if (more) fetch(true); else refreshNow();"));
+    }
+
+    @Test
+    public void autoApprovalVisibilityAndAssistantAntiFreezeGuardsHold() throws IOException {
+        Path pkg = resolveAppMainDir().resolve("java/com/masteryip/arkstudio");
+        String aaUi = readUtf8(pkg.resolve("AutoApprovalUi.java"));
+        assertTrue("AutoApprovalUi must filter fetched records by effective auto-approval policy (T-0671)",
+                aaUi.contains("AutoApprovalModel.filterVisibleRecords("));
+        assertTrue("AutoApprovalUi.lookupChecked must re-verify record visibility with fallbackKind",
+                aaUi.contains("AutoApprovalModel.isRecordVisible("));
+
+        String aaSettings = readUtf8(pkg.resolve("SettingsAutoApprovalSection.java"));
+        assertTrue("SettingsAutoApprovalSection must invalidate all project caches after personal settings change",
+                aaSettings.contains("AutoApprovalUi.invalidateAll("));
+        assertTrue("SettingsAutoApprovalSection must filter recent records with effective policy",
+                aaSettings.contains("AutoApprovalModel.filterVisibleRecords("));
+
+        String detailActions = readUtf8(pkg.resolve("SimpleDetailReviewActions.java"));
+        assertTrue("SimpleDetailReviewActions must use lookupChecked with initialKind for decision pre-selection",
+                detailActions.contains("AutoApprovalUi.lookupChecked("));
+
+        String msgViews = readUtf8(pkg.resolve("AssistantMessageViews.java"));
+        assertTrue("AssistantMessageViews must sanitize saved assistant messages before native Markdown inflation (D-0511)",
+                msgViews.contains("AssistantWindowPolicy.sanitizeForDisplay(body, false)"));
+
+        String liveUi = readUtf8(pkg.resolve("AssistantLiveUi.java"));
+        assertTrue("AssistantLiveUi must sanitize streaming assistant answers before Markdown inflation (D-0511)",
+                liveUi.contains("AssistantWindowPolicy.sanitizeForDisplay(raw, true)"));
     }
 }

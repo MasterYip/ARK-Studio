@@ -35,8 +35,10 @@ final class ScheduleSettings {
     private final String[] week;
     private final String[] kinds;
     private final String[] modes;
+    private final Async.Done<JSONObject> reloadDone;
 
     ScheduleSettings(WorkspaceSettingsActivity owner, JSONObject payload) {
+        this.reloadDone = Links.reloadDone(owner);
         a = owner;
         key = payload.optJSONObject("project_key");
         ready = key == null || key.optBoolean("ready", true);
@@ -130,9 +132,10 @@ final class ScheduleSettings {
         toggle.setOnClickListener(v -> {
             boolean requested = toggle.isChecked();
             toggle.setEnabled(false);
-            Async.run(a, () -> a.api.post(PATH, new JSONObject().put("action","save")
-                    .put("task",new JSONObject(t.toString()).put("enabled",requested))),
-                    ok -> a.reload(), error -> {
+            JSONObject copy = new JSONObject();
+            try { copy = new JSONObject(t.toString()).put("enabled", requested); } catch (Exception ignore) {}
+            Async.run(a, Async.postKv(a.api, PATH, "action", "save", "task", copy),
+                    reloadDone, error -> {
                         toggle.setChecked(enabled);
                         toggle.setEnabled(enabled || ready);
                         a.toastError(error);
@@ -144,8 +147,8 @@ final class ScheduleSettings {
         actions.addView(start);
         start.setOnClickListener(v -> {
             start.setEnabled(false);
-            Async.run(a, () -> a.api.post(PATH, new JSONObject().put("action","run").put("id",id)),
-                    ok -> a.reload(), error -> { start.setEnabled(true); a.toastError(error); });
+            Async.run(a, Async.postKv(a.api, PATH, "action", "run", "id", id),
+                    reloadDone, Async.enableOnFail(start, a));
         });
         start.setEnabled(ready && !running);
         button(actions, s(R.string.sc_edit), () -> form(t, name, true));
@@ -172,7 +175,7 @@ final class ScheduleSettings {
     }
 
     private void post(String action, String id) {
-        a.call(() -> a.api.post(PATH, new JSONObject().put("action",action).put("id",id)), ok -> a.reload());
+        a.call(Async.postKv(a.api, PATH, "action", action, "id", id), reloadDone);
     }
 
     private void run(JSONObject run) {
@@ -191,7 +194,7 @@ final class ScheduleSettings {
         if (!review.isEmpty()) node(card, review);
         for (int i = 0; touched != null && i < Math.min(20,touched.length()); i++) node(card,touched.optString(i));
         button(card, s(R.string.sc_transcript), () -> a.call(
-                () -> a.api.getFresh(PATH + "/transcript?run=" + ArkClient.enc(run.optString("id"))),
+                Async.getFresh(a.api, PATH + "/transcript?run=" + ArkClient.enc(run.optString("id"))),
                 data -> transcript(run.optString("name")+" · "+dateTime(run.optString("started_at")), data.optJSONArray("transcript"))));
     }
 
@@ -299,7 +302,7 @@ final class ScheduleSettings {
                 if (existing) task.put("id",source.getString("id"));
                 for (int i=0;i<keys.length;i++) task.put(keys[i],values[i]);
                 return a.api.post(PATH,new JSONObject().put("action","save").put("task",task));
-            }, ok -> {dialog.dismiss(); a.reload();}, error -> {save.setEnabled(true); a.toastError(error);});
+            }, ok -> {dialog.dismiss(); a.reload();}, Async.enableOnFail(save, a));
         });
     }
 

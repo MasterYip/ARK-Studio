@@ -55,6 +55,7 @@ public class SettingsParityTest {
         "sessionDefaults",
         "localWorker",
         "assistant",
+        "autoApproval",
         "personalAgentRules",
         "display",
         "uiTheme",
@@ -76,7 +77,7 @@ public class SettingsParityTest {
         "projectModelAccounts",
         "agentRules",
         "projectAssistant",
-        "autoApproval",
+        "projectAutoApprovalPolicy",
         "skills",
         "worktrees",
         "data",
@@ -204,6 +205,8 @@ public class SettingsParityTest {
         assertEquals(0, SettingsNavigation.scopeIndexOf("profile"));
         assertEquals(0, SettingsNavigation.scopeIndexOf("personalAgents"));
         assertEquals(0, SettingsNavigation.scopeIndexOf("assistant"));
+        assertEquals(0, SettingsNavigation.scopeIndexOf("autoApproval"));
+        assertEquals("personalAgents", SettingsNavigation.primaryTabForNav("autoApproval"));
         assertEquals(0, SettingsNavigation.scopeIndexOf("sessionDefaults"));
         assertEquals(0, SettingsNavigation.scopeIndexOf("personalAgentRules"));
         assertEquals(0, SettingsNavigation.scopeIndexOf("input"));
@@ -212,8 +215,8 @@ public class SettingsParityTest {
         assertEquals(1, SettingsNavigation.scopeIndexOf("lines"));
         assertEquals(1, SettingsNavigation.scopeIndexOf("markers"));
         assertEquals(1, SettingsNavigation.scopeIndexOf("agents"));
-        assertEquals(1, SettingsNavigation.scopeIndexOf("autoApproval"));
-        assertEquals("agents", SettingsNavigation.primaryTabForNav("autoApproval"));
+        assertEquals(1, SettingsNavigation.scopeIndexOf("projectAutoApprovalPolicy"));
+        assertEquals("agents", SettingsNavigation.primaryTabForNav("projectAutoApprovalPolicy"));
         assertEquals(1, SettingsNavigation.scopeIndexOf("resources"));
         assertEquals(2, SettingsNavigation.scopeIndexOf("admin"));
         assertEquals(2, SettingsNavigation.scopeIndexOf("storage"));

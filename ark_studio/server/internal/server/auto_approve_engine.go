@@ -5,7 +5,6 @@ package server
 import (
 	"context"
 	"flag"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -17,17 +16,36 @@ import (
 	"arkstudio/go/internal/store"
 )
 
-const autoApproveDebounce = 120 * time.Millisecond
+const (
+	autoApproveDebounce      = 120 * time.Millisecond
+	personalAutoApproveScope = "auto_approve"
+)
 
-// autoApproveService coordinates per-project auto-approval storage, async
-// debounced evaluations, D-0423 Option A cooldown timers, execution, and undo.
+type cooldownTimerEntry struct {
+	timer       *time.Timer
+	projectPath string
+	ownerUser   string
+}
+
+type autoApproveTargetUser struct {
+	Username         string
+	ExplicitAssignee bool
+}
+
+// autoApproveService coordinates per-user personal auto-approval settings &
+// preferences (T-0663), per-project team policy & audit records, async
+// debounced evaluations triggered immediately on approval-item creation,
+// D-0423 Option A cooldown timers, execution, and one-click undo.
 type autoApproveService struct {
 	store *autoapprove.Store
 
+	personalMu    sync.Mutex
+	localPersonal map[string]autoapprove.PersonalState // fallback when Org has no user row (e.g. local mode)
+
 	evalMu     sync.Mutex // serializes evaluate/execute/undo per server to prevent debounce-vs-undo races
 	mu         sync.Mutex
-	timers     map[string]*time.Timer // recordID -> cooldown timer
-	debounce   map[string]*time.Timer // projectPath\ntargetRef -> eval debounce timer
+	timers     map[string]cooldownTimerEntry // recordID -> cooldown timer + metadata
+	debounce   map[string]*time.Timer        // projectPath\nownerUser\ntargetRef -> eval debounce timer
 	closed     bool
 	runner     autoapprove.LLMRunner // optional override for tests
 	cooldownFn func(sec int) time.Duration
@@ -35,9 +53,10 @@ type autoApproveService struct {
 
 func newAutoApproveService() *autoApproveService {
 	return &autoApproveService{
-		store:    autoapprove.NewStore(),
-		timers:   map[string]*time.Timer{},
-		debounce: map[string]*time.Timer{},
+		store:         autoapprove.NewStore(),
+		localPersonal: map[string]autoapprove.PersonalState{},
+		timers:        map[string]cooldownTimerEntry{},
+		debounce:      map[string]*time.Timer{},
 	}
 }
 
@@ -49,8 +68,10 @@ func (s *autoApproveService) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
-	for id, t := range s.timers {
-		t.Stop()
+	for id, entry := range s.timers {
+		if entry.timer != nil {
+			entry.timer.Stop()
+		}
 		delete(s.timers, id)
 	}
 	for k, t := range s.debounce {
@@ -81,27 +102,22 @@ func (s *autoApproveService) getRunner() autoapprove.LLMRunner {
 	return s.runner
 }
 
-func (s *autoApproveService) ResetConsecutive(projectDir string) {
-	if s == nil || projectDir == "" {
-		return
-	}
-	s.store.ResetConsecutiveAuto(projectDir)
-}
-
 func (s *autoApproveService) stopTimer(recordID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if t, ok := s.timers[recordID]; ok {
-		t.Stop()
+	if entry, ok := s.timers[recordID]; ok {
+		if entry.timer != nil {
+			entry.timer.Stop()
+		}
 		delete(s.timers, recordID)
 	}
 }
 
-func (s *autoApproveService) stopDebounce(projectDir, targetRef string) {
+func (s *autoApproveService) stopDebounce(projectDir, ownerUser, targetRef string) {
 	if s == nil || projectDir == "" || targetRef == "" {
 		return
 	}
-	key := projectDir + "\n" + targetRef
+	key := projectDir + "\n" + strings.ToLower(strings.TrimSpace(ownerUser)) + "\n" + targetRef
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if t, ok := s.debounce[key]; ok {
@@ -110,9 +126,8 @@ func (s *autoApproveService) stopDebounce(projectDir, targetRef string) {
 	}
 }
 
-// onUnitNeedsReview schedules an async debounced auto-approval evaluation when
-// a unit enters review or an open decision is created.
-func (a *App) onUnitNeedsReview(p *project.Project, unit *pyjson.Object, owner string) {
+// into review/open decision, or has its assignee updated while pending.
+func (a *App) onUnitNeedsReview(p *project.Project, unit *pyjson.Object, submitterActor string) {
 	if a == nil || a.AutoApprove == nil || p == nil || unit == nil {
 		return
 	}
@@ -131,12 +146,13 @@ func (a *App) onUnitNeedsReview(p *project.Project, unit *pyjson.Object, owner s
 	if targetKind == "" {
 		return
 	}
-	a.scheduleAutoApproveEval(p, targetKind, uid, owner)
+	assignee := optStr(unit, "assignee")
+	a.scheduleAutoApproveEvalForTargets(p, targetKind, uid, assignee, submitterActor)
 }
 
-// onReviewGroupSubmitted schedules an async debounced evaluation when a review
-// group is created or resubmitted into status "review".
-func (a *App) onReviewGroupSubmitted(p *project.Project, group *pyjson.Object, owner string) {
+// onReviewGroupSubmitted schedules immediate async debounced personal
+// auto-approval evaluation when a review group is created or resubmitted.
+func (a *App) onReviewGroupSubmitted(p *project.Project, group *pyjson.Object, submitterActor string) {
 	if a == nil || a.AutoApprove == nil || p == nil || group == nil {
 		return
 	}
@@ -147,19 +163,61 @@ func (a *App) onReviewGroupSubmitted(p *project.Project, group *pyjson.Object, o
 	if ref == "" {
 		return
 	}
-	a.scheduleAutoApproveEval(p, "review_group", ref, owner)
+	a.scheduleAutoApproveEvalForTargets(p, "review_group", ref, "", submitterActor)
 }
 
-func (a *App) scheduleAutoApproveEval(p *project.Project, targetKind, targetRef, owner string) {
+func (a *App) scheduleAutoApproveEvalForTargets(p *project.Project, targetKind, targetRef, hintAssignee, submitterActor string) {
 	svc := a.AutoApprove
 	if svc == nil || p == nil || targetRef == "" {
 		return
 	}
-	st, err := svc.store.Load(p.Path)
-	if err != nil || st.Config.Mode == autoapprove.ModeOff {
+	if !svc.store.ProjectEnabled(p.Path) {
 		return
 	}
-	key := p.Path + "\n" + targetRef
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Resolve candidate metadata & assignee accurately for units, decisions,
+	// and review groups so kind allow-list and responsibility checks use live state.
+	cand := autoapprove.Candidate{
+		TargetKind: targetKind,
+		TargetRef:  targetRef,
+		Assignee:   hintAssignee,
+	}
+	if built, waiting, err := a.buildAutoApproveCandidate(ctx, p, targetKind, targetRef, autoapprove.DefaultConfig()); err == nil {
+		if !waiting {
+			return
+		}
+		cand = built
+		if cand.Assignee == "" && hintAssignee != "" {
+			cand.Assignee = hintAssignee
+		}
+	}
+	targets := a.responsibleUsersForCandidate(cand, submitterActor)
+	for _, tgt := range targets {
+		pst := a.loadPersonalAutoApprove(ctx, tgt.Username)
+		if pst.Config.Mode == autoapprove.ModeOff {
+			continue
+		}
+		if !autoapprove.KindAllowed(pst.Config, cand) {
+			continue
+		}
+		if !tgt.ExplicitAssignee && pst.Config.ScopeMode == autoapprove.ScopeAssignedOnly {
+			continue
+		}
+		if !a.userCanApproveInProject(ctx, p, tgt.Username) {
+			continue
+		}
+		a.scheduleAutoApproveEval(p, targetKind, targetRef, tgt.Username, submitterActor)
+	}
+}
+
+func (a *App) scheduleAutoApproveEval(p *project.Project, targetKind, targetRef, targetUser, submitterActor string) {
+	svc := a.AutoApprove
+	if svc == nil || p == nil || targetRef == "" || targetUser == "" {
+		return
+	}
+	key := p.Path + "\n" + strings.ToLower(strings.TrimSpace(targetUser)) + "\n" + targetRef
 	svc.mu.Lock()
 	if svc.closed {
 		svc.mu.Unlock()
@@ -178,7 +236,7 @@ func (a *App) scheduleAutoApproveEval(p *project.Project, targetKind, targetRef,
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, _ = a.evaluateAutoApproveTarget(ctx, p, targetKind, targetRef, owner, false)
+		_, _ = a.evaluateAutoApproveTarget(ctx, p, targetKind, targetRef, targetUser, submitterActor, false)
 	})
 	svc.mu.Unlock()
 }
@@ -215,9 +273,10 @@ func (a *App) buildUnitCandidate(ctx context.Context, p *project.Project, ref st
 
 	tags := jsonStringSlice(u.Value("tags"))
 	branches := extractBranches(tags)
+	assignee := optStr(u, "assignee")
 	reviewKind := ""
 	reviewNote := ""
-	actor := ""
+	actor := optStr(u, "created_by")
 	if isDecision {
 		reviewKind = "decision"
 	} else {
@@ -226,7 +285,9 @@ func (a *App) buildUnitCandidate(ctx context.Context, p *project.Project, ref st
 			reviewNote = optStr(info, "review_note")
 			if rounds, ok := info.Value("rounds").([]any); ok && len(rounds) > 0 {
 				if last, ok := rounds[len(rounds)-1].(*pyjson.Object); ok {
-					actor = optStr(last, "opened_by")
+					if ob := optStr(last, "opened_by"); ob != "" {
+						actor = ob
+					}
 					if reviewKind == "" {
 						reviewKind = optStr(last, "review_kind")
 					}
@@ -258,6 +319,7 @@ func (a *App) buildUnitCandidate(ctx context.Context, p *project.Project, ref st
 		ReviewNote:         reviewNote,
 		Tags:               tags,
 		Branches:           branches,
+		Assignee:           assignee,
 		Actor:              actor,
 		HasFailedClaims:    hasFailedClaims,
 		HasUnresolvedHuman: hasUnresolved,
@@ -289,7 +351,8 @@ func (a *App) buildReviewGroupCandidate(ctx context.Context, p *project.Project,
 	if comments, ok := g.Value("comments").([]any); ok {
 		for _, raw := range comments {
 			if cm, ok := raw.(*pyjson.Object); ok {
-				if !pyjson.Truthy(cm.Value("resolved")) && !strings.HasPrefix(strings.ToLower(optStr(cm, "author")), "agent:") {
+				auth := strings.ToLower(optStr(cm, "author"))
+				if !pyjson.Truthy(cm.Value("resolved")) && !strings.HasPrefix(auth, "agent:") && !autoapprove.IsAssistantActor(auth) {
 					hasUnresolved = true
 					break
 				}
@@ -302,6 +365,7 @@ func (a *App) buildReviewGroupCandidate(ctx context.Context, p *project.Project,
 	var branches []string
 	var memberUIDs []string
 	var bodyParts []string
+	assignees := map[string]string{}
 	if summary != "" {
 		bodyParts = append(bodyParts, summary)
 	}
@@ -318,6 +382,9 @@ func (a *App) buildReviewGroupCandidate(ctx context.Context, p *project.Project,
 			}
 			memberUIDs = append(memberUIDs, muid)
 			if u, uerr := p.Store.GetUnit(ctx, muid); uerr == nil && u != nil {
+				if ua := normalizeHumanUser(optStr(u, "assignee")); ua != "" {
+					assignees[strings.ToLower(ua)] = ua
+				}
 				imp := strings.ToLower(optStr(u, "importance"))
 				if imp == "p0" {
 					importance = "p0"
@@ -342,6 +409,14 @@ func (a *App) buildReviewGroupCandidate(ctx context.Context, p *project.Project,
 			}
 		}
 	}
+	groupAssignee := ""
+	if len(assignees) == 1 {
+		for _, v := range assignees {
+			groupAssignee = v
+		}
+	} else if len(assignees) > 1 {
+		groupAssignee = "__multi__"
+	}
 
 	cand := autoapprove.Candidate{
 		TargetKind:         "review_group",
@@ -356,6 +431,7 @@ func (a *App) buildReviewGroupCandidate(ctx context.Context, p *project.Project,
 		Tags:               tags,
 		Branches:           branches,
 		MemberUIDs:         memberUIDs,
+		Assignee:           groupAssignee,
 		Actor:              actor,
 		HasFailedClaims:    hasFailedClaims,
 		HasUnresolvedHuman: hasUnresolved,
@@ -383,7 +459,7 @@ func hasUnresolvedHumanComments(ctx context.Context, s *store.Store, uid string)
 			continue
 		}
 		author := strings.ToLower(optStr(cm, "author"))
-		if strings.HasPrefix(author, "agent:") || author == autoapprove.ActorName {
+		if strings.HasPrefix(author, "agent:") || autoapprove.IsAssistantActor(author) {
 			continue
 		}
 		return true
@@ -407,44 +483,70 @@ func (a *App) unitHasFailedClaimChecks(ctx context.Context, p *project.Project, 
 	return false
 }
 
-// evaluateAutoApproveTarget runs redlines + preferences + LLM/heuristic and
-// either records a shadow suggestion, schedules a cooldown timer, or executes.
-func (a *App) evaluateAutoApproveTarget(ctx context.Context, p *project.Project, targetKind, targetRef, owner string, force bool) (*autoapprove.Record, error) {
+// evaluateAutoApproveTarget runs redlines + personal preferences + personal
+// Assistant LLM/heuristic for targetUser and either records a shadow suggestion,
+// schedules a cooldown timer, or executes immediately.
+func (a *App) evaluateAutoApproveTarget(ctx context.Context, p *project.Project, targetKind, targetRef, targetUser, submitterActor string, force bool) (*autoapprove.Record, error) {
 	svc := a.AutoApprove
 	if svc == nil || p == nil {
 		return nil, nil
 	}
-	svc.stopDebounce(p.Path, targetRef)
-	svc.evalMu.Lock()
-	defer svc.evalMu.Unlock()
-	st, err := svc.store.Load(p.Path)
-	if err != nil {
-		return nil, err
-	}
-	if st.Config.Mode == autoapprove.ModeOff && !force {
+	user := a.defaultAutoApproveUser(targetUser)
+	if user == "" {
 		return nil, nil
 	}
-	cand, waiting, err := a.buildAutoApproveCandidate(ctx, p, targetKind, targetRef, st.Config)
+	svc.stopDebounce(p.Path, user, targetRef)
+	svc.evalMu.Lock()
+	defer svc.evalMu.Unlock()
+
+	if !svc.store.ProjectEnabled(p.Path) {
+		return nil, nil
+	}
+	pst := a.loadPersonalAutoApprove(ctx, user)
+	if pst.Config.Mode == autoapprove.ModeOff && !force {
+		return nil, nil
+	}
+	cand, waiting, err := a.buildAutoApproveCandidate(ctx, p, targetKind, targetRef, pst.Config)
 	if err != nil || !waiting {
 		return nil, err
+	}
+	// Strictly verify targetUser is responsible for this approval item!
+	effSubmitter := submitterActor
+	if effSubmitter == "" {
+		effSubmitter = cand.Actor
+	}
+	if ok, _ := a.userOwnsCandidate(ctx, p, cand, user, effSubmitter, pst.Config); !ok {
+		return nil, nil
+	}
+	if !autoapprove.KindAllowed(pst.Config, cand) {
+		return nil, nil
 	}
 
 	runner := svc.getRunner()
 	var llmCfg *pyjson.Object
 	if runner == nil && flag.Lookup("test.v") == nil {
-		llmCfg = a.turnInspectModelConfig(ctx, p.ID(), owner)
+		llmCfg, _ = a.personalAutoApproveModelConfig(ctx, user)
 		if llmCfg != nil && pyjson.Truthy(llmCfg.Value("api_key")) {
 			runner = chat.CompleteJSON
 		}
 	}
 
-	res := autoapprove.Evaluate(ctx, st.Config, cand, st.Preferences, llmCfg, runner)
-	effMode := st.Config.Mode
+	res := autoapprove.Evaluate(ctx, pst.Config, cand, pst.Preferences, llmCfg, runner)
+	if len(res.MatchedPrefIDs) > 0 {
+		_, _ = a.mutatePersonalAutoApprove(ctx, user, func(st *autoapprove.PersonalState) error {
+			autoapprove.IncrementPersonalPreferenceHits(st, res.MatchedPrefIDs)
+			return nil
+		})
+	}
+
+	effMode := pst.Config.Mode
 	if effMode == autoapprove.ModeOff {
 		effMode = autoapprove.ModeShadow
 	}
 
 	rec := autoapprove.Record{
+		OwnerUser:      user,
+		ProjectID:      p.ID(),
 		TargetKind:     cand.TargetKind,
 		TargetRef:      cand.TargetRef,
 		Title:          cand.Title,
@@ -463,13 +565,13 @@ func (a *App) evaluateAutoApproveTarget(ctx context.Context, p *project.Project,
 		RedlineHits:    res.RedlineHits,
 		MatchedPrefIDs: res.MatchedPrefIDs,
 		Mode:           effMode,
-		Actor:          autoapprove.ActorName,
+		Actor:          autoapprove.ActorForUser(user),
 		Status:         autoapprove.StatusShadow,
 	}
 
 	shouldAct := effMode == autoapprove.ModeAuto &&
 		res.Decision == autoapprove.DecisionAutoAct &&
-		res.Confidence >= st.Config.Threshold &&
+		res.Confidence >= pst.Config.Threshold &&
 		len(res.RedlineHits) == 0
 
 	if !shouldAct {
@@ -477,18 +579,20 @@ func (a *App) evaluateAutoApproveTarget(ctx context.Context, p *project.Project,
 		if err != nil {
 			return nil, err
 		}
+		invalidateBoardCache()
 		return &saved, nil
 	}
 
-	if st.Config.CooldownSec > 0 {
-		dur := svc.cooldownDuration(st.Config.CooldownSec)
+	if pst.Config.CooldownSec > 0 {
+		dur := svc.cooldownDuration(pst.Config.CooldownSec)
 		rec.Status = autoapprove.StatusPendingCooldown
 		rec.ExecuteAt = time.Now().UTC().Add(dur).Format(time.RFC3339)
 		saved, err := svc.store.UpsertRecord(p.Path, rec)
 		if err != nil {
 			return nil, err
 		}
-		a.scheduleCooldownExecution(p, saved.ID, dur)
+		a.scheduleCooldownExecution(p, saved.ID, user, dur)
+		invalidateBoardCache()
 		return &saved, nil
 	}
 
@@ -503,281 +607,4 @@ func (a *App) evaluateAutoApproveTarget(ctx context.Context, p *project.Project,
 		return &saved, err
 	}
 	return &executed, nil
-}
-
-func (a *App) scheduleCooldownExecution(p *project.Project, recordID string, dur time.Duration) {
-	svc := a.AutoApprove
-	svc.mu.Lock()
-	if svc.closed {
-		svc.mu.Unlock()
-		return
-	}
-	if old, ok := svc.timers[recordID]; ok {
-		old.Stop()
-	}
-	svc.timers[recordID] = time.AfterFunc(dur, func() {
-		svc.mu.Lock()
-		delete(svc.timers, recordID)
-		closed := svc.closed
-		svc.mu.Unlock()
-		if closed {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		_, _ = a.executeAutoApproveRecord(ctx, p, recordID)
-	})
-	svc.mu.Unlock()
-}
-
-func (a *App) executeAutoApproveRecord(ctx context.Context, p *project.Project, recordID string) (autoapprove.Record, error) {
-	svc := a.AutoApprove
-	svc.evalMu.Lock()
-	defer svc.evalMu.Unlock()
-	return a.executeAutoApproveRecordLocked(ctx, p, recordID)
-}
-
-func (a *App) executeAutoApproveRecordLocked(ctx context.Context, p *project.Project, recordID string) (autoapprove.Record, error) {
-	svc := a.AutoApprove
-	st, err := svc.store.Load(p.Path)
-	if err != nil {
-		return autoapprove.Record{}, err
-	}
-	var rec autoapprove.Record
-	found := false
-	for _, r := range st.Records {
-		if r.ID == recordID {
-			rec = r
-			found = true
-			break
-		}
-	}
-	if !found {
-		return autoapprove.Record{}, autoapprove.ErrNotFound
-	}
-	if rec.Status != autoapprove.StatusPendingCooldown {
-		return rec, nil
-	}
-
-	cancelWith := func(rationale string, hits []string) (autoapprove.Record, error) {
-		return svc.store.UpdateRecord(p.Path, recordID, func(_ *autoapprove.State, r *autoapprove.Record) error {
-			if r.Status == autoapprove.StatusPendingCooldown {
-				r.Status = autoapprove.StatusCancelled
-				r.CancelledAt = time.Now().UTC().Format(time.RFC3339)
-				if len(hits) > 0 {
-					r.RedlineHits = hits
-				}
-				if rationale != "" {
-					r.Rationale = rationale
-				}
-			}
-			return nil
-		})
-	}
-
-	// Re-check config mode right before executing!
-	if st.Config.Mode != autoapprove.ModeAuto {
-		return cancelWith("冷静期结束前自动审批模式已变更，已自动中止。", nil)
-	}
-
-	// Re-check live state, allow-list, negative preferences & hard safety redlines right before executing!
-	cand, waiting, err := a.buildAutoApproveCandidate(ctx, p, rec.TargetKind, rec.TargetRef, st.Config)
-	if err != nil {
-		return rec, err
-	}
-	if !waiting {
-		return cancelWith("", nil)
-	}
-	if !autoapprove.KindAllowed(st.Config, cand) {
-		return cancelWith("冷静期结束前该审批类型已被策略关闭，已自动中止。", nil)
-	}
-	if matched, _, _ := autoapprove.MatchPreferences(cand, st.Preferences, 6); len(matched) > 0 {
-		for _, m := range matched {
-			if m.Pref.Polarity == autoapprove.PolarityNegative {
-				return cancelWith("冷静期结束前命中用户反向纠偏偏好，已自动中止。", nil)
-			}
-		}
-	}
-	if hits := autoapprove.CheckRedlines(cand); len(hits) > 0 {
-		return cancelWith(fmt.Sprintf("冷静期结束前复核命中硬安全红线（%s），已自动中止。", strings.Join(hits, ", ")), hits)
-	}
-
-	note := fmt.Sprintf("🤖 助手已自动处理（置信度 %d%%）：%s", rec.Confidence, rec.Rationale)
-	switch rec.TargetKind {
-	case "review_group":
-		_, err = p.Store.DecideReviewGroup(ctx, rec.TargetRef,
-			pyjson.NewObject("action", "accept", "note", note),
-			autoapprove.ActorName, autoapprove.ActorName, store.Who{})
-	case "decision":
-		msg := note
-		if rec.ChosenOption != "" {
-			msg = fmt.Sprintf("选择推荐方案：%s\n\n%s", rec.ChosenOption, note)
-		}
-		if _, err = p.Store.AddComment(ctx, rec.TargetRef, msg, "decided", nil, autoapprove.ActorName, autoapprove.ActorName); err == nil {
-			_, err = p.Store.UpdateUnit(ctx, rec.TargetRef, pyjson.NewObject("status", "done"), autoapprove.ActorName, store.Who{})
-		}
-	default:
-		nextStatus := "done"
-		if rec.ReviewKind == "approval" {
-			nextStatus = "active"
-		}
-		if _, err = p.Store.AddComment(ctx, rec.TargetRef, note, "accepted", nil, autoapprove.ActorName, autoapprove.ActorName); err == nil {
-			_, err = p.Store.UpdateUnit(ctx, rec.TargetRef, pyjson.NewObject("status", nextStatus), autoapprove.ActorName, store.Who{})
-		}
-	}
-	if err != nil {
-		return rec, err
-	}
-	_ = p.Store.LogActivity(ctx, autoapprove.ActorName, "assistant.auto_approve", nil,
-		pyjson.NewObject("record_id", rec.ID, "target_kind", rec.TargetKind, "target_ref", rec.TargetRef,
-			"confidence", int64(rec.Confidence), "action", rec.Action, "chosen_option", rec.ChosenOption))
-	invalidateBoardCache()
-
-	return svc.store.UpdateRecord(p.Path, recordID, func(st *autoapprove.State, r *autoapprove.Record) error {
-		if r.Status != autoapprove.StatusPendingCooldown {
-			return fmt.Errorf("record is no longer pending cooldown (status=%s)", r.Status)
-		}
-		r.Status = autoapprove.StatusExecuted
-		r.ExecutedAt = time.Now().UTC().Format(time.RFC3339)
-		st.Config.ConsecutiveAuto++
-		return nil
-	})
-}
-
-func (a *App) cancelAutoApproveRecord(p *project.Project, recordID string) (autoapprove.Record, error) {
-	svc := a.AutoApprove
-	svc.stopTimer(recordID)
-	svc.evalMu.Lock()
-	defer svc.evalMu.Unlock()
-	return svc.store.UpdateRecord(p.Path, recordID, func(st *autoapprove.State, r *autoapprove.Record) error {
-		if r.Status != autoapprove.StatusPendingCooldown {
-			return fmt.Errorf("record is not pending cooldown (status=%s)", r.Status)
-		}
-		r.Status = autoapprove.StatusCancelled
-		r.CancelledAt = time.Now().UTC().Format(time.RFC3339)
-		st.Config.ConsecutiveAuto = 0
-		return nil
-	})
-}
-
-// cancelPendingCooldownsForProject stops all pending cooldown timers and marks
-// pending cooldown records as cancelled when auto-approval leaves ModeAuto.
-func (a *App) cancelPendingCooldownsForProject(projectDir string) int {
-	svc := a.AutoApprove
-	if svc == nil || projectDir == "" {
-		return 0
-	}
-	svc.evalMu.Lock()
-	defer svc.evalMu.Unlock()
-	var cancelledIDs []string
-	now := time.Now().UTC().Format(time.RFC3339)
-	_, _ = svc.store.Mutate(projectDir, func(st *autoapprove.State) error {
-		for i := range st.Records {
-			if st.Records[i].Status == autoapprove.StatusPendingCooldown {
-				st.Records[i].Status = autoapprove.StatusCancelled
-				st.Records[i].CancelledAt = now
-				st.Records[i].UpdatedAt = now
-				st.Records[i].Rationale = "自动审批模式已关闭或切换，冷静期任务已自动取消。"
-				cancelledIDs = append(cancelledIDs, st.Records[i].ID)
-			}
-		}
-		return nil
-	})
-	for _, id := range cancelledIDs {
-		svc.stopTimer(id)
-	}
-	return len(cancelledIDs)
-}
-
-// undoAutoApproveRecord reverses an executed auto-approval, posts a sent_back
-// comment waking the owning agent session, resets consecutive_auto, records a
-// negative preference correction, and demotes matching positive rules.
-func (a *App) undoAutoApproveRecord(ctx context.Context, p *project.Project, recordID, reason, restoreStatus, humanActor, humanWriter string) (autoapprove.Record, autoapprove.Preference, []string, error) {
-	svc := a.AutoApprove
-	svc.evalMu.Lock()
-	defer svc.evalMu.Unlock()
-	rec, err := svc.store.GetRecord(p.Path, recordID)
-	if err != nil {
-		return autoapprove.Record{}, autoapprove.Preference{}, nil, err
-	}
-	if rec.Status != autoapprove.StatusExecuted {
-		return rec, autoapprove.Preference{}, nil, fmt.Errorf("only executed records can be undone (status=%s)", rec.Status)
-	}
-	svc.stopDebounce(p.Path, rec.TargetRef)
-
-	if humanActor == "" {
-		humanActor = "user"
-	}
-	if humanWriter == "" {
-		humanWriter = "human:" + humanActor
-	}
-	note := "已撤回助手自动审批并退回人工处理。"
-	if r := strings.TrimSpace(reason); r != "" {
-		note += "原因：" + r
-	}
-
-	switch rec.TargetKind {
-	case "decision":
-		nextStatus := normalizeRestoreStatus(restoreStatus, "open")
-		_, _ = p.Store.AddComment(ctx, rec.TargetRef, note, "sent_back", nil, humanActor, humanWriter)
-		if _, err := p.Store.UpdateUnit(ctx, rec.TargetRef, pyjson.NewObject("status", nextStatus), humanWriter, store.Who{}); err != nil {
-			return rec, autoapprove.Preference{}, nil, err
-		}
-	case "review_group":
-		nextStatus := normalizeRestoreStatus(restoreStatus, "review")
-		for i, muid := range rec.MemberUIDs {
-			if i == 0 {
-				_, _ = p.Store.AddComment(ctx, muid, note, "sent_back", nil, humanActor, humanWriter)
-			}
-			_, _ = p.Store.UpdateUnit(ctx, muid, pyjson.NewObject("status", nextStatus), humanWriter, store.Who{})
-		}
-	default:
-		nextStatus := normalizeRestoreStatus(restoreStatus, "review")
-		_, _ = p.Store.AddComment(ctx, rec.TargetRef, note, "sent_back", nil, humanActor, humanWriter)
-		if _, err := p.Store.UpdateUnit(ctx, rec.TargetRef, pyjson.NewObject("status", nextStatus), humanWriter, store.Who{}); err != nil {
-			return rec, autoapprove.Preference{}, nil, err
-		}
-	}
-
-	_ = p.Store.LogActivity(ctx, humanWriter, "assistant.auto_approve.undo", nil,
-		pyjson.NewObject("record_id", rec.ID, "target_kind", rec.TargetKind, "target_ref", rec.TargetRef, "reason", reason))
-	invalidateBoardCache()
-
-	negText, negMatch := autoapprove.BuildNegativeRule(rec, reason)
-	var demoted []string
-	updated, err := svc.store.UpdateRecord(p.Path, recordID, func(st *autoapprove.State, r *autoapprove.Record) error {
-		r.Status = autoapprove.StatusUndone
-		r.UndoneAt = time.Now().UTC().Format(time.RFC3339)
-		r.UndoReason = strings.TrimSpace(reason)
-		st.Config.ConsecutiveAuto = 0
-
-		// Demote (pause) any positive preference rules that contributed to this mistaken auto-approval.
-		matchedSet := map[string]bool{}
-		for _, id := range r.MatchedPrefIDs {
-			matchedSet[id] = true
-		}
-		for i := range st.Preferences {
-			if matchedSet[st.Preferences[i].ID] && st.Preferences[i].Polarity == autoapprove.PolarityPositive && st.Preferences[i].Enabled {
-				st.Preferences[i].Enabled = false
-				st.Preferences[i].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-				demoted = append(demoted, st.Preferences[i].ID)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return rec, autoapprove.Preference{}, nil, err
-	}
-
-	negPref, _, err := svc.store.CreatePreference(p.Path, autoapprove.Preference{
-		Polarity:  autoapprove.PolarityNegative,
-		RuleText:  negText,
-		SourceUID: rec.TargetRef,
-		Match:     negMatch,
-		Enabled:   true,
-	})
-	if err != nil {
-		return updated, autoapprove.Preference{}, demoted, err
-	}
-	return updated, negPref, demoted, nil
 }

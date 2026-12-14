@@ -278,7 +278,7 @@ final class SettingsModelAccountsSection {
                             new JSONObject().put("project_accounts", arr).put("accounts", arr);
                     return a.api.post("/api/project/model-accounts", body);
                 },
-                ok -> a.reload());
+                Links.reloadDone(a));
     }
 
     private String formatEffectiveResolution(

@@ -350,7 +350,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                                                                         .putExtra("preview", true))))
                                                         .add(ActionSheet.Item.of("editor", getString(R.string.cm_open_in_editor),
                                                                 R.drawable.ic_web_edit, 1,
-                                                                () -> startActivity(EditorActivity.intent(this,
+                                                                com.masteryip.arkstudio.ui.Async.start(this, EditorActivity.intent(this,
                                                                         "#/editor?path=" + Uri.encode(filePath)))))
                                                         .add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
                                                                 R.drawable.ic_web_copy, 2, () -> {
@@ -710,7 +710,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                         toast(getString(R.string.run_file_saved));
                         finish();
                     },
-                    this::toastError);
+                    this);
             return;
         }
         if (code != 71
@@ -730,7 +730,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                     WorkspaceFilesActivity.copyDocument(this, api, path, to);
                     return true;
                 },
-                ok -> toast(getString(R.string.run_file_saved)),
-                this::toastError);
+                com.masteryip.arkstudio.ui.Async.toastDone(this, R.string.run_file_saved),
+                this);
     }
 }

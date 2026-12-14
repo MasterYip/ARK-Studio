@@ -156,7 +156,7 @@ final class GpuPage extends ShellActivity.Page {
         if (a.session == null) return;
         // A dashboard read includes scoped SSH probes (up to 30s per host, in batches).
         ArkClient client = Accounts.client(a.session).withTimeouts(8000, 120000);
-        fetch(() -> client.getFresh("/api/gpu/dashboard"), dash -> {
+        fetch(com.masteryip.arkstudio.ui.Async.getFresh(client, "/api/gpu/dashboard"), dash -> {
             notice.setVisibility(View.GONE);
             render(dash);
             enrichTitles(dash);
@@ -203,7 +203,7 @@ final class GpuPage extends ShellActivity.Page {
         enriching = true;
         int expectedScope = scope;
         ArkClient api = a.api;
-        Async.run(a, () -> api.get("/api/units/batch?units=" + ArkClient.enc(String.join(",", batch))), data -> {
+        Async.run(a, Async.get(api, "/api/units/batch?units=" + ArkClient.enc(String.join(",", batch))), data -> {
             if (expectedScope != scope) return;
             enriching = false;
             for (JSONObject unit : SessionThread.objects(data.optJSONArray("units"))) {
@@ -780,7 +780,7 @@ final class GpuPage extends ShellActivity.Page {
         if (!session.isEmpty()) {
             Button open = Ui.button(a, a.getString(R.string.gpu_open_session), false, false);
             open.setOnClickListener(
-                    v -> a.startActivity(RunActivity.intent(a, session, value(job, "job"))));
+                    Async.startClick(a, RunActivity.intent(a, session, value(job, "job"))));
             details.addView(open, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
         }
     }

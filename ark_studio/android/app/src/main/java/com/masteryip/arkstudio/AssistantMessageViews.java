@@ -258,12 +258,26 @@ final class AssistantMessageViews {
 
         String who = a.getString(R.string.web_assistant);
         String speaker = meta != null && !meta.optString("harness").isEmpty() ? meta.optString("harness") : who;
-        LinearLayout card = buildAssistantCardShell(a, speaker, when, body, false, host);
+        AssistantWindowPolicy.SanitizedBody safeBody = AssistantWindowPolicy.sanitizeForDisplay(body, false);
+        LinearLayout card = buildAssistantCardShell(a, speaker, when, safeBody.text, false, host);
 
-        if (!body.isEmpty()) {
-            final String normalized = SimpleSearchActivity.normalizeAiMarkdown(body);
+        if (!safeBody.text.isEmpty()) {
+            final String normalized = SimpleSearchActivity.normalizeAiMarkdown(safeBody.text);
             // Single-pass native Markdown in chat timeline (zero inline WebView inflation during entry/scroll).
-            card.addView(MarkdownView.renderNative(a, normalized, href -> Links.open(a, href)));
+            card.addView(MarkdownView.renderNative(a, normalized, Links.opener(a)));
+            if (safeBody.wasGuarded()) {
+                boolean zh = AutoApprovalUi.isZh(a);
+                int kb = Math.max(1, (safeBody.originalChars + 511) / 1024);
+                String note = safeBody.collapsedRepeats > 0
+                        ? (zh ? ("已自动折叠 " + safeBody.collapsedRepeats + " 处重复内容（原文约 " + kb + "K 字符）以防止卡顿")
+                                : ("Collapsed " + safeBody.collapsedRepeats + " repeated lines (" + kb + "K chars) to prevent UI freeze"))
+                        : (zh ? ("消息过长（原文约 " + kb + "K 字符），已安全节选展示以防止卡顿")
+                                : ("Message truncated from " + kb + "K chars to keep chat responsive"));
+                TextView guardTv = Ui.label(a, note, 11.5f, Ui.warn(a), false);
+                guardTv.setBackground(Ui.rounded(Ui.warnSoft(a), Ui.warn(a), a, 8));
+                guardTv.setPadding(dp(a, 9), dp(a, 5), dp(a, 9), dp(a, 5));
+                card.addView(guardTv, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+            }
             if (AssistantWindowPolicy.hasRichDiagramOrDisplayMath(normalized)) {
                 TextView richBtn = Ui.mediumLabel(a, a.getString(R.string.assistant_view_rich_preview),
                         11.5f, Ui.accent(a));
@@ -271,7 +285,7 @@ final class AssistantMessageViews {
                         ColorUtils.setAlphaComponent(Ui.accent(a), 72), a, 999));
                 richBtn.setPadding(dp(a, 11), dp(a, 4), dp(a, 11), dp(a, 4));
                 Ui.clickable(richBtn, v -> RichDocumentView.showMarkdownSheet(
-                        a, normalized, href -> Links.open(a, href)));
+                        a, normalized, Links.opener(a)));
                 card.addView(richBtn, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 7, 0, 0));
             }
         }

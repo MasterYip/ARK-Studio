@@ -46,11 +46,13 @@ final class AutoApprovalUi implements View.OnClickListener {
 
     private static final class CacheEntry {
         final Map<String, Record> byRef;
+        final AutoApprovalModel.Config config;
+        final AutoApprovalModel.ProjectPolicy policy;
         final long fetchedAtMs;
 
-        CacheEntry(Map<String, Record> byRef, long fetchedAtMs) {
-            this.byRef = byRef;
-            this.fetchedAtMs = fetchedAtMs;
+        CacheEntry(Map<String, Record> byRef, AutoApprovalModel.Config config,
+                AutoApprovalModel.ProjectPolicy policy, long fetchedAtMs) {
+            this.byRef = byRef; this.config = config; this.policy = policy; this.fetchedAtMs = fetchedAtMs;
         }
     }
 
@@ -59,9 +61,7 @@ final class AutoApprovalUi implements View.OnClickListener {
 
     private AutoApprovalUi() {}
 
-    private static boolean alive(BaseActivity a) {
-        return a != null && !a.isFinishing() && !a.isDestroyed();
-    }
+    private static boolean alive(BaseActivity a) { return a != null && !a.isFinishing() && !a.isDestroyed(); }
 
     static boolean isZh(Context c) {
         if (c == null) return true;
@@ -73,13 +73,11 @@ final class AutoApprovalUi implements View.OnClickListener {
     }
 
     static String effectivePid(AccountSession s, String projectId) {
-        if (projectId != null && !projectId.isEmpty()) return projectId;
-        return s == null ? "" : s.projectId;
+        return (projectId != null && !projectId.isEmpty()) ? projectId : (s == null ? "" : s.projectId);
     }
 
     private static String cacheKey(AccountSession s, String projectId) {
-        String base = s == null ? "" : (s.serverUrl + "\n" + s.user);
-        return base + "\n" + effectivePid(s, projectId);
+        return (s == null ? "" : (s.serverUrl + "\n" + s.user)) + "\n" + effectivePid(s, projectId);
     }
 
     static boolean isServerUnsupported(AccountSession s) {
@@ -96,9 +94,7 @@ final class AutoApprovalUi implements View.OnClickListener {
     static void invalidateAll(AccountSession s) {
         if (s == null) return;
         String prefix = s.serverUrl + "\n" + s.user + "\n";
-        for (String k : CACHE.keySet()) {
-            if (k.startsWith(prefix)) CACHE.remove(k);
-        }
+        for (String k : CACHE.keySet()) if (k.startsWith(prefix)) CACHE.remove(k);
         if (!s.serverUrl.isEmpty()) UNSUPPORTED.remove(s.serverUrl);
     }
 
@@ -116,7 +112,10 @@ final class AutoApprovalUi implements View.OnClickListener {
                     ? scoped.getFresh("/api/auto-approval/records?limit=80")
                     : scoped.get("/api/auto-approval/records?limit=80");
             List<Record> list = AutoApprovalModel.parseRecords(resp);
-            CACHE.put(key, new CacheEntry(AutoApprovalModel.indexByTarget(list), System.currentTimeMillis()));
+            AutoApprovalModel.Config cfg = AutoApprovalModel.parseRecordsConfig(resp);
+            AutoApprovalModel.ProjectPolicy pol = AutoApprovalModel.parseRecordsProjectPolicy(resp);
+            List<Record> visible = AutoApprovalModel.filterVisibleRecords(list, cfg, pol);
+            CACHE.put(key, new CacheEntry(AutoApprovalModel.indexByTarget(visible), cfg, pol, System.currentTimeMillis()));
         } catch (ApiException e) {
             if (AutoApprovalModel.isUnsupportedStatus(e.getStatus(), e.getCode())
                     && !session.serverUrl.isEmpty()) {
@@ -138,17 +137,11 @@ final class AutoApprovalUi implements View.OnClickListener {
         AtomicInteger remaining;
 
         FetchTask(int op, BaseActivity a, Object ref, Runnable onDone, String pid, boolean forceFresh) {
-            this.op = op;
-            this.a = a;
-            this.ref = ref;
-            this.onDone = onDone;
-            this.pid = pid;
-            this.forceFresh = forceFresh;
+            this.op = op; this.a = a; this.ref = ref; this.onDone = onDone;
+            this.pid = pid; this.forceFresh = forceFresh;
         }
 
-        FetchTask(int op, BaseActivity a, Object ref, Runnable onDone) {
-            this(op, a, ref, onDone, "", false);
-        }
+        FetchTask(int op, BaseActivity a, Object ref, Runnable onDone) { this(op, a, ref, onDone, "", false); }
 
         @Override
         public void run() {
@@ -185,6 +178,8 @@ final class AutoApprovalUi implements View.OnClickListener {
                 slot.boundRecord = null;
                 slot.btnAction = 0;
                 slot.box.setVisibility(View.GONE);
+                applyActionHighlight(a, slot.primaryPill, slot.primaryBadge,
+                        slot.primaryActionName, slot.primaryOrigBg, null);
                 if (onDone != null) onDone.run();
             }
         }
@@ -221,22 +216,28 @@ final class AutoApprovalUi implements View.OnClickListener {
     }
 
     static Record lookup(AccountSession s, String projectId, String ref) {
+        return lookupChecked(s, projectId, ref, "");
+    }
+
+    static Record lookupChecked(AccountSession s, String projectId, String ref, String fallbackKind) {
         if (s == null || ref == null || ref.isEmpty()) return null;
         CacheEntry entry = CACHE.get(cacheKey(s, projectId));
-        return entry == null ? null : entry.byRef.get(ref);
+        if (entry == null) return null;
+        Record r = entry.byRef.get(ref);
+        return (r != null && AutoApprovalModel.isRecordVisible(r, entry.config, entry.policy, fallbackKind)) ? r : null;
     }
 
     static Record lookupForItem(AccountSession s, SimpleFeedModel.FeedItem item) {
         if (s == null || item == null || item.isSession()) return null;
-        String pid = effectivePid(s, item.projectId);
-        Record r = lookup(s, pid, item.reviewGroupId);
+        String pid = effectivePid(s, item.projectId), fk = item.kind == null ? "" : item.kind;
+        Record r = lookupChecked(s, pid, item.reviewGroupId, fk);
         if (r != null) return r;
-        r = lookup(s, pid, item.unitUid);
+        r = lookupChecked(s, pid, item.unitUid, fk);
         if (r != null) return r;
-        r = lookup(s, pid, item.uid);
+        r = lookupChecked(s, pid, item.uid, fk);
         if (r != null) return r;
         for (String mUid : item.groupMemberUids) {
-            r = lookup(s, pid, mUid);
+            r = lookupChecked(s, pid, mUid, fk);
             if (r != null) return r;
         }
         return null;
@@ -247,29 +248,23 @@ final class AutoApprovalUi implements View.OnClickListener {
     private static final class Slot {
         final BaseActivity a;
         final LinearLayout box;
-        final TextView titleTv;
-        final TextView subTv;
-        final TextView actionBtn;
-        final String projectId;
+        final TextView titleTv, subTv, actionBtn;
+        final String projectId, ref;
         final SimpleFeedModel.FeedItem feedItem;
-        final String ref;
         final Runnable onClick;
         Runnable onChanged;
         Record boundRecord;
-        int btnAction; // 1 = cancel, 2 = undo
+        int btnAction, primaryOrigBg; // btnAction: 1 = cancel, 2 = undo
         boolean expiryRefreshScheduled;
+        LinearLayout primaryPill;
+        TextView primaryBadge;
+        String primaryActionName;
 
         Slot(BaseActivity a, LinearLayout box, TextView titleTv, TextView subTv, TextView actionBtn,
              String projectId, SimpleFeedModel.FeedItem feedItem, String ref, Runnable onClick) {
-            this.a = a;
-            this.box = box;
-            this.titleTv = titleTv;
-            this.subTv = subTv;
-            this.actionBtn = actionBtn;
-            this.projectId = projectId;
-            this.feedItem = feedItem;
-            this.ref = ref;
-            this.onClick = onClick;
+            this.a = a; this.box = box; this.titleTv = titleTv; this.subTv = subTv;
+            this.actionBtn = actionBtn; this.projectId = projectId; this.feedItem = feedItem;
+            this.ref = ref; this.onClick = onClick;
         }
     }
 
@@ -325,57 +320,92 @@ final class AutoApprovalUi implements View.OnClickListener {
         return slot;
     }
 
+    static TextView attachActionBadge(BaseActivity a, LinearLayout pill) {
+        if (a == null || pill == null) return null;
+        TextView badge = Ui.oneLine(Ui.label(a, "", 9.5f, Ui.accent(a), true));
+        badge.setPadding(Ui.dp(a, 5), Ui.dp(a, 1), Ui.dp(a, 5), Ui.dp(a, 1));
+        badge.setVisibility(View.GONE);
+        pill.addView(badge, Ui.margins(a, Ui.WRAP, Ui.WRAP, 5, 0, 0, 0));
+        return badge;
+    }
+
+    static void applyActionHighlight(
+            BaseActivity a, LinearLayout pill, TextView badge,
+            String actionName, int normalBg, Record rec) {
+        if (a == null || pill == null || actionName == null || actionName.isEmpty()) return;
+        String suggested = AutoApprovalModel.resolveSuggestedAction(rec);
+        if (actionName.equals(suggested) && rec != null) {
+            boolean cd = rec.isPendingCooldown();
+            int accent = cd ? Ui.semWarn(a) : Ui.accent(a);
+            int fill = cd ? Ui.semWarnBg(a) : Ui.accentSoft(a);
+            pill.setBackground(Ui.rounded(fill, accent, a, 999));
+            if (badge != null) {
+                boolean zh = isZh(a);
+                badge.setText(cd
+                        ? AutoApprovalModel.tr(zh, "倒计时中", "Cooling")
+                        : AutoApprovalModel.tr(zh, "助手建议", "Suggested"));
+                badge.setTextColor(accent);
+                badge.setBackground(Ui.rounded(Ui.cardColor(a), accent, a, 999));
+                badge.setVisibility(View.VISIBLE);
+            }
+        } else {
+            pill.setBackground(Ui.rounded(normalBg, 0, a, 999));
+            if (badge != null) badge.setVisibility(View.GONE);
+        }
+    }
+
     private static boolean bindSlot(BaseActivity a, Slot slot, Record rec, Runnable onChanged) {
         slot.boundRecord = rec;
         slot.onChanged = onChanged;
         slot.btnAction = 0;
+        applyActionHighlight(a, slot.primaryPill, slot.primaryBadge,
+                slot.primaryActionName, slot.primaryOrigBg, rec);
         if (rec == null || (!rec.isPendingCooldown() && !rec.isExecuted()
-                && !rec.isShadowAutoAct() && !rec.isUndone())) {
+                && !rec.isShadowAutoAct() && !rec.isRedlineBlocked()
+                && !rec.isShadowEscalate() && !rec.isUndone())) {
             slot.box.setVisibility(View.GONE);
             return false;
         }
         boolean zh = isZh(a);
         boolean readOnly = a.session != null && a.session.isReadOnly();
-        int fg;
-        int bg;
-        String headline;
-        String sub = "";
-        String btnText = "";
+        int fg, bg, stroke = Ui.border(a);
+        String headline, sub = "", btnText = "";
 
         if (rec.isPendingCooldown()) {
-            fg = Ui.semWarn(a);
-            bg = Ui.semWarnBg(a);
+            fg = Ui.semWarn(a); bg = Ui.semWarnBg(a);
             headline = cooldownHeadline(rec, AutoApprovalModel.remainingCooldownSeconds(rec, System.currentTimeMillis()), zh);
-            sub = rec.rationale;
-            if (!readOnly) {
-                btnText = AutoApprovalModel.tr(zh, "立即叫停", "Stop now");
-                slot.btnAction = 1;
-            }
+            sub = !rec.chosenOption.isEmpty()
+                    ? (rec.chosenOption + (rec.rationale.isEmpty() ? "" : " · " + rec.rationale)) : rec.rationale;
+            if (!readOnly) { btnText = AutoApprovalModel.tr(zh, "立即叫停", "Stop now"); slot.btnAction = 1; }
         } else if (rec.isExecuted()) {
-            fg = Ui.semOk(a);
-            bg = Ui.semOkBg(a);
+            fg = Ui.semOk(a); bg = Ui.semOkBg(a);
             headline = AutoApprovalModel.tr(zh, "助手已自动处理", "Auto-approved") + " · " + rec.confidence + "%";
             sub = !rec.chosenOption.isEmpty() ? rec.chosenOption : rec.rationale;
-            if (!readOnly) {
-                btnText = AutoApprovalModel.tr(zh, "撤回并改判", "Undo");
-                slot.btnAction = 2;
-            }
+            if (!readOnly) { btnText = AutoApprovalModel.tr(zh, "撤回并改判", "Undo"); slot.btnAction = 2; }
         } else if (rec.isShadowAutoAct()) {
-            fg = Ui.semInfo(a);
-            bg = Ui.semInfoBg(a);
-            headline = AutoApprovalModel.tr(zh, "助手建议自动通过", "Assistant suggests auto-approve")
-                    + " · " + rec.confidence + "%";
+            fg = Ui.semInfo(a); bg = Ui.semInfoBg(a);
+            headline = AutoApprovalModel.tr(zh, "助手建议自动通过", "Assistant suggests auto-approve") + " · " + rec.confidence + "%";
             sub = !rec.chosenOption.isEmpty()
-                    ? (rec.chosenOption + (rec.rationale.isEmpty() ? "" : " · " + rec.rationale))
-                    : rec.rationale;
+                    ? (rec.chosenOption + (rec.rationale.isEmpty() ? "" : " · " + rec.rationale)) : rec.rationale;
+        } else if (rec.isRedlineBlocked()) {
+            fg = Ui.semError(a); bg = Ui.semErrorBg(a); stroke = fg;
+            String hits = AutoApprovalModel.formatRedlineHitsShort(rec.redlineHits, zh);
+            if (hits.isEmpty()) hits = TextUtils.join(", ", rec.redlineHits);
+            headline = zh ? ("硬安全红线拦截（" + hits + "），需人工确认")
+                    : ("Blocked by hard redline (" + hits + ") — human review required");
+            sub = rec.rationale;
+        } else if (rec.isShadowEscalate()) {
+            fg = Ui.muted(a); bg = Ui.codeBg(a);
+            headline = zh ? ("助手评估建议人工确认 · 置信度 " + rec.confidence + "%")
+                    : ("Assistant escalated to human · " + rec.confidence + "% confidence");
+            sub = rec.rationale;
         } else {
-            fg = Ui.muted(a);
-            bg = Ui.codeBg(a);
+            fg = Ui.muted(a); bg = Ui.codeBg(a);
             headline = AutoApprovalModel.tr(zh, "已撤回并转人工", "Undone · returned to human");
             sub = rec.undoReason;
         }
 
-        slot.box.setBackground(Ui.rounded(bg, Ui.border(a), a, 8));
+        slot.box.setBackground(Ui.rounded(bg, stroke, a, 8));
         slot.titleTv.setTextColor(fg);
         slot.titleTv.setText(headline);
         if (sub != null && !sub.trim().isEmpty()) {
@@ -422,8 +452,22 @@ final class AutoApprovalUi implements View.OnClickListener {
     static void attachFeedCard(
             BaseActivity a, LinearLayout card, LinearLayout footer, LinearLayout moreHost,
             SimpleFeedModel.FeedItem item, Runnable onClick) {
+        attachFeedCard(a, card, footer, moreHost, item, onClick, null, "");
+    }
+
+    static void attachFeedCard(
+            BaseActivity a, LinearLayout card, LinearLayout footer, LinearLayout moreHost,
+            SimpleFeedModel.FeedItem item, Runnable onClick,
+            View primaryPill, String primaryActionName) {
         if (a == null || card == null || item == null || item.isSession()) return;
         Slot slot = createSlot(a, item.projectId, item, item.uid, onClick, false);
+        if (primaryPill instanceof LinearLayout
+                && primaryActionName != null && !primaryActionName.isEmpty()) {
+            slot.primaryPill = (LinearLayout) primaryPill;
+            slot.primaryActionName = primaryActionName;
+            slot.primaryOrigBg = ZhihuReviewCardView.zhihuBlueSoft(a);
+            slot.primaryBadge = attachActionBadge(a, slot.primaryPill);
+        }
         LinearLayout iconTarget = moreHost != null ? moreHost : footer;
         if (iconTarget != null) {
             iconTarget.addView(buildMoreIcon(a, slot),
@@ -510,23 +554,15 @@ final class AutoApprovalUi implements View.OnClickListener {
             if (!pids.isEmpty()) fetchProjectsAsync(a, pids, false, new FetchTask(5, a, this, null));
         }
 
-        void clearExpiry() {
-            pendingExpiry = null;
-        }
+        void clearExpiry() { pendingExpiry = null; }
 
         void stop() {
             running = false;
             Async.main().removeCallbacks(this);
-            if (pendingExpiry != null) {
-                Async.main().removeCallbacks(pendingExpiry);
-                pendingExpiry = null;
-            }
+            if (pendingExpiry != null) { Async.main().removeCallbacks(pendingExpiry); pendingExpiry = null; }
         }
 
-        void clear() {
-            stop();
-            host = null;
-        }
+        void clear() { stop(); host = null; }
 
         void rebindHost() {
             if (host == null || !alive(a)) {
@@ -609,6 +645,12 @@ final class AutoApprovalUi implements View.OnClickListener {
         private Slot slot;
         private boolean ticking;
         private Runnable pendingExpiry;
+        private LinearLayout stickyPrimaryPill;
+        private TextView stickyPrimaryBadge;
+        private String stickyPrimaryActionName;
+        private List<String> decisionOptions;
+        private List<LinearLayout> decisionRows;
+        private List<TextView> decisionBadges;
 
         DetailController(SimpleFeedDetailActivity host) {
             this.host = host;
@@ -632,25 +674,84 @@ final class AutoApprovalUi implements View.OnClickListener {
             refreshSlot();
         }
 
+        void bindPrimaryAction(View pill, String actionName) {
+            if (pill instanceof LinearLayout && actionName != null && !actionName.isEmpty()) {
+                stickyPrimaryPill = (LinearLayout) pill;
+                stickyPrimaryActionName = actionName;
+                stickyPrimaryBadge = attachActionBadge(host, stickyPrimaryPill);
+                applyActionHighlight(host, stickyPrimaryPill, stickyPrimaryBadge,
+                        stickyPrimaryActionName, ZhihuReviewCardView.zhihuBlueSoft(host), currentRecord());
+            } else {
+                clearPrimaryAction();
+            }
+        }
+
+        void clearPrimaryAction() {
+            stickyPrimaryPill = null; stickyPrimaryBadge = null; stickyPrimaryActionName = null;
+        }
+
+        void bindDecisionOptions(List<String> options, List<LinearLayout> rows, List<TextView> badges) {
+            this.decisionOptions = options; this.decisionRows = rows; this.decisionBadges = badges;
+            applyDecisionHighlights(currentRecord());
+        }
+
+        void clearDecisionOptions() {
+            this.decisionOptions = null; this.decisionRows = null; this.decisionBadges = null;
+        }
+
+        Record currentRecord() {
+            String pid = host.effectiveProjectId(), fk = host.initialKind == null ? "" : host.initialKind;
+            Record rec = lookupChecked(host.session, pid, targetRef(), fk);
+            if (rec == null && host.targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP) {
+                for (String mUid : host.autoGroupMemberUids) if ((rec = lookupChecked(host.session, pid, mUid, fk)) != null) break;
+            }
+            return rec;
+        }
+
         private String targetRef() {
             if (host.targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP) return host.reviewGroupId;
-            if (host.targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP
-                    && !host.autoGroupMemberUids.isEmpty()) {
-                return host.autoGroupMemberUids.get(0);
-            }
+            if (host.targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP && !host.autoGroupMemberUids.isEmpty()) return host.autoGroupMemberUids.get(0);
             return host.unitUid;
         }
 
-        void refreshSlot() {
-            if (slot == null || !alive(host)) return;
-            String pid = host.effectiveProjectId();
-            Record rec = lookup(host.session, pid, targetRef());
-            if (rec == null && host.targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP) {
-                for (String mUid : host.autoGroupMemberUids) {
-                    rec = lookup(host.session, pid, mUid);
-                    if (rec != null) break;
+        private void applyDecisionHighlights(Record rec) {
+            if (decisionOptions == null || decisionRows == null || !alive(host)) return;
+            String matched = AutoApprovalModel.matchChosenDecisionOption(decisionOptions, rec);
+            boolean zh = isZh(host);
+            boolean cd = rec != null && rec.isPendingCooldown();
+            for (int i = 0; i < decisionOptions.size() && i < decisionRows.size(); i++) {
+                LinearLayout row = decisionRows.get(i);
+                TextView badge = (decisionBadges != null && i < decisionBadges.size())
+                        ? decisionBadges.get(i) : null;
+                boolean isMatch = !matched.isEmpty() && matched.equals(decisionOptions.get(i));
+                if (isMatch) {
+                    int fg = cd ? Ui.semWarn(host) : Ui.accent(host);
+                    int bg = cd ? Ui.semWarnBg(host) : Ui.accentSoft(host);
+                    row.setBackground(Ui.rounded(bg, fg, host, 8));
+                    if (badge != null) {
+                        badge.setText(cd
+                                ? AutoApprovalModel.tr(zh, "即将自动选择", "Auto-picking")
+                                : AutoApprovalModel.tr(zh, "助手预选", "Pre-selected"));
+                        badge.setTextColor(fg);
+                        badge.setBackground(Ui.rounded(Ui.cardColor(host), fg, host, 999));
+                        badge.setVisibility(View.VISIBLE);
+                    }
+                } else {
+                    row.setBackground(Ui.rounded(
+                            ZhihuReviewCardView.zhihuSurface(host), Ui.border(host), host, 8));
+                    if (badge != null) badge.setVisibility(View.GONE);
                 }
             }
+        }
+
+        void refreshSlot() {
+            if (!alive(host)) return;
+            String pid = host.effectiveProjectId();
+            Record rec = currentRecord();
+            applyActionHighlight(host, stickyPrimaryPill, stickyPrimaryBadge,
+                    stickyPrimaryActionName, ZhihuReviewCardView.zhihuBlueSoft(host), rec);
+            applyDecisionHighlights(rec);
+            if (slot == null) return;
             boolean cd = bindSlot(host, slot, rec, new FetchTask(4, host, null, null, pid, false));
             if (cd && !ticking) {
                 ticking = true;
@@ -660,26 +761,16 @@ final class AutoApprovalUi implements View.OnClickListener {
             }
         }
 
-        void clearExpiry() {
-            pendingExpiry = null;
-        }
+        void clearExpiry() { pendingExpiry = null; }
 
         private void stopTick() {
             ticking = false;
             Async.main().removeCallbacks(this);
-            if (pendingExpiry != null) {
-                Async.main().removeCallbacks(pendingExpiry);
-                pendingExpiry = null;
-            }
+            if (pendingExpiry != null) { Async.main().removeCallbacks(pendingExpiry); pendingExpiry = null; }
         }
 
-        @Override
-        public void onViewAttachedToWindow(View v) {}
-
-        @Override
-        public void onViewDetachedFromWindow(View v) {
-            stopTick();
-        }
+        @Override public void onViewAttachedToWindow(View v) {}
+        @Override public void onViewDetachedFromWindow(View v) { stopTick(); }
 
         @Override
         public void run() {

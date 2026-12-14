@@ -514,17 +514,19 @@ public class RunActivity extends BaseActivity {
 
     private void poll() {
         Async.main().removeCallbacks(poller);
-        if (!polling) return;
+        if (!polling || loadingOlder) return;
         reload();
     }
 
     @Override
     protected void reload() {
         int version = ++requestVersion;
+        boolean fresh = loadingOlder;
         ArkClient client = api;
         String path = "/api/agent-sessions/" + ArkClient.enc(id);
         String query = thread.query();
-        Async.run(this, () -> new JSONObject[]{client.get(path), client.get(path + query)}, result -> {
+        Async.run(this, () -> new JSONObject[]{client.get(path),
+                fresh ? client.getFresh(path + query) : client.get(path + query)}, result -> {
             if (version != requestVersion) return;
             doneRefreshing();
             run = result[0].optJSONObject("session");
@@ -626,6 +628,7 @@ public class RunActivity extends BaseActivity {
             TextView pullHint = Ui.label(this, getString(R.string.session_pull_older), 11.5f, Ui.faint(this), false);
             pullHint.setGravity(Gravity.CENTER);
             pullHint.setPadding(0, dp(4), 0, dp(6));
+            Ui.clickable(pullHint, Async.click(this::triggerLoadOlder));
             content.addView(pullHint, Ui.lp(Ui.MATCH, Ui.WRAP));
             olderHintView = pullHint;
         }
@@ -665,6 +668,7 @@ public class RunActivity extends BaseActivity {
         loaderRow.addView(Ui.label(this, getString(R.string.session_loading_older), 11.5f, Ui.muted(this), false));
         content.addView(loaderRow, 0, Ui.lp(Ui.MATCH, Ui.WRAP));
         olderHintView = loaderRow;
+        Async.main().removeCallbacks(poller);
         thread.older();
         reload();
     }
@@ -741,7 +745,7 @@ public class RunActivity extends BaseActivity {
             if (!item.optString("error").isEmpty()) detail += " · " + item.optString("error");
             description.addView(Ui.label(this,detail,10.5f,"failed".equals(state)?Ui.danger(this):Ui.muted(this),false));
             line.addView(description,Ui.lp(0,Ui.WRAP,1));
-            List<SessionDialogs.Choice> options=controls.queueActions(source,item,data->reload());
+            List<SessionDialogs.Choice> options=controls.queueActions(source,item,Links.reloadDone(this));
             for(SessionDialogs.Choice action:options){
                 SessionIcons.Shape shape=action.label.equals(getString(R.string.session_edit))?EDIT:
                         action.label.equals(getString(R.string.session_up))?ARROW_UP:
@@ -1013,7 +1017,7 @@ public class RunActivity extends BaseActivity {
                     if (!deciding.add(request)) return;
                     for (int i = 0; i < buttons.getChildCount(); i++) buttons.getChildAt(i).setEnabled(false);
                     String path = "/api/agent-sessions/" + ArkClient.enc(id) + "/approvals/" + ArkClient.enc(request);
-                    Async.run(this, () -> api.post(path, new JSONObject().put("decision", decision)), ok -> {
+                    Async.run(this, Async.postKv(api, path, "decision", decision), ok -> {
                         deciding.remove(request);
                         toast(getString(R.string.run_request_decided));
                         signature = "";
@@ -1333,7 +1337,7 @@ public class RunActivity extends BaseActivity {
                 Async.run(this, () -> {
                     WorkspaceFilesActivity.copyDocument(this, api, path, target);
                     return true;
-                }, ok -> toast(getString(R.string.run_file_saved)), this::toastError);
+                }, Async.toastDone(this, R.string.run_file_saved), this);
             }
             return;
         }

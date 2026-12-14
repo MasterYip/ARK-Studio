@@ -503,7 +503,7 @@ final class NeedsList {
         }
         action.setContentDescription(actionLabel);
         action.setTooltipText(actionLabel);
-        Ui.clickable(action, v -> a.startActivity(loose ? WorkspaceSettingsActivity.intent(a, "#/settings/lines") :
+        Ui.clickable(action, Async.startClick(a, loose ? WorkspaceSettingsActivity.intent(a, "#/settings/lines") :
                 ResearchActivity.intent(a, "#/research/topic/" + android.net.Uri.encode("branch:" + n.path))));
         heading.addView(action);
         if (!folded) {

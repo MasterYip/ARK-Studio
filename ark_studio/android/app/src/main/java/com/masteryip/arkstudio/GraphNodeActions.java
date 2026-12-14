@@ -56,7 +56,7 @@ final class GraphNodeActions {
             return;
         }
         a.call(
-                () -> client.get(path + "&check=1"),
+                com.masteryip.arkstudio.ui.Async.get(client, path + "&check=1"),
                 summary ->
                         a.startActivity(
                                 WorkspaceToolsActivity.intent(a, "#/export/bundle")

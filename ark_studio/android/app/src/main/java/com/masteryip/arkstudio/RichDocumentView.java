@@ -228,7 +228,7 @@ final class RichDocumentView extends WebView {
             final String proj = !mediaProjectId.isEmpty() ? mediaProjectId : activity.activeMediaProjectId();
             MediaMenu.show(activity, new MediaMenu.Item(
                     openUrl, openRef, "image", openRef, true,
-                    () -> activity.startActivity(MediaActivity.intent(activity, openUrl, openRef, "image", proj)),
+                    com.masteryip.arkstudio.ui.Async.start(activity, MediaActivity.intent(activity, openUrl, openRef, "image", proj)),
                     null, proj));
             return true;
         });

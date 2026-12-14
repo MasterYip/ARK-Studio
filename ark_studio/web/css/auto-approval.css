@@ -475,6 +475,126 @@
   background: var(--bg3);
   color: var(--sub);
 }
+.aa-card-strip.is-redline {
+  border-color: color-mix(in srgb, var(--red, #dc2626) 44%, var(--line));
+  background: color-mix(in srgb, var(--red, #dc2626) 9%, var(--bg2));
+  color: var(--red, #dc2626);
+}
+.aa-card-strip.is-escalate {
+  border-color: var(--line);
+  background: var(--bg2);
+  color: var(--sub);
+}
+
+/* T-0658: Assistant pre-selected decision option & primary action highlights */
+.sf-decision-opt-btn.is-aa-recommended,
+.needs-inline-option.is-aa-recommended,
+.needs-options button.is-aa-recommended {
+  border-color: color-mix(in srgb, var(--accent, var(--blue, #3b82f6)) 65%, var(--line));
+  background: color-mix(in srgb, var(--accent, var(--blue, #3b82f6)) 12%, var(--bg));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent, var(--blue, #3b82f6)) 28%, transparent);
+}
+.sf-decision-opt-btn.is-aa-recommended.is-aa-cooldown,
+.needs-inline-option.is-aa-recommended.is-aa-cooldown {
+  border-color: color-mix(in srgb, var(--amber, #d97706) 72%, var(--line));
+  background: color-mix(in srgb, var(--amber, #d97706) 13%, var(--bg));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--amber, #d97706) 30%, transparent);
+}
+.aa-rec-pill,
+.aa-act-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: var(--fs-2xs, 10px);
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--accent, var(--blue, #3b82f6)) 18%, var(--bg));
+  color: var(--accent, var(--blue, #3b82f6));
+  border: 1px solid color-mix(in srgb, var(--accent, var(--blue, #3b82f6)) 40%, transparent);
+}
+.is-aa-cooldown .aa-rec-pill,
+.is-aa-cooldown .aa-act-pill {
+  background: color-mix(in srgb, var(--amber, #d97706) 20%, var(--bg));
+  color: var(--amber, #d97706);
+  border-color: color-mix(in srgb, var(--amber, #d97706) 45%, transparent);
+}
+.primary-btn.is-aa-suggested,
+.btn.primary.is-aa-suggested {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, var(--blue, #3b82f6)) 36%, transparent);
+}
+.primary-btn.is-aa-suggested .aa-act-pill,
+.btn.primary.is-aa-suggested .aa-act-pill {
+  background: color-mix(in srgb, #ffffff 22%, transparent);
+  color: inherit;
+  border-color: color-mix(in srgb, #ffffff 38%, transparent);
+}
+.primary-btn.is-aa-suggested.is-aa-cooldown,
+.btn.primary.is-aa-suggested.is-aa-cooldown {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--amber, #d97706) 48%, transparent);
+}
+
+/* T-0663: Personal assistant binding chip & project policy guardrail row */
+.aa-personal-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.aa-assistant-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: var(--fs-2xs, 10px);
+  font-weight: 600;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--sub);
+}
+.aa-assistant-chip.is-personal {
+  border-color: color-mix(in srgb, var(--green, #16a34a) 42%, var(--line));
+  color: var(--green, #16a34a);
+  background: color-mix(in srgb, var(--green, #16a34a) 8%, var(--bg2));
+}
+.aa-assistant-chip.is-warn {
+  border-color: color-mix(in srgb, var(--amber, #d97706) 48%, var(--line));
+  color: var(--amber, #d97706);
+  background: color-mix(in srgb, var(--amber, #d97706) 10%, var(--bg2));
+}
+.aa-project-policy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm, 8px);
+  border: 1px solid var(--line);
+  background: var(--bg2);
+}
+.aa-project-policy-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.aa-project-policy-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+.aa-project-policy-hint {
+  font-size: var(--fs-xs);
+  color: var(--sub);
+}
+.aa-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .aa-strip-icon { font-size: var(--fs-ui); line-height: 1; }
 .aa-strip-text { font-weight: 500; }
 .aa-strip-conf {

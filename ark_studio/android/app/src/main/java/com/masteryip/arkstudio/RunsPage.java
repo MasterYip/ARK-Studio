@@ -217,7 +217,7 @@ final class RunsPage extends ShellActivity.Page {
             err.setTextColor(Ui.danger(a));
             card.addView(err, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 3, 0, 0));
         }
-        Ui.clickable(card, v -> a.startActivity(RunActivity.intent(a, s.optString("id"), s.optString("title"))));
+        Ui.clickable(card, com.masteryip.arkstudio.ui.Async.startClick(a, RunActivity.intent(a, s.optString("id"), s.optString("title"))));
         ActionSheet.bindLongPress(card, () -> SessionMenu.show(a, s, null, true, () -> load(true), () -> load(true)));
         return card;
     }

@@ -92,9 +92,9 @@ pub(crate) fn settings_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     // Windows/Linux: a transparent window around an ARK card with its own
     // rounded corners and soft 30 px shadow in a 28 px margin.
     #[cfg(not(target_os = "macos"))]
-    let builder = builder.inner_size(640.0, 800.0).min_inner_size(520.0, 480.0).transparent(true).shadow(false);
+    let builder = builder.inner_size(880.0, 760.0).min_inner_size(560.0, 480.0).transparent(true).shadow(false);
     #[cfg(target_os = "macos")]
-    let builder = builder.inner_size(600.0, 780.0).min_inner_size(480.0, 440.0);
+    let builder = builder.inner_size(820.0, 740.0).min_inner_size(520.0, 440.0);
     let w = builder.build()?;
     apply_webview_settings(app, &w);
     Ok(w)

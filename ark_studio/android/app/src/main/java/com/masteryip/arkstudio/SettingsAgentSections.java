@@ -97,7 +97,7 @@ final class SettingsAgentSections {
                     renderAgentRulesCard(bundle.optJSONObject("rules"), "project");
                     renderProjectAssistantCard(settings);
                     if (!UiModeStore.isSimpleMode(a, a.session)) {
-                        new SettingsAutoApprovalSection(a).renderCard();
+                        new SettingsAutoApprovalSection(a).renderProjectPolicyCard();
                     }
                     renderSkillsCard(bundle.optJSONObject("skills"));
                     renderWorktreesCard(bundle.optJSONObject("worktrees"));
@@ -160,6 +160,9 @@ final class SettingsAgentSections {
 
                     new SettingsModelAccountsSection(a).renderPersonalModelAccountsCard(bundle);
                     renderPersonalAssistantCard(bundle);
+                    if (!UiModeStore.isSimpleMode(a, a.session)) {
+                        new SettingsAutoApprovalSection(a).renderCard();
+                    }
                     renderPersonalAgentsCard(bundle);
                     if (!a.session.projectId.isEmpty()) {
                         renderAgentRulesCard(bundle.optJSONObject("rules"), "personal");

@@ -17,6 +17,7 @@ import (
 
 	"arkstudio/go/internal/assistcfg"
 	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/compat/pyurl"
 	"arkstudio/go/internal/linuxacct"
@@ -84,6 +85,61 @@ func (m *Manager) PersonalSettings(ctx context.Context, username, scope string) 
 		return nil, err
 	}
 	return m.personalSettings(ctx, username, s)
+}
+
+// LoadPersonalScopeJSON returns the raw data_json stored in user_settings for
+// an arbitrary internal scope (e.g. "auto_approve") belonging to username.
+func (m *Manager) LoadPersonalScopeJSON(ctx context.Context, username, scope string) (string, bool, error) {
+	if m == nil || strings.TrimSpace(username) == "" || strings.TrimSpace(scope) == "" {
+		return "", false, nil
+	}
+	user, ok, err := m.UserByName(ctx, username)
+	if err != nil || !ok || pyjson.Truthy(user.Get("disabled")) {
+		return "", false, err
+	}
+	row, found, err := m.row(ctx, "SELECT data_json FROM user_settings WHERE user_id=? AND scope=?", user.Str("id"), scope)
+	if err != nil || !found {
+		return "", false, err
+	}
+	return row.Str("data_json"), true, nil
+}
+
+// SavePersonalScopeJSON atomically upserts raw JSON for an internal personal
+// settings scope (e.g. "auto_approve") in user_settings.
+func (m *Manager) SavePersonalScopeJSON(ctx context.Context, username, scope, rawJSON string) error {
+	if m == nil || strings.TrimSpace(username) == "" || strings.TrimSpace(scope) == "" {
+		return nil
+	}
+	uid, err := m.personalUser(ctx, username)
+	if err != nil {
+		return err
+	}
+	now := clock.UTCNow()
+	return m.exec(ctx,
+		"INSERT INTO user_settings(user_id,scope,data_json,updated_at) VALUES(?,?,?,?) "+
+			"ON CONFLICT(user_id,scope) DO UPDATE SET data_json=excluded.data_json, updated_at=excluded.updated_at",
+		uid, scope, rawJSON, now)
+}
+
+// ListUsersWithPersonalScope returns active usernames that have a row stored
+// for the given user_settings scope (e.g. "auto_approve").
+func (m *Manager) ListUsersWithPersonalScope(ctx context.Context, scope string) ([]string, error) {
+	if m == nil || strings.TrimSpace(scope) == "" {
+		return nil, nil
+	}
+	rows, err := m.rows(ctx,
+		"SELECT u.username FROM user_settings us JOIN users u ON u.id=us.user_id "+
+			"WHERE us.scope=? AND COALESCE(u.disabled,0)=0 ORDER BY u.username", scope)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if name := strings.TrimSpace(r.Str("username")); name != "" {
+			out = append(out, name)
+		}
+	}
+	return out, nil
 }
 
 func lastRunes(s string, n int) string {

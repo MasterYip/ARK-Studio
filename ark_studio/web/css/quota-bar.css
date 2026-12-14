@@ -157,3 +157,258 @@
     grid-column: 1 / -1;
   }
 }
+
+/* Compact Quota Health home widget strip (T-0634) */
+.hw-quota-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line-soft, var(--border-subtle, rgba(128, 128, 128, 0.2)));
+  background: var(--card, var(--surface-subtle, rgba(128, 128, 128, 0.05)));
+  min-width: 0;
+}
+
+.hw-quota-strip[hidden] {
+  display: none;
+}
+
+.hw-quota-strip.is-compact {
+  padding: 6px 8px;
+  gap: 5px;
+}
+
+.hw-quota-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hw-quota-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ink, inherit);
+}
+
+.hw-quota-title {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold, 600);
+  white-space: nowrap;
+}
+
+.hw-quota-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold, 600);
+  line-height: 1.4;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid transparent;
+}
+
+.hw-quota-pill.is-ok {
+  background: var(--sem-ok-bg, rgba(22, 163, 74, 0.12));
+  color: var(--sem-ok, var(--ok, #15803d));
+  border-color: var(--sem-ok-border, rgba(22, 163, 74, 0.28));
+}
+
+.hw-quota-pill.is-warn {
+  background: var(--sem-warn-bg, rgba(217, 119, 6, 0.12));
+  color: var(--sem-warn, var(--warn, #b45309));
+  border-color: var(--sem-warn-border, rgba(217, 119, 6, 0.3));
+}
+
+.hw-quota-pill.is-err {
+  background: var(--sem-error-bg, rgba(220, 38, 38, 0.12));
+  color: var(--sem-error, var(--err, #dc2626));
+  border-color: var(--sem-error-border, rgba(220, 38, 38, 0.3));
+}
+
+.hw-quota-manage {
+  font-size: var(--fs-2xs);
+  color: var(--sub, var(--muted, inherit));
+  white-space: nowrap;
+  flex: none;
+}
+
+.hw-quota-manage:hover {
+  color: var(--ink, inherit);
+}
+
+.hw-quota-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hw-quota-item {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  max-width: 190px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line-soft, var(--border-subtle, rgba(128, 128, 128, 0.2)));
+  background: var(--bg2, var(--surface-subtle, rgba(128, 128, 128, 0.06)));
+  color: var(--ink, inherit);
+  font-size: var(--fs-2xs);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.hw-quota-item:hover,
+.hw-quota-item:focus-visible {
+  border-color: color-mix(in srgb, var(--accent, #2563eb) 48%, var(--line, rgba(128, 128, 128, 0.35)));
+  background: var(--card2, var(--card, rgba(128, 128, 128, 0.1)));
+  outline: none;
+}
+
+.hw-quota-item.is-warn {
+  border-color: var(--sem-warn-border, rgba(217, 119, 6, 0.34));
+}
+
+.hw-quota-item.is-err {
+  border-color: var(--sem-error-border, rgba(220, 38, 38, 0.36));
+}
+
+.hw-quota-item-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.hw-quota-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--mute, #94a3b8);
+}
+
+.hw-quota-dot.is-ok { background: var(--sem-ok, var(--ok, #16a34a)); }
+.hw-quota-dot.is-warn { background: var(--sem-warn, var(--warn, #d97706)); }
+.hw-quota-dot.is-err { background: var(--sem-error, var(--err, #dc2626)); }
+.hw-quota-dot.is-muted { background: var(--mute, #94a3b8); }
+
+.hw-quota-label {
+  font-weight: var(--fw-medium, 500);
+  color: var(--ink, inherit);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.hw-quota-val {
+  flex: none;
+  font-weight: var(--fw-semibold, 600);
+  font-variant-numeric: tabular-nums;
+  color: var(--sub, var(--muted, inherit));
+  white-space: nowrap;
+}
+
+.hw-quota-item.is-ok .hw-quota-val { color: var(--sem-ok, var(--ok, #15803d)); }
+.hw-quota-item.is-warn .hw-quota-val { color: var(--sem-warn, var(--warn, #b45309)); }
+.hw-quota-item.is-err .hw-quota-val { color: var(--sem-error, var(--err, #dc2626)); }
+
+.hw-quota-meter {
+  display: block;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--line-soft, rgba(128, 128, 128, 0.22));
+  overflow: hidden;
+}
+
+.hw-quota-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+  background: var(--sem-ok, var(--ok, #16a34a));
+}
+
+.hw-quota-fill.is-ok { background: var(--sem-ok, var(--ok, #16a34a)); }
+.hw-quota-fill.is-warn { background: var(--sem-warn, var(--warn, #d97706)); }
+.hw-quota-fill.is-err { background: var(--sem-error, var(--err, #dc2626)); }
+.hw-quota-fill.is-muted { background: var(--mute, #94a3b8); }
+
+.hw-quota-overflow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px dashed var(--line, rgba(128, 128, 128, 0.3));
+  background: transparent;
+  color: var(--sub, var(--muted, inherit));
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold, 600);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.hw-quota-overflow:hover,
+.hw-quota-overflow:focus-visible {
+  border-color: var(--accent, #2563eb);
+  color: var(--ink, inherit);
+  outline: none;
+}
+
+/* Switching low-quota avoidance inline controls (T-0634) */
+.harness-switching-low-quota {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--sub, inherit);
+}
+
+.harness-switching-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.switch-threshold-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  transition: opacity 0.14s ease;
+}
+
+.switch-threshold-wrap.is-muted {
+  opacity: 0.5;
+}
+
+.switch-threshold-input {
+  width: 56px;
+  min-width: 0;
+  padding: 2px 6px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.switch-threshold-unit {
+  font-size: var(--fs-2xs);
+  color: var(--mute, var(--muted, inherit));
+}
+
+.harness-switching-hint {
+  font-size: var(--fs-2xs);
+}

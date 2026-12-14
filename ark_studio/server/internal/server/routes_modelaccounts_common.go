@@ -238,6 +238,7 @@ func (c *reqCtx) peekAutoPick(d modelaccounts.Data, actor, projectID, harness st
 		}
 		return anyUsable(id)
 	}
+	usable = modelaccounts.PreferHealthyCandidates(harness, candidates, usable, p.AvoidLowQuota, modelaccounts.EffectiveLowQuotaThreshold(p))
 	var pickedID string
 	switch p.NewSessions {
 	case modelaccounts.PickLeastUsed:

@@ -38,6 +38,26 @@ final class Links {
         return base + value;
     }
 
+    private static final class Opener implements com.masteryip.arkstudio.ui.MarkdownView.LinkHandler {
+        private final BaseActivity a;
+        Opener(BaseActivity a) { this.a = a; }
+        @Override public void open(String href) { Links.open(a, href); }
+    }
+
+    static com.masteryip.arkstudio.ui.MarkdownView.LinkHandler opener(BaseActivity a) {
+        return new Opener(a);
+    }
+
+    private static final class ReloadDone<T> implements com.masteryip.arkstudio.ui.Async.Done<T> {
+        private final BaseActivity a;
+        ReloadDone(BaseActivity a) { this.a = a; }
+        @Override public void ok(T value) { a.reload(); }
+    }
+
+    static <T> com.masteryip.arkstudio.ui.Async.Done<T> reloadDone(BaseActivity a) {
+        return new ReloadDone<>(a);
+    }
+
     static void open(BaseActivity a, String href) {
         open(a, href, "", Collections.emptyList());
     }

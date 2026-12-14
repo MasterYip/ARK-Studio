@@ -383,6 +383,9 @@ func (a *App) executeSchedule(ctx context.Context, p *project.Project, t schedul
 			return result, err
 		}
 		run.Review = uid
+		if u, uerr := p.Store.GetUnit(ctx, uid); uerr == nil && u != nil {
+			a.onUnitNeedsReview(p, u, t.Owner)
+		}
 	}
 	return result, nil
 }

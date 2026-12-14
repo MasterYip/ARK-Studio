@@ -193,7 +193,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
         syncBannerBar.setVisibility(View.GONE);
         feedShell.addView(stickyHeader, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.TOP));
 
-        scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
+        scroll.setOnScrollChangeListener((androidx.core.widget.NestedScrollView.OnScrollChangeListener) (v, sx, sy, osx, osy) -> {
             boolean wantCollapsed = headerScrollState.onScroll(sy, osy);
             if (wantCollapsed != searchBarCollapsed) {
                 setSearchBarCollapsed(wantCollapsed);
@@ -864,7 +864,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
         final ArkClient client = a.api;
         final String pid = a.session.projectId;
         final String pname = a.session.projectName;
-        Async.run(a, () -> client.get("/api/units?limit=120&slim=1&sort=updated"), res -> {
+        Async.run(a, Async.get(client, "/api/units?limit=120&slim=1&sort=updated"), res -> {
             loadingAllNodes = false;
             org.json.JSONArray arr = res == null ? null : res.optJSONArray("items");
             if (arr == null && res != null) arr = res.optJSONArray("units");
@@ -955,15 +955,14 @@ final class SimpleFeedPage extends ShellActivity.Page {
 
     private void syncHeaderPadding() {
         if (searchBarHost == null || channelTabsHost == null) return;
-        int sh = searchBarHost.getHeight();
-        int ch = channelTabsHost.getHeight();
+        int sh = searchBarHost.getHeight(), ch = channelTabsHost.getHeight();
         if (sh > 0) searchBarExpandedHeight = sh;
         int totalH = sh + ch;
         if (totalH <= 0) return;
         if (totalH != lastBaseHeaderHeight) {
             lastBaseHeaderHeight = totalH;
             content.setPadding(0, totalH, 0, Ui.dp(a, 36));
-            refresher.setProgressViewOffset(false, totalH - Ui.dp(a, 8), totalH + Ui.dp(a, 44));
+            syncProgressOffset(searchBarCollapsed ? ch : totalH);
             syncDynamicBodyMinHeight();
         }
         if (searchBarCollapsed && searchBarExpandedHeight > 0
@@ -972,13 +971,15 @@ final class SimpleFeedPage extends ShellActivity.Page {
         }
     }
 
+    private void syncProgressOffset(int visibleHeaderH) {
+        int h = visibleHeaderH > 0 ? visibleHeaderH : Ui.dp(a, 98);
+        refresher.setProgressViewOffset(false, h - Ui.dp(a, 6), h + Ui.dp(a, 46));
+    }
+
     private void syncDynamicBodyMinHeight() {
         if (dynamicBody == null || scroll == null) return;
-        int headerPad = lastBaseHeaderHeight > 0 ? lastBaseHeaderHeight : Ui.dp(a, 98);
-        int minH = Math.max(Ui.dp(a, 240), scroll.getHeight() - headerPad);
-        if (dynamicBody.getMinimumHeight() != minH) {
-            dynamicBody.setMinimumHeight(minH);
-        }
+        int minH = Math.max(Ui.dp(a, 240), scroll.getHeight() - (lastBaseHeaderHeight > 0 ? lastBaseHeaderHeight : Ui.dp(a, 98)));
+        if (dynamicBody.getMinimumHeight() != minH) dynamicBody.setMinimumHeight(minH);
     }
 
     /**
@@ -994,6 +995,9 @@ final class SimpleFeedPage extends ShellActivity.Page {
         searchBarExpandedHeight = collapseDist;
         searchBarCollapsed = collapsed;
         headerScrollState.reset(collapsed);
+        if (channelTabsHost != null && channelTabsHost.getHeight() > 0) {
+            syncProgressOffset(collapsed ? channelTabsHost.getHeight() : lastBaseHeaderHeight);
+        }
         if (searchBarAnimator != null) searchBarAnimator.cancel();
         if (!collapsed) {
             searchBarHost.setVisibility(View.VISIBLE);
@@ -1127,25 +1131,27 @@ final class SimpleFeedPage extends ShellActivity.Page {
      * thumb swipes switch sub-tabs effortlessly without fighting vertical scroll.
      */
     private final class SwipeChannelFrame extends FrameLayout {
-        private final float touchSlop;
-        private final float horizSlop;
-        private final float flingVelocityThreshold;
-        private float downRawX;
-        private float downRawY;
-        private boolean dragging;
-        private boolean decidedVertical;
+        private final float touchSlop, horizSlop, flingVelocityThreshold;
+        private float downRawX, downRawY;
+        private boolean dragging, decidedVertical;
         private android.view.VelocityTracker velocityTracker;
 
         SwipeChannelFrame(android.content.Context context) {
             super(context);
             android.view.ViewConfiguration vc = android.view.ViewConfiguration.get(context);
             this.touchSlop = vc.getScaledTouchSlop();
-            this.horizSlop = Math.max(Ui.dp(context, 6), touchSlop * 0.7f);
+            this.horizSlop = Math.max(Ui.dp(context, 10), touchSlop * 1.1f);
             this.flingVelocityThreshold = Ui.dp(context, 180);
         }
 
         private boolean canSwipeChannels() {
-            return !channelAnimating && dynamicBody != null && searchQuery.trim().isEmpty();
+            return !channelAnimating && dynamicBody != null && searchQuery.trim().isEmpty()
+                    && (refresher == null || !refresher.isRefreshing());
+        }
+
+        private boolean hasChannelTarget(float dx) {
+            int curIdx = currentChannelIndex();
+            return (dx < 0 && curIdx < CHANNELS.length - 1) || (dx > 0 && curIdx > 0);
         }
 
         private void trackRawVelocity(android.view.MotionEvent ev) {
@@ -1177,14 +1183,12 @@ final class SimpleFeedPage extends ShellActivity.Page {
                     float dy = ev.getRawY() - downRawY;
                     float absX = Math.abs(dx);
                     float absY = Math.abs(dy);
-                    if (absX > horizSlop && absX > absY * 0.85f) {
+                    if (absX > horizSlop && absX > absY * 1.45f && hasChannelTarget(dx)) {
                         dragging = true;
-                        if (getParent() != null) {
-                            getParent().requestDisallowInterceptTouchEvent(true);
-                        }
+                        if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                         return true;
                     }
-                    if (absY > touchSlop && absY > absX * 1.15f) {
+                    if (absY > touchSlop * 0.75f && absY >= absX) {
                         decidedVertical = true;
                         return false;
                     }
@@ -1222,12 +1226,10 @@ final class SimpleFeedPage extends ShellActivity.Page {
                     float dx = ev.getRawX() - downRawX;
                     float dy = ev.getRawY() - downRawY;
                     if (!dragging) {
-                        if (Math.abs(dx) > horizSlop && Math.abs(dx) > Math.abs(dy) * 0.85f) {
+                        if (Math.abs(dx) > horizSlop && Math.abs(dx) > Math.abs(dy) * 1.45f && hasChannelTarget(dx)) {
                             dragging = true;
-                            if (getParent() != null) {
-                                getParent().requestDisallowInterceptTouchEvent(true);
-                            }
-                        } else if (Math.abs(dy) > touchSlop && Math.abs(dy) > Math.abs(dx) * 1.15f) {
+                            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                        } else if (Math.abs(dy) > touchSlop * 0.75f && Math.abs(dy) >= Math.abs(dx)) {
                             decidedVertical = true;
                             return false;
                         } else {
@@ -1885,46 +1887,44 @@ final class SimpleFeedPage extends ShellActivity.Page {
         a.startActivity(SimpleFeedDetailActivity.intent(a, item));
     }
 
-    /**
-     * Marks a tapped Home feed item as read optimistically in local cache (0ms) and syncs
-     * asynchronously to the server via {@code POST /api/needs/seen} (or
-     * {@code /api/agent-sessions/notices} for sessions), matching desktop {@code board-ui.js}.
-     */
+    /** Optimistically marks a tapped Home feed item read (0ms) and syncs /api/needs/seen asynchronously. */
     static void markFeedItemReadAsync(BaseActivity a, SimpleFeedModel.FeedItem item) {
         if (a == null || item == null || !item.unread || a.session == null) return;
-        boolean changed = SimpleFeedCache.markFeedItemRead(a.session, item);
-        if (!changed) return;
+        if (!SimpleFeedCache.markFeedItemRead(a.session, item)) return;
         a.applyBadges();
-        final ArkClient client = a.api;
-        if (client == null) return;
-        final String projId = (item.projectId != null && !item.projectId.isEmpty())
-                ? item.projectId
-                : a.session.projectId;
-        final ArkClient scoped = (projId != null && !projId.isEmpty())
-                ? client.forProject(projId)
-                : client;
+        if (a.api == null) return;
+        String projId = (item.projectId != null && !item.projectId.isEmpty()) ? item.projectId : a.session.projectId;
         if (item.isSession()) {
-            final String sid = item.sessionId;
-            Async.run(a, () -> {
-                org.json.JSONArray ids = new org.json.JSONArray().put(sid);
-                return scoped.post("/api/agent-sessions/notices",
-                        new JSONObject().put("seen", ids));
-            }, ok -> BadgeStore.get().invalidate(), Async.ignoreErr());
+            ArkClient scoped = (projId != null && !projId.isEmpty()) ? a.api.forProject(projId) : a.api;
+            Async.run(a, Async.postKv(scoped, "/api/agent-sessions/notices", "seen", new org.json.JSONArray().put(item.sessionId)),
+                    ok -> BadgeStore.get().invalidate(), Async.ignoreErr());
             return;
         }
-        final List<String> keys = SimpleFeedCache.collectSeenKeys(item);
-        if (keys.isEmpty()) return;
-        Async.run(a, () -> {
-            org.json.JSONArray itemsArr = new org.json.JSONArray();
-            org.json.JSONArray openedArr = new org.json.JSONArray();
-            for (String k : keys) {
-                itemsArr.put(k);
-                if (!SimpleFeedCache.isReplyNeedsKey(k)) openedArr.put(k);
-            }
-            JSONObject body = new JSONObject().put("items", itemsArr);
-            if (openedArr.length() > 0) body.put("opened", openedArr);
-            return scoped.post("/api/needs/seen", body);
-        }, ok -> BadgeStore.get().invalidate(), Async.ignoreErr());
+        postNeedsSeenKeysAsync(a, projId, SimpleFeedCache.collectSeenKeys(item));
+    }
+
+    /** Marks a feed item read when {@link SimpleFeedDetailActivity} opens (never during card layout). */
+    static void markFeedKeysReadAsync(BaseActivity a, String projectId, List<String> keys, String rawUid) {
+        if (a == null || a.session == null || keys == null || keys.isEmpty()) return;
+        boolean changed = false;
+        for (String k : keys) if (SimpleFeedCache.setFeedItemUnread(a.session, projectId, k, rawUid, false)) changed = true;
+        if (!changed) return;
+        a.applyBadges();
+        postNeedsSeenKeysAsync(a, projectId, keys);
+    }
+
+    private static void postNeedsSeenKeysAsync(BaseActivity a, String projectId, List<String> keys) {
+        if (a == null || a.api == null || keys == null || keys.isEmpty()) return;
+        ArkClient scoped = (projectId != null && !projectId.isEmpty()) ? a.api.forProject(projectId) : a.api;
+        org.json.JSONArray itemsArr = new org.json.JSONArray(), openedArr = new org.json.JSONArray();
+        for (String k : keys) {
+            itemsArr.put(k);
+            if (!SimpleFeedCache.isReplyNeedsKey(k)) openedArr.put(k);
+        }
+        Async.Work<JSONObject> work = openedArr.length() > 0
+                ? Async.postKv(scoped, "/api/needs/seen", "items", itemsArr, "opened", openedArr)
+                : Async.postKv(scoped, "/api/needs/seen", "items", itemsArr);
+        Async.run(a, work, ok -> BadgeStore.get().invalidate(), Async.ignoreErr());
     }
 
     /**

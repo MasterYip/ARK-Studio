@@ -42,15 +42,36 @@ const (
 
 	PickRoundRobin = "round_robin"
 	PickLeastUsed  = "least_used"
+
+	// DefaultLowQuotaThreshold and MaxLowQuotaThreshold bound optional low-quota
+	// avoidance (percentage remaining below which an account is skipped when a
+	// healthier usable candidate exists).
+	DefaultLowQuotaThreshold = 10
+	MaxLowQuotaThreshold     = 50
 )
 
 // SwitchPolicy is the switching setting of one harness (or the server-wide
 // default: Order and Exclude are per harness only).
 type SwitchPolicy struct {
-	Mode        string   `json:"mode,omitempty"`
-	Order       []string `json:"order,omitempty"`
-	Exclude     []string `json:"exclude,omitempty"`
-	NewSessions string   `json:"new_sessions,omitempty"`
+	Mode              string   `json:"mode,omitempty"`
+	Order             []string `json:"order,omitempty"`
+	Exclude           []string `json:"exclude,omitempty"`
+	NewSessions       string   `json:"new_sessions,omitempty"`
+	AvoidLowQuota     bool     `json:"avoid_low_quota,omitempty"`
+	LowQuotaThreshold int      `json:"low_quota_threshold,omitempty"`
+}
+
+// EffectiveLowQuotaThreshold returns the effective low-quota percentage
+// threshold for p: DefaultLowQuotaThreshold when unset (<= 0), clamped to
+// [1, MaxLowQuotaThreshold].
+func EffectiveLowQuotaThreshold(p SwitchPolicy) int {
+	if p.LowQuotaThreshold <= 0 {
+		return DefaultLowQuotaThreshold
+	}
+	if p.LowQuotaThreshold > MaxLowQuotaThreshold {
+		return MaxLowQuotaThreshold
+	}
+	return p.LowQuotaThreshold
 }
 
 // DefaultCooldown is how long an account that hit its limit is skipped
@@ -79,6 +100,12 @@ func CheckSwitchPolicy(p SwitchPolicy) (SwitchPolicy, error) {
 	if !validPick(p.NewSessions) {
 		return p, errf(400, "MODEL_ACCOUNT_SWITCH", "Choose round_robin, least_used or nothing for new sessions.")
 	}
+	if p.LowQuotaThreshold < 0 || p.LowQuotaThreshold > MaxLowQuotaThreshold {
+		return p, errf(400, "MODEL_ACCOUNT_SWITCH", "Low-quota threshold must be between 0 and 50.")
+	}
+	if !p.AvoidLowQuota && p.LowQuotaThreshold == 0 {
+		p.LowQuotaThreshold = 0
+	}
 	clean := func(in []string) []string {
 		seen := map[string]bool{}
 		var out []string
@@ -102,7 +129,7 @@ func CheckSwitchPolicy(p SwitchPolicy) (SwitchPolicy, error) {
 // SwitchFor is the policy of harness: its own values, the server-wide
 // default for what it leaves open, SwitchAsk when neither says.
 func (d Data) SwitchFor(harness string) SwitchPolicy {
-	own := d.Switching[harness]
+	own, hasOwn := d.Switching[harness]
 	out := own
 	if out.Mode == "" {
 		out.Mode = d.SwitchDefault.Mode
@@ -113,7 +140,72 @@ func (d Data) SwitchFor(harness string) SwitchPolicy {
 	if out.NewSessions == "" {
 		out.NewSessions = d.SwitchDefault.NewSessions
 	}
+	if !hasOwn || (!own.AvoidLowQuota && own.LowQuotaThreshold == 0) {
+		out.AvoidLowQuota = d.SwitchDefault.AvoidLowQuota
+	}
+	if out.LowQuotaThreshold <= 0 {
+		out.LowQuotaThreshold = d.SwitchDefault.LowQuotaThreshold
+	}
 	return out
+}
+
+// IsLowQuota reports whether the cached quota or active cooldown of
+// (harness, id) indicates it is exhausted or below threshold percent remaining.
+// Accounts with no quota data (QuotaHealthUnknown and no cooldown) are never
+// treated as low-quota so unprobed accounts are not starved.
+func IsLowQuota(harness, id string, threshold int) bool {
+	if threshold <= 0 {
+		threshold = DefaultLowQuotaThreshold
+	}
+	if threshold > MaxLowQuotaThreshold {
+		threshold = MaxLowQuotaThreshold
+	}
+	key := QuotaKey(harness, id)
+	q, ok := CachedQuota(key)
+	cool := CooldownUntil(key)
+	if !ok && cool.IsZero() {
+		return false
+	}
+	sum := SummarizeQuota(q, cool)
+	if sum.Health == QuotaHealthExhausted {
+		return true
+	}
+	if sum.MinRemainingPercent != nil && *sum.MinRemainingPercent < float64(threshold) {
+		return true
+	}
+	if sum.Health == QuotaHealthLow && sum.MinRemainingPercent == nil {
+		return true
+	}
+	return false
+}
+
+// PreferHealthyCandidates wraps usable so candidates with healthy quota are
+// preferred when avoidLow is enabled. If every usable candidate is low-quota,
+// it returns usable directly so launches and failovers degrade gracefully.
+func PreferHealthyCandidates(harness string, candidates []string, usable func(string) bool, avoidLow bool, threshold int) func(string) bool {
+	if !avoidLow || usable == nil {
+		return usable
+	}
+	effThreshold := threshold
+	if effThreshold <= 0 {
+		effThreshold = DefaultLowQuotaThreshold
+	}
+	if effThreshold > MaxLowQuotaThreshold {
+		effThreshold = MaxLowQuotaThreshold
+	}
+	hasHealthy := false
+	for _, id := range candidates {
+		if usable(id) && !IsLowQuota(harness, id, effThreshold) {
+			hasHealthy = true
+			break
+		}
+	}
+	if !hasHealthy {
+		return usable
+	}
+	return func(id string) bool {
+		return usable(id) && !IsLowQuota(harness, id, effThreshold)
+	}
 }
 
 // Candidates are the ids a harness may switch to or pick from, in the

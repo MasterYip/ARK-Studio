@@ -18,10 +18,13 @@ import {
 } from "./auto-approval-api.js";
 import {
   classifyRecordBadge,
+  filterVisibleRecords,
   formatCooldownRemaining,
   formatMatchChips,
   indexRecordsByTarget,
   buildFallbackSuggestion,
+  matchChosenDecisionOption,
+  resolveSuggestedAction,
 } from "./auto-approval-model.js";
 
 export const AUTO_APPROVAL_CHANGED = "ark:auto-approval-changed";
@@ -286,6 +289,33 @@ export function renderAutoApprovalCardStrip(record, { projectId = "", toast = nu
       : null);
   }
 
+  if (badge.kind === "redline_blocked") {
+    const hitLabels = badge.redlineHits.map((code) => t(`auto_approval.redlines.short.${code}`)).join(" · ");
+    return h("div", {
+      class: "aa-card-strip is-redline",
+      "data-aa-strip": "redline_blocked",
+      "data-aa-record-id": record.id,
+      title: badge.rationale || hitLabels,
+      onclick: (e) => e.stopPropagation(),
+    },
+    icon("shield", "xs"),
+    h("span", { class: "aa-strip-text" },
+      t("auto_approval.badge.redline_blocked", { hits: hitLabels || badge.redlineHits.join(", ") })));
+  }
+
+  if (badge.kind === "shadow_escalate") {
+    return h("div", {
+      class: "aa-card-strip is-escalate",
+      "data-aa-strip": "shadow_escalate",
+      "data-aa-record-id": record.id,
+      title: badge.rationale || "",
+      onclick: (e) => e.stopPropagation(),
+    },
+    h("span", { class: "aa-strip-icon", "aria-hidden": "true" }, "🤖"),
+    h("span", { class: "aa-strip-text" },
+      t("auto_approval.badge.shadow_escalate", { n: badge.confidence })));
+  }
+
   if (badge.kind === "executed") {
     const undoBtn = h("button", {
       type: "button",
@@ -323,6 +353,65 @@ export function renderAutoApprovalCardStrip(record, { projectId = "", toast = nu
 }
 
 /**
+ * Decorates a decision option button when the assistant pre-selected it in
+ * Shadow or Cooldown mode (T-0658).
+ */
+export function decorateDecisionOptionButton(btn, optionText, allOptions, record) {
+  if (!btn || !record) return btn;
+  const matched = matchChosenDecisionOption(allOptions, record);
+  if (!matched || matched !== optionText) return btn;
+  const sug = resolveSuggestedAction(record);
+  btn.classList.add("is-aa-recommended");
+  if (sug?.isCooldown) btn.classList.add("is-aa-cooldown");
+  btn.dataset.aaRecommended = "1";
+  const tip = sug?.rationale || t("auto_approval.preselect.option_tip", { n: sug?.confidence || 0 });
+  btn.title = btn.title ? `${btn.title} — ${tip}` : tip;
+  btn.appendChild(h("span", { class: "aa-rec-pill", "data-aa-rec-pill": "1" },
+    sug?.isCooldown ? t("auto_approval.preselect.option_cooldown") : t("auto_approval.preselect.option_badge")));
+  return btn;
+}
+
+/**
+ * Decorates a primary approval/decision action button ("accept" | "decide")
+ * when the assistant recommends or is counting down to auto-act (T-0658).
+ */
+export function decorateAutoApprovalActionButton(btn, actionName, record) {
+  if (!btn || !record) return btn;
+  const sug = resolveSuggestedAction(record);
+  if (!sug || sug.targetAction !== actionName) return btn;
+  btn.classList.add("is-aa-suggested");
+  if (sug.isCooldown) btn.classList.add("is-aa-cooldown");
+  btn.dataset.aaSuggested = sug.kind;
+  const tip = sug.rationale
+    ? `${t("auto_approval.preselect.action_tip", { n: sug.confidence })}：${sug.rationale}`
+    : t("auto_approval.preselect.action_tip", { n: sug.confidence });
+  btn.title = tip;
+  btn.appendChild(h("span", { class: "aa-act-pill", "data-aa-act-pill": "1" },
+    sug.isCooldown ? t("auto_approval.preselect.action_cooldown") : t("auto_approval.preselect.action_badge")));
+  return btn;
+}
+
+/** Shared cross-view tracker used by Full-Mode Lines View, Review View & dialogs. */
+export const sharedAutoApprovalTracker = createAutoApprovalRecordTracker();
+
+/** Compact helper for needs-ui.js rows/cards: looks up record, decorates primary button, returns strip. */
+export function attachNeedsAutoApproval(ctx, target, primaryBtn, actionName, { toast = null, onChanged = null } = {}) {
+  const pid = ctx?.S?.project?.id || "";
+  const rec = sharedAutoApprovalTracker.getForItem({ ...target, projectId: pid }, pid);
+  if (!rec) return null;
+  if (primaryBtn && actionName) decorateAutoApprovalActionButton(primaryBtn, actionName, rec);
+  return renderAutoApprovalCardStrip(rec, { projectId: pid, toast, onChanged });
+}
+
+/** Compact helper for needs-ui.js option lists (inline composer & decision modal). */
+export function decorateNeedsOptionButtons(ctx, uid, buttons, options) {
+  const pid = ctx?.S?.project?.id || "";
+  const rec = sharedAutoApprovalTracker.getForItem({ uid, projectId: pid }, pid);
+  if (!rec || !Array.isArray(buttons)) return;
+  buttons.forEach((btn, idx) => decorateDecisionOptionButton(btn, options[idx], options, rec));
+}
+
+/**
  * Lightweight per-project record cache used by Home Feed to annotate cards
  * with Shadow recommendations, active cooldown countdowns, and executed undo bars.
  */
@@ -351,11 +440,17 @@ export function createAutoApprovalRecordTracker() {
         await Promise.all(ids.map(async (pid) => {
           try {
             const res = await listAutoApprovalRecords({ limit: 80 }, pid);
-            const recs = Array.isArray(res?.records) ? res.records : [];
+            const rawRecs = Array.isArray(res?.records) ? res.records : [];
+            const recs = filterVisibleRecords(rawRecs, res?.config || null, res?.project_policy || null);
             const prevJson = JSON.stringify(byProject.get(pid)?.records || []);
             const nextJson = JSON.stringify(recs);
             if (prevJson !== nextJson) {
-              byProject.set(pid, { records: recs, byRef: indexRecordsByTarget(recs) });
+              byProject.set(pid, {
+                records: recs,
+                byRef: indexRecordsByTarget(recs),
+                config: res?.config || null,
+                projectPolicy: res?.project_policy || null,
+              });
               changed = true;
             }
           } catch {

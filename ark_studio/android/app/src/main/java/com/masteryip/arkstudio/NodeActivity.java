@@ -317,8 +317,8 @@ public class NodeActivity extends BaseActivity {
                 labels[i] = Labels.of(this, keys[i]);
             }
             ActionSheet.pick(this, getString(R.string.node_relation, uid, target), labels,
-                    which -> call(() -> api.post("/api/links", new JSONObject()
-                            .put("source", uid).put("target", target).put("relation", keys[which])), result -> reload()));
+                    which -> call(Async.postKv(api, "/api/links",
+                            "source", uid, "target", target, "relation", keys[which]), Links.reloadDone(this)));
         });
     }
 
@@ -1007,7 +1007,7 @@ public class NodeActivity extends BaseActivity {
                 col.addView(expand, Ui.lp(Ui.WRAP, Ui.WRAP));
             } else {
                 LinearLayout md = MarkdownView.render(this, node.body,
-                        href -> Links.open(this, href),
+                        Links.opener(this),
                         node.hasMedia() ? null : (href, caption, target) -> loadMarkdownImage(this, href, caption, target));
                 prepareDrawerMarkdownInteractions(md, openReply, openActionSheet);
                 col.addView(md, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 2));
@@ -1175,8 +1175,8 @@ public class NodeActivity extends BaseActivity {
         mutateLocalDrawerCommentResolved(commentId, resolved);
         paintDrawerContents();
         Async.run(this,
-                () -> api.post("/api/units/" + ArkClient.enc(uid) + "/comments/" + commentId + "/resolve",
-                        new JSONObject().put("resolved", resolved)),
+                Async.postKv(api, "/api/units/" + ArkClient.enc(uid) + "/comments/" + commentId + "/resolve",
+                        "resolved", resolved),
                 ok -> {
                     ArkClient.clearReadCache();
                     SimpleFeedCache.markStale();
@@ -2172,7 +2172,7 @@ public class NodeActivity extends BaseActivity {
         }
         LinearLayout bodyCard = Ui.card(a);
         bodyCard.setPadding(Ui.dp(a, 12), Ui.dp(a, 10), Ui.dp(a, 12), Ui.dp(a, 10));
-        bodyCard.addView(MarkdownView.render(a, body, href -> Links.open(a, href),
+        bodyCard.addView(MarkdownView.render(a, body, Links.opener(a),
                 (href, caption, target) -> loadMarkdownImage(a, href, caption, target)));
         content.addView(bodyCard);
     }

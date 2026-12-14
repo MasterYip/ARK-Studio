@@ -9,13 +9,21 @@ package autoapprove
 import "strings"
 
 const (
-	// ActorName is the auditable actor written to activity logs and comments
-	// when the Assistant executes an auto-approval.
-	ActorName = "assistant:auto-approver"
+	// ActorName is the default auditable actor written to activity logs and
+	// comments when no specific username is bound.
+	ActorName   = "assistant:auto-approver"
+	ActorPrefix = "assistant:"
 
 	ModeOff    = "off"
 	ModeShadow = "shadow"
 	ModeAuto   = "auto"
+
+	// Personal responsibility scope modes (T-0663):
+	//   - assigned_or_owned (default): items explicitly assigned to this user,
+	//     plus unassigned items submitted by this user's own agent session/actor.
+	//   - assigned_only: strictly items with explicit assignee == this user.
+	ScopeAssignedOrOwned = "assigned_or_owned"
+	ScopeAssignedOnly    = "assigned_only"
 
 	StatusShadow          = "shadow"
 	StatusPendingCooldown = "pending_cooldown"
@@ -36,6 +44,22 @@ const (
 	MaxPreferences            = 200
 )
 
+// ActorForUser returns the auditable actor identifier for a user's personal
+// assistant (e.g. "assistant:MasterYip").
+func ActorForUser(username string) string {
+	u := strings.TrimSpace(username)
+	if u == "" {
+		return ActorName
+	}
+	return ActorPrefix + u
+}
+
+// IsAssistantActor reports whether actor represents an auto-approval assistant.
+func IsAssistantActor(actor string) bool {
+	a := strings.ToLower(strings.TrimSpace(actor))
+	return a == ActorName || strings.HasPrefix(a, ActorPrefix)
+}
+
 // AllowedKinds configures which review/decision classes are eligible for
 // auto-approval when mode is "shadow" or "auto".
 type AllowedKinds struct {
@@ -44,8 +68,19 @@ type AllowedKinds struct {
 	DeliveryAcceptance  bool `json:"delivery_acceptance"`
 }
 
-// Config is the per-project auto-approval policy. Default mode is "off" so
-// opt-in is strictly safe.
+// ProjectPolicy is the per-project team guardrail controlled by project admins
+// (CapManageProject). Default is enabled=true so members can opt in personally.
+type ProjectPolicy struct {
+	Enabled bool `json:"enabled"`
+}
+
+// DefaultProjectPolicy returns the default project guardrail (allowed).
+func DefaultProjectPolicy() ProjectPolicy {
+	return ProjectPolicy{Enabled: true}
+}
+
+// Config is the per-user personal auto-approval policy (T-0663). Default mode
+// is "off" so opt-in is strictly safe.
 type Config struct {
 	Mode               string       `json:"mode"`
 	Threshold          int          `json:"threshold"`
@@ -53,9 +88,10 @@ type Config struct {
 	CooldownSec        int          `json:"cooldown_sec"`
 	MaxConsecutiveAuto int          `json:"max_consecutive_auto"`
 	ConsecutiveAuto    int          `json:"consecutive_auto"`
+	ScopeMode          string       `json:"scope_mode,omitempty"`
 }
 
-// DefaultConfig returns the safe opt-in default policy (D-0423 Option A).
+// DefaultConfig returns the safe opt-in default policy (D-0423 Option A + T-0663).
 func DefaultConfig() Config {
 	return Config{
 		Mode:      ModeOff,
@@ -68,6 +104,7 @@ func DefaultConfig() Config {
 		CooldownSec:        DefaultCooldownSec,
 		MaxConsecutiveAuto: DefaultMaxConsecutiveAuto,
 		ConsecutiveAuto:    0,
+		ScopeMode:          ScopeAssignedOrOwned,
 	}
 }
 
@@ -99,7 +136,20 @@ func NormalizeConfig(cfg Config) Config {
 	if cfg.ConsecutiveAuto < 0 {
 		cfg.ConsecutiveAuto = 0
 	}
+	switch strings.ToLower(strings.TrimSpace(cfg.ScopeMode)) {
+	case ScopeAssignedOnly:
+		cfg.ScopeMode = ScopeAssignedOnly
+	default:
+		cfg.ScopeMode = ScopeAssignedOrOwned
+	}
 	return cfg
+}
+
+// PersonalState persists one user's personal auto-approval policy and
+// bidirectional preference rules (stored in org.sqlite3 user_settings).
+type PersonalState struct {
+	Config      Config       `json:"config"`
+	Preferences []Preference `json:"preferences"`
 }
 
 // PreferenceMatch scopes a learned user preference to unit types, review
@@ -141,6 +191,7 @@ type Candidate struct {
 	Tags               []string `json:"tags,omitempty"`
 	Branches           []string `json:"branches,omitempty"`
 	MemberUIDs         []string `json:"member_uids,omitempty"`
+	Assignee           string   `json:"assignee,omitempty"`
 	Actor              string   `json:"actor,omitempty"`
 	HasFailedClaims    bool     `json:"has_failed_claims,omitempty"`
 	HasUnresolvedHuman bool     `json:"has_unresolved_human,omitempty"`
@@ -165,6 +216,8 @@ type EvalResult struct {
 // executed / cancelled / undone auto-approval entry for audit and UI display.
 type Record struct {
 	ID             string   `json:"id"`
+	OwnerUser      string   `json:"owner_user,omitempty"`
+	ProjectID      string   `json:"project_id,omitempty"`
 	TargetKind     string   `json:"target_kind"`
 	TargetRef      string   `json:"target_ref"`
 	Title          string   `json:"title"`
@@ -218,4 +271,36 @@ func KindAllowed(cfg Config, c Candidate) bool {
 	default:
 		return cfg.AllowedKinds.DeliveryAcceptance
 	}
+}
+
+// RecordKindAllowed reports whether cfg.AllowedKinds permits record r's kind.
+func RecordKindAllowed(cfg Config, r Record) bool {
+	return KindAllowed(cfg, Candidate{
+		TargetKind: r.TargetKind,
+		UnitType:   r.UnitType,
+		ReviewKind: r.ReviewKind,
+	})
+}
+
+// IsShadowRecordActive reports whether record r should be surfaced in active
+// record queries. Non-shadow records (pending_cooldown, executed, undone,
+// cancelled) always remain visible so audit and undo history is never hidden.
+func IsShadowRecordActive(cfg Config, projPolicy ProjectPolicy, r Record) bool {
+	if r.Status != StatusShadow {
+		return true
+	}
+	if !projPolicy.Enabled {
+		return false
+	}
+	cfg = NormalizeConfig(cfg)
+	if cfg.Mode == ModeOff {
+		return false
+	}
+	if !RecordKindAllowed(cfg, r) {
+		return false
+	}
+	if strings.Contains(r.Rationale, "当前策略未开启") {
+		return false
+	}
+	return true
 }

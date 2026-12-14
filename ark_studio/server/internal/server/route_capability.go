@@ -40,7 +40,7 @@ func routeCapabilities(path string) []string {
 		return []string{org.CapUseGPU, org.CapManageProject}
 	case path == "/api/project/branches/assign":
 		return []string{org.CapEditGraph}
-	case path == "/api/project" || path == autoApprovalConfigPath || under("/api/project/settings", "/api/project/schedules", "/api/schedules",
+	case path == "/api/project" || path == autoApprovalProjectPolicyPath || under("/api/project/settings", "/api/project/schedules", "/api/schedules",
 		"/api/project/branches", "/api/project/model-accounts", "/api/blackbox", "/api/worktrees", "/api/agent-rules"):
 		return []string{org.CapManageProject}
 	}
@@ -51,7 +51,7 @@ func routeCapabilities(path string) []string {
 // current write route accepts on projectID.
 func (c *reqCtx) holdsRouteCapability(projectID string) bool {
 	caps := c.projectCapsFor(projectID)
-	if c.path == autoApprovalConfigPath {
+	if c.path == autoApprovalProjectPolicyPath {
 		caps = c.autoApprovalConfigCapsFor(projectID)
 	}
 	for _, name := range routeCapabilities(c.path) {
@@ -72,7 +72,7 @@ func (c *reqCtx) requireRouteCapability() error {
 		return nil
 	}
 	caps := c.projectCaps()
-	if c.path == autoApprovalConfigPath {
+	if c.path == autoApprovalProjectPolicyPath {
 		if p, err := c.currentProject(); err == nil && p != nil {
 			caps = c.autoApprovalConfigCapsFor(p.ID())
 		} else {

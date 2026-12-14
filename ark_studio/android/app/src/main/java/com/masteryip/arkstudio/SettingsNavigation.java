@@ -194,6 +194,7 @@ final class SettingsNavigation {
         switch (page) {
             case "sessionDefaults":
             case "assistant":
+            case "autoApproval":
             case "personalAgentRules":
                 return "personalAgents";
             case "homeFilter":
@@ -207,7 +208,7 @@ final class SettingsNavigation {
                 return "lines";
             case "projectAgents":
             case "projectAssistant":
-            case "autoApproval":
+            case "projectAutoApprovalPolicy":
             case "projectModelAccounts":
             case "skills":
             case "worktrees":

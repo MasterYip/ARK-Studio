@@ -119,7 +119,7 @@ final class ProjectPicker {
                     if (management) manage();
                     else build();
                 },
-                a::toastError);
+                a);
     }
 
     private void readPrefs(JSONObject prefs) {

@@ -2324,7 +2324,7 @@ a.infohub-message-link:hover{text-decoration:underline}
 .ai-composer-model{display:inline-flex;align-items:center;gap:2px;height:24px;padding:0 3px;border-radius:5px;color:var(--sub);font-size:var(--fs-2xs);background:transparent;white-space:nowrap;flex:0 1 auto;min-width:0;max-width:60%}
 .ai-composer-model:hover{background:var(--bg3);color:var(--ink)}
 .ai-composer-model .icon{width:13px;height:13px;color:var(--mute);flex:0 0 auto}
-.ai-composer-send{width:27px;height:27px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:#fff;flex:0 0 auto;cursor:pointer;transition:background .12s ease,border-color .12s ease,opacity .12s ease}
+.ai-composer-send{width:27px;height:27px;padding:0;line-height:0;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:#fff;flex:0 0 auto;cursor:pointer;transition:background .12s ease,border-color .12s ease,opacity .12s ease}
 .ai-composer-send:hover{filter:brightness(1.08)}
 .ai-composer-send:disabled{opacity:.45;filter:none;cursor:default}
 .ai-composer-send .icon{width:14px;height:14px}
@@ -3455,8 +3455,6 @@ a.infohub-message-link:hover{text-decoration:underline}
 .sw-select.sw-access-select:hover{background:var(--card);border-color:var(--line);color:var(--ink)}
 .sw-select.sw-access-select.full_access{color:var(--amber)}
 .sw-composer-tools .sw-usage{flex:0 0 auto;font-size:var(--fs-2xs)}
-.sw-send{width:30px;height:30px;min-width:30px;padding:0;border-radius:50%;display:grid;place-items:center;flex:0 0 auto}
-.sw-send .icon{width:14px;height:14px}
 .sw-stop-icon{width:25px;height:25px;display:grid;place-items:center;border-radius:50%;border:1px solid color-mix(in srgb,var(--red) 30%,var(--line));background:color-mix(in srgb,var(--red) 8%,transparent);color:var(--red);flex:0 0 auto}
 .sw-stop-icon:hover{background:var(--red);color:#fff}
 .sw-stop-icon .icon{width:12px;height:12px}
@@ -4027,12 +4025,14 @@ body.sw-resizing * { cursor: ns-resize !important; }
 .sw-access-chip.full_access,.sw-access-chip.full_access .sw-select.sw-access-select{color:var(--amber)}
 .sw-chip.sw-config-btn{max-width:240px;height:32px;border-color:transparent}
 .sw-chip.sw-config-btn .icon{color:var(--mute)}
-.sw-send{width:34px;height:34px;min-width:34px;padding:0;border-radius:50%;display:grid;place-items:center;flex:0 0 auto;background:var(--ink);color:var(--lane);border:0;transition:opacity .12s ease,transform .08s ease}
+.sw-send{width:34px;height:34px;min-width:34px;padding:0;line-height:0;border-radius:50%;display:grid;place-items:center;flex:0 0 auto;background:var(--ink);color:var(--lane);border:0;transition:opacity .12s ease,transform .08s ease}
 .sw-send:hover{opacity:.86}
 .sw-send:active{transform:scale(.94)}
 .sw-send.empty,.sw-send:disabled{opacity:.3}
 .sw-send .icon{width:16px;height:16px}
 .sw-send.stop .icon path{fill:currentColor}
+.sw-send .spinner,.ai-composer-send .spinner,.icon-btn .spinner{display:block;margin:0;vertical-align:0;width:14px;height:14px;border-width:2px}
+.sw-send .spinner,.ai-composer-send .spinner{border-color:color-mix(in srgb,currentColor 32%,transparent);border-top-color:currentColor}
 .sw-composer-box .sw-composer-config,.sw-composer-box .sw-approval-banner,.sw-composer-box .sw-steer-panel,.sw-composer-box .sw-context-pop{border-radius:14px}
 
 /* Activity / sources summary in the details rail. */

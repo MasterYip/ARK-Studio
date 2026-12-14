@@ -576,16 +576,14 @@ func (e *Env) systemPrompt() (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// history is the prompt history of both DeepSeek loops (full thread, no artificial cap).
+// history is the prompt history of both DeepSeek loops (sanitized to bounded rune limits).
 func (e *Env) history(text string, strip bool) ([]any, error) {
 	prompt, err := e.buildSystemPrompt(text)
 	if err != nil {
 		return nil, err
 	}
-	messages := []any{pyjson.NewObject("role", "system", "content", prompt)}
+	var rows []*pyjson.Object
 	if !e.Ephemeral {
-		var rows []*pyjson.Object
-		var err error
 		if e.HistoryLoader != nil {
 			rows, err = e.HistoryLoader(e.Ctx, 0)
 		} else if e.Store != nil {
@@ -594,31 +592,8 @@ func (e *Env) history(text string, strip bool) ([]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, item := range rows {
-			role := item.Value("role")
-			if role != "user" && role != "assistant" {
-				continue
-			}
-			content := stripDSML(orEmpty(item.Value("content")))
-			if strip {
-				content = pytext.Strip(content)
-			}
-			if content != "" {
-				messages = append(messages, pyjson.NewObject("role", role, "content", content))
-			}
-		}
 	}
-	found := false
-	for _, m := range messages[1:] {
-		o := m.(*pyjson.Object)
-		if o.Value("role") == "user" && o.Value("content") == text {
-			found = true
-			break
-		}
-	}
-	if !found {
-		messages = append(messages, pyjson.NewObject("role", "user", "content", text))
-	}
+	messages := append([]any{pyjson.NewObject("role", "system", "content", prompt)}, SanitizeHistoryMessages(rows, text, strip)...)
 	if len(e.Attachments) > 0 {
 		setLastUserContent(messages, BuildUserMessageContent(text, e.Attachments, true))
 	}
@@ -689,6 +664,7 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 	seenProposals := map[string]bool{}
 	reasoning, answer, refresh := "", "", false
 	lastSig, lastResultsSig, repeatCount := "", "", 0
+	guard, proseContinuations := newProseGuard(), 0
 	visionRetried := false
 	for {
 		if err := e.Ctx.Err(); err != nil {
@@ -734,31 +710,30 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 		}
 		if len(toolCalls) == 0 {
 			if content != "" {
-				if answer != "" {
-					answer += content
-				} else {
-					answer = content
+				var gerr error
+				answer, gerr = appendGuardedDelta(answer, content, guard)
+				if gerr == nil {
+					gerr = guard.Check()
+				}
+				if gerr != nil {
+					return buildGuardedChatResult(false, answer, reasoning, used, refresh, status.Value("label"), uiActions, actionProposals, gerr, false, nil), nil
 				}
 			}
 			if finishReason == "length" && content != "" {
-				messages = append(messages,
-					pyjson.NewObject("role", "assistant", "content", content),
-					pyjson.NewObject("role", "user", "content", continueProsePrompt))
-				continue
+				if proseContinuations < MaxProseContinuations && !guard.ShouldStopContinuation(content) {
+					proseContinuations++
+					messages = append(messages,
+						pyjson.NewObject("role", "assistant", "content", content),
+						pyjson.NewObject("role", "user", "content", continueProsePrompt))
+					continue
+				}
+				return buildGuardedChatResult(false, answer, reasoning, used, refresh, status.Value("label"), uiActions, actionProposals, guard.Err(), true, nil), nil
 			}
 			msg := answer
 			if msg == "" {
 				msg = "I updated the project."
 			}
-			out := pyjson.NewObject("message", msg, "tools", used, "refresh", refresh, "suggestions", suggestions(),
-				"harness", status.Value("label"), "reasoning", reasoning)
-			if len(uiActions) > 0 {
-				out.Set("ui_actions", uiActions)
-			}
-			if len(actionProposals) > 0 {
-				out.Set("action_proposals", actionProposals)
-			}
-			return out, nil
+			return buildChatResult(false, msg, reasoning, used, refresh, status.Value("label"), uiActions, actionProposals), nil
 		}
 		sig := toolCallsSignature(toolCalls)
 		var storedCalls any = toolCalls
@@ -817,18 +792,11 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 				if msg == "" {
 					msg = "Stopped because the assistant repeated the exact same tool call without progress."
 				}
-				out := pyjson.NewObject("message", msg, "tools", used, "refresh", refresh, "suggestions", suggestions(),
-					"harness", status.Value("label"), "reasoning", reasoning)
-				if len(uiActions) > 0 {
-					out.Set("ui_actions", uiActions)
-				}
-				if len(actionProposals) > 0 {
-					out.Set("action_proposals", actionProposals)
-				}
-				return out, nil
+				return buildChatResult(false, msg, reasoning, used, refresh, status.Value("label"), uiActions, actionProposals), nil
 			}
 		} else {
 			lastSig, lastResultsSig, repeatCount = sig, resSig, 0
+			guard.ResetWindow()
 		}
 		if cut > 0 {
 			messages = append(messages, pyjson.NewObject("role", "user", "content", cutNotice(cut)))
@@ -922,17 +890,10 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 	reasoning, answer, refresh := "", "", false
 	tools := e.streamTools()
 	lastSig, lastResultsSig, repeatCount := "", "", 0
+	guard, proseContinuations := newProseGuard(), 0
 	continuingProse := false
 	buildPartial := func() *pyjson.Object {
-		out := pyjson.NewObject("message", answer, "reasoning", reasoning, "tools", used,
-			"refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label"))
-		if len(uiActions) > 0 {
-			out.Set("ui_actions", uiActions)
-		}
-		if len(actionProposals) > 0 {
-			out.Set("action_proposals", actionProposals)
-		}
-		return out
+		return buildChatResult(true, answer, reasoning, used, refresh, status.Value("label"), uiActions, actionProposals)
 	}
 	buildInterrupted := func() *pyjson.Object {
 		out := buildPartial()
@@ -970,6 +931,8 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 		lastUserAtts = mergedAtts
 		roundHasPendingVision = !visionUnsupported && HasImageAttachment(mergedAtts)
 		lastSig, lastResultsSig, repeatCount = "", "", 0
+		proseContinuations = 0
+		guard.ResetForSteer()
 		emit(pyjson.NewObject("type", "steer_applied", "messages", list))
 	}
 	for round := 0; ; round++ {
@@ -1017,7 +980,11 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 						text = prefix + text
 					}
 					sent = safe
-					answer += text
+					var gerr error
+					answer, gerr = appendGuardedDelta(answer, text, guard)
+					if gerr != nil {
+						return gerr
+					}
 					emit(pyjson.NewObject("type", "content", "text", text))
 				}
 			}
@@ -1076,6 +1043,9 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			return nil
 		})
 		if err != nil {
+			if errors.Is(err, errProseRepetitionDetected) || errors.Is(err, errAnswerLengthExceeded) {
+				return buildGuardedChatResult(true, answer, reasoning, used, refresh, status.Value("label"), uiActions, actionProposals, err, false, emit), nil
+			}
 			if errors.Is(e.Ctx.Err(), context.Canceled) {
 				return buildInterrupted(), nil
 			}
@@ -1101,7 +1071,11 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			if sent == "" {
 				text = prefix + text
 			}
-			answer += text
+			var gerr error
+			answer, gerr = appendGuardedDelta(answer, text, guard)
+			if gerr != nil {
+				return buildGuardedChatResult(true, answer, reasoning, used, refresh, status.Value("label"), uiActions, actionProposals, gerr, false, emit), nil
+			}
 			emit(pyjson.NewObject("type", "content", "text", text))
 		}
 		toolCalls, cut := dropCutCalls(toolCalls)
@@ -1114,6 +1088,9 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			continue
 		}
 		if len(toolCalls) == 0 {
+			if gerr := guard.Check(); gerr != nil {
+				return buildGuardedChatResult(true, answer, reasoning, used, refresh, status.Value("label"), uiActions, actionProposals, gerr, false, emit), nil
+			}
 			if steers := e.drainSteer(); len(steers) > 0 {
 				assistantMessage := pyjson.NewObject("role", "assistant", "content", clean)
 				if roundReasoning != "" {
@@ -1124,27 +1101,23 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 				continue
 			}
 			if finishReason == "length" && pytext.Strip(clean) != "" {
-				continuingProse = true
-				assistantMessage := pyjson.NewObject("role", "assistant", "content", clean)
-				if roundReasoning != "" {
-					assistantMessage.Set("reasoning_content", strings.TrimLeft(roundReasoning, "\n"))
+				if proseContinuations < MaxProseContinuations && !guard.ShouldStopContinuation(clean) {
+					proseContinuations++
+					continuingProse = true
+					assistantMessage := pyjson.NewObject("role", "assistant", "content", clean)
+					if roundReasoning != "" {
+						assistantMessage.Set("reasoning_content", strings.TrimLeft(roundReasoning, "\n"))
+					}
+					messages = append(messages, assistantMessage, pyjson.NewObject("role", "user", "content", continueProsePrompt))
+					continue
 				}
-				messages = append(messages, assistantMessage, pyjson.NewObject("role", "user", "content", continueProsePrompt))
-				continue
+				return buildGuardedChatResult(true, answer, reasoning, used, refresh, status.Value("label"), uiActions, actionProposals, guard.Err(), true, emit), nil
 			}
 			if pytext.Strip(answer) == "" {
 				answer = "The model returned no answer. Please try again."
 				emit(pyjson.NewObject("type", "content", "text", answer))
 			}
-			out := pyjson.NewObject("message", answer, "reasoning", reasoning, "tools", used,
-				"refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label"))
-			if len(uiActions) > 0 {
-				out.Set("ui_actions", uiActions)
-			}
-			if len(actionProposals) > 0 {
-				out.Set("action_proposals", actionProposals)
-			}
-			return out, nil
+			return buildChatResult(true, answer, reasoning, used, refresh, status.Value("label"), uiActions, actionProposals), nil
 		}
 		sig := toolCallsSignature(toolCalls)
 		assistantMessage := pyjson.NewObject("role", "assistant", "content", clean, "tool_calls", toolCalls)
@@ -1222,18 +1195,11 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			if repeatCount >= maxIdenticalToolRepeats {
 				ending := "Stopped because the assistant repeated the exact same tool call without progress."
 				emit(pyjson.NewObject("type", "content", "text", "\n\n"+ending))
-				out := pyjson.NewObject("message", answer+"\n\n"+ending, "reasoning", reasoning,
-					"tools", used, "refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label"))
-				if len(uiActions) > 0 {
-					out.Set("ui_actions", uiActions)
-				}
-				if len(actionProposals) > 0 {
-					out.Set("action_proposals", actionProposals)
-				}
-				return out, nil
+				return buildChatResult(true, answer+"\n\n"+ending, reasoning, used, refresh, status.Value("label"), uiActions, actionProposals), nil
 			}
 		} else {
 			lastSig, lastResultsSig, repeatCount = sig, resSig, 0
+			guard.ResetWindow()
 		}
 		if cut > 0 {
 			messages = append(messages, pyjson.NewObject("role", "user", "content", cutNotice(cut)))

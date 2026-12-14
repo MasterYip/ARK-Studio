@@ -18,13 +18,17 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Pure-Java contract models and helpers for T-0598 / T-0602 Assistant Auto-Approval
- * (policy config, hard safety redlines, bidirectional preferences, records, cooldowns).
+ * Pure-Java contract models and helpers for T-0598 / T-0602 / T-0663 / T-0658 Assistant
+ * Auto-Approval (personal policy config, project guardrail, hard safety redlines, bidirectional
+ * preferences, records, cooldowns, and decision/action pre-selection matching).
  */
 public final class AutoApprovalModel {
     public static final String MODE_OFF = "off";
     public static final String MODE_SHADOW = "shadow";
     public static final String MODE_AUTO = "auto";
+
+    public static final String SCOPE_ASSIGNED_OR_OWNED = "assigned_or_owned";
+    public static final String SCOPE_ASSIGNED_ONLY = "assigned_only";
 
     public static final int[] THRESHOLD_PRESETS = {90, 75, 60};
     public static final int[] COOLDOWN_OPTIONS = {0, 60, 300};
@@ -38,58 +42,83 @@ public final class AutoApprovalModel {
         {"consecutive_limit", "连续自动审批次数达到熔断上限", "Consecutive auto-approval circuit breaker limit reached"}
     };
 
+    private static final String[][] DEFAULT_REDLINE_SHORT = {
+        {"p0_importance", "P0 高优", "P0 priority"},
+        {"explicit_human_tag", "强制人工标签", "Human-only tag"},
+        {"high_risk_domain", "高风险操作", "High-risk domain"},
+        {"no_recommended_option", "无推荐选项", "No recommended option"},
+        {"open_comments_or_failed_checks", "未解决批注/核验失败", "Open comments/checks"},
+        {"consecutive_limit", "连续上限熔断", "Consecutive limit"}
+    };
+
     private AutoApprovalModel() {}
 
+    public static final class AssistantInfo {
+        public final boolean ready, personalConfigured;
+        public final String source, model;
+
+        public AssistantInfo(boolean ready, String source, String model, boolean personalConfigured) {
+            this.ready = ready; this.personalConfigured = personalConfigured;
+            this.source = nonNull(source).trim().toLowerCase(Locale.ROOT); this.model = nonNull(model).trim();
+        }
+
+        public boolean isPersonal() { return ready && "personal".equals(source); }
+        public boolean isGlobal() { return ready && !isPersonal(); }
+    }
+
+    public static final class ProjectPolicy {
+        public final boolean enabled, canEdit;
+        public ProjectPolicy(boolean enabled, boolean canEdit) { this.enabled = enabled; this.canEdit = canEdit; }
+    }
+
     public static final class Redline {
-        public final String code;
-        public final String labelZh;
-        public final String labelEn;
+        public final String code, labelZh, labelEn;
 
         public Redline(String code, String labelZh, String labelEn) {
-            this.code = nonNull(code);
-            this.labelZh = nonNull(labelZh);
-            this.labelEn = nonNull(labelEn);
+            this.code = nonNull(code); this.labelZh = nonNull(labelZh); this.labelEn = nonNull(labelEn);
         }
 
         public String label(boolean zh) {
             String primary = zh ? labelZh : labelEn;
-            if (!primary.isEmpty()) return primary;
-            return !labelEn.isEmpty() ? labelEn : code;
+            return !primary.isEmpty() ? primary : (!labelEn.isEmpty() ? labelEn : code);
         }
     }
 
     public static final class Config {
-        public final String mode;
-        public final int threshold;
-        public final int cooldownSec;
-        public final int maxConsecutiveAuto;
-        public final int consecutiveAuto;
-        public final boolean planApproval;
-        public final boolean decisionRecommended;
-        public final boolean deliveryAcceptance;
-        public final boolean canEdit;
+        public final String mode, scopeMode, scope, ownerUser;
+        public final int threshold, cooldownSec, maxConsecutiveAuto, consecutiveAuto;
+        public final boolean planApproval, decisionRecommended, deliveryAcceptance, canEdit;
+        public final AssistantInfo assistant;
+        public final ProjectPolicy projectPolicy;
         public final List<Redline> redlines;
 
-        public Config(
-                String mode,
-                int threshold,
-                int cooldownSec,
-                int maxConsecutiveAuto,
-                int consecutiveAuto,
-                boolean planApproval,
-                boolean decisionRecommended,
-                boolean deliveryAcceptance,
-                boolean canEdit,
+        public Config(String mode, int threshold, int cooldownSec, int maxConsecutiveAuto,
+                int consecutiveAuto, boolean planApproval, boolean decisionRecommended,
+                boolean deliveryAcceptance, boolean canEdit, List<Redline> redlines) {
+            this(mode, threshold, cooldownSec, maxConsecutiveAuto, consecutiveAuto,
+                    SCOPE_ASSIGNED_OR_OWNED, "", "", planApproval, decisionRecommended,
+                    deliveryAcceptance, canEdit, null, new ProjectPolicy(true, false), redlines);
+        }
+
+        public Config(String mode, int threshold, int cooldownSec, int maxConsecutiveAuto,
+                int consecutiveAuto, String scopeMode, String scope, String ownerUser,
+                boolean planApproval, boolean decisionRecommended, boolean deliveryAcceptance,
+                boolean canEdit, AssistantInfo assistant, ProjectPolicy projectPolicy,
                 List<Redline> redlines) {
             this.mode = normalizeMode(mode);
             this.threshold = clamp(threshold, 0, 100);
             this.cooldownSec = clamp(cooldownSec, 0, 3600);
             this.maxConsecutiveAuto = clamp(maxConsecutiveAuto, 1, 100);
             this.consecutiveAuto = Math.max(0, consecutiveAuto);
+            this.scopeMode = normalizeScopeMode(scopeMode);
+            this.scope = nonNull(scope).trim();
+            this.ownerUser = nonNull(ownerUser).trim();
             this.planApproval = planApproval;
             this.decisionRecommended = decisionRecommended;
             this.deliveryAcceptance = deliveryAcceptance;
             this.canEdit = canEdit;
+            this.assistant = assistant;
+            this.projectPolicy = projectPolicy == null ? new ProjectPolicy(true, false) : projectPolicy;
             this.redlines = redlines == null ? defaultRedlines() : Collections.unmodifiableList(redlines);
         }
 
@@ -98,82 +127,41 @@ public final class AutoApprovalModel {
                     .put("plan_approval", planApproval)
                     .put("decision_recommended", decisionRecommended)
                     .put("delivery_acceptance", deliveryAcceptance);
-            return new JSONObject()
-                    .put("mode", mode)
-                    .put("threshold", threshold)
-                    .put("cooldown_sec", cooldownSec)
-                    .put("max_consecutive_auto", maxConsecutiveAuto)
-                    .put("allowed_kinds", kinds);
+            return new JSONObject().put("mode", mode).put("threshold", threshold)
+                    .put("cooldown_sec", cooldownSec).put("max_consecutive_auto", maxConsecutiveAuto)
+                    .put("scope_mode", scopeMode).put("allowed_kinds", kinds);
         }
     }
 
     public static final class Preference {
-        public final String id;
-        public final String polarity;
-        public final String ruleText;
-        public final String sourceUid;
-        public final String unitType;
-        public final String reviewKind;
-        public final List<String> branches;
-        public final List<String> tags;
+        public final String id, polarity, ruleText, sourceUid, unitType, reviewKind, updatedAt;
+        public final List<String> branches, tags;
         public final int hits;
         public final boolean enabled;
-        public final String updatedAt;
 
-        public Preference(
-                String id,
-                String polarity,
-                String ruleText,
-                String sourceUid,
-                String unitType,
-                String reviewKind,
-                List<String> branches,
-                List<String> tags,
-                int hits,
-                boolean enabled,
-                String updatedAt) {
+        public Preference(String id, String polarity, String ruleText, String sourceUid,
+                String unitType, String reviewKind, List<String> branches, List<String> tags,
+                int hits, boolean enabled, String updatedAt) {
             this.id = nonNull(id);
             this.polarity = "negative".equalsIgnoreCase(nonNull(polarity)) ? "negative" : "positive";
-            this.ruleText = nonNull(ruleText);
-            this.sourceUid = nonNull(sourceUid);
-            this.unitType = nonNull(unitType);
-            this.reviewKind = nonNull(reviewKind);
+            this.ruleText = nonNull(ruleText); this.sourceUid = nonNull(sourceUid);
+            this.unitType = nonNull(unitType); this.reviewKind = nonNull(reviewKind);
             this.branches = branches == null ? Collections.emptyList() : Collections.unmodifiableList(branches);
             this.tags = tags == null ? Collections.emptyList() : Collections.unmodifiableList(tags);
-            this.hits = Math.max(0, hits);
-            this.enabled = enabled;
-            this.updatedAt = nonNull(updatedAt);
+            this.hits = Math.max(0, hits); this.enabled = enabled; this.updatedAt = nonNull(updatedAt);
         }
 
-        public boolean isNegative() {
-            return "negative".equals(polarity);
-        }
+        public boolean isNegative() { return "negative".equals(polarity); }
     }
 
     public static final class Suggestion {
-        public final String ruleText;
-        public final String sourceUid;
-        public final String title;
-        public final String unitType;
-        public final String reviewKind;
-        public final List<String> branches;
-        public final List<String> tags;
-        public final List<String> redlineHits;
+        public final String ruleText, sourceUid, title, unitType, reviewKind;
+        public final List<String> branches, tags, redlineHits;
 
-        public Suggestion(
-                String ruleText,
-                String sourceUid,
-                String title,
-                String unitType,
-                String reviewKind,
-                List<String> branches,
-                List<String> tags,
-                List<String> redlineHits) {
-            this.ruleText = nonNull(ruleText);
-            this.sourceUid = nonNull(sourceUid);
-            this.title = nonNull(title);
-            this.unitType = nonNull(unitType);
-            this.reviewKind = nonNull(reviewKind);
+        public Suggestion(String ruleText, String sourceUid, String title, String unitType,
+                String reviewKind, List<String> branches, List<String> tags, List<String> redlineHits) {
+            this.ruleText = nonNull(ruleText); this.sourceUid = nonNull(sourceUid);
+            this.title = nonNull(title); this.unitType = nonNull(unitType); this.reviewKind = nonNull(reviewKind);
             this.branches = branches == null ? Collections.emptyList() : Collections.unmodifiableList(branches);
             this.tags = tags == null ? Collections.emptyList() : Collections.unmodifiableList(tags);
             this.redlineHits = redlineHits == null ? Collections.emptyList() : Collections.unmodifiableList(redlineHits);
@@ -181,46 +169,44 @@ public final class AutoApprovalModel {
     }
 
     public static final class Record {
-        public final String id;
-        public final String targetKind;
-        public final String targetRef;
-        public final String title;
-        public final String decision;
-        public final String action;
-        public final String chosenOption;
+        public final String id, ownerUser, projectId, targetKind, targetRef, title;
+        public final String unitType, reviewKind;
+        public final String decision, action, chosenOption, risk, rationale, status;
+        public final String executeAt, undoReason, updatedAt, createdAt;
         public final int confidence;
-        public final String risk;
-        public final String rationale;
-        public final String status;
-        public final String executeAt;
-        public final String undoReason;
-        public final String updatedAt;
-        public final String createdAt;
-        public final List<String> redlineHits;
-        public final List<String> memberUids;
+        public final List<String> redlineHits, memberUids;
 
-        public Record(
-                String id,
-                String targetKind,
-                String targetRef,
-                String title,
-                String decision,
-                String action,
-                String chosenOption,
-                int confidence,
-                String risk,
-                String rationale,
-                String status,
-                String executeAt,
-                String undoReason,
-                String updatedAt,
-                String createdAt,
-                List<String> redlineHits,
-                List<String> memberUids) {
+        public Record(String id, String targetKind, String targetRef, String title, String decision,
+                String action, String chosenOption, int confidence, String risk, String rationale,
+                String status, String executeAt, String undoReason, String updatedAt, String createdAt,
+                List<String> redlineHits, List<String> memberUids) {
+            this(id, "", "", targetKind, targetRef, title, "", "", decision, action, chosenOption,
+                    confidence, risk, rationale, status, executeAt, undoReason,
+                    updatedAt, createdAt, redlineHits, memberUids);
+        }
+
+        public Record(String id, String ownerUser, String projectId, String targetKind, String targetRef,
+                String title, String decision, String action, String chosenOption, int confidence,
+                String risk, String rationale, String status, String executeAt, String undoReason,
+                String updatedAt, String createdAt, List<String> redlineHits, List<String> memberUids) {
+            this(id, ownerUser, projectId, targetKind, targetRef, title, "", "", decision, action, chosenOption,
+                    confidence, risk, rationale, status, executeAt, undoReason,
+                    updatedAt, createdAt, redlineHits, memberUids);
+        }
+
+        public Record(String id, String ownerUser, String projectId, String targetKind, String targetRef,
+                String title, String unitType, String reviewKind, String decision, String action,
+                String chosenOption, int confidence, String risk, String rationale, String status,
+                String executeAt, String undoReason, String updatedAt, String createdAt,
+                List<String> redlineHits, List<String> memberUids) {
             this.id = nonNull(id);
+            this.ownerUser = nonNull(ownerUser).trim();
+            this.projectId = nonNull(projectId).trim();
             this.targetKind = nonNull(targetKind);
             this.targetRef = nonNull(targetRef);
             this.title = nonNull(title);
+            this.unitType = nonNull(unitType).trim();
+            this.reviewKind = nonNull(reviewKind).trim();
             this.decision = nonNull(decision);
             this.action = nonNull(action);
             this.chosenOption = nonNull(chosenOption);
@@ -246,6 +232,18 @@ public final class AutoApprovalModel {
 
         public boolean isShadowAutoAct() {
             return "shadow".equals(status) && "auto_act".equals(decision);
+        }
+
+        public boolean isRedlineBlocked() {
+            return "shadow".equals(status) && !redlineHits.isEmpty();
+        }
+
+        public boolean isShadowEscalate() {
+            return "shadow".equals(status) && "escalate_human".equals(decision) && redlineHits.isEmpty();
+        }
+
+        public boolean isHighlightable() {
+            return isPendingCooldown() || isShadowAutoAct();
         }
 
         public boolean isUndone() {
@@ -274,17 +272,45 @@ public final class AutoApprovalModel {
             }
         }
         if (redlines.isEmpty()) redlines = defaultRedlines();
+        AssistantInfo assistant = null;
+        JSONObject asstObj = resp == null ? null : resp.optJSONObject("assistant");
+        if (asstObj != null) {
+            assistant = new AssistantInfo(
+                    asstObj.optBoolean("ready", false),
+                    asstObj.optString("source", "none"),
+                    asstObj.optString("model", ""),
+                    asstObj.optBoolean("personal_configured", false));
+        }
+        ProjectPolicy projPolicy = parseProjectPolicyResponse(resp);
         return new Config(
                 cfg == null ? MODE_OFF : cfg.optString("mode", MODE_OFF),
                 cfg == null ? 75 : cfg.optInt("threshold", 75),
                 cfg == null ? 60 : cfg.optInt("cooldown_sec", 60),
                 cfg == null ? 10 : cfg.optInt("max_consecutive_auto", 10),
                 cfg == null ? 0 : cfg.optInt("consecutive_auto", 0),
+                cfg == null ? SCOPE_ASSIGNED_OR_OWNED : cfg.optString("scope_mode", SCOPE_ASSIGNED_OR_OWNED),
+                resp == null ? "" : resp.optString("scope", ""),
+                resp == null ? "" : resp.optString("owner_user", ""),
                 kinds == null || kinds.optBoolean("plan_approval", true),
                 kinds == null || kinds.optBoolean("decision_recommended", true),
                 kinds != null && kinds.optBoolean("delivery_acceptance", false),
                 resp != null && resp.optBoolean("can_edit", false),
+                assistant,
+                projPolicy,
                 redlines);
+    }
+
+    public static ProjectPolicy parseProjectPolicyResponse(JSONObject resp) {
+        if (resp == null) return new ProjectPolicy(true, false);
+        JSONObject pol = resp.optJSONObject("project_policy");
+        boolean enabled = pol != null ? pol.optBoolean("enabled", true) : resp.optBoolean("enabled", true);
+        boolean canEdit;
+        if (pol != null && pol.has("can_edit")) {
+            canEdit = pol.optBoolean("can_edit", false);
+        } else {
+            canEdit = resp.optBoolean("can_edit", false);
+        }
+        return new ProjectPolicy(enabled, canEdit);
     }
 
     public static List<Redline> defaultRedlines() {
@@ -354,23 +380,87 @@ public final class AutoApprovalModel {
             JSONObject o = arr.optJSONObject(i);
             if (o == null) continue;
             out.add(new Record(
-                    o.optString("id", ""),
-                    o.optString("target_kind", ""),
-                    o.optString("target_ref", ""),
-                    o.optString("title", ""),
-                    o.optString("decision", ""),
-                    o.optString("action", ""),
-                    o.optString("chosen_option", ""),
-                    o.optInt("confidence", 0),
-                    o.optString("risk", ""),
-                    o.optString("rationale", ""),
-                    o.optString("status", ""),
-                    o.optString("execute_at", ""),
-                    o.optString("undo_reason", ""),
-                    o.optString("updated_at", ""),
-                    o.optString("created_at", ""),
-                    stringList(o.optJSONArray("redline_hits")),
-                    stringList(o.optJSONArray("member_uids"))));
+                    o.optString("id", ""), o.optString("owner_user", ""), o.optString("project_id", ""),
+                    o.optString("target_kind", ""), o.optString("target_ref", ""), o.optString("title", ""),
+                    o.optString("unit_type", ""), o.optString("review_kind", ""),
+                    o.optString("decision", ""), o.optString("action", ""), o.optString("chosen_option", ""),
+                    o.optInt("confidence", 0), o.optString("risk", ""), o.optString("rationale", ""),
+                    o.optString("status", ""), o.optString("execute_at", ""), o.optString("undo_reason", ""),
+                    o.optString("updated_at", ""), o.optString("created_at", ""),
+                    stringList(o.optJSONArray("redline_hits")), stringList(o.optJSONArray("member_uids"))));
+        }
+        return out;
+    }
+
+    public static Config parseRecordsConfig(JSONObject resp) {
+        return (resp == null || resp.optJSONObject("config") == null) ? null : parseConfigResponse(resp);
+    }
+
+    public static ProjectPolicy parseRecordsProjectPolicy(JSONObject resp) {
+        return (resp == null || resp.optJSONObject("project_policy") == null) ? null : parseProjectPolicyResponse(resp);
+    }
+
+    public static String effectiveReviewKind(Record r) {
+        return r == null ? "acceptance" : effectiveReviewKind(r.targetKind, r.unitType, r.reviewKind);
+    }
+
+    public static String effectiveReviewKind(String targetKind, String unitType, String reviewKind) {
+        if ("decision".equalsIgnoreCase(nonNull(targetKind).trim())
+                || "decision".equalsIgnoreCase(nonNull(unitType).trim())) return "decision";
+        String rk = nonNull(reviewKind).trim().toLowerCase(Locale.ROOT);
+        if ("decision".equals(rk)) return "decision";
+        if ("approval".equals(rk) || "approve".equals(rk) || "plan".equals(rk) || "plan_approval".equals(rk)) {
+            return "approval";
+        }
+        return "acceptance";
+    }
+
+    public static boolean isKindAllowed(Config cfg, String effectiveKind) {
+        if (cfg == null) return true;
+        String k = nonNull(effectiveKind).trim().toLowerCase(Locale.ROOT);
+        if ("decision".equals(k)) return cfg.decisionRecommended;
+        if ("approval".equals(k) || "approve".equals(k) || "plan".equals(k) || "plan_approval".equals(k)) {
+            return cfg.planApproval;
+        }
+        return cfg.deliveryAcceptance;
+    }
+
+    public static boolean isRecordKindAllowed(Config cfg, Record r) {
+        return cfg == null || r == null || isKindAllowed(cfg, effectiveReviewKind(r));
+    }
+
+    public static boolean isLegacyDisabledKindShadow(Record r) {
+        if (r == null || !"shadow".equals(r.status)) return false;
+        String rat = nonNull(r.rationale);
+        return rat.contains("当前策略未开启") || rat.toLowerCase(Locale.ROOT).contains("not enabled in current policy");
+    }
+
+    public static boolean isRecordVisible(Record r, Config cfg, ProjectPolicy policy, String fallbackKind) {
+        if (r == null) return false;
+        boolean shadow = "shadow".equals(r.status);
+        boolean cooldown = "pending_cooldown".equals(r.status);
+        if (!shadow && !cooldown) return true;
+        if (shadow && isLegacyDisabledKindShadow(r)) return false;
+        if (policy != null && !policy.enabled) return false;
+        if (cfg != null) {
+            if (MODE_OFF.equals(cfg.mode)) return false;
+            if (cooldown && !MODE_AUTO.equals(cfg.mode)) return false;
+            boolean hasExplicit = !r.reviewKind.isEmpty()
+                    || "decision".equalsIgnoreCase(r.targetKind)
+                    || "decision".equalsIgnoreCase(r.unitType);
+            String eff = hasExplicit ? effectiveReviewKind(r)
+                    : (fallbackKind != null && !fallbackKind.isEmpty()
+                            ? effectiveReviewKind("", "", fallbackKind) : effectiveReviewKind(r));
+            if (!isKindAllowed(cfg, eff)) return false;
+        }
+        return true;
+    }
+
+    public static List<Record> filterVisibleRecords(List<Record> records, Config cfg, ProjectPolicy policy) {
+        if (records == null || records.isEmpty()) return Collections.emptyList();
+        List<Record> out = new ArrayList<>(records.size());
+        for (Record r : records) {
+            if (isRecordVisible(r, cfg, policy, "")) out.add(r);
         }
         return out;
     }
@@ -547,6 +637,12 @@ public final class AutoApprovalModel {
         return MODE_OFF;
     }
 
+    public static String normalizeScopeMode(String scopeMode) {
+        String s = nonNull(scopeMode).trim().toLowerCase(Locale.ROOT);
+        if (SCOPE_ASSIGNED_ONLY.equals(s)) return SCOPE_ASSIGNED_ONLY;
+        return SCOPE_ASSIGNED_OR_OWNED;
+    }
+
     public static String kindLabel(String reviewKind, String unitType, boolean zh) {
         String rk = nonNull(reviewKind).toLowerCase(Locale.ROOT);
         if ("approval".equals(rk)) return zh ? "计划审批" : "plan approval";
@@ -562,6 +658,107 @@ public final class AutoApprovalModel {
             if (r[0].equals(code)) return zh ? r[1] : r[2];
         }
         return nonNull(code);
+    }
+
+    public static String redlineShortLabel(String code, boolean zh) {
+        for (String[] r : DEFAULT_REDLINE_SHORT) {
+            if (r[0].equals(code)) return zh ? r[1] : r[2];
+        }
+        return nonNull(code);
+    }
+
+    public static String formatRedlineHitsShort(List<String> codes, boolean zh) {
+        if (codes == null || codes.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < codes.size(); i++) {
+            String lbl = redlineShortLabel(codes.get(i), zh);
+            if (lbl.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(lbl);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Matches a record's chosen_option against rendered decision options (T-0658).
+     * Returns the exact option string from {@code options} if matched, else empty string.
+     */
+    public static String matchChosenDecisionOption(List<String> options, Record record) {
+        if (record == null || options == null || options.isEmpty() || !record.isHighlightable()) {
+            return "";
+        }
+        String chosen = normOptText(record.chosenOption);
+        if (chosen.isEmpty()) return "";
+        for (String opt : options) {
+            if (normOptText(opt).equals(chosen)) return opt;
+        }
+        for (String opt : options) {
+            String n = normOptText(opt);
+            if (!n.isEmpty() && (n.contains(chosen) || chosen.contains(n))) return opt;
+        }
+        char letter = extractOptionLetter(chosen);
+        if (letter != 0) {
+            for (String opt : options) {
+                if (extractOptionLetter(normOptText(opt)) == letter) return opt;
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Resolves which primary action button ("accept" or "decide") should be highlighted
+     * for T-0658 when the assistant suggests or is counting down to auto-act.
+     */
+    public static String resolveSuggestedAction(Record record) {
+        if (record == null || !record.isHighlightable()) return "";
+        String act = nonNull(record.action).trim().toLowerCase(Locale.ROOT);
+        String tk = nonNull(record.targetKind).trim().toLowerCase(Locale.ROOT);
+        if ("decision".equals(tk) || "decide".equals(act)) return "decide";
+        return "accept";
+    }
+
+    private static String normOptText(String s) {
+        if (s == null || s.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(s.length());
+        boolean prevSpace = true;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '*' || c == '_' || c == '`' || c == '~') continue;
+            if (Character.isWhitespace(c)) {
+                if (!prevSpace) {
+                    sb.append(' ');
+                    prevSpace = true;
+                }
+            } else {
+                sb.append(Character.toLowerCase(c));
+                prevSpace = false;
+            }
+        }
+        int end = sb.length();
+        while (end > 0 && sb.charAt(end - 1) == ' ') end--;
+        return sb.substring(0, end);
+    }
+
+    private static char extractOptionLetter(String norm) {
+        if (norm == null || norm.isEmpty()) return 0;
+        int idx = 0;
+        int len = norm.length();
+        if (norm.startsWith("option ")) {
+            idx = 7;
+        } else if (norm.startsWith("方案")) {
+            idx = 2;
+        }
+        while (idx < len && norm.charAt(idx) == ' ') idx++;
+        if (idx >= len) return 0;
+        char c = norm.charAt(idx);
+        if (c < 'a' || c > 'h') return 0;
+        if (idx + 1 == len) return c;
+        char next = norm.charAt(idx + 1);
+        if (next == '.' || next == ':' || next == '：' || next == ')' || next == '）'
+                || next == ' ' || next == '、') {
+            return c;
+        }
+        return 0;
     }
 
     public static String tr(boolean zh, String zhText, String enText) {

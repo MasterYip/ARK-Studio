@@ -154,8 +154,9 @@ public final class NotifySettingsActivity extends BaseActivity {
                 render();
             });
         });
+        android.view.View.OnClickListener openSys = v -> openSystemSettings();
         android.widget.Button openBadgeSettings = Ui.button(this, getString(R.string.notify_badge_open_settings), false, false);
-        openBadgeSettings.setOnClickListener(v -> openSystemSettings());
+        openBadgeSettings.setOnClickListener(openSys);
         badgeActions.addView(testBadge, Ui.lp(0, Ui.WRAP, 1));
         android.view.View gap = new android.view.View(this);
         badgeActions.addView(gap, new LinearLayout.LayoutParams(Ui.dp(this, 8), 1));
@@ -164,7 +165,7 @@ public final class NotifySettingsActivity extends BaseActivity {
         content.addView(badgeCard);
 
         android.widget.Button system = Ui.button(this, getString(R.string.notify_system_settings), false, false);
-        system.setOnClickListener(v -> openSystemSettings());
+        system.setOnClickListener(openSys);
         content.addView(system, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 12, 0, 4));
         android.widget.Button about = Ui.button(this, getString(R.string.update_title), false, false);
         about.setOnClickListener(com.masteryip.arkstudio.ui.Async.startClick(this, new Intent(this, UpdateActivity.class)));

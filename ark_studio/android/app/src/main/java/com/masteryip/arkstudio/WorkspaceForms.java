@@ -171,8 +171,8 @@ final class WorkspaceForms implements View.OnClickListener, CompoundButton.OnChe
         for (String t : tags.getText().toString().split("[,，]")) if (!t.trim().isEmpty()) tagArr.put(t.trim());
         positive.setEnabled(false);
         com.masteryip.arkstudio.ui.Async.run(a,
-                () -> a.api.post("/api/units", new JSONObject()
-                        .put("type", selected).put("title", name).put("body", text).put("tags", tagArr)),
+                com.masteryip.arkstudio.ui.Async.postKv(a.api, "/api/units",
+                        "type", selected, "title", name, "body", text, "tags", tagArr),
                 result -> {
                     dialog.dismiss();
                     done.run();
@@ -186,6 +186,6 @@ final class WorkspaceForms implements View.OnClickListener, CompoundButton.OnChe
                         } else ReviewUi.openUnit(a, uid, selected);
                     }
                 },
-                error -> { positive.setEnabled(true); a.toastError(error); });
+                com.masteryip.arkstudio.ui.Async.enableOnFail(positive, a));
     }
 }

@@ -348,7 +348,7 @@ public final class OutputActivity extends BaseActivity {
                     scroller.addView(document);
                     document.addView(
                             MarkdownView.render(
-                                    this, text(full, "body"), href -> Links.open(this, href)));
+                                    this, text(full, "body"), Links.opener(this)));
                     JSONArray media = full.optJSONArray("media");
                     if (media != null && media.length() > 0)
                         document.addView(ReviewUi.thumbStrip(this, media, text(full, "title")));
@@ -363,8 +363,8 @@ public final class OutputActivity extends BaseActivity {
                             .anyMatch(url -> !url.isEmpty() && !url.startsWith("https://") && !url.startsWith("http://"));
                     if (localMedia && !session.isReadOnly())
                         action(actions, getString(R.string.oe_open_host), false, () ->
-                                call(() -> api.post("/api/open", new JSONObject().put("unit", uid)),
-                                        result -> toast(getString(R.string.oe_opened_host))));
+                                call(Async.postKv(api, "/api/open", "unit", uid),
+                                        com.masteryip.arkstudio.ui.Async.toastDone(this, R.string.oe_opened_host)));
                     action(actions, getString(R.string.map_open_details), false, () -> {
                         dialog.dismiss();
                         ReviewUi.openUnit(this, uid, text(full, "type"));

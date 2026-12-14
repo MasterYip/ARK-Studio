@@ -255,6 +255,7 @@ func (c *reqCtx) createAgentTask(p *project.Project, body, summary *pyjson.Objec
 	if err != nil {
 		return nil, err
 	}
+	c.app.onUnitNeedsReview(p, updated, c.actor())
 	preview.Set("created", true)
 	preview.Set("ark_unit", updated)
 	manifest.Set("ark_unit_uid", uid)

@@ -55,7 +55,7 @@ final class NodeHistory {
         int request=++sequence;
         box.removeAllViews();
         box.addView(new ProgressBar(a));
-        Async.run(a,()->client.getFresh(path+"?limit=50&offset="+offset), value->{
+        Async.run(a,Async.getFresh(client,path+"?limit=50&offset="+offset), value->{
             if (!current(request)) return;
             state=value;
             paint();
@@ -140,7 +140,7 @@ final class NodeHistory {
         int request=++sequence;
         boolean revision=preview;
         String endpoint=revision?path+"/"+ArkClient.enc(to):path+"/diff?from="+ArkClient.enc(from)+"&to="+ArkClient.enc(to);
-        Async.run(a,()->client.getFresh(endpoint),result->{
+        Async.run(a,Async.getFresh(client,endpoint),result->{
             if(!current(request))return;
             report.removeAllViews();
             boolean writable=!a.session.isReadOnly() && state.optBoolean("enabled");
@@ -153,7 +153,7 @@ final class NodeHistory {
                 JSONObject version=result.optJSONObject("revision");
                 if(version!=null) {
                     report.addView(Ui.heading(a,version.optString("title",uid)));
-                    report.addView(MarkdownView.render(a,version.optString("body"),href->Links.open(a,href)));
+                    report.addView(MarkdownView.render(a,version.optString("body"),Links.opener(a)));
                 }
             }else drawDiff(result,writable && result.optBoolean("can_apply"));
         },error->{if(current(request)){report.removeAllViews();report.addView(Ui.body(a,error.getMessage()));}});

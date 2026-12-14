@@ -919,12 +919,12 @@ final class SettingsProjectSections {
                     () -> {
                         String objective = objField.getText().toString().trim();
                         a.call(
-                                () -> a.api.post(
+                                com.masteryip.arkstudio.ui.Async.postKv(
+                                        a.api,
                                         "/api/skills/setup/draft",
-                                        new JSONObject()
-                                                .put("layer", "project")
-                                                .put("merge", true)
-                                                .put("profile", new JSONObject().put("objective", objective))),
+                                        "layer", "project",
+                                        "merge", true,
+                                        "profile", new JSONObject(java.util.Collections.singletonMap("objective", objective))),
                                 ok -> {
                                     a.toast(a.getString(R.string.setp_saved));
                                     a.reload();

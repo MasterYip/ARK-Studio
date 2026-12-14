@@ -63,7 +63,7 @@ final class NodeMarkers {
                         }
                     }
                 }
-            }, a::toastError);
+            }, a);
         }
         if (!a.session.isReadOnly()) {
             Ui.IconButton button = Ui.iconButton(a, R.drawable.ic_web_plus,
@@ -116,9 +116,10 @@ final class NodeMarkers {
 
     private static void apply(BaseActivity a, AlertDialog dialog, String uid, String add, List<String> remove) {
         dialog.dismiss();
-        a.call(() -> a.api.post("/api/units/batch",new JSONObject().put("units",new JSONArray().put(uid))
-                .put("tags_add",add.isEmpty() ? new JSONArray() : new JSONArray().put(add))
-                .put("tags_remove",new JSONArray(remove))), reply -> {
+        a.call(com.masteryip.arkstudio.ui.Async.postKv(a.api, "/api/units/batch",
+                "units", new JSONArray().put(uid),
+                "tags_add", add.isEmpty() ? new JSONArray() : new JSONArray().put(add),
+                "tags_remove", new JSONArray(remove)), reply -> {
             JSONArray skipped = reply.optJSONArray("skipped");
             if (skipped != null && skipped.length() > 0) a.toast(skipped.toString());
             a.reload();

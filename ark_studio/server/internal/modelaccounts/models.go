@@ -24,6 +24,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -84,10 +85,30 @@ func ForgetModels(id string) {
 
 // HTTPGet fetches a model list (tests replace it): status, body, error.
 // proxy "" with direct false uses the server's own proxy variables.
-var HTTPGet = func(raw string, headers [][2]string, proxy string, direct bool) (int, []byte, error) {
+var HTTPGet = defaultHTTPGet
+
+var (
+	defaultHTTPGetPtr  = reflect.ValueOf(defaultHTTPGet).Pointer()
+	httpGetWithHeaders = defaultHTTPGetHook
+)
+
+func defaultHTTPGetHook(raw string, headers [][2]string, proxy string, direct bool) (int, http.Header, []byte, error) {
+	if HTTPGet != nil && reflect.ValueOf(HTTPGet).Pointer() != defaultHTTPGetPtr {
+		status, body, err := HTTPGet(raw, headers, proxy, direct)
+		return status, nil, body, err
+	}
+	return defaultHTTPGetWithHeaders(raw, headers, proxy, direct)
+}
+
+func defaultHTTPGet(raw string, headers [][2]string, proxy string, direct bool) (int, []byte, error) {
+	status, _, body, err := defaultHTTPGetWithHeaders(raw, headers, proxy, direct)
+	return status, body, err
+}
+
+func defaultHTTPGetWithHeaders(raw string, headers [][2]string, proxy string, direct bool) (int, http.Header, []byte, error) {
 	if u, err := url.Parse(strings.TrimSpace(raw)); err == nil {
 		if ip := net.ParseIP(u.Hostname()); ip != nil && isBlockedMetadataIP(ip) {
-			return 0, nil, errBlockedProbeTarget
+			return 0, nil, nil, errBlockedProbeTarget
 		}
 	}
 	transport := &http.Transport{
@@ -106,18 +127,18 @@ var HTTPGet = func(raw string, headers [][2]string, proxy string, direct bool) (
 	client := &http.Client{Timeout: 12 * time.Second, Transport: transport}
 	req, err := http.NewRequest("GET", raw, nil)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	for _, h := range headers {
 		req.Header.Set(h[0], h[1])
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	return resp.StatusCode, body, err
+	return resp.StatusCode, resp.Header.Clone(), body, err
 }
 
 // RefreshModels asks the account's relay for its models and keeps the
@@ -193,10 +214,14 @@ func discover(a Account, key, proxy string, direct bool) ([]ListedModel, string)
 	if base == "" {
 		base = spec.DefaultBase
 	}
+	quotaKey := QuotaKey(a.Harness, a.ID)
 	get := func(u string, headers [][2]string, parse func([]byte) []ListedModel) ([]ListedModel, string) {
-		status, body, err := HTTPGet(u, append(headers, [2]string{"Accept", "application/json"}), proxy, direct)
+		status, respHdr, body, err := httpGetWithHeaders(u, append(headers, [2]string{"Accept", "application/json"}), proxy, direct)
 		if err != nil {
 			return nil, redact(shortText(err.Error()), key)
+		}
+		if respHdr != nil {
+			RecordHeaderQuota(quotaKey, respHdr, status)
 		}
 		if status < 200 || status >= 300 {
 			msg := relayMessage(body)

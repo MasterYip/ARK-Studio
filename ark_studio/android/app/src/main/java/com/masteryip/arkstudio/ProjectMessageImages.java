@@ -190,17 +190,19 @@ final class ProjectMessageImages {
                 View touch=new View(activity);
                 frame.addView(touch,Ui.lp(Ui.MATCH,Ui.MATCH));
                 touch.setContentDescription(caption);
-                Ui.clickable(touch,v -> activity.startActivity(MediaActivity.intent(activity,url,caption,"image")));
+                android.content.Intent openImg = MediaActivity.intent(activity,url,caption,"image");
+                Ui.clickable(touch,Async.startClick(activity,openImg));
                 MediaMenu.attach(activity,touch,url,caption,"image","media:"+id,true,
-                        () -> activity.startActivity(MediaActivity.intent(activity,url,caption,"image")),null);
+                        Async.start(activity,openImg),null);
                 image=frame;
             }else{
                 ImageView thumb=new ImageView(activity);
                 thumb.setContentDescription(caption);thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 loadRaster(activity,url,caption,650,thumb);
-                Ui.clickable(thumb,v -> activity.startActivity(MediaActivity.intent(activity,url,caption,"image")));
+                android.content.Intent openImg = MediaActivity.intent(activity,url,caption,"image");
+                Ui.clickable(thumb,Async.startClick(activity,openImg));
                 MediaMenu.attach(activity,thumb,url,caption,"image","media:"+id,true,
-                        () -> activity.startActivity(MediaActivity.intent(activity,url,caption,"image")),null);
+                        Async.start(activity,openImg),null);
                 image=thumb;
             }
             image.setBackground(Ui.rounded(Ui.codeBg(activity),Ui.border(activity),activity,7));
@@ -232,7 +234,7 @@ final class ProjectMessageImages {
                     +"<style>html,body{width:100%;height:100%;margin:0}img{width:100%;height:100%;object-fit:contain}</style>"
                     +"<img src='data:image/svg+xml;base64,"+image+"'>";
             view.loadDataWithBaseURL(null,html,"text/html","utf-8",null);
-        },a::toastError);
+        },a);
         return view;
     }
 
@@ -253,11 +255,11 @@ final class ProjectMessageImages {
                     }),drawable -> {
                 image.setImageDrawable(drawable);
                 if(drawable instanceof android.graphics.drawable.Animatable)((android.graphics.drawable.Animatable)drawable).start();
-            },a::toastError);
+            },a);
         }else Images.loadForProject(a,a.api,a.session,scope,url,limit,image);
     }
 
     private static void text(BaseActivity activity,LinearLayout parent,String text){
-        if(!text.isEmpty())parent.addView(MarkdownView.render(activity,text,href -> Links.open(activity,href)));
+        if(!text.isEmpty())parent.addView(MarkdownView.render(activity,text,Links.opener(activity)));
     }
 }

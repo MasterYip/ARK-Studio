@@ -38,14 +38,26 @@ type llmEvalPayload struct {
 	Rationale    string `json:"rationale"`
 }
 
-// Evaluate runs hard safety redlines first, then matches user preferences,
-// then calls the configured LLM runner (if available) or falls back to a
-// clean deterministic heuristic evaluator.
+// Evaluate runs the kind allow-list gate first, then hard safety redlines,
+// then matches user preferences, then calls the configured LLM runner
+// (if available) or falls back to a clean deterministic heuristic evaluator.
 func Evaluate(ctx context.Context, cfg Config, c Candidate, prefs []Preference, llmCfg *pyjson.Object, runner LLMRunner) EvalResult {
 	cfg = NormalizeConfig(cfg)
 	effKind := EffectiveReviewKind(c)
 
-	// 1. Hard safety redlines are NEVER overridable.
+	// 1. Kind allow-list gate: disabled kinds short-circuit before redlines,
+	// preferences, or LLM calls.
+	if !KindAllowed(cfg, c) {
+		return EvalResult{
+			Decision:   DecisionEscalateHuman,
+			Action:     "none",
+			Confidence: 0,
+			Risk:       "medium",
+			Rationale:  fmt.Sprintf("当前策略未开启「%s」类型的自动审批，保留人工处理。", effKind),
+		}
+	}
+
+	// 2. Hard safety redlines are NEVER overridable.
 	if hits := CheckRedlines(c); len(hits) > 0 {
 		return EvalResult{
 			Decision:    DecisionEscalateHuman,
@@ -57,7 +69,7 @@ func Evaluate(ctx context.Context, cfg Config, c Candidate, prefs []Preference, 
 		}
 	}
 
-	// 2. Match bidirectional user preferences.
+	// 3. Match bidirectional user preferences.
 	matched, posBoost, negPenalty := MatchPreferences(c, prefs, 6)
 	matchedIDs := make([]string, 0, len(matched))
 	hasNegative := false
@@ -69,18 +81,6 @@ func Evaluate(ctx context.Context, cfg Config, c Candidate, prefs []Preference, 
 			negNotes = append(negNotes, m.Pref.RuleText)
 		} else {
 			posNotes = append(posNotes, m.Pref.RuleText)
-		}
-	}
-
-	// 3. Kind allow-list gate.
-	if !KindAllowed(cfg, c) {
-		return EvalResult{
-			Decision:       DecisionEscalateHuman,
-			Action:         "none",
-			Confidence:     0,
-			Risk:           "medium",
-			Rationale:      fmt.Sprintf("当前策略未开启「%s」类型的自动审批，保留人工处理。", effKind),
-			MatchedPrefIDs: matchedIDs,
 		}
 	}
 

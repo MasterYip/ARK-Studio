@@ -496,7 +496,7 @@ public class WebActivity extends BaseActivity {
         if (checkingLogin || session == null) return;
         checkingLogin = true;
         AccountSession current = session;
-        Async.run(this, () -> api.withTimeouts(6000, 10000).get("/api/mobile/session"), status -> {
+        Async.run(this, Async.get(api.withTimeouts(6000, 10000), "/api/mobile/session"), status -> {
             checkingLogin = false;
             if (!SessionStatus.signedIn(status)) {
                 signedOut();

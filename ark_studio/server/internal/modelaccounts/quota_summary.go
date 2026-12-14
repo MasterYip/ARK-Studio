@@ -14,6 +14,22 @@ import (
 	"arkstudio/go/internal/compat/pyjson"
 )
 
+func quotaNumber(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return 0, false
+		}
+		return n, true
+	case int64:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	default:
+		return 0, false
+	}
+}
+
 // SummarizeQuota computes a compact health badge for a Quota + cooldown state.
 func SummarizeQuota(q Quota, cooldownUntil time.Time) QuotaSummary {
 	now := Now()
@@ -33,9 +49,9 @@ func SummarizeQuota(q Quota, cooldownUntil time.Time) QuotaSummary {
 			}
 			var rem float64
 			has := false
-			if r, ok := w.Value("remaining_percent").(float64); ok {
+			if r, ok := quotaNumber(w.Value("remaining_percent")); ok {
 				rem, has = r, true
-			} else if u, ok := w.Value("used_percent").(float64); ok {
+			} else if u, ok := quotaNumber(w.Value("used_percent")); ok {
 				rem, has = math.Max(0, math.Min(100, 100-u)), true
 			}
 			if !has {

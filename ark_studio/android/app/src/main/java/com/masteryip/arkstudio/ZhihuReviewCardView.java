@@ -390,17 +390,20 @@ public final class ZhihuReviewCardView {
         boolean isDecision = SimpleFeedModel.KIND_DECISION.equals(item.kind);
         boolean isQuestion = SimpleFeedModel.KIND_QUESTION.equals(item.kind);
 
+        View primaryActionPill = null;
+        String primaryActionName = "";
         if (canWrite && !item.isSession() && (isApproval || isAccept)) {
             int primaryLabelRes = item.isAutoGroup()
                     ? (isApproval ? R.string.simple_action_approve_all : R.string.review_accept_all)
                     : (isApproval ? R.string.simple_action_approve_short : R.string.simple_action_accept_short);
-            footer.addView(iconActionPill(a, R.drawable.ic_zhihu_upvote,
+            primaryActionPill = iconActionPill(a, R.drawable.ic_zhihu_upvote,
                     a.getString(primaryLabelRes),
                     zhihuBlue(a), zhihuBlueSoft(a), true,
                     com.masteryip.arkstudio.ui.Async.start(a, SimpleFeedDetailActivity.intentWithAction(
                             a, item, isApproval ? SimpleFeedDetailActivity.ACTION_APPROVE
-                                    : SimpleFeedDetailActivity.ACTION_ACCEPT, false))),
-                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
+                                    : SimpleFeedDetailActivity.ACTION_ACCEPT, false)));
+            primaryActionName = "accept";
+            footer.addView(primaryActionPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
             footer.addView(iconActionFlat(a, R.drawable.ic_zhihu_downvote,
                     a.getString(R.string.simple_action_send_back_short),
                     zhihuMuted(a),
@@ -408,12 +411,13 @@ public final class ZhihuReviewCardView {
                             a, item, SimpleFeedDetailActivity.ACTION_SEND_BACK, false))),
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 10, 0));
         } else if (canWrite && !item.isSession() && isDecision) {
-            footer.addView(iconActionPill(a, R.drawable.ic_zhihu_upvote,
+            primaryActionPill = iconActionPill(a, R.drawable.ic_zhihu_upvote,
                     a.getString(R.string.simple_action_decide_short),
                     zhihuBlue(a), zhihuBlueSoft(a), true,
                     com.masteryip.arkstudio.ui.Async.start(a, SimpleFeedDetailActivity.intentWithAction(
-                            a, item, SimpleFeedDetailActivity.ACTION_DECIDE, false))),
-                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 10, 0));
+                            a, item, SimpleFeedDetailActivity.ACTION_DECIDE, false)));
+            primaryActionName = "decide";
+            footer.addView(primaryActionPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 10, 0));
         } else if (canWrite && !item.isSession() && isQuestion) {
             footer.addView(iconActionPill(a, R.drawable.ic_zhihu_reply,
                     a.getString(R.string.simple_action_reply),
@@ -453,7 +457,8 @@ public final class ZhihuReviewCardView {
         footerMeta.setGravity(Gravity.END);
         footer.addView(footerMeta, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
         card.addView(footer, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 9, 0, 0));
-        AutoApprovalUi.attachFeedCard(a, card, footer, authorRow, item, onClick);
+        AutoApprovalUi.attachFeedCard(a, card, footer, authorRow, item, onClick,
+                primaryActionPill, primaryActionName);
 
         card.setTag(new LiveStateHandle(
                 card, null, null, freshBadgeView, badge, commentCountLabel, footerMeta, null, false));

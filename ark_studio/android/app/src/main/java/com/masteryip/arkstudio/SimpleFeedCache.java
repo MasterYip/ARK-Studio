@@ -656,8 +656,9 @@ final class SimpleFeedCache {
         final String pk = projectKeyOf(session);
         final ArkClient bounded = api.copyWithTimeouts(8000, 25000);
         final String pulseScope = PulseWindowStore.currentScope(appContext);
-        Future<JSONObject> boardFut = POOL.submit(() -> bounded.get(PulseWindowStore.boardPath(forceFresh, pulseScope)));
-        Future<JSONObject> bootFut = POOL.submit(() -> bounded.get("/api/bootstrap"));
+        final String boardPath = PulseWindowStore.boardPath(forceFresh, pulseScope);
+        Future<JSONObject> boardFut = POOL.submit(() -> forceFresh ? bounded.getFresh(boardPath) : bounded.get(boardPath));
+        Future<JSONObject> bootFut = POOL.submit(() -> forceFresh ? bounded.getFresh("/api/bootstrap") : bounded.get("/api/bootstrap"));
         Future<JSONObject> meFut = includeMe ? POOL.submit(() -> bounded.get("/api/me")) : null;
         Future<JSONObject> ovFut = includeOverview
                 ? POOL.submit(() -> bounded.get(PulseWindowStore.overviewPath(32, pulseScope))) : null;
@@ -710,9 +711,10 @@ final class SimpleFeedCache {
         }
 
         if (authError != null) throw authError;
+        if (forceFresh && board == null && firstError != null) throw firstError;
         if (board == null && boot == null && firstError != null) throw firstError;
         if (board != null) {
-            overlayNeedsNewFromServer(bounded, board);
+            overlayNeedsNewFromServer(bounded, board, forceFresh);
             applyOptimisticReadOverlay(board);
         }
         List<SimpleFeedModel.ProjectOption> extractedProjects = board != null
@@ -911,6 +913,10 @@ final class SimpleFeedCache {
      * then recomputes {@code counts.new} and {@code totals.new}.
      */
     static void overlayNeedsNewFromServer(ArkClient api, JSONObject board) {
+        overlayNeedsNewFromServer(api, board, false);
+    }
+
+    static void overlayNeedsNewFromServer(ArkClient api, JSONObject board, boolean forceFresh) {
         if (api == null || board == null) return;
         org.json.JSONArray projects = board.optJSONArray("projects");
         if (projects == null || projects.length() == 0) return;
@@ -937,7 +943,8 @@ final class SimpleFeedCache {
         for (String pid : pids) {
             futures.put(pid, submitBackground(() -> {
                 try {
-                    return fast.forProject(pid).get("/api/needs/new");
+                    ArkClient sc = fast.forProject(pid);
+                    return forceFresh ? sc.getFresh("/api/needs/new") : sc.get("/api/needs/new");
                 } catch (Exception ignored) {
                     return null;
                 }

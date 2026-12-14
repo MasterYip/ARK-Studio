@@ -69,7 +69,7 @@ final class EditorReplace {
                             dialog.getButton(-1).setEnabled(false);
                             Async.run(
                                     editor,
-                                    () -> editor.api.post("/api/workspace/replace", request),
+                                    com.masteryip.arkstudio.ui.Async.post(editor.api, "/api/workspace/replace", request),
                                     result -> {
                                         dialog.getButton(-1).setEnabled(true);
                                         if (rows(result.optJSONArray("files")).isEmpty()) {

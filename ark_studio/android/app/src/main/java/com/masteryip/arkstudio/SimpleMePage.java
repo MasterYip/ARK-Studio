@@ -36,7 +36,7 @@ import org.json.JSONObject;
  * 「历史 / 收藏夹」 shortcut bar, glanceable 「看板」 (live Project Monitor),
  * and grouped 「常用设置」 with inline mode/layout toggles (T-0273).
  */
-final class SimpleMePage extends ShellActivity.Page {
+final class SimpleMePage extends ShellActivity.Page implements View.OnClickListener {
     private JSONObject meProfile;
     private JSONObject boardJson;
     private JSONObject overviewJson;
@@ -306,7 +306,7 @@ final class SimpleMePage extends ShellActivity.Page {
         projPill.setEllipsize(TextUtils.TruncateAt.END);
         projPill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 999));
         projPill.setPadding(Ui.dp(a, 10), Ui.dp(a, 6), Ui.dp(a, 10), Ui.dp(a, 6));
-        Ui.clickable(projPill, v -> a.openProjectSwitcher());
+        Ui.clickable(projPill, this);
         row.addView(projPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
 
         card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -341,7 +341,7 @@ final class SimpleMePage extends ShellActivity.Page {
                 blueBg,
                 a.getString(R.string.simple_me_history_title),
                 a.getString(R.string.simple_me_history_sub),
-                v -> a.startActivity(SimpleReviewHistoryActivity.intent(a)));
+                Async.startClick(a, SimpleReviewHistoryActivity.intent(a)));
         LinearLayout.LayoutParams leftLp = Ui.margins(a, 0, Ui.WRAP, 0, 0, 8, 0);
         leftLp.weight = 1f;
         row.addView(historyBtn, leftLp);
@@ -354,7 +354,7 @@ final class SimpleMePage extends ShellActivity.Page {
                 starBg,
                 a.getString(R.string.simple_me_bookmarks_title),
                 a.getString(R.string.simple_me_bookmarks_sub),
-                v -> a.startActivity(SimpleBookmarksActivity.intent(a)));
+                Async.startClick(a, SimpleBookmarksActivity.intent(a)));
         row.addView(bookmarksBtn, Ui.lp(0, Ui.WRAP, 1f));
 
         card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -425,7 +425,7 @@ final class SimpleMePage extends ShellActivity.Page {
         projPill.setEllipsize(TextUtils.TruncateAt.END);
         projPill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 999));
         projPill.setPadding(Ui.dp(a, 9), Ui.dp(a, 4), Ui.dp(a, 9), Ui.dp(a, 4));
-        Ui.clickable(projPill, v -> a.openProjectSwitcher());
+        Ui.clickable(projPill, this);
         header.addView(projPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
 
         card.addView(header, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
@@ -539,42 +539,40 @@ final class SimpleMePage extends ShellActivity.Page {
                 });
 
         // Row 3: 外观与主题 (device-local Light/Dark/System picker — never jumps to WorkspaceSettingsActivity)
-        addNavRow(card,
-                a.getString(R.string.simple_me_appearance),
-                currentThemeLabel(),
-                v -> AppSettingsActivity.showLocalThemePicker(a));
+        addNavRow(card, a.getString(R.string.simple_me_appearance), currentThemeLabel(), this)
+                .setTag("theme");
 
         // Row 3b: 字体大小 (device-local 紧凑 / 偏小 / 标准 / 偏大)
-        addNavRow(card,
-                a.getString(R.string.font_size_label),
-                UiModeStore.fontSizeLabel(a, UiModeStore.getFontSize(a)),
-                v -> UiModeStore.showFontSizePicker(a));
+        addNavRow(card, a.getString(R.string.font_size_label),
+                UiModeStore.fontSizeLabel(a, UiModeStore.getFontSize(a)), this)
+                .setTag("font");
 
         // Row 4: 全部工作台设置 (ONLY row in Simple Mode that opens WorkspaceSettingsActivity)
         addNavRow(card,
                 a.getString(R.string.simple_me_all_settings),
                 "",
-                v -> a.startActivity(WorkspaceSettingsActivity.intent(a, "#/settings")));
+                Async.startClick(a, WorkspaceSettingsActivity.intent(a, "#/settings")));
 
         // Row 5: 消息通知
         boolean notifyOn = Accounts.notificationsEnabled(a) && Notifications.permitted(a);
         addNavRow(card,
                 a.getString(R.string.notify_settings),
                 a.getString(notifyOn ? R.string.notify_state_on : R.string.notify_state_off),
-                v -> a.startActivity(NotifySettingsActivity.intent(a)));
+                Async.startClick(a, NotifySettingsActivity.intent(a)));
 
         // Row 6: 关于与更新 (shows highlighted New vX.Y.Z badge pill when an update is pending)
         String pendingUpdate = com.masteryip.arkstudio.update.Updater.pendingVersionLabel(a);
+        Intent updateIntent = new Intent(a, com.masteryip.arkstudio.update.UpdateActivity.class);
         if (!pendingUpdate.isEmpty()) {
             addNavRowWithBadge(card,
                     a.getString(R.string.update_title),
                     a.getString(R.string.update_badge_new, pendingUpdate),
-                    v -> a.startActivity(new Intent(a, com.masteryip.arkstudio.update.UpdateActivity.class)));
+                    Async.startClick(a, updateIntent));
         } else {
             addNavRow(card,
                     a.getString(R.string.update_title),
                     a.getString(R.string.version_short, BuildConfig.VERSION_NAME),
-                    v -> a.startActivity(new Intent(a, com.masteryip.arkstudio.update.UpdateActivity.class)));
+                    Async.startClick(a, updateIntent));
         }
 
         return card;
@@ -659,7 +657,7 @@ final class SimpleMePage extends ShellActivity.Page {
         return btn;
     }
 
-    private void addNavRow(LinearLayout card, String label, String value, View.OnClickListener open) {
+    private View addNavRow(LinearLayout card, String label, String value, View.OnClickListener open) {
         card.addView(Ui.divider(a));
         LinearLayout row = Ui.row(a);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -674,6 +672,7 @@ final class SimpleMePage extends ShellActivity.Page {
         row.addView(Ui.label(a, "  ›", 19f, Ui.faint(a), false));
         Ui.clickable(row, open);
         card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+        return row;
     }
 
     private void addNavRowWithBadge(LinearLayout card, String label, String badgeText, View.OnClickListener open) {
@@ -713,7 +712,8 @@ final class SimpleMePage extends ShellActivity.Page {
         ((LinearLayout.LayoutParams) switchServer.getLayoutParams()).weight = 1f;
 
         Button signOut = Ui.button(a, a.getString(R.string.sign_out), false, true);
-        signOut.setOnClickListener(v -> confirmSignOut());
+        signOut.setTag("sign_out");
+        signOut.setOnClickListener(this);
         btnRow.addView(signOut, Ui.lp(0, Ui.WRAP, 1f));
         footer.addView(btnRow, Ui.lp(Ui.MATCH, Ui.WRAP));
 
@@ -743,6 +743,15 @@ final class SimpleMePage extends ShellActivity.Page {
         LinearLayout card = Ui.column(a);
         card.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuSurface(a), Ui.border(a), a, 12));
         return card;
+    }
+
+    @Override
+    public void onClick(View v) {
+        Object t = v.getTag();
+        if ("sign_out".equals(t)) confirmSignOut();
+        else if ("theme".equals(t)) AppSettingsActivity.showLocalThemePicker(a);
+        else if ("font".equals(t)) UiModeStore.showFontSizePicker(a);
+        else a.openProjectSwitcher();
     }
 
     private void confirmSignOut() {

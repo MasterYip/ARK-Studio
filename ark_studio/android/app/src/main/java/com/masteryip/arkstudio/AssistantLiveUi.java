@@ -28,6 +28,7 @@ import android.widget.TextView;
 import androidx.core.graphics.ColorUtils;
 
 import com.masteryip.arkstudio.model.AssistantStreamModel;
+import com.masteryip.arkstudio.model.AssistantWindowPolicy;
 import com.masteryip.arkstudio.model.Markdown;
 import com.masteryip.arkstudio.ui.MarkdownView;
 import com.masteryip.arkstudio.ui.Ui;
@@ -755,9 +756,10 @@ final class AssistantLiveUi {
         if (liveAnswerCard != null && liveAnswerCard.getVisibility() != View.VISIBLE) {
             liveAnswerCard.setVisibility(View.VISIBLE);
         }
-        String prepared = Markdown.prepareStreamingMarkdown(SimpleSearchActivity.normalizeAiMarkdown(raw));
+        String safeLive = AssistantWindowPolicy.sanitizeForDisplay(raw, true).text;
+        String prepared = Markdown.prepareStreamingMarkdown(SimpleSearchActivity.normalizeAiMarkdown(safeLive));
         liveAnswerBox.addView(
-                MarkdownView.renderNative(activity, prepared, href -> Links.open(activity, href)),
+                MarkdownView.renderNative(activity, prepared, Links.opener(activity)),
                 Ui.lp(Ui.MATCH, Ui.WRAP));
     }
 

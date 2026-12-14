@@ -96,10 +96,10 @@ final class GraphPhysicsSettings {
                 if (graph == null) graph = base == null ? new JSONObject() : new JSONObject(base.toString());
                 for (int i = 0; i < KEYS.length; i++) if (changed[i]) graph.put(KEYS[i], values[i]);
                 return owner.api.patch("/api/me",new JSONObject().put("prefs",new JSONObject().put("appearance",new JSONObject().put("graph",graph))));
-            },done->owner.reload(),err->{save.setEnabled(true);owner.toastError(err);});
+            },Links.reloadDone(owner),com.masteryip.arkstudio.ui.Async.enableOnFail(save, owner));
         });
         Button open=Ui.button(owner,owner.getString(R.string.web_map),false,false);
-        open.setOnClickListener(v -> owner.startActivity(GraphActivity.map(owner)));
+        open.setOnClickListener(com.masteryip.arkstudio.ui.Async.startClick(owner, GraphActivity.map(owner)));
         owner.content.addView(open);
     }
 }
