@@ -849,7 +849,7 @@ func (a *App) inboxAccept(ctx context.Context, user, userID, id string, choice *
 		// A session the person picked must be theirs in this project; the
 		// proposal's may have gone since (the delivery records that and
 		// leaves an ARK message instead).
-		if _, ok := a.inboxFindSession(ctx, user, projectID, session); !ok && choice != nil && choice.Has("session") {
+		if _, ok := a.inboxFindSessionForExplicit(ctx, user, projectID, session); !ok && choice != nil && choice.Has("session") {
 			return nil, apiErr(400, "That session is not one of yours in this project, or it is closed.", "INBOX_SESSION_INVALID")
 		}
 	}

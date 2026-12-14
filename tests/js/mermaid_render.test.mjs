@@ -240,3 +240,118 @@ test("mermaidNaturalSize: viewBox first, then max-width, whole pixels", () => {
   assert.deepEqual(m.mermaidNaturalSize("0 0 0 0", ""), { width: 800, height: 480 });
   assert.deepEqual(m.mermaidNaturalSize("garbage", null), { width: 800, height: 480 });
 });
+
+test("T-0591: standaloneMermaidSvg handles unclosed HTML <br> in foreignObject and openMermaidPreview lazy-loads lightbox", async () => {
+  const { dom, imports } = await loadDom({ mermaid: fakeMermaid() });
+  const parserCalls = [];
+  const fakeXmlSerializer = class {
+    serializeToString(el) {
+      if (typeof el === "object" && el.__xml) return el.__xml;
+      return `<svg xmlns="http://www.w3.org/2000/svg" width="${el.attributes.width}" height="${el.attributes.height}">${el.inner}</svg>`;
+    }
+  };
+  const fakeDomParser = class {
+    parseFromString(str) {
+      parserCalls.push(str);
+      const hasUnclosedBr = /<br(?:\s[^<>]*)?(?<!\/)>/i.test(str);
+      if (hasUnclosedBr) {
+        return { documentElement: { nodeName: "parsererror" }, querySelector: (s) => (s === "parsererror" ? {} : null) };
+      }
+      const vb = /viewBox="([^"]+)"/.exec(str)?.[1] || "0 0 640 320";
+      const el = {
+        nodeName: "svg",
+        attributes: { viewBox: vb },
+        style: { maxWidth: "", removeProperty() {} },
+        inner: str,
+        getAttribute(k) { return this.attributes[k] ?? null; },
+        setAttribute(k, v) { this.attributes[k] = String(v); },
+      };
+      return { documentElement: el, querySelector: () => null };
+    }
+  };
+  // Re-evaluate standaloneMermaidSvg inside a VM context that has DOMParser + XMLSerializer + window.
+  const opened = [];
+  const context = vm.createContext({
+    document: {
+      documentElement: documentRoot,
+      body: documentRoot,
+      createElement: (tag) => new FakeElement(tag),
+      createElementNS: (_, tag) => new FakeElement(tag),
+      createTextNode: (text) => new FakeText(text),
+      getElementById: () => null,
+      querySelectorAll: () => [],
+    },
+    window: { getSelection: () => "" },
+    DOMParser: fakeDomParser,
+    XMLSerializer: fakeXmlSerializer,
+    Node: FakeNode, URL, Map, Set, WeakSet, Promise, Error, Object, String, Number, Math, Array, JSON, console,
+    setTimeout, clearTimeout, queueMicrotask, encodeURIComponent,
+  });
+  const synthetic = (values) => new vm.SyntheticModule(Object.keys(values), function () {
+    for (const [name, value] of Object.entries(values)) this.setExport(name, value);
+  }, { context });
+  const model = new vm.SourceTextModule(await readFile(new URL("rich-model.js", WEB), "utf8"), { identifier: "rich-model.js", context });
+  await model.link(() => { throw new Error("unexpected"); });
+  await model.evaluate();
+  const stubs = {
+    "./icons.js": { icon: (name) => new FakeElement(`icon-${name}`) },
+    "./i18n.js": { t: (key) => `T:${key}`, locale: () => "en", typeLabel: (x) => x },
+    "./api.js": { authenticatedUrl: (u) => u },
+    "./download-link.js": { saveDownload: () => {} },
+    "./viz.js": { vizBlock: () => new FakeElement("div") },
+    "./rich-html.js": { sanitizeRichHtml: () => null },
+    "./video-preview.js": { attachInlineVideoAutoplay: () => {}, attachVideoPreview: () => {}, tryAutoplayVideo: () => {} },
+    "./markdown.js": { markdownTokens: () => [], markdownInlineTokens: () => [], unitLinkRef: () => "", bareUnitRefs: (s) => [s] },
+    "./graph-core.js": { TYPE_COLORS: {}, typeColor: () => "#000" },
+    "./dark-soft.js": { displayColor: (color) => color },
+  };
+  const domCore = new vm.SourceTextModule(await readFile(new URL("dom-core.js", WEB), "utf8"), { identifier: "dom-core.js", context });
+  await domCore.link((s) => synthetic(stubs[s]));
+  await domCore.evaluate();
+  const dynImports = [];
+  const domMod = new vm.SourceTextModule(await readFile(new URL("dom.js", WEB), "utf8"), {
+    identifier: "dom.js", context,
+    importModuleDynamically: async (spec) => {
+      dynImports.push(spec);
+      if (spec === "./image-viewer.js") {
+        domMod.namespace.registerImageLightbox((opts) => opened.push(opts));
+        const m2 = synthetic({});
+        await m2.link(() => {});
+        await m2.evaluate();
+        return m2;
+      }
+      const m2 = synthetic({ default: fakeMermaid() });
+      await m2.link(() => {});
+      await m2.evaluate();
+      return m2;
+    },
+  });
+  await domMod.link((s) => (s === "./rich-model.js" ? model : s === "./dom-core.js" ? domCore : synthetic(stubs[s])));
+  await domMod.evaluate();
+
+  // 1. HTML-serialized outerHTML with unclosed <br> inside foreignObject recovers cleanly!
+  const htmlSvg = '<svg viewBox="0 0 640 320"><foreignObject><div xmlns="http://www.w3.org/1999/xhtml"><p>Line 1<br>Line 2</p></div></foreignObject></svg>';
+  const fixed = domMod.namespace.standaloneMermaidSvg(htmlSvg);
+  assert.ok(fixed && fixed.includes('width="640"') && fixed.includes('height="320"'), "unclosed <br> must be normalized and parsed cleanly");
+  assert.equal(parserCalls.length, 2, "retried once after normalizing HTML void tags");
+
+  // 2. Live SVG element serialized via XMLSerializer + lazy image-viewer.js loader opens lightbox on click!
+  domMod.namespace.registerImageLightboxLoader(async () => {
+    dynImports.push("./image-viewer.js");
+    domMod.namespace.registerImageLightbox((opts) => opened.push(opts));
+  });
+  const block = domMod.namespace.mermaidBlock("flowchart TD\nA --> B");
+  documentRoot.appendChild(block);
+  domMod.namespace.typesetMermaid(documentRoot);
+  await settle();
+  block.querySelector = (sel) => (sel === "svg" ? { __xml: '<svg viewBox="0 0 400 200"><foreignObject><div xmlns="http://www.w3.org/1999/xhtml"><p>A<br/>B</p></div></foreignObject></svg>' } : null);
+  const clickFn = block.listeners.click?.[0];
+  assert.ok(clickFn, "click listener registered on rendered mermaid block");
+  await clickFn({ currentTarget: block, preventDefault() {}, stopPropagation() {} });
+  assert.ok(dynImports.includes("./image-viewer.js"), "lazy-loaded image-viewer.js when opener not yet registered");
+  assert.equal(opened.length, 1);
+  assert.match(opened[0].src, /^data:image\/svg\+xml;charset=utf-8,/);
+  const appSrc = await readFile(new URL("app.js", WEB), "utf8");
+  assert.match(appSrc, /registerImageLightboxLoader\(\(\)\s*=>\s*import\("\.\/image-viewer\.js"\)\)/);
+  assert.ok(dom && imports);
+});

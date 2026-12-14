@@ -179,3 +179,37 @@ func TestIsSearchMode(t *testing.T) {
 		t.Fatal("expected non-search modes to be false")
 	}
 }
+
+func TestAssistantMetaPersistsAndRefreshesActionProposals(t *testing.T) {
+	store := chat.NewProposalStore()
+	prop := store.Create(chat.ActionProposal{
+		User:    "alice",
+		Project: "prj_1",
+		Method:  "DELETE",
+		Path:    "/api/units/T-0001",
+		Summary: "Delete T-0001",
+	})
+	card := prop.CardObject()
+	res := pyjson.NewObject("harness", "DeepSeek", "suggestions", []any{}, "refresh", false, "reasoning", "",
+		"action_proposals", []any{card})
+	meta, err := assistantMeta(res, pyjson.NewObject())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := meta.Value("action_proposals").([]any)
+	if !ok || len(got) != 1 || pyjson.Str(got[0].(*pyjson.Object).Value("proposal_id")) != prop.ID {
+		t.Fatalf("expected persisted action_proposals in meta, got %s", pyjson.Dumps(meta))
+	}
+
+	// Cancel in store and verify refreshMessageProposals updates the persisted card status.
+	if _, err := store.Cancel(prop.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	h := &Handlers{Proposals: store}
+	msg := pyjson.NewObject("role", "assistant", "content", "Staged.", "meta", meta)
+	h.refreshMessageProposals(msg, "alice")
+	refreshed := meta.Value("action_proposals").([]any)[0].(*pyjson.Object)
+	if pyjson.Str(refreshed.Value("status")) != chat.ProposalStatusCancelled {
+		t.Fatalf("expected refreshed status=cancelled, got %s", pyjson.Dumps(refreshed))
+	}
+}

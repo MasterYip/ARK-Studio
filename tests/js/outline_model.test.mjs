@@ -130,3 +130,36 @@ test("fold and unfold the current section", () => {
   assert.deepEqual([...m.foldAt(items, 0, new Set(["1:A#1"]), false)], ["1:A#1"]);   // before any heading
   assert.deepEqual(m.revealIds(items, 2, new Set(["1:A#1", "2:B#1", "1:D#1"])), ["1:A#1", "2:B#1"]);
 });
+
+test("node outline: ATX headings, fenced code exclusion, and {#slug} anchor markers", () => {
+  assert.equal(m.supportsOutline({ viewer: "node" }), true);
+  const body = [
+    "# Overview {#overview}",
+    "Intro paragraph.",
+    "```markdown",
+    "## Fake heading inside backtick fence {#fake}",
+    "```",
+    "## Architecture Details {#arch-v2} ##",
+    "~~~",
+    "### Fake heading inside tilde fence",
+    "~~~",
+    "### 核心模块 {#核心-1}",
+    "#### Plain Subheading",
+    "###### Deepest",
+  ].join("\n");
+  const items = m.outlineFor(body, { viewer: "node" });
+  assert.deepEqual(
+    items.map((item) => ({ level: item.level, text: item.text, line: item.line, slug: item.slug || "" })),
+    [
+      { level: 1, text: "Overview", line: 1, slug: "overview" },
+      { level: 2, text: "Architecture Details", line: 6, slug: "arch-v2" },
+      { level: 3, text: "核心模块", line: 10, slug: "核心-1" },
+      { level: 4, text: "Plain Subheading", line: 11, slug: "" },
+      { level: 6, text: "Deepest", line: 12, slug: "" },
+    ],
+  );
+  assert.equal("slug" in items[3], false);
+  assert.deepEqual(m.outlineFor("", { viewer: "node" }), []);
+  assert.deepEqual(m.stripHeadingAnchor("Title {#my-id}"), { text: "Title", slug: "my-id" });
+  assert.deepEqual(m.stripHeadingAnchor("Title without anchor"), { text: "Title without anchor", slug: "" });
+});

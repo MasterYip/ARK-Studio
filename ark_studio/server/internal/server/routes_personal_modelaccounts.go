@@ -132,7 +132,7 @@ func (c *reqCtx) usableAccountsFor(d modelaccounts.Data, user, projectID, harnes
 	ownerID := c.personalOwnerID(user)
 	var out []modelaccounts.Account
 	for _, a := range d.Accounts {
-		if (harness == "" || a.Harness == harness) && modelaccounts.AllowedFor(a, ownerID, user, projectID, admin, local) {
+		if (harness == "" || a.Harness == harness) && d.AllowedFor(a, ownerID, user, projectID, admin, local) {
 			out = append(out, a)
 		}
 	}
@@ -141,7 +141,7 @@ func (c *reqCtx) usableAccountsFor(d modelaccounts.Data, user, projectID, harnes
 
 // resolveModelAccountDefault resolves the default model account for actor on
 // platform using unified 2-tier precedence:
-// personal default (when user prefers personal) > project default > personal fallback > server default.
+// personal default (when user prefers personal) > project default > personal fallback; no server level (D-0390).
 func (c *reqCtx) resolveModelAccountDefault(actor, platform string) string {
 	if actor == "" {
 		actor = c.actor()
@@ -152,10 +152,11 @@ func (c *reqCtx) resolveModelAccountDefault(actor, platform string) string {
 	}
 	pid := c.projectIDForAccounts()
 	id := d.ResolveDefault(c.personalOwnerID(actor), pid, platform)
+	usable := c.usableAccounts(d, actor, pid, platform)
 	if id == modelaccounts.AccountServer {
-		return id
+		return id // a project default naming the server's own setup (modelAccountFallback decides)
 	}
-	for _, a := range c.usableAccounts(d, actor, pid, platform) {
+	for _, a := range usable {
 		if a.ID == id {
 			return id
 		}
@@ -194,6 +195,25 @@ func personalAccountLogin(root string, a modelaccounts.Account) modelaccounts.Lo
 	return login
 }
 
+// personalResolutionProjectID picks the project used for effective_resolution
+// on GET /api/personal/model-accounts: the optional ?project=<pid> query param
+// (when readable by caller), else the currently open project if any.
+func (c *reqCtx) personalResolutionProjectID() string {
+	if c.query != nil {
+		if qpid := strings.TrimSpace(c.query.First("project", "")); qpid != "" {
+			if c.app.Auth() == nil {
+				if p, err := c.projectByID(qpid); err == nil && p != nil {
+					return p.ID()
+				}
+			} else if p, err := c.readableProject(qpid, c.actor()); err == nil && p != nil {
+				return p.ID()
+			}
+			return ""
+		}
+	}
+	return c.projectIDForAccounts()
+}
+
 func (c *reqCtx) personalModelAccountsPayload(ownerID string) (*pyjson.Object, error) {
 	d, err := c.app.modelAccountStore().Load(c.ctx)
 	if err != nil {
@@ -209,14 +229,8 @@ func (c *reqCtx) personalModelAccountsPayload(ownerID string) (*pyjson.Object, e
 		if a.EffectiveScope() != modelaccounts.ScopePersonal || a.OwnerUserID != ownerID {
 			continue
 		}
-		login := personalAccountLogin(root, a)
-		ml, _ := modelaccounts.CachedModels(a)
-		item := a.Public().
-			Set("login", login.Public(a)).
-			Set("usage", usagePublic(usage[a.ID])).
-			Set("kind", modelaccounts.Kind(a, login)).
-			Set("is_default", d.PersonalDefault(ownerID, a.Harness) == a.ID).
-			Set("models_info", modelaccounts.ModelsPublic(a, ml))
+		item := c.enrichAccountDTO(d, a, root, usage, nil, true).
+			Set("is_default", d.PersonalDefault(ownerID, a.Harness) == a.ID)
 		accounts = append(accounts, item)
 	}
 	defaults := pyjson.NewObject()
@@ -228,13 +242,16 @@ func (c *reqCtx) personalModelAccountsPayload(ownerID string) (*pyjson.Object, e
 		harnesses = append(harnesses, h)
 		info = append(info, modelaccounts.SpecPublic(h))
 	}
+	pid := c.personalResolutionProjectID()
 	return pyjson.NewObject(
 		"accounts", accounts,
 		"defaults", defaults,
 		"prefer_personal", d.PrefersPersonal(ownerID),
+		"effective_resolution", c.effectiveResolutionPublic(d, c.actor(), pid),
 		"harnesses", harnesses,
 		"harness_info", info,
 		"owner_user_id", ownerID,
+		"proxy", d.Proxy,
 	), nil
 }
 
@@ -475,6 +492,10 @@ func (c *reqCtx) personalModelAccountPatch(m []string) error {
 	if err != nil {
 		return modelAccountErr(err)
 	}
+	modelaccounts.ForgetModels(id)
+	if updated.BaseURL != a.BaseURL || updated.KeyKind != a.KeyKind || updated.APIKeyHint != a.APIKeyHint {
+		modelaccounts.ForgetQuota(modelaccounts.QuotaKey(a.Harness, a.ID))
+	}
 	return c.okPersonalModelAccount(ownerID, id)
 }
 
@@ -508,6 +529,7 @@ func (c *reqCtx) personalModelAccountDelete(m []string) error {
 		}); err != nil {
 		return modelAccountErr(err)
 	}
+	c.closeScopedLoginShells(personalModelAccountShellID(ownerID, id))
 	modelaccounts.ForgetModels(id)
 	modelaccounts.ForgetQuota(id)
 	modelaccounts.NoteCooldown(id, time.Time{})

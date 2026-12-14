@@ -8,6 +8,7 @@ package com.masteryip.arkstudio.model;
 import static org.junit.Assert.*;
 
 import com.masteryip.arkstudio.model.feed.FeedMediaExtractor;
+import com.masteryip.arkstudio.model.feed.FeedResearchLines;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -21,6 +22,40 @@ import java.util.Set;
 
 /** JVM unit tests for T-0273 {@link SimpleFeedModel} (Zhihu reading feed & strict click routing). */
 public class SimpleFeedModelTest {
+
+    // T-0583: FeedItem.branches = rawItem.branches, falling back to branch: tags; groups union members.
+    @Test
+    public void feedItemBranchesParseApiFieldThenTagsFallback() throws Exception {
+        JSONObject proj = new JSONObject().put("id", "p1").put("name", "Lab");
+        SimpleFeedModel.FeedItem api = SimpleFeedModel.fromBoardItem(proj, new JSONObject()
+                .put("uid", "N-1").put("type", "note").put("title", "A")
+                .put("branches", new JSONArray().put("rp1").put("rp1/ce37"))
+                .put("tags", new JSONArray().put("branch:rp1").put("branch:intact").put("misc")), "assigned");
+        assertEquals(Arrays.asList("rp1", "rp1/ce37", "intact"), api.branches);
+        assertEquals("rp1  +2", FeedResearchLines.pillLabel(api.branches));
+
+        SimpleFeedModel.FeedItem tagsOnly = SimpleFeedModel.fromBoardItem(proj, new JSONObject()
+                .put("uid", "N-2").put("type", "note").put("title", "B")
+                .put("tags", new JSONArray().put("Branch: sgpc").put("topic:x")), "assigned");
+        assertEquals(Collections.singletonList("sgpc"), tagsOnly.branches);
+        assertEquals("sgpc", FeedResearchLines.pillLabel(tagsOnly.branches));
+
+        SimpleFeedModel.FeedItem none = SimpleFeedModel.fromBoardItem(proj, new JSONObject()
+                .put("uid", "N-3").put("type", "note").put("title", "C").put("tags", new JSONArray().put("misc")), "assigned");
+        assertTrue(none.branches.isEmpty());
+        assertEquals("", FeedResearchLines.pillLabel(none.branches));
+        assertTrue(makeUnit("N-4", "p1", "node", false).branches.isEmpty()); // null rawItem
+
+        SimpleFeedModel.FeedItem group = SimpleFeedModel.fromBoardItem(proj, new JSONObject()
+                .put("id", "rg-1").put("kind", "review_group").put("title", "G")
+                .put("members", new JSONArray()
+                        .put(new JSONObject().put("uid", "T-1").put("branches", new JSONArray().put("x")))
+                        .put(new JSONObject().put("uid", "T-2").put("tags", new JSONArray().put("branch:y").put("branch:x")))), "review");
+        assertEquals(Arrays.asList("x", "y"), group.branches);
+        assertEquals(Arrays.asList("a", "b"), FeedResearchLines.forDetail(
+                new JSONObject().put("tags", new JSONArray().put("branch:a")),
+                new JSONObject().put("branches", new JSONArray().put("a").put("b")), null));
+    }
 
     @Test
     public void parseBoardAggregatesAcrossProjectsAndRoutesTargetsStrictly() throws Exception {

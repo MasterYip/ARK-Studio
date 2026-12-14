@@ -11,6 +11,7 @@ import { h } from "./dom.js";
 import { icon } from "./icons.js";
 import { t } from "./i18n.js";
 import { initialFolded, loadFolded, nodeState, saveFolded, toggleFold, toggleTarget, visibleRows } from "./tag-tree-model.js";
+import { preserveLineFoldScroll } from "./line-fold-scroll.js";
 
 /**
  * tagTree({ roots, isOn, onToggle, foldKey, all, extra, rowMenu, prefix })
@@ -44,10 +45,16 @@ export function tagTree({ roots = [], isOn, onToggle, foldKey = "", all = null, 
       dataset: { focusKey: `tree-fold:${foldKey}:${item.path}` },
       onclick: (event) => {
         event.preventDefault();
+        const rowEl = event.currentTarget?.closest?.(".tag-tree-row") || null;
         folded = toggleFold(folded, item.path);
         if (foldKey) saveFolded(foldKey, folded);
-        paint();
-        [...host.querySelectorAll(".tag-tree-fold")].find((button) => button.closest(".tag-tree-row")?.dataset.path === item.path)?.focus();
+        preserveLineFoldScroll({
+          anchorEl: rowEl,
+          containerEl: host,
+          rerender: paint,
+          findAnchorAfter: () => [...host.querySelectorAll(".tag-tree-row")].find((r) => r.dataset.path === item.path) || null,
+        });
+        [...host.querySelectorAll(".tag-tree-fold")].find((button) => button.closest(".tag-tree-row")?.dataset.path === item.path)?.focus({ preventScroll: true });
       },
     }, icon("chevronRight", "sm")) : h("span", { class: "tag-tree-fold-gap", "aria-hidden": "true" });
     const toggle = () => {

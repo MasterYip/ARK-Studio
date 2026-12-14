@@ -63,38 +63,4 @@ final class AssistantMessageBuilders {
             }
         } catch (JSONException ignored) {}
     }
-
-    static JSONObject buildPartialAssistantFallback(
-            CharSequence answer,
-            CharSequence reasoning,
-            JSONObject harness,
-            Collection<JSONObject> steps,
-            boolean interrupted,
-            ApiException error) {
-        if (answer.length() == 0 && reasoning.length() == 0 && (steps == null || steps.isEmpty())) {
-            return null;
-        }
-        JSONObject msg = new JSONObject();
-        try {
-            msg.put("role", "assistant");
-            msg.put("content", answer.toString());
-            JSONObject meta = new JSONObject();
-            if (interrupted) {
-                meta.put("interrupted", true);
-            } else if (error != null && error.getMessage() != null && !error.getMessage().trim().isEmpty()) {
-                meta.put("error", error.getMessage().trim());
-            }
-            if (reasoning.length() > 0) meta.put("reasoning", reasoning.toString());
-            if (harness != null && !harness.optString("label").isEmpty()) {
-                meta.put("harness", harness.optString("label"));
-            }
-            msg.put("meta", meta);
-            if (steps != null && !steps.isEmpty()) {
-                JSONArray tools = new JSONArray();
-                for (JSONObject s : steps) tools.put(s);
-                msg.put("tools", tools);
-            }
-        } catch (JSONException ignored) {}
-        return msg;
-    }
 }

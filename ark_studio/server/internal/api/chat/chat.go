@@ -57,6 +57,10 @@ type Handlers struct {
 	// Sessions builds the authorized Agent Session bridge for one request (optional).
 	// ctx is the execution context (detached runCtx for streaming runs).
 	Sessions func(ctx context.Context, c api.Ctx, p *project.Project) chat.SessionBridge
+	// API builds the tiered in-process ARK API bridge for one request (optional; T-0582).
+	API func(ctx context.Context, c api.Ctx, p *project.Project) chat.APIBridge
+	// Proposals is the server's Tier 2 confirmation proposal store (optional; T-0582).
+	Proposals *chat.ProposalStore
 	// Who builds the write-attribution resolver bound to ctx (optional; falls back to c.Who(p)).
 	Who func(ctx context.Context, c api.Ctx, p *project.Project) store.Who
 	// Runs tracks live /api/chat/stream executions for Detached execution, Stop & Steer (T-0397/T-0415).
@@ -147,6 +151,7 @@ func (h *Handlers) chatGet(c api.Ctx, path string) error {
 		if content := m.Value("content"); pyjson.Truthy(content) {
 			m.Set("content", chat.CleanMessage(pyjson.Str(content)))
 		}
+		h.refreshMessageProposals(m, who)
 		list[i] = m
 	}
 	config, err := h.Effective(c)
@@ -226,42 +231,24 @@ func (h *Handlers) chatEnv(runCtx context.Context, c api.Ctx, p *project.Project
 	if h.Sessions != nil {
 		sess = h.Sessions(runCtx, c, p)
 	}
+	var apiBridge chat.APIBridge
+	if h.API != nil {
+		apiBridge = h.API(runCtx, c, p)
+	}
 	whoResolver := c.Who(p)
 	if h.Who != nil {
 		whoResolver = h.Who(runCtx, c, p)
 	}
+	agentTok := ""
+	if h.LocalMode && h.AgentToken != nil {
+		agentTok = h.AgentToken()
+	}
 	return &chat.Env{Ctx: runCtx, Store: p.Store, ProjectID: p.ID(), ProjectName: p.Name(), ProjectPath: p.Path, Config: config,
-		Infohub: hub, AgentToken: h.AgentToken(), BaseURL: baseURL, HistoryUser: &who, HistoryLegacy: h.LocalMode,
+		Infohub: hub, AgentToken: agentTok, MultiUser: !h.LocalMode, BaseURL: baseURL, HistoryUser: &who, HistoryLegacy: h.LocalMode,
 		HistoryLoader: func(ctx context.Context, limit int) ([]*pyjson.Object, error) {
 			return h.loadChatHistory(ctx, p, who, limit)
 		},
-		Who: whoResolver, Scope: scope, Docs: docs, Sessions: sess}
-}
-
-// assistantMeta is the meta of the stored assistant reply.
-func assistantMeta(result, config *pyjson.Object) (*pyjson.Object, error) {
-	harness := result.Value("harness")
-	if !pyjson.Truthy(harness) {
-		status, err := chat.HarnessStatus(config)
-		if err != nil {
-			return nil, err
-		}
-		harness = status.Value("label")
-	}
-	sugg := result.Value("suggestions")
-	if !pyjson.Truthy(sugg) {
-		sugg = []any{}
-	}
-	reasoning := result.Value("reasoning")
-	if !pyjson.Truthy(reasoning) {
-		reasoning = ""
-	}
-	meta := pyjson.NewObject("harness", harness, "suggestions", sugg, "refresh", pyjson.Truthy(result.Value("refresh")),
-		"reasoning", reasoning)
-	if actions, ok := result.Value("ui_actions").([]any); ok && len(actions) > 0 {
-		meta.Set("ui_actions", actions)
-	}
-	return meta, nil
+		Who: whoResolver, Scope: scope, Docs: docs, Sessions: sess, API: apiBridge}
 }
 
 func toolsOf(result *pyjson.Object) []any {
@@ -273,7 +260,7 @@ func toolsOf(result *pyjson.Object) []any {
 
 // chatSend is App.chat_send (POST /api/chat).
 func (h *Handlers) chatSend(c api.Ctx, body *pyjson.Object) error {
-	p, err := c.Require("write")
+	p, err := c.Require("read")
 	if err != nil {
 		return err
 	}
@@ -507,7 +494,7 @@ func (h *Handlers) Stream(c api.Ctx) error {
 		}
 		return nil
 	}
-	p, err := c.Require("write")
+	p, err := c.Require("read")
 	if err != nil {
 		writeLine, stopPing := startNDJSONWriter(c)
 		defer stopPing()
@@ -644,6 +631,8 @@ func (h *Handlers) chatEphemeralStream(c api.Ctx, body *pyjson.Object, baseURL s
 	env.SearchMode = isSearchMode(body)
 	if env.SearchMode {
 		env.SearchQuery = searchQueryFromBody(body)
+		env.API = nil
+		env.Sessions = nil
 	}
 	result, err := env.Stream(message, emit)
 	if err != nil {
@@ -677,7 +666,7 @@ func (h *Handlers) chatEphemeralStream(c api.Ctx, body *pyjson.Object, baseURL s
 
 // Stop cancels the caller's active /api/chat/stream turn (POST /api/chat/stop).
 func (h *Handlers) Stop(c api.Ctx, body *pyjson.Object) error {
-	if _, err := c.Require("write"); err != nil {
+	if _, err := c.Require("read"); err != nil {
 		return err
 	}
 	streamID := ""
@@ -694,7 +683,7 @@ func (h *Handlers) Stop(c api.Ctx, body *pyjson.Object) error {
 // Steer injects a mid-turn follow-up message (with optional image/file attachments)
 // into the caller's active /api/chat/stream turn (POST /api/chat/steer).
 func (h *Handlers) Steer(c api.Ctx, body *pyjson.Object) error {
-	p, err := c.Require("write")
+	p, err := c.Require("read")
 	if err != nil {
 		return err
 	}

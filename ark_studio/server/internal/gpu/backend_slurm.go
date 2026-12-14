@@ -7,6 +7,7 @@ package gpu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -527,7 +528,14 @@ func (b *slurmBackend) Cancel(ctx context.Context, server, job, _ *pyjson.Object
 	if !validSlurmID(extID) {
 		return nil
 	}
-	b.runCmd(ctx, server, "scancel "+ShlexQuote(extID), 15)
+	res := b.runCmd(ctx, server, "scancel "+ShlexQuote(extID), 15)
+	if !res.OK() {
+		msg := res.Message
+		if msg == "" {
+			msg = "scancel failed"
+		}
+		return errors.New(msg)
+	}
 	return nil
 }
 

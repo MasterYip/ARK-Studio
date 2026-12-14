@@ -21,24 +21,24 @@ func TestSwitchPolicyAndCandidates(t *testing.T) {
 	if err != nil || p.Mode != SwitchAuto || strings.Join(p.Order, ",") != "ma_bbbbbb,server" {
 		t.Fatalf("clean: %+v %v", p, err)
 	}
-	d := Data{Accounts: []Account{{ID: "ma_aaaaaa", Harness: "codex"}, {ID: "ma_bbbbbb", Harness: "codex"},
-		{ID: "ma_cccccc", Harness: "codex"}, {ID: "ma_dddddd", Harness: "claude"}}}
-	if got := d.SwitchFor("codex"); got.Mode != SwitchAsk || got.NewSessions != "" {
+	d := Data{Accounts: []Account{{ID: "ma_aaaaaa", Harness: "dsh"}, {ID: "ma_bbbbbb", Harness: "dsh"},
+		{ID: "ma_cccccc", Harness: "dsh"}, {ID: "ma_dddddd", Harness: "cursor"}}}
+	if got := d.SwitchFor("dsh"); got.Mode != SwitchAsk || got.NewSessions != "" {
 		t.Fatalf("default ask: %+v", got)
 	}
 	d.SwitchDefault = SwitchPolicy{Mode: SwitchNever, NewSessions: PickLeastUsed}
-	d.Switching = map[string]SwitchPolicy{"codex": {Mode: SwitchAuto, Order: []string{"ma_cccccc", "ma_dddddd"}, Exclude: []string{"ma_aaaaaa"}}}
-	if got := d.SwitchFor("codex"); got.Mode != SwitchAuto || got.NewSessions != PickLeastUsed {
+	d.Switching = map[string]SwitchPolicy{"dsh": {Mode: SwitchAuto, Order: []string{"ma_cccccc", "ma_dddddd"}, Exclude: []string{"ma_aaaaaa"}}}
+	if got := d.SwitchFor("dsh"); got.Mode != SwitchAuto || got.NewSessions != PickLeastUsed {
 		t.Fatalf("own mode, inherited pick: %+v", got)
 	}
-	if got := d.SwitchFor("claude"); got.Mode != SwitchNever {
+	if got := d.SwitchFor("cursor"); got.Mode != SwitchNever {
 		t.Fatalf("server-wide default: %+v", got)
 	}
-	// The order first (another harness's id ignored), the rest as added, excluded ones out.
-	if got := strings.Join(d.Candidates("codex"), ","); got != "ma_cccccc,server,ma_bbbbbb" {
+	// A key-only harness (the server's own setup is a candidate).  The order first (another harness's id ignored), the rest as added, excluded ones out.
+	if got := strings.Join(d.Candidates("dsh"), ","); got != "ma_cccccc,server,ma_bbbbbb" {
 		t.Fatalf("candidates: %s", got)
 	}
-	c := d.Candidates("codex")
+	c := d.Candidates("dsh")
 	if got := NextAfter(c, "ma_cccccc", nil, nil); got != "server" {
 		t.Fatalf("next: %s", got)
 	}
@@ -55,7 +55,7 @@ func TestSwitchPolicyAndCandidates(t *testing.T) {
 		t.Fatalf("all tried: %s", got)
 	}
 	d.Forget("ma_cccccc")
-	if got := d.Switching["codex"]; len(got.Order) != 1 || got.Order[0] != "ma_dddddd" {
+	if got := d.Switching["dsh"]; len(got.Order) != 1 || got.Order[0] != "ma_dddddd" {
 		t.Fatalf("forget drops it from the order: %+v", got)
 	}
 }
@@ -162,5 +162,59 @@ func TestRefreshQuota(t *testing.T) {
 	AgyUsage = func(dir, proxy string, direct bool) ([]byte, string) { return nil, "not signed in" }
 	if q := RefreshQuota("ma_quota02", "", "", false); q.Limits != nil || q.Error != "not signed in" {
 		t.Fatalf("error: %+v", q)
+	}
+}
+
+func TestRefreshQuotaMultiGroupPartialDoesNotCooldownAndClearsStale(t *testing.T) {
+	old := AgyUsage
+	defer func() {
+		AgyUsage = old
+		NoteCooldown("ma_quota_mg", time.Time{})
+	}()
+
+	// Pre-seed a bogus stale cooldown (e.g. from the old bug picking Gemini 7d's reset).
+	NoteCooldown("ma_quota_mg", time.Date(2099, 12, 20, 6, 32, 0, 0, time.UTC))
+
+	AgyUsage = func(dir, proxy string, direct bool) ([]byte, string) {
+		return []byte(`{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[` +
+			`{"name":"Gemini Models","buckets":[` +
+			`{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.86,"reset_time":"2099-12-20T06:32:00Z"},` +
+			`{"id":"gemini-5h","window":"5h","remaining_fraction":0.92,"reset_time":"2099-12-13T18:17:00Z"}]},` +
+			`{"name":"Claude and GPT models","buckets":[` +
+			`{"id":"3p-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2099-12-16T02:40:00Z"},` +
+			`{"id":"3p-5h","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}`), ""
+	}
+	q := RefreshQuota("ma_quota_mg", "/acct", "", false)
+	if q.Limits == nil || q.Limits.Value("status") != "allowed_warning" {
+		t.Fatalf("expected allowed_warning for partial exhaustion, got %s", pyjson.Dumps(q.Limits))
+	}
+	if until := CooldownUntil("ma_quota_mg"); !until.IsZero() {
+		t.Fatalf("partial multi-group exhaustion must clear stale cooldown, got %v", until)
+	}
+	sum := SummarizeQuota(q, CooldownUntil("ma_quota_mg"))
+	if sum.Health != QuotaHealthWarn || sum.ShortLabel != "86%" {
+		t.Fatalf("expected warn / 86%% summary for partial exhaustion, got %+v", sum)
+	}
+
+	// When EVERY group is exhausted, cooldown is set to the EARLIEST group reset (2099-12-16, not 2099-12-20).
+	ForgetQuota("ma_quota_mg")
+	AgyUsage = func(dir, proxy string, direct bool) ([]byte, string) {
+		return []byte(`{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[` +
+			`{"name":"Gemini Models","buckets":[` +
+			`{"id":"gemini-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2099-12-20T06:32:00Z"}]},` +
+			`{"name":"Claude and GPT models","buckets":[` +
+			`{"id":"3p-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2099-12-16T02:40:00Z"}]}]}}}`), ""
+	}
+	qFull := RefreshQuota("ma_quota_mg", "/acct", "", false)
+	if qFull.Limits == nil || qFull.Limits.Value("status") != "rejected" {
+		t.Fatalf("expected rejected when all groups exhausted, got %s", pyjson.Dumps(qFull.Limits))
+	}
+	until := CooldownUntil("ma_quota_mg")
+	if until.Year() != 2099 || until.Month() != time.December || until.Day() != 16 {
+		t.Fatalf("expected earliest group reset 2099-12-16, got %v", until)
+	}
+	sumFull := SummarizeQuota(qFull, until)
+	if sumFull.Health != QuotaHealthExhausted || sumFull.ShortLabel != "0%" {
+		t.Fatalf("expected exhausted / 0%% summary when all groups exhausted, got %+v", sumFull)
 	}
 }

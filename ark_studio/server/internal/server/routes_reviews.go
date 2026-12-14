@@ -144,16 +144,28 @@ func (c *reqCtx) reviewsPost(path string) error {
 	}
 	switch {
 	case reReviews.MatchString(path):
-		return c.reviewReply(s.CreateReviewGroup(c.ctx, body, c.writer))
+		g, err := s.CreateReviewGroup(c.ctx, body, c.writer)
+		if err == nil {
+			c.app.onReviewGroupSubmitted(p, g, c.actor())
+		}
+		return c.reviewReply(g, err)
 	case reReviewDecide.MatchString(path):
-		return c.reviewReply(s.DecideReviewGroup(c.ctx, reReviewDecide.FindStringSubmatch(path)[1], body, c.actor(), c.writer, c.who(p)))
+		g, err := s.DecideReviewGroup(c.ctx, reReviewDecide.FindStringSubmatch(path)[1], body, c.actor(), c.writer, c.who(p))
+		if err == nil && c.app.AutoApprove != nil {
+			c.app.AutoApprove.ResetConsecutive(p.Path)
+		}
+		return c.reviewReply(g, err)
 	case reReviewComments.MatchString(path):
 		return c.reviewReply(s.AddReviewGroupComment(c.ctx, reReviewComments.FindStringSubmatch(path)[1], body.Value("body"), c.actor(), c.writer))
 	case reReviewResolve.MatchString(path):
 		m := reReviewResolve.FindStringSubmatch(path)
 		return c.reviewResolve(s, m[1], m[2], body, c.writer)
 	case reReview.MatchString(path):
-		return c.reviewReply(s.UpdateReviewGroup(c.ctx, reReview.FindStringSubmatch(path)[1], body, c.writer))
+		g, err := s.UpdateReviewGroup(c.ctx, reReview.FindStringSubmatch(path)[1], body, c.writer)
+		if err == nil {
+			c.app.onReviewGroupSubmitted(p, g, c.actor())
+		}
+		return c.reviewReply(g, err)
 	}
 	return apiErr(404, "Unknown endpoint: "+path, "")
 }
@@ -204,7 +216,11 @@ func (c *reqCtx) agentReviewsPost(p *project.Project, path string, body *pyjson.
 	s := p.Store
 	switch {
 	case reAgentReviews.MatchString(path):
-		return true, c.reviewReply(s.CreateReviewGroup(c.ctx, body, actor))
+		g, err := s.CreateReviewGroup(c.ctx, body, actor)
+		if err == nil {
+			c.app.onReviewGroupSubmitted(p, g, c.actor())
+		}
+		return true, c.reviewReply(g, err)
 	case reAgentReviewCmts.MatchString(path):
 		return true, c.reviewReply(s.AddReviewGroupComment(c.ctx, reAgentReviewCmts.FindStringSubmatch(path)[1], body.Value("body"), "", agentActor(actor)))
 	case reAgentReviewSolved.MatchString(path):
@@ -214,7 +230,11 @@ func (c *reqCtx) agentReviewsPost(p *project.Project, path string, body *pyjson.
 		if v, ok := body.Get("action"); ok && v != nil {
 			return true, apiErr(403, "only a person accepts or sends back a review group", "")
 		}
-		return true, c.reviewReply(s.UpdateReviewGroup(c.ctx, reAgentReview.FindStringSubmatch(path)[1], body, actor))
+		g, err := s.UpdateReviewGroup(c.ctx, reAgentReview.FindStringSubmatch(path)[1], body, actor)
+		if err == nil {
+			c.app.onReviewGroupSubmitted(p, g, c.actor())
+		}
+		return true, c.reviewReply(g, err)
 	}
 	return false, nil
 }

@@ -135,6 +135,7 @@ func (c *reqCtx) storePost(path string, body *pyjson.Object, actor string) (bool
 			return true, err
 		}
 		invalidateBoardCache()
+		c.app.onUnitNeedsReview(p, unit, c.actor())
 		out = pyjson.NewObject("unit", unit)
 	case "/api/links":
 		out, err = s.CreateLink(c.ctx, body.Value("source"), body.Value("target"),
@@ -230,6 +231,11 @@ func (c *reqCtx) storePatch(p *project.Project, path string, body *pyjson.Object
 			return true, err
 		}
 		invalidateBoardCache()
+		if pyjson.Str(unit.Value("status")) == "review" {
+			c.app.onUnitNeedsReview(p, unit, c.actor())
+		} else if !store.IsAgentActor(actor) && c.app.AutoApprove != nil {
+			c.app.AutoApprove.ResetConsecutive(p.Path)
+		}
 		out = pyjson.NewObject("unit", unit)
 		if ownerWarn != "" {
 			out.Set("ownership_warning", ownerWarn)

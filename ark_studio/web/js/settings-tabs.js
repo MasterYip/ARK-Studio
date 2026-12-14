@@ -27,14 +27,13 @@ export const SETTINGS_TABS = [
   { id: "common", scope: "home", sections: ["common"] },
   // Personal
   { id: "profile", scope: "personal", sections: ["profile", "account", "environment"] },
-  { id: "personalAgents", scope: "personal", sections: ["personalAgents"] },
+  { id: "personalAgents", scope: "personal", sections: ["personalAgents", "sessionDefaults", "assistant", "personalAgentRules"] },
   // Appearance and graphs are yours (N-0004 second round): a project's old
   // palette and graph values only fill in what you have not set.
   { id: "display", scope: "personal", sections: ["display", "uiTheme", "homeFilter"] },
   { id: "graphs", scope: "personal", sections: ["graph"] },
   { id: "notifications", scope: "personal", sections: ["notifications", "othersReviews"] },
   { id: "input", scope: "personal", sections: ["shortcuts", "guidance", "experimental"] },
-  { id: "plugins", scope: "personal", sections: ["plugins"] },
   { id: "projects", scope: "personal", sections: ["myProjects"] },
   { id: "tokens", scope: "personal", sections: ["agentAccess"] },
   { id: "mobile", scope: "personal", sections: ["mobile"] },
@@ -42,8 +41,7 @@ export const SETTINGS_TABS = [
   { id: "projectInfo", scope: "project", sections: ["projectInfo", "archiveProject", "deleteProject"] },
   { id: "lines", scope: "project", sections: ["lines", "markers"] },
   { id: "schedules", scope: "project", sections: ["schedules"] },
-  { id: "agents", scope: "project", sections: ["projectAgents", "projectModelAccounts", "projectAssistant", "agentRules", "skills", "worktrees"],
-    mine: ["sessionDefaults", "localWorker", "assistant", "personalAgentRules"] },
+  { id: "agents", scope: "project", sections: ["projectAgents", "projectModelAccounts", "projectAssistant", "autoApproval", "agentRules", "skills", "worktrees"] },
   { id: "data", scope: "project", sections: ["data", "sessionUploads", "blackbox"] },
   { id: "trash", scope: "project", sections: ["trash"] },
   { id: "members", scope: "project", sections: ["members"] },
@@ -51,17 +49,17 @@ export const SETTINGS_TABS = [
   // Admin: organization, then server
   { id: "admin", scope: "admin", sections: ["admin", "inviteSignup"] },
   { id: "storage", scope: "admin", sections: ["projectStorage", "allProjects"] },
-  // Server status: the dependency check and the read-only server values.
-  { id: "health", scope: "admin", sections: ["health", "serverEnv", "globalAssistant"] },
+  // Server status: the dependency check, server environment, terminal switch, and global Assistant.
+  { id: "health", scope: "admin", sections: ["health", "serverEnv", "serverTerminal", "globalAssistant"] },
   // Agent providers: the CLIs found on the server and the model accounts (D-0064).
   { id: "providers", scope: "admin", sections: ["providers"] },
   { id: "gpu", scope: "admin", sections: ["gpu"] },
-  // A personal ARK as a small server: accounts and the internet (remote-access-panel.js).
-  { id: "remoteAccess", scope: "admin", sections: ["remoteAccess"] },
-  { id: "tunnel", scope: "admin", sections: ["tunnel"] },
+  // A personal ARK as a small server: accounts and Cloudflare Tunnel unified (remote-access-panel.js + mobile-tunnel-panel.js).
+  { id: "remoteAccess", scope: "admin", sections: ["remoteAccess", "tunnel"] },
   // This device
   { id: "app", scope: "device", sections: ["app"] },
-  { id: "browser", scope: "device", sections: ["notifyPermission", "cache", "remote"] },
+  { id: "browser", scope: "device", sections: ["notifyPermission", "cache", "localWorker", "remote"] },
+  { id: "plugins", scope: "device", sections: ["plugins"] },
   // Below the scopes
   { id: "about", scope: "about", sections: ["about"] },
 ];
@@ -90,6 +88,7 @@ export const SIMPLE_SETTINGS_TAB_IDS = new Set([
 ]);
 
 export const SIMPLE_HIDDEN_SECTION_IDS = new Set([
+  "autoApproval",
   "agentRules",
   "personalAgentRules",
   "skills",
@@ -110,7 +109,7 @@ export const GRAPH_SECTION = "graph";
 
 // Ids that no longer exist, and the id they open now.  "access" held pairing
 // (Personal › Phone) and session uploads; "overview" was the first screen
-// (now Common); T-0185 had "personalAI" (now Project › Agents › Just me),
+// (now Common); T-0185 had "personalAI" (now Personal › My coding agents),
 // "serverAssistant" (now part of Server status) and "browserTheme" (the
 // theme is a personal setting).
 const LEGACY_IDS = {
@@ -133,7 +132,7 @@ const LEGACY_SCOPES = { org: "admin", server: "admin", overview: "personal" };
 // never need a project permission.
 export const SECTION_PERMISSION = {
   projectInfo: "admin", markers: "admin", lines: "write", schedules: "admin",
-  projectAgents: "admin", projectModelAccounts: "admin", agentRules: "admin", projectAssistant: "admin", worktrees: "admin",
+  projectAgents: "admin", projectModelAccounts: "admin", agentRules: "admin", projectAssistant: "admin", autoApproval: "admin", worktrees: "admin",
   sessionUploads: "admin", blackbox: "admin", archiveProject: "admin", deleteProject: "admin",
   trash: "write", members: "admin",
 };
@@ -141,7 +140,7 @@ export const SECTION_PERMISSION = {
 const SECTION_CAPABILITY = {
   projectInfo: "manage_project", markers: "manage_project", schedules: "manage_project",
   projectAgents: "manage_project", projectModelAccounts: "manage_project", agentRules: "manage_project",
-  projectAssistant: "manage_project", worktrees: "manage_project", sessionUploads: "manage_project",
+  projectAssistant: "manage_project", autoApproval: "manage_project", worktrees: "manage_project", sessionUploads: "manage_project",
   blackbox: "manage_project",
   lines: "edit_graph", trash: "edit_graph", members: "manage_members",
 };

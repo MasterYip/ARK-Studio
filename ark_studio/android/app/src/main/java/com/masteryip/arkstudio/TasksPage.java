@@ -484,10 +484,10 @@ final class TasksPage extends ShellActivity.Page {
         title.setEllipsize(TextUtils.TruncateAt.END);
         card.addView(title);
         card.setMinimumHeight(dp(44));
-        Ui.clickable(card, v -> a.startActivity(TaskActivity.intent(a, uid)));
+        Ui.clickable(card, com.masteryip.arkstudio.ui.Async.startClick(a, TaskActivity.intent(a, uid)));
         NodeMenu.attach(a, card, task);
         if (!a.session.isReadOnly()) {
-            id.setOnClickListener(v -> a.startActivity(TaskActivity.intent(a, uid)));
+            id.setOnClickListener(com.masteryip.arkstudio.ui.Async.startClick(a, TaskActivity.intent(a, uid)));
             id.setOnLongClickListener(v -> card.startDragAndDrop(android.content.ClipData.newPlainText("uid", uid),
                     new View.DragShadowBuilder(card), task, 0));
         }

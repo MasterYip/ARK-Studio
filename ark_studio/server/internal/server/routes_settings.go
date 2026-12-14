@@ -9,6 +9,7 @@ package server
 
 import (
 	"errors"
+	"strings"
 
 	"arkstudio/go/internal/platform/pyerr"
 
@@ -122,7 +123,8 @@ func (c *reqCtx) assistantConfig() (*pyjson.Object, error) {
 	}
 	config := pyjson.NewObject("configured", hasKey, "base_url", resolved.Value("base_url"),
 		"model", resolved.Value("model"), "reasoning_effort", resolved.Value("reasoning_effort"),
-		"timeout", resolved.Value("timeout"), "has_key", hasKey,
+		"timeout", resolved.Value("timeout"), "permission_mode", assistcfg.NormalizePermissionMode(strOrEmpty(resolved.Value("permission_mode"))),
+		"has_key", hasKey,
 		"key_hint", orAny(resolved.Value("key_hint"), ""),
 		"source", orAny(sources.Value("api_key"), "none"), "sources", sources,
 		"api_key_env", orAny(resolved.Value("api_key_env"), ""),
@@ -218,14 +220,24 @@ func orgInternal(err error) error {
 	return err
 }
 
-// assistantConfigPost answers POST /api/assistant/config(/test), which do_POST
-// reaches after `store = self.app.require().store`.
+// assistantConfigPost answers POST /api/assistant/config(/test).
+// Personal Assistant settings are account-wide and work even when no project is
+// open; POST /api/assistant/config/test also accepts optional draft overrides
+// (base_url, model, reasoning_effort, api_key, clear_key) for dry-run testing
+// without mutating saved configuration.
 func (c *reqCtx) assistantConfigPost(path string, body *pyjson.Object) (bool, error) {
 	if path != "/api/assistant/config" && path != "/api/assistant/config/test" {
 		return false, nil
 	}
-	if _, err := c.require("read"); err != nil {
+	if c.app.Auth() != nil && c.actor() == "" {
+		return true, apiErr(401, "Sign in with an ARK account to continue.", "AUTH_REQUIRED")
+	}
+	if p, err := c.currentProject(); err != nil {
 		return true, err
+	} else if p != nil {
+		if _, err := c.require("read"); err != nil {
+			return true, err
+		}
 	}
 	if path == "/api/assistant/config" {
 		if _, err := c.app.Org.SavePersonalAssistant(c.ctx, c.actor(), body); err != nil {
@@ -241,10 +253,29 @@ func (c *reqCtx) assistantConfigPost(path string, body *pyjson.Object) (bool, er
 	if err != nil {
 		return true, uncaughtOrg(err)
 	}
+	if body != nil {
+		if v := strings.TrimRight(strings.TrimSpace(pyjson.Str(body.Value("base_url"))), "/"); v != "" {
+			if !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
+				return true, apiErr(400, "base_url must start with http:// or https://", "INVALID_CONFIG")
+			}
+			config.Set("base_url", v)
+		}
+		if v := strings.TrimSpace(pyjson.Str(body.Value("model"))); v != "" {
+			config.Set("model", v)
+		}
+		if v := strings.ToLower(strings.TrimSpace(pyjson.Str(body.Value("reasoning_effort")))); v != "" {
+			config.Set("reasoning_effort", v)
+		}
+		if pyjson.Truthy(body.Value("clear_key")) || pyjson.Truthy(body.Value("clear_api_key")) {
+			config.Set("api_key", "")
+		} else if v := strings.TrimSpace(pyjson.Str(body.Value("api_key"))); v != "" {
+			config.Set("api_key", v)
+		}
+	}
 	if !pyjson.Truthy(config.Value("api_key")) {
 		return true, apiErr(409, "No ARK assistant credential is configured. Set a personal "+
-			"API key in Settings → Personal → Assistant, or ask a project "+
-			"admin to configure the project assistant.", "PERSONAL_CONFIG_REQUIRED")
+			"API key in Settings › Personal › My coding agents › My Assistant, or ask a project "+
+			"admin to configure the project assistant in Settings › Project › Agents & AI.", "PERSONAL_CONFIG_REQUIRED")
 	}
 	out, err := chat.TestConnection(c.ctx, config)
 	if err != nil {

@@ -125,6 +125,7 @@ func TestRuntimePulseWindowsAndDeviceAliases(t *testing.T) {
 		{"1h", "1h", 60, 1, 60},
 		{"6h", "6h", 360, 5, 72},
 		{"24h", "24h", 1440, 15, 96},
+		{"3d", "3d", 4320, 60, 72},
 		{"7d", "7d", 10080, 120, 84},
 		{"30d", "30d", 43200, 360, 120},
 		{"15m", "1h", 60, 1, 60},
@@ -274,6 +275,18 @@ func TestRuntimePulseHistorical7dAnd30dSessions(t *testing.T) {
 	ids1h := sessIDs(ts1h)
 	if !ids1h["s_hist000001"] || ids1h["s_hist000003"] || ids1h["s_hist000020"] {
 		t.Fatalf("1h unexpected session set: %v", ids1h)
+	}
+
+	ov3d := mustOK(t, gpuCall(t, app, "GET", "/api/project/overview?pulse_window=3d", nil, nil), "ov 3d")
+	ts3d := ov3d.body["runtime_pulse"].(map[string]any)["token_series"].(map[string]any)
+	if len(ts3d["buckets"].([]any)) != 72 {
+		t.Fatalf("3d expected 72 buckets, got %d", len(ts3d["buckets"].([]any)))
+	}
+	if ts3d["window_label"] != "3d" || ts3d["window_minutes"] != float64(4320) || ts3d["bucket_min"] != float64(60) {
+		t.Fatalf("3d unexpected meta: %v", ts3d)
+	}
+	if ids3d := sessIDs(ts3d); !ids3d["s_hist000001"] || ids3d["s_hist000020"] {
+		t.Fatalf("3d unexpected session set: %v", ids3d)
 	}
 
 	ov7d := mustOK(t, gpuCall(t, app, "GET", "/api/project/overview?pulse_window=7d", nil, nil), "ov 7d")

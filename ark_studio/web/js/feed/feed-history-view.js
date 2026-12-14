@@ -9,9 +9,10 @@ import { h, clear, relativeTime } from "../dom.js";
 import { icon } from "../icons.js";
 import { t, hasKey } from "../i18n.js";
 import { api, projectApi } from "../api.js";
-import { mergeHistory, needsOutcomeTags } from "../needs-model.js";
+import { mergeHistory, needsOutcomeTags, historyTimestampMs } from "../needs-model.js";
 import { reviewOutcomeLabelKey } from "../review-model.js";
 import { extractUnitsArray } from "./feed-bookmarks-view.js";
+import { renderAutoApprovalCardStrip } from "../auto-approval-ui.js";
 
 const HISTORY_FILTERS = ["all", "review", "decision", "assigned", "reply"];
 const MAX_ALL_PROJECTS = 12;
@@ -58,6 +59,9 @@ export function createHistoryPanelController({
   getProjectOptions = () => [],
   getSelectedProjects = () => new Set(),
   onOpenUnit,
+  getAutoApprovalRecord = null,
+  onToast = null,
+  onAutoApprovalChanged = null,
 } = {}) {
   const root = h("div", { class: "bm-panel hist-panel", "data-hist-panel": "1" });
   let selectedKind = "all";
@@ -149,7 +153,12 @@ export function createHistoryPanelController({
       for (const r of settled) {
         if (r.status === "fulfilled") all.push(...r.value);
       }
-      all.sort((a, b) => String(b.at || b.updated_at || "").localeCompare(String(a.at || a.updated_at || "")));
+      all.sort((a, b) => {
+        const atA = a.at || a.outcome_at || a.updated_at || "";
+        const atB = b.at || b.outcome_at || b.updated_at || "";
+        const diff = historyTimestampMs(atB) - historyTimestampMs(atA);
+        return diff !== 0 ? diff : String(atB).localeCompare(String(atA));
+      });
       entries = all;
       loadedOnce = true;
       lastScopeKey = scopeKey;
@@ -219,6 +228,12 @@ export function createHistoryPanelController({
       const tone = outcomeTone(e);
       const ts = e.at || e.updated_at || e.unit?.updated_at || "";
 
+      const aaRec = typeof getAutoApprovalRecord === "function" ? getAutoApprovalRecord({ unitUid: uid, projectId: e.projectId }) : null;
+      const aaStrip = aaRec ? renderAutoApprovalCardStrip(aaRec, {
+        projectId: e.projectId || getCurrentProjectId() || "",
+        toast: onToast,
+        onChanged: () => { load({ silent: true }); onAutoApprovalChanged?.(); },
+      }) : null;
       list.appendChild(h("article", {
         class: "bm-card hist-card",
         "data-hist-uid": uid,
@@ -231,6 +246,7 @@ export function createHistoryPanelController({
             unitUid: uid,
             projectId: e.projectId,
             title,
+            ...(e.kind === "reply" && e.commentId != null ? { focusCommentId: e.commentId, replyId: e.commentId } : {}),
           });
         },
       },
@@ -243,7 +259,8 @@ export function createHistoryPanelController({
             who ? h("span", { class: "bm-who" }, who) : null,
             ts ? h("span", { class: "bm-time" }, relativeTime(ts)) : null)),
         h("div", { class: "bm-card-title" }, title),
-        excerpt ? h("div", { class: "bm-card-excerpt" }, excerpt) : null));
+        excerpt ? h("div", { class: "bm-card-excerpt" }, excerpt) : null,
+        aaStrip));
     }
     root.appendChild(list);
   };

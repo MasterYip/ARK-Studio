@@ -38,7 +38,7 @@ final class NodeTopics {
             if (uid.isEmpty()) continue;
             String title = topic.optString("title", uid);
             Ui.IconButton chip = Ui.iconButton(a, R.drawable.ic_web_layers, title, title + " · " + uid, false, false);
-            chip.setOnClickListener(v -> a.startActivity(ResearchActivity.topic(a, uid)));
+            chip.setOnClickListener(Async.startClick(a, ResearchActivity.topic(a, uid)));
             row.addView(chip, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 2, 6, 2));
         }
         if (!a.session.isReadOnly()) {

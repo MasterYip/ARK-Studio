@@ -53,7 +53,7 @@ final class GraphChecks {
         TextView close = Ui.label(a,"×",22,Ui.muted(a),false);
         close.setGravity(Gravity.CENTER);
         close.setContentDescription(a.getString(R.string.ark_dialog_close));
-        Ui.clickable(close,v->drawer.dismiss());
+        Ui.clickable(close,Async.dismiss(drawer));
         head.addView(close,Ui.lp(Ui.dp(a,44),Ui.dp(a,44)));
         root.addView(head);
         tabs=Ui.row(a);

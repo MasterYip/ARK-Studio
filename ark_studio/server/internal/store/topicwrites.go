@@ -583,12 +583,6 @@ func (s *Store) DesignTopic(ctx context.Context, ref any, body *pyjson.Object, a
 			rows[unitID] = r
 			return nil
 		}
-		included := 0
-		for _, r := range rows {
-			if r.Str("mode") == "include" {
-				included++
-			}
-		}
 		for _, entry := range add {
 			unit, err := unitOf(entry)
 			if err != nil {
@@ -601,13 +595,9 @@ func (s *Store) DesignTopic(ctx context.Context, ref any, body *pyjson.Object, a
 				appendTo("skipped", unit.Get("uid"))
 				continue
 			}
-			if included >= maxTopicMembers {
-				return storeErr("a topic holds at most %d members", maxTopicMembers)
-			}
 			if err := put(unit.Int("id"), "include", entry); err != nil {
 				return err
 			}
-			included++
 			appendTo("added", unit.Get("uid"))
 		}
 		newRule, _ := newSettings.Value("rule").(*pyjson.Object)

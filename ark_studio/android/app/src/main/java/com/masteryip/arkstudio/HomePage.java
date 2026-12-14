@@ -143,7 +143,7 @@ final class HomePage extends ShellActivity.Page {
                     filter = filter.optJSONObject(account.projectId);
                 int requested = filter == null ? 32 : filter.optInt("limit", 500);
                 int limit = requested == 0 ? 1000 : Math.min(1000, requested);
-                data.dashboard = optional(api,"/api/project/overview?graph_limit="+limit).join();
+                data.dashboard = optional(api, PulseWindowStore.overviewPath(limit, PulseWindowStore.currentScope(a))).join();
                 data.setup = setup.join();
                 data.support = support.join();
                 data.signature = signature(data.boot, data.setup, data.dashboard, data.support,
@@ -318,7 +318,7 @@ final class HomePage extends ShellActivity.Page {
 
     private void addHeroAction(LinearLayout row, int label, Runnable onClick) {
         android.widget.Button action = Ui.button(a, a.getString(label), false, false);
-        action.setOnClickListener(v -> onClick.run());
+        action.setOnClickListener(Async.click(onClick));
         row.addView(action);
     }
 
@@ -383,7 +383,7 @@ final class HomePage extends ShellActivity.Page {
         mapIcon.setColorFilter(onAccent);
         map.addView(mapIcon, Ui.margins(a, Ui.dp(a, 14), Ui.dp(a, 14), 0, 0, 6, 0));
         map.addView(Ui.label(a, a.getString(R.string.home_map_action), 14, onAccent, true));
-        Ui.clickable(map, v -> a.startActivity(WorkspaceMapActivity.open(a)));
+        Ui.clickable(map, Async.startClick(a, WorkspaceMapActivity.open(a)));
         card.addView(map, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 10, 0, 0));
         if (a.getResources().getConfiguration().screenWidthDp > 760 && !a.session.isReadOnly()) {
             LinearLayout actions = Ui.row(a);
@@ -405,7 +405,7 @@ final class HomePage extends ShellActivity.Page {
         card.addView(row);
         if (!good) {
             card.addView(Ui.small(a, a.getString(R.string.setup_hint)));
-            Ui.clickable(card, v -> a.startActivity(WorkspaceSettingsActivity.intent(a,"#/settings?settings=setup")));
+            Ui.clickable(card, Async.startClick(a, WorkspaceSettingsActivity.intent(a,"#/settings?settings=setup")));
         }
         return card;
     }

@@ -90,3 +90,81 @@ func TestMediaThumbRouteIsGoOnly(t *testing.T) {
 		t.Fatal("thumb route")
 	}
 }
+
+func TestThumbWidthBucketsAndScaledThumb(t *testing.T) {
+	cases := [][2]any{
+		{"", ThumbWidth},
+		{"bad", ThumbWidth},
+		{"-5", ThumbWidth},
+		{"80", ThumbWidth},
+		{"160", ThumbWidth},
+		{"240", 320},
+		{"320", 320},
+		{"480", 480},
+		{"640", 640},
+		{"4096", 640},
+	}
+	for _, tc := range cases {
+		if got := thumbWidthFor(tc[0].(string)); got != tc[1].(int) {
+			t.Fatalf("thumbWidthFor(%q) = %d, want %d", tc[0], got, tc[1])
+		}
+	}
+	src := image.NewNRGBA(image.Rect(0, 0, 1200, 600))
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, src); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "wide.png")
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data, err := imageThumbWidth(path, int64(buf.Len()), 480)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil || img.Bounds().Dx() != 480 || img.Bounds().Dy() != 240 {
+		t.Fatalf("480px thumb: %v %v", err, img.Bounds())
+	}
+}
+
+func TestMediaThumbCapsExtremeTallPNGAndRejectsOversizedDim(t *testing.T) {
+	// 1. Extreme tall aspect ratio within thumbMaxDim (e.g. 20x10000): thumbnail height MUST be capped at width*4.
+	tall := image.NewNRGBA(image.Rect(0, 0, 20, 10000))
+	var tallBuf bytes.Buffer
+	if err := png.Encode(&tallBuf, tall); err != nil {
+		t.Fatal(err)
+	}
+	tallPath := filepath.Join(t.TempDir(), "tall.png")
+	if err := os.WriteFile(tallPath, tallBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data, err := imageThumbWidth(tallPath, int64(tallBuf.Len()), ThumbWidth)
+	if err != nil {
+		t.Fatalf("extreme tall PNG should succeed with bounded height: %v", err)
+	}
+	img, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("decode tall thumb jpeg: %v", err)
+	}
+	if img.Bounds().Dy() > ThumbWidth*4 {
+		t.Fatalf("tall thumb height %d exceeds cap %d", img.Bounds().Dy(), ThumbWidth*4)
+	}
+	if img.Bounds().Dx() < 1 || img.Bounds().Dy() < 1 {
+		t.Fatalf("invalid thumb bounds: %v", img.Bounds())
+	}
+
+	// 2. Source dimension exceeding thumbMaxDim (1x20000) MUST be rejected before full decode.
+	tooTall := image.NewNRGBA(image.Rect(0, 0, 1, thumbMaxDim+100))
+	var overBuf bytes.Buffer
+	if err := png.Encode(&overBuf, tooTall); err != nil {
+		t.Fatal(err)
+	}
+	overPath := filepath.Join(t.TempDir(), "too_tall.png")
+	if err := os.WriteFile(overPath, overBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := imageThumbWidth(overPath, int64(overBuf.Len()), ThumbWidth); err == nil {
+		t.Fatalf("expected PNG with height > %d to be rejected", thumbMaxDim)
+	}
+}

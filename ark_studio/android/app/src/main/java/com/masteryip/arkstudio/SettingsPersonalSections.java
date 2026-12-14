@@ -63,10 +63,14 @@ final class SettingsPersonalSections {
                     }
                     JSONObject env = null;
                     boolean envMobileScope = false;
+                    boolean envLocalOnly = false;
+                    String envError = null;
                     try {
-                        env = a.api.get("/api/personal/settings?scope=environment");
+                        env = a.api.get("/api/personal/terminal-account");
                     } catch (ApiException e) {
                         if (SettingsUi.isMobileScopeError(e)) envMobileScope = true;
+                        else if ("TERMINAL_ACCOUNT_LOCAL".equals(e.getCode())) envLocalOnly = true;
+                        else envError = e.getMessage();
                     } catch (Exception ignored) {
                     }
                     JSONObject out = new JSONObject();
@@ -74,6 +78,8 @@ final class SettingsPersonalSections {
                     if (boot != null) out.put("bootstrap", boot);
                     if (env != null) out.put("env", env);
                     out.put("env_mobile_scope", envMobileScope);
+                    out.put("env_local_only", envLocalOnly);
+                    if (envError != null) out.put("env_error", envError);
                     return out;
                 },
                 bundle -> {
@@ -85,8 +91,7 @@ final class SettingsPersonalSections {
                     JSONObject p = me == null ? null : me.optJSONObject("profile");
                     renderProfileCard(p);
                     renderAccountCard(bundle.optJSONObject("bootstrap"));
-                    renderEnvironmentCard(
-                            bundle.optJSONObject("env"), bundle.optBoolean("env_mobile_scope"));
+                    SettingsTerminalAccountCard.render(a, bundle);
                 },
                 err -> {
                     if (current == a.generation) a.showError(err);
@@ -171,22 +176,15 @@ final class SettingsPersonalSections {
                                 R.string.prefs_avatar,
                                 swatches,
                                 i ->
-                                        a.call(
-                                                () ->
-                                                        a.api.patch(
-                                                                "/api/me",
-                                                                new JSONObject()
-                                                                        .put(
-                                                                                "avatar",
-                                                                                new JSONObject()
-                                                                                        .put(
-                                                                                                "kind",
-                                                                                                "initials")
-                                                                                        .put(
-                                                                                                "color",
-                                                                                                swatches[
-                                                                                                        i]))),
-                                                ok -> a.reload()));
+                                        SettingsUi.callApi(
+                                                a,
+                                                "PATCH",
+                                                "/api/me",
+                                                SettingsUi.obj(
+                                                        "avatar",
+                                                        SettingsUi.obj("kind", "initials", "color", swatches[i])),
+                                                0,
+                                                true));
                     });
             card.addView(avatarActions);
 
@@ -198,14 +196,14 @@ final class SettingsPersonalSections {
                         a.getString(R.string.prefs_avatar_remove),
                         false,
                         true,
-                        () ->
-                                a.dialogs.confirm(
-                                        R.string.prefs_avatar_remove,
-                                        a.session.user,
-                                        () ->
-                                                a.call(
-                                                        () -> a.api.delete("/api/me/avatar"),
-                                                        ok -> a.reload())));
+                        SettingsUi.confirmApi(
+                                a,
+                                R.string.prefs_avatar_remove,
+                                a.session.user,
+                                "DELETE",
+                                "/api/me/avatar",
+                                null,
+                                true));
             }
         }
     }
@@ -255,74 +253,11 @@ final class SettingsPersonalSections {
                 a.getString(R.string.switch_server),
                 false,
                 false,
-                () ->
-                        a.startActivity(
-                                new Intent(a, MainActivity.class)
-                                        .setAction(MainActivity.ACTION_SETUP)));
+                SettingsUi.startActivityRun(
+                        a, new Intent(a, MainActivity.class).setAction(MainActivity.ACTION_SETUP)));
         SettingsUi.actionButton(
                 a, actions, a.getString(R.string.sign_out), false, true, this::confirmSignOut);
         card.addView(actions);
-    }
-
-    private void renderEnvironmentCard(JSONObject env, boolean mobileScope) {
-        LinearLayout card =
-                SettingsUi.sectionCard(
-                        a,
-                        a.getString(R.string.setp_env_title),
-                        a.getString(R.string.setp_env_lead));
-        if (mobileScope || env == null) {
-            SettingsUi.desktopScopeNote(a, card, a.getString(R.string.setp_env_mobile_note));
-            return;
-        }
-        JSONObject settings = env.optJSONObject("settings");
-        String selected = settings == null ? "" : settings.optString("selected");
-        SettingsUi.factRow(
-                a,
-                card,
-                a.getString(R.string.setp_env_linux_account),
-                selected.isEmpty() ? a.getString(R.string.setp_env_not_selected) : selected);
-        JSONArray assigned = settings == null ? null : settings.optJSONArray("assigned");
-        if (assigned != null && assigned.length() > 0 && !a.session.isReadOnly()) {
-            String[] accounts = new String[assigned.length()];
-            for (int i = 0; i < assigned.length(); i++) accounts[i] = assigned.optString(i);
-            SettingsUi.selectRow(
-                    a,
-                    card,
-                    a.getString(R.string.setp_env_linux_account),
-                    selected.isEmpty() ? a.getString(R.string.setp_env_not_selected) : selected,
-                    true,
-                    () ->
-                            ActionSheet.choose(
-                                    a,
-                                    R.string.setp_env_linux_account,
-                                    accounts,
-                                    java.util.Arrays.asList(accounts).indexOf(selected),
-                                    idx ->
-                                            a.call(
-                                                    () ->
-                                                            a.api.post(
-                                                                    "/api/personal/settings?scope=environment",
-                                                                    new JSONObject()
-                                                                            .put(
-                                                                                    "linux_account",
-                                                                                    accounts[idx])),
-                                                    ok -> a.reload())));
-            SettingsUi.actionButton(
-                    a,
-                    card,
-                    a.getString(R.string.setp_env_test),
-                    false,
-                    false,
-                    () ->
-                            a.call(
-                                    () ->
-                                            a.api.post(
-                                                    "/api/personal/settings?scope=environment",
-                                                    new JSONObject()
-                                                            .put("test", true)
-                                                            .put("linux_account", selected)),
-                                    ok -> a.toast(a.getString(R.string.setp_status_ok))));
-        }
     }
 
     void confirmSignOut() {
@@ -380,13 +315,12 @@ final class SettingsPersonalSections {
         SharedPreferences local = a.getSharedPreferences("editor_prefs", 0);
         boolean viewFirst = local.getBoolean("view_first", false);
         boolean autoReveal = local.getBoolean("auto_reveal", true);
-        if (prefs != null) {
-            JSONObject ed = prefs.optJSONObject("editor");
-            if (ed != null) {
-                if (ed.has("view_first")) viewFirst = ed.optBoolean("view_first", viewFirst);
-                if (ed.has("auto_reveal")) autoReveal = ed.optBoolean("auto_reveal", autoReveal);
-            }
+        final JSONObject[] editorRef = {prefs == null ? null : prefs.optJSONObject("editor")};
+        if (editorRef[0] != null) {
+            if (editorRef[0].has("view_first")) viewFirst = editorRef[0].optBoolean("view_first", viewFirst);
+            if (editorRef[0].has("auto_reveal")) autoReveal = editorRef[0].optBoolean("auto_reveal", autoReveal);
         }
+        final boolean[] cur = {viewFirst, autoReveal};
         LinearLayout card =
                 SettingsUi.sectionCard(a, a.getString(R.string.setp_editor_title), null);
         SettingsUi.checkRow(
@@ -396,10 +330,7 @@ final class SettingsPersonalSections {
                 a.getString(R.string.setp_editor_view_first_hint),
                 viewFirst,
                 true,
-                on -> {
-                    local.edit().putBoolean("view_first", on).apply();
-                    a.toast(a.getString(R.string.setp_saved));
-                });
+                on -> saveEditorPref(local, editorRef, cur, "view_first", on));
         SettingsUi.checkRow(
                 a,
                 card,
@@ -407,10 +338,33 @@ final class SettingsPersonalSections {
                 null,
                 autoReveal,
                 true,
-                on -> {
-                    local.edit().putBoolean("auto_reveal", on).apply();
-                    a.toast(a.getString(R.string.setp_saved));
-                });
+                on -> saveEditorPref(local, editorRef, cur, "auto_reveal", on));
+    }
+
+    private void saveEditorPref(
+            SharedPreferences local,
+            JSONObject[] editorRef,
+            boolean[] cur,
+            String key,
+            boolean on) {
+        local.edit().putBoolean(key, on).apply();
+        if ("view_first".equals(key)) cur[0] = on;
+        else if ("auto_reveal".equals(key)) cur[1] = on;
+        if (a.caps.isDeviceReadOnly()) {
+            a.toast(a.getString(R.string.setp_saved));
+            return;
+        }
+        final JSONObject body;
+        try {
+            body =
+                    SettingsContractHelpers.buildEditorPrefsPatch(
+                            editorRef[0], key, on, cur[0], cur[1]);
+            editorRef[0] = body.getJSONObject("prefs").getJSONObject("editor");
+        } catch (Exception err) {
+            a.toast(err.getMessage());
+            return;
+        }
+        SettingsUi.callApi(a, "PATCH", "/api/me", body, R.string.setp_saved, false);
     }
 
     private void renderShortcutsCard() {
@@ -476,7 +430,7 @@ final class SettingsPersonalSections {
                         a.getString(R.string.guide_tour_title),
                         a.getString(R.string.guide_tour_loop_settings_hint));
         SettingsUi.actionButton(
-                a, card, a.getString(R.string.guide_tour_title), false, false, () -> a.openSetting("guidance"));
+                a, card, a.getString(R.string.guide_tour_title), false, false, SettingsUi.openTab(a, "guidance"));
     }
 
     private void renderExperimentalCard(JSONObject prefs) {
@@ -491,26 +445,19 @@ final class SettingsPersonalSections {
                 a.getString(R.string.prefs_agent_messages),
                 a.getString(R.string.setp_exp_messages_hint),
                 on,
-                !a.session.isReadOnly(),
+                !a.caps.isDeviceReadOnly(),
                 next ->
-                        a.call(
-                                () ->
-                                        a.api.patch(
-                                                "/api/me",
-                                                new JSONObject()
-                                                        .put(
-                                                                "prefs",
-                                                                new JSONObject()
-                                                                        .put(
-                                                                                "experiments",
-                                                                                new JSONObject()
-                                                                                        .put(
-                                                                                                "agent_messages",
-                                                                                                next)))),
-                                ok -> {
-                                    a.toast(a.getString(R.string.setp_saved));
-                                    a.reload();
-                                }));
+                        SettingsUi.callApi(
+                                a,
+                                "PATCH",
+                                "/api/me",
+                                SettingsUi.obj(
+                                        "prefs",
+                                        SettingsUi.obj(
+                                                "experiments",
+                                                SettingsUi.obj("agent_messages", next))),
+                                R.string.setp_saved,
+                                true));
     }
 
     // ------------------------------------------------------------- Plugins
@@ -538,21 +485,8 @@ final class SettingsPersonalSections {
                     loc + " · " + a.getString(R.string.setp_plugins_builtin_badge));
         }
 
-        SharedPreferences prefs = a.getSharedPreferences("plugins_prefs", 0);
-        boolean optIn = prefs.getBoolean("user_plugins_enabled", false);
         LinearLayout userCard =
                 SettingsUi.sectionCard(a, a.getString(R.string.setp_plugins_mine), null);
-        SettingsUi.checkRow(
-                a,
-                userCard,
-                a.getString(R.string.setp_plugins_opt_in),
-                null,
-                optIn,
-                true,
-                on -> {
-                    prefs.edit().putBoolean("user_plugins_enabled", on).apply();
-                    a.toast(a.getString(R.string.setp_saved));
-                });
         SettingsUi.infoNote(
                 a,
                 userCard,
@@ -566,7 +500,7 @@ final class SettingsPersonalSections {
                 a.getString(R.string.setp_open_web),
                 false,
                 false,
-                () -> a.openWeb("#/settings/plugins"));
+                SettingsUi.openWebRun(a, "#/settings/plugins"));
     }
 
     // ------------------------------------------------------------- Projects List
@@ -595,7 +529,7 @@ final class SettingsPersonalSections {
 
             StringBuilder meta = new StringBuilder();
             if (!perm.isEmpty()) meta.append(perm);
-            int members = p.optInt("members_count", p.optInt("member_count", -1));
+            int members = SettingsContractHelpers.projectMemberCount(p);
             if (members >= 0) {
                 if (meta.length() > 0) meta.append(" · ");
                 meta.append(a.getString(R.string.setp_projects_members_count, members));
@@ -631,12 +565,9 @@ final class SettingsPersonalSections {
                         a.getString(R.string.setp_projects_export),
                         false,
                         false,
-                        () -> a.startActivity(WorkspaceToolsActivity.intent(a, "#/export")));
+                        SettingsUi.startActivityRun(a, WorkspaceToolsActivity.intent(a, "#/export")));
             }
-            if (isOpen
-                    && !a.session.isReadOnly()
-                    && "admin".equals(a.session.projectAccess)
-                    && !"ark-demo".equals(id)) {
+            if (isOpen && a.caps.canEditProjectLifecycle(id)) {
                 int label = archived ? R.string.prefs_unarchive : R.string.prefs_archive;
                 SettingsUi.actionButton(
                         a,
@@ -644,19 +575,14 @@ final class SettingsPersonalSections {
                         a.getString(label),
                         false,
                         false,
-                        () ->
-                                a.dialogs.confirm(
-                                        label,
-                                        a.getString(R.string.prefs_archive_confirm, name),
-                                        () ->
-                                                a.call(
-                                                        () ->
-                                                                a.api.post(
-                                                                        archived
-                                                                                ? "/api/project/unarchive"
-                                                                                : "/api/project/archive",
-                                                                        new JSONObject()),
-                                                        ok -> a.reload())));
+                        SettingsUi.confirmApi(
+                                a,
+                                label,
+                                a.getString(R.string.prefs_archive_confirm, name),
+                                "POST",
+                                archived ? "/api/project/unarchive" : "/api/project/archive",
+                                null,
+                                true));
             }
             card.addView(actions);
         }
@@ -732,19 +658,14 @@ final class SettingsPersonalSections {
                     label,
                     prefix,
                     !a.session.isReadOnly(),
-                    () ->
-                            a.dialogs.confirm(
-                                    R.string.setp_tokens_revoke,
-                                    label,
-                                    () ->
-                                            a.call(
-                                                    () ->
-                                                            a.api.delete(
-                                                                    "/api/personal/agent-tokens/"
-                                                                            + ArkClient.enc(
-                                                                                    item.optString(
-                                                                                            "id"))),
-                                                    ok -> a.reload())));
+                    SettingsUi.confirmApi(
+                            a,
+                            R.string.setp_tokens_revoke,
+                            label,
+                            "DELETE",
+                            "/api/personal/agent-tokens/" + ArkClient.enc(item.optString("id")),
+                            null,
+                            true));
         }
         if (!a.session.isReadOnly()) {
             SettingsUi.actionButton(
@@ -818,19 +739,14 @@ final class SettingsPersonalSections {
                         label,
                         detail,
                         !a.session.isReadOnly(),
-                        () ->
-                                a.dialogs.confirm(
-                                        R.string.setp_tokens_revoke,
-                                        label,
-                                        () ->
-                                                a.call(
-                                                        () ->
-                                                                a.api.delete(
-                                                                        "/api/personal/inbox-tokens/"
-                                                                                + ArkClient.enc(
-                                                                                        item.optString(
-                                                                                                "id"))),
-                                                        ok -> a.reload())));
+                        SettingsUi.confirmApi(
+                                a,
+                                R.string.setp_tokens_revoke,
+                                label,
+                                "DELETE",
+                                "/api/personal/inbox-tokens/" + ArkClient.enc(item.optString("id")),
+                                null,
+                                true));
             }
             if (!a.session.isReadOnly()) {
                 SettingsUi.actionButton(
@@ -879,14 +795,14 @@ final class SettingsPersonalSections {
                 a.getString(R.string.setp_tokens_open_inbox),
                 false,
                 false,
-                () -> a.startActivity(new Intent(a, InboxActivity.class)));
+                SettingsUi.startActivityRun(a, new Intent(a, InboxActivity.class)));
         SettingsUi.actionButton(
                 a,
                 actions,
                 a.getString(R.string.setp_copy),
                 false,
                 false,
-                () -> SettingsUi.copyToClipboard(a, "Inbox Endpoint", endpoint));
+                SettingsUi.copyRun(a, "Inbox Endpoint", endpoint));
         card.addView(actions);
     }
 
@@ -1004,12 +920,11 @@ final class SettingsPersonalSections {
                             a.getString(R.string.update_title),
                             true,
                             false,
-                            () ->
-                                    a.startActivity(
-                                            new Intent(
-                                                    a,
-                                                    com.masteryip.arkstudio.update.UpdateActivity
-                                                            .class)));
+                            SettingsUi.startActivityRun(
+                                    a,
+                                    new Intent(
+                                            a,
+                                            com.masteryip.arkstudio.update.UpdateActivity.class)));
                     SettingsUi.actionButton(
                             a,
                             actions,
@@ -1019,7 +934,7 @@ final class SettingsPersonalSections {
                                             : R.string.setp_mobile_open_release),
                             false,
                             false,
-                            () -> SettingsUi.openExternalUrl(a, downloadUrl));
+                            SettingsUi.openUrlRun(a, downloadUrl));
                     appsCard.addView(actions);
 
                     a.settingsLink(
@@ -1027,7 +942,7 @@ final class SettingsPersonalSections {
                             R.drawable.ic_web_settings,
                             a.getString(R.string.prefs_mobile_panel),
                             a.session.user,
-                            () -> a.show("app"));
+                            SettingsUi.showTab(a, "app"));
                 },
                 err -> {
                     if (current == a.generation) a.showError(err);

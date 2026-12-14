@@ -28,6 +28,7 @@ import { homeCenterPanel, resetPanelOrder } from "../home-center.js";
 import { startPanel, setupNeedsRow, loadSetupState } from "./onboarding.js";
 import { openSetupReview } from "./setup-resources.js";
 import { needsConfirm } from "../setup-review-model.js";
+import { preserveLineFoldScroll } from "../line-fold-scroll.js";
 import { homeSupportCard, homeDeadlines } from "../support-panel.js";
 import {
   agentConnection, checklistCard, checklistItems, checklistRestorable, dismissChecklist, restoreChecklist, tutorialChapters, tutorialTopic,
@@ -41,14 +42,13 @@ import { desktopUpdateBanner } from "../desktop-update.js";
 import { OPEN_AGENT_CONVERSATION } from "../agent-messages.js";
 import { getCurveWindow, runtimeCommandPanel } from "../home-widgets.js";
 import { normalizeCurveWindow } from "../home-widgets-model.js";
+import { applyTokenSeriesToPulse, fetchTokenSeriesWindow } from "../token-series-store.js";
 import { homeFilterQuery } from "../profile.js";
 import { isSimpleMode } from "../ui-mode.js";
-import {
-  currentOnboardingFlow,
-  renderOnboardingWalkthrough,
-  setOnboardingLockAttr,
-} from "./onboarding-walkthrough.js";
-import { saveOnboardingRecord } from "../onboarding-flow-model.js";
+import { currentOnboardingFlow, renderOnboardingWalkthrough, setOnboardingLockAttr, setDemoPreviewAttr } from "./onboarding-walkthrough.js";
+import { saveOnboardingRecord, isProjectSetupConfirmed } from "../onboarding-flow-model.js";
+import { guidanceKey, readGuidance } from "../guidance-model.js";
+import { demoPreviewBanner } from "../demo-preview-guard.js";
 import { renderSimpleHome, hasMountedReadingOrWaterfallFeed } from "./simple-home.js";
 import { pluginMainSlots, cleanupPluginSlots } from "../plugin-host.js";
 
@@ -71,30 +71,18 @@ const STAGE_ICONS = { capture: "bulb", plan: "route", evidence: "target", execut
 export function renderOverview(host, ctx) {
   const S = ctx.S;
   resetPanelOrder(needsProjectKey(ctx));
-  cleanupPluginSlots(host);
-  clear(host);
+  const simple = isSimpleMode(S.session?.user);
+  const flow = simple ? currentOnboardingFlow(ctx) : null;
+  const onUnlock = ({ startTour = true } = {}) => {
+    setOnboardingLockAttr(false); ctx.renderTopbar?.(); renderOverview(host, ctx);
+    if (startTour) { try { saveOnboardingRecord(localStorage, S.session?.user || "local", { tourPending: false }); } catch { /* ignore */ } setTimeout(() => { ctx.guidance?.start?.({ restart: true }); }, 160); }
+  };
+  if (flow?.locked && host.firstElementChild?.__refreshWalkthrough?.({ onUnlock, relocalize: true })) { setOnboardingLockAttr(true); setDemoPreviewAttr(false); return; }
+  cleanupPluginSlots(host); clear(host);
   const ov = S.overview || null;
-  if (isSimpleMode(S.session?.user)) {
-    const flow = currentOnboardingFlow(ctx);
-    const launchPendingTour = () => {
-      try {
-        saveOnboardingRecord(localStorage, S.session?.user || "local", { tourPending: false });
-      } catch { /* ignore */ }
-      setTimeout(() => { ctx.guidance?.start?.({ restart: true }); }, 160);
-    };
-    if (flow.locked) {
-      setOnboardingLockAttr(true);
-      host.appendChild(renderOnboardingWalkthrough(ctx, {
-        onUnlock: ({ startTour = true } = {}) => {
-          setOnboardingLockAttr(false);
-          ctx.renderTopbar?.();
-          renderOverview(host, ctx);
-          if (startTour) launchPendingTour();
-        },
-      }));
-      return;
-    }
-    setOnboardingLockAttr(false);
+  if (simple) {
+    if (flow.locked) { setOnboardingLockAttr(true); setDemoPreviewAttr(false); host.appendChild(renderOnboardingWalkthrough(ctx, { onUnlock })); return; }
+    setOnboardingLockAttr(false); setDemoPreviewAttr(Boolean(flow.demoPreview));
     const project = S.project || {};
     let syncStarterBtn = null;
     const starter = startPanel(ctx, { externalToggle: true, simpleMode: true, onToggle: (collapsed) => syncStarterBtn?.(collapsed) });
@@ -104,12 +92,12 @@ export function renderOverview(host, ctx) {
     let topRow = null;
     const heroEl = heroCard(ctx, ov, { starterPanel: starter, simpleMode: true, pulseOpen, onBindStarterSync: (fn) => { syncStarterBtn = fn; }, onTogglePulse: (next) => { pulseOpen = Boolean(next); const livePulse = topRow?.querySelector(":scope > .ov-cmd.is-summary") || pulseEl; livePulse.hidden = !pulseOpen; topRow?.classList.toggle("is-single", !pulseOpen); try { localStorage.setItem(pulseKey, pulseOpen ? "1" : "0"); } catch { /* ignore */ } } });
     topRow = h("div", { class: `ov-top${pulseOpen ? "" : " is-single"}` }, heroEl, pulseEl);
-    const banners = [desktopUpdateBanner(), project.id === TUTORIAL_ID ? tutorialBanner(ctx) : null, ...withHomeSlot("home.top", [], ctx), ...withHomeSlot("home.hero", [topRow], ctx), starter, checklistPanel(ctx, ov)].filter(Boolean);
+    const banners = [flow.demoPreview ? demoPreviewBanner(ctx) : null, desktopUpdateBanner(), project.id === TUTORIAL_ID ? tutorialBanner(ctx) : null, ...withHomeSlot("home.top", [], ctx), ...withHomeSlot("home.hero", [topRow], ctx), starter, checklistPanel(ctx, ov)].filter(Boolean);
     host.appendChild(renderSimpleHome(ctx, ov, { banners, renderLinesView: () => needsPanel(ctx) }));
     if (flow.tourPending) launchPendingTour();
     return;
   }
-  setOnboardingLockAttr(false);
+  setOnboardingLockAttr(false); setDemoPreviewAttr(false);
   const project = S.project || {};
   const page = h("div", { class: "page home-page ov-page", "data-ui-target": "view.home" });
   // ARK Studio desktop app, local Home: a newer version (desktop-update.js).
@@ -170,7 +158,7 @@ export function renderOverview(host, ctx) {
     const syncKey = `${project.id || ""}:${desiredWin}:${ov.runtime_pulse.generated_at || ""}`;
     if (lastPulseWindowSyncKey !== syncKey) {
       lastPulseWindowSyncKey = syncKey;
-      reloadHomePulse(ctx, { window: desiredWin });
+      reloadHomePulse(ctx, { window: desiredWin, replaceDom: true });
     }
   }
 }
@@ -208,28 +196,27 @@ function checklistPanel(ctx, ov) {
   if (ctx.S.project?.demo) markMilestone("tutorial");
   const connection = agentConnection({ agents: ov?.agents });
   const sessionsCount = Number(ov?.sessions?.total ?? ctx.S.sessions?.length ?? 0) || 0;
-  const items = checklistItems({ stats: ctx.S.stats, connection, milestones: loadMilestones(), sessionsCount, assistantReady: Boolean(ov?.assistant?.ready) });
+  let guidanceCompleted = false; try { guidanceCompleted = readGuidance(localStorage, guidanceKey(user), isSimpleMode(user) ? "simple" : "full")?.status === "completed"; } catch { /* ignore */ }
+  const setupConfirmed = isProjectSetupConfirmed(ctx.S._onboardingSetupState);
+  const items = checklistItems({ stats: ctx.S.stats, connection, milestones: loadMilestones(), sessionsCount, assistantReady: Boolean(ov?.assistant?.ready), guidanceCompleted, setupConfirmed });
   const card = checklistCard({ project: ctx.S.project, stats: ctx.S.stats, items, record: loadChecklistRecord(ctx) });
   if (card.record && ov) saveChecklistRecord(ctx, card.record);
   if (!card.show) return null;
   const required = items.filter((item) => !item.optional);
   const done = required.filter((item) => item.done).length;
-  const focus = (selector, ch = "") => {
-    const el = document.querySelector(selector); if (!el) return;
-    el.hidden = false; el.classList.remove("collapsed");
-    el.scrollIntoView({ block: "start", behavior: "smooth" });
-    if (ch) document.querySelector(`[data-sf-channel="${ch}"]`)?.click();
-    el.querySelector("button.primary, button.primary-btn")?.focus({ preventScroll: true });
-  };
+  const focus = (selector) => { const el = document.querySelector(selector); if (!el) return; el.hidden = false; el.classList.remove("collapsed"); el.scrollIntoView({ block: "start", behavior: "smooth" }); el.querySelector("button.primary, button.primary-btn")?.focus({ preventScroll: true }); };
   const hasIdea = (Number(ctx.S.stats?.by_type?.question) || 0) + (Number(ctx.S.stats?.by_type?.idea) || 0) > 0;
   const demoProj = (ctx.S.projects || []).find((p) => p?.demo) || null;
+  const startStep = (id, fallback, mark = false) => () => { if (ctx.guidance?.startSequence) return ctx.guidance.startSequence(id, { onComplete: () => { if (mark) markMilestone(id); ctx.refresh?.(); } }); if (mark) markMilestone(id); fallback?.(); };
   const actions = {
-    idea_team: () => h("button", { class: "btn sm", type: "button", "data-telemetry": hasIdea ? undefined : "action:create:new", "data-telemetry-variant": hasIdea ? undefined : "idea", onclick: () => (hasIdea ? focus(".start-panel") : ctx.openCreate({ type: "idea" })) }, icon(hasIdea ? "copy" : "plus", "sm"), t(hasIdea ? "home.start.idea_team.start_action" : "home.start.idea_team.action")),
-    review_first: () => h("button", { class: "btn sm", type: "button", onclick: () => focus(".needs-panel, .sf-feed-shell") }, t("home.start.review_first.action")),
-    tutorial: () => h("button", { class: "btn sm ghost", type: "button", onclick: () => { markMilestone("tutorial"); if (demoProj && ctx.switchProject) ctx.switchProject(demoProj); else ctx.refresh?.(); } }, t("home.start.tutorial.action")),
-    assistant: () => h("button", { class: "btn sm ghost", type: "button", onclick: () => { markMilestone("assistant"); if (ctx.openAssistantSidebar) ctx.openAssistantSidebar(); else ctx.navigate("chat"); } }, t("home.start.assistant.action")),
-    session: () => h("button", { class: "btn sm ghost", type: "button", onclick: () => { markMilestone("session"); if (ctx.openSessionSidebar) ctx.openSessionSidebar(); else ctx.navigateWorkspace?.("execute", "sessions"); } }, t("home.start.session.action")),
-    mobile: () => h("button", { class: "btn sm ghost", type: "button", onclick: () => { markMilestone("mobile"); if (ctx.openSettingsAt) ctx.openSettingsAt("mobile"); else ctx.navigate?.("settings"); } }, t("home.start.mobile.action")),
+    guide_tour: () => h("button", { class: "btn sm primary", type: "button", onclick: startStep("guide_tour", () => ctx.guidance?.start?.({ restart: true }), true) }, icon("play", "sm"), t("home.start.guide_tour.action")),
+    project_setup: () => h("button", { class: "btn sm", type: "button", onclick: startStep("project_setup", () => focus(".start-panel"), false) }, icon("settings", "sm"), t("home.start.project_setup.action")),
+    idea_team: () => h("button", { class: "btn sm", type: "button", "data-telemetry": hasIdea ? undefined : "action:create:new", "data-telemetry-variant": hasIdea ? undefined : "idea", onclick: startStep("idea_team", () => (hasIdea ? focus(".start-panel") : ctx.openCreate({ type: "idea" })), false) }, icon(hasIdea ? "copy" : "plus", "sm"), t(hasIdea ? "home.start.idea_team.start_action" : "home.start.idea_team.action")),
+    review_first: () => h("button", { class: "btn sm", type: "button", onclick: startStep("review_first", () => focus(".needs-panel, .sf-feed-shell"), false) }, t("home.start.review_first.action")),
+    tutorial: () => h("button", { class: "btn sm ghost", type: "button", onclick: startStep("tutorial", () => { if (demoProj && ctx.switchProject) ctx.switchProject(demoProj); else ctx.refresh?.(); }, true) }, t("home.start.tutorial.action")),
+    assistant: () => h("button", { class: "btn sm ghost", type: "button", onclick: startStep("assistant", () => (ctx.openAssistantSidebar ? ctx.openAssistantSidebar() : ctx.navigate("chat")), true) }, t("home.start.assistant.action")),
+    session: () => h("button", { class: "btn sm ghost", type: "button", onclick: startStep("session", () => (ctx.openSessionSidebar ? ctx.openSessionSidebar() : ctx.navigateWorkspace?.("execute", "sessions")), true) }, t("home.start.session.action")),
+    mobile: () => h("button", { class: "btn sm ghost", type: "button", onclick: startStep("mobile", () => (ctx.openSettingsAt ? ctx.openSettingsAt("mobile") : ctx.navigate?.("settings")), true) }, t("home.start.mobile.action")),
   };
   const next = items.find((item) => !item.done && !item.optional);
   const foldKey = `${checklistKey(ctx)}:collapsed`;
@@ -255,10 +242,14 @@ function checklistPanel(ctx, ov) {
     h("ol", { class: "ov-steps" }, items.map((item, index) => h("li", { class: `ov-step ${item.done ? "done" : ""} ${item === next ? "next" : ""}`.trim(), dataset: { step: item.id, done: item.done ? "1" : "0" } },
       h("span", { class: "ov-step-mark", "aria-hidden": "true" }, item.done ? icon("check", "sm") : String(index + 1)),
       h("span", { class: "ov-step-text" }, h("b", null, t(`home.start.${item.id}.title`), item.optional ? h("small", null, ` · ${t("home.start.optional")}`) : null), h("span", { class: "muted" }, t(`home.start.${item.id}.hint`))),
-      item.done ? h("span", { class: "ov-step-done" }, t("home.start.done")) : (actions[item.id]?.() || null)))));
+      actions[item.id]?.() || null))));
   loadSetupState().then((state) => {
-    const li = panel.isConnected && state && needsConfirm(state) ? panel.querySelector('.ov-step[data-step="idea_team"]') : null;
+    if (!panel.isConnected || !state) return;
+    ctx.S._onboardingSetupState = state;
+    const li = panel.querySelector('.ov-step[data-step="project_setup"]');
     if (!li) return;
+    if (isProjectSetupConfirmed(state) && li.dataset.done !== "1") { markMilestone("project_setup"); ctx.refresh?.(); return; }
+    if (!needsConfirm(state)) return;
     li.querySelector("button")?.remove(); li.querySelector(".ov-step-done")?.remove();
     li.appendChild(h("button", { class: "btn sm primary", type: "button", dataset: { setupReview: "" }, onclick: () => openSetupReview(state, () => ctx.refresh?.()) }, icon("check", "sm"), t("start.loop.approve_btn")));
   }).catch(() => {});
@@ -496,25 +487,29 @@ let latestOverviewCtx = null;
 let lastPulseWindowSyncKey = "";
 let pulseReloadSeq = 0;
 
-async function reloadHomePulse(ctx, { window: win } = {}) {
+async function reloadHomePulse(ctx, { window: win, fresh = false, replaceDom = false } = {}) {
   const reqProjectId = ctx?.S?.project?.id;
   if (!reqProjectId) return;
   const reqSeq = ++pulseReloadSeq;
   const pulseWindow = normalizeCurveWindow(win || getCurveWindow());
+  const replaceMon = (ov) => document.querySelectorAll(".ov-page .ov-cmd.is-monitors").forEach((m) => { const n = monitorDeckPanel(ctx, ov); if (n) m.replaceWith(n); });
   try {
-    const next = await api.overview(
-      { noCache: true },
-      { ...homeFilterQuery(reqProjectId), pulse_window: pulseWindow },
-    );
+    if (win && !fresh && ctx?.S?.overview?.runtime_pulse) {
+      const fast = await fetchTokenSeriesWindow(reqProjectId, pulseWindow);
+      if (reqSeq !== pulseReloadSeq || ctx?.S?.project?.id !== reqProjectId) return;
+      if (fast.supported && fast.tokenSeries) {
+        ctx.S.overview.runtime_pulse = applyTokenSeriesToPulse(ctx.S.overview.runtime_pulse, fast.tokenSeries);
+        lastPulseWindowSyncKey = "";
+        if (replaceDom) replaceMon(ctx.S.overview);
+        return { tokenSeries: fast.tokenSeries };
+      }
+    }
+    const next = await api.overview({ noCache: true }, { ...homeFilterQuery(reqProjectId), pulse_window: pulseWindow });
     if (!next || reqSeq !== pulseReloadSeq || ctx?.S?.project?.id !== reqProjectId) return;
     lastPulseWindowSyncKey = "";
     ctx.S.overview = next;
     refreshHomeSummary(ctx);
-    const monHosts = document.querySelectorAll(".ov-page .ov-cmd.is-monitors");
-    for (const monHost of monHosts) {
-      const nextMon = monitorDeckPanel(ctx, next);
-      if (nextMon) monHost.replaceWith(nextMon);
-    }
+    replaceMon(next);
   } catch { /* keep existing panel on transient failure */ }
 }
 
@@ -619,6 +614,7 @@ function pulsePanel(ctx, ov) {
     onOpenReview: (kind) => focusNeedsSection(ctx, kind),
     onOpenMap: (filters) => (filters ? mapWith(ctx, filters) : ctx.navigate("map")),
     onLaunchSession: () => ctx.openSessionLaunch?.(),
+    onTokenSeriesUpdated: (ts) => { if (ctx.S?.overview?.runtime_pulse) ctx.S.overview.runtime_pulse = applyTokenSeriesToPulse(ctx.S.overview.runtime_pulse, ts); },
     onRefreshPulse: (opts) => reloadHomePulse(ctx, opts),
   });
 }
@@ -640,6 +636,7 @@ function monitorDeckPanel(ctx, ov) {
     onOpenReview: (kind) => focusNeedsSection(ctx, kind),
     onOpenMap: (filters) => (filters ? mapWith(ctx, filters) : ctx.navigate("map")),
     onLaunchSession: () => ctx.openSessionLaunch?.(),
+    onTokenSeriesUpdated: (ts) => { if (ctx.S?.overview?.runtime_pulse) ctx.S.overview.runtime_pulse = applyTokenSeriesToPulse(ctx.S.overview.runtime_pulse, ts); },
     onRefreshPulse: (opts) => reloadHomePulse(ctx, opts),
   });
 }
@@ -1166,7 +1163,10 @@ function branchNeedsList(ctx, panel, projectKey, items, filtered) {
     if (entries.length <= BRANCH_LIMIT) return list;
     return h("div", null, list, h("button", {
       class: "link needs-toggle", type: "button", "aria-expanded": String(expanded),
-      onclick: () => { open[section.key] = !expanded; rerender(); },
+      onclick: (ev) => {
+        open[section.key] = !expanded;
+        preserveLineFoldScroll({ anchorEl: ev.currentTarget?.closest?.(".needs-branch")?.querySelector?.(".needs-branch-head") || null, containerEl: panel, containerSelector: ".needs-panel", focusBranchKey: section.key, rerender });
+      },
     }, expanded ? t("needs.show_less") : t("needs.show_all", { n: entries.length })));
   };
   const wrap = h("div", { class: "needs-branches" }, lineFoldBar(ctx, tree, rerender), lineTreeSections(ctx, tree, { cards, rerender }));

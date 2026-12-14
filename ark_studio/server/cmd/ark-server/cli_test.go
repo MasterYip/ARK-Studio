@@ -75,7 +75,7 @@ func TestParseVectors(t *testing.T) {
 		for k, v := range ns {
 			if _, ok := c.NS[k]; !ok {
 				switch k {
-				case "web_root", "read_pool", "heavy_limit", "max_subprocesses", "max_in_flight", "request_timeout":
+				case "web_root", "read_pool", "heavy_limit", "max_subprocesses", "max_in_flight", "request_timeout", "no_gpu_queue":
 					continue // Go-only serve flags
 				}
 			}
@@ -125,4 +125,59 @@ func portableRoot(v any, envRoot string) any {
 		return out
 	}
 	return v
+}
+
+func TestNoGPUQueueFlagAndEnv(t *testing.T) {
+	t.Setenv("ARK_GPU_QUEUE_DISABLED", "")
+
+	// Default: GPU queue enabled.
+	var out, errw bytes.Buffer
+	ns, err := parseCommandLine(newParser(), []string{"serve"}, &out, &errw)
+	if err != nil {
+		t.Fatalf("parse default serve: %v", err)
+	}
+	opts := serveOptions(ns)
+	if opts.noGPUQueue || gpuQueueDisabled(opts) {
+		t.Fatalf("expected GPU queue enabled by default, got noGPUQueue=%v", opts.noGPUQueue)
+	}
+
+	// Explicit --no-gpu-queue on serve subcommand.
+	out.Reset()
+	errw.Reset()
+	ns, err = parseCommandLine(newParser(), []string{"serve", "--no-gpu-queue"}, &out, &errw)
+	if err != nil {
+		t.Fatalf("parse serve --no-gpu-queue: %v (stderr=%s)", err, errw.String())
+	}
+	opts = serveOptions(ns)
+	if !opts.noGPUQueue || !gpuQueueDisabled(opts) {
+		t.Fatalf("parse serve --no-gpu-queue: expected noGPUQueue=true, got %+v", opts)
+	}
+
+	// Environment variable ARK_GPU_QUEUE_DISABLED=1 and "true" (both serve and implicit default serve).
+	for _, val := range []string{"1", "true"} {
+		t.Setenv("ARK_GPU_QUEUE_DISABLED", val)
+		for _, argv := range [][]string{{"serve"}, {}} {
+			out.Reset()
+			errw.Reset()
+			ns, err := parseCommandLine(newParser(), argv, &out, &errw)
+			if err != nil {
+				t.Fatalf("parse %v with ARK_GPU_QUEUE_DISABLED=%s: %v", argv, val, err)
+			}
+			opts := serveOptions(ns)
+			if !opts.noGPUQueue || !gpuQueueDisabled(opts) {
+				t.Fatalf("argv=%v ARK_GPU_QUEUE_DISABLED=%s: expected GPU queue disabled, got %+v", argv, val, opts)
+			}
+		}
+	}
+
+	// Environment variable ARK_GPU_QUEUE_DISABLED=0 keeps queue enabled.
+	t.Setenv("ARK_GPU_QUEUE_DISABLED", "0")
+	ns, err = parseCommandLine(newParser(), []string{"serve"}, &out, &errw)
+	if err != nil {
+		t.Fatalf("parse with ARK_GPU_QUEUE_DISABLED=0: %v", err)
+	}
+	opts = serveOptions(ns)
+	if opts.noGPUQueue || gpuQueueDisabled(opts) {
+		t.Fatalf("ARK_GPU_QUEUE_DISABLED=0: expected GPU queue enabled, got %+v", opts)
+	}
 }

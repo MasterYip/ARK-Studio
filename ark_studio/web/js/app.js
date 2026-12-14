@@ -20,7 +20,7 @@ import { S, setTab, persistFilters, resetFilters, saveFiltersAsDefault, clearFil
 import { applyProjectPalette } from "./appearance.js";
 import { appearanceOverrides, resolveAppearance, APPEARANCE_CHANGED } from "./appearance-overrides.js";
 import { t, getLang } from "./i18n.js";
-import { h, clear, copyText, fmtDate, relativeTime, typeColor, typeBadge, slug } from "./dom.js";
+import { h, clear, copyText, fmtDate, relativeTime, typeColor, typeBadge, slug, registerImageLightboxLoader } from "./dom.js";
 import { fileUrlToPath, isLoopbackHost, isLikelyLocalPath, localOpenRoute, taskPathsFor } from "./rich-model.js";
 import { desktopDeviceId } from "./location-size.js";
 import { installArkLinks, openSessionContextFromUrl, setArkLinkHosts } from "./ark-links.js";
@@ -70,10 +70,10 @@ import {
   createProjectStateStore, restorePlan, restorableRoute, sessionPatch, scrollSelector, projectCameras,
 } from "./project-state-model.js";
 import { desktopHub } from "./desktop-hub-model.js";
-import { otherProjectsNew, withReviewBadge, mergeProjectSummary } from "./project-picker-model.js";
+import { otherProjectsNew, withReviewBadge, withSessionUnread, mergeProjectSummary } from "./project-picker-model.js";
 import { NEEDS_CHANGED, REVIEW_SEEN, refreshAssigned, refreshReplies, refreshNeedsNew, needsPaletteCommands, needsNewKeys } from "./needs-ui.js";
 import { boardButton } from "./board-ui.js";
-import { refreshSessionNotices, sessionNotices, startSessionNotices } from "./session-notices.js";
+import { SESSION_NOTICES, refreshSessionNotices, sessionNotices, startSessionNotices } from "./session-notices.js";
 import { agentQuestions, watchAgentQuestions } from "./agent-questions-ui.js";
 import { noticeBubble } from "./session-notices-model.js";
 import { getMindSettings, setActiveGraphDisplay } from "./mind-settings.js";
@@ -84,13 +84,9 @@ import { activitySettings, loadActivityData } from "./activity-data.js";
 import { activityAgeDays, activityScores, currentActivity } from "./graph-activity-model.js";
 import { mountGuidance } from "./guidance.js";
 import { clearOnboardingTokenCache } from "./views/agent-tokens.js";
-import {
-  currentOnboardingFlow,
-  renderOnboardingWalkthrough,
-  restartOnboardingWalkthrough,
-  setOnboardingLockAttr,
-} from "./views/onboarding-walkthrough.js";
-import { saveOnboardingRecord } from "./onboarding-flow-model.js";
+import { currentOnboardingFlow, renderOnboardingWalkthrough, restartOnboardingWalkthrough, setOnboardingLockAttr, setDemoPreviewAttr } from "./views/onboarding-walkthrough.js";
+import { saveOnboardingRecord, isAllowedInDemoPreview } from "./onboarding-flow-model.js";
+import { demoPreviewBanner, demoPreviewTopbarPill, isDemoPreviewActive, guardDemoPreview } from "./demo-preview-guard.js";
 import { startReloadGuard, safeUrl, reopenTarget } from "./reload-guard.js";
 import { getShortcut, formatShortcut, shortcutMatches, shortcutLabel, SHORTCUTS_CHANGED } from "./shortcuts.js";
 import { applyLayoutPrefs, mountSessionDock, focusSessionDock, relocalizeSessionDock, toggleSessionDock, clearAssistantHistory } from "./session-dock.js";
@@ -154,6 +150,7 @@ function switchRoutesFor(projectId) {
 // (several can be signed in on one browser) and open project.
 draftProjectFrom(() => S.project?.id || "");
 draftOwnerFrom(() => (S.session?.local ? "" : S.session?.user || ""));
+registerImageLightboxLoader(() => import("./image-viewer.js"));
 
 // Inside the ARK Studio desktop app (borderless window): top bar = title bar.
 installDesktopShell();
@@ -230,13 +227,25 @@ function navigatePluginTab(pluginId, tabId = "", opts = null) {
   renderRoute();
 }
 
+function confirmLeaveDirtySettings(onConfirmed) {
+  if (S.tab !== "settings" || !ctx.settingsPage?.mounted() || !ctx.settingsPage.dirty()) return false;
+  confirmDialog(t("settings.unsaved_leave_confirm"), {
+    title: t("settings.unsaved"),
+    confirmLabel: t("settings.unsaved_leave"),
+    danger: true,
+  }).then((ok) => { if (ok) onConfirmed(); });
+  return true;
+}
+
 function navigateWorkspace(workspace, detail = null, opts = null) {
+  if (!guardDemoPreview(ctx, { workspace })) return;
   let options = opts && typeof opts === "object" ? opts : {};
   if (detail && typeof detail === "object") {
     options = detail;
     detail = null;
   }
   const replace = Boolean(options.replace);
+  if (!options.force && workspace !== "settings" && confirmLeaveDirtySettings(() => navigateWorkspace(workspace, detail, { ...options, force: true }))) return;
   let tab = "overview";
   let sub = "story";
   let taskView = null;
@@ -357,6 +366,8 @@ const ctx = {
   canOpenSessionSidebar: () => Boolean(shellActive() && sessionSidebar && !sessionSidebar.listMode),
   openSessionInSidebar: (id, opts = {}) => openSessionInSidebar(id, opts),
   openAssistantSidebar: () => openAssistantSidebar(),
+  isWorkbenchContainerVisible: (name) => Boolean(containerState(name).visible),
+  setWorkbenchContainerVisible: (name, visible) => toggleWorkbenchContainer(name, Boolean(visible)),
   navigateWorkspace: (workspace, detail = null, opts = null) => navigateWorkspace(workspace, detail, opts),
   openInEditor: (source, options = {}) => openInEditor(ctx, source, options),
   openUnitInEditor: (unit, options = {}) => openUnitInEditor(ctx, unit, options),
@@ -381,7 +392,7 @@ const ctx = {
     S.railOpen = false;
     await openInspector(ctx, ref, anchor, { forceFloating: true });
   },
-  openCreate: (defaults = {}) => openCreateUnit(ctx, defaults),
+  openCreate: (defaults = {}) => { if (guardDemoPreview(ctx, { action: "create_unit" })) openCreateUnit(ctx, defaults); },
   // "Locate in research map" (every node's menu, Alt+M; locate-map.js) and
   // the inspector's "Show on map".
   locateInMap: (uid) => locateInMap(uid),
@@ -442,7 +453,7 @@ const ctx = {
   },
   openDispatch: (unit) => openDispatchModal(ctx, unit),
   dispatchTaskSession: (unit, anchor) => loadTasks().then((view) => view.dispatchTaskSession(ctx, unit, anchor)).catch((err) => toast(err.message, "err")),
-  openSessionLaunch: (prefill, history) => loadTasks().then((view) => view.openLaunchSession(ctx, prefill, history)).catch((err) => toast(err.message, "err")),
+  openSessionLaunch: (prefill, history) => (guardDemoPreview(ctx, { action: "launch_session" }) ? loadTasks().then((view) => view.openLaunchSession(ctx, prefill, history)).catch((err) => toast(err.message, "err")) : Promise.resolve()),
   openSettingsAt: (id) => openSettingsAt(id),
   openProject: () => openProjectModal(ctx, "open"),
   openPalette: () => openPalette(),
@@ -1601,7 +1612,7 @@ async function bootWorkbench() {
     if (shortcutMatches(event, getShortcut("palette"))) event.preventDefault();
   }, true);
   window.addEventListener("beforeunload", (event) => {
-    if (!editorHasDirty()) return;
+    if (!editorHasDirty() && !(S.tab === "settings" && ctx.settingsPage?.mounted() && ctx.settingsPage.dirty())) return;
     event.preventDefault();
     event.returnValue = "";
   });
@@ -1996,7 +2007,17 @@ window.addEventListener(REVIEW_SEEN, (event) => {
   const { project, counts } = event.detail || {};
   if (!project) return;
   S.projects = withReviewBadge(S.projects, project, counts);
-  syncReviewDot();
+  window.dispatchEvent(new CustomEvent(PROJECTS_LISTED));
+});
+window.addEventListener(SESSION_NOTICES, (event) => {
+  const detail = event.detail || {};
+  if (!detail.project || !detail.loaded) return;
+  const b = noticeBubble(detail.items, detail.prefs);
+  const next = withSessionUnread(S.projects, detail.project, { waiting: b.waiting, errors: b.errors, done: b.done });
+  if (next !== S.projects) {
+    S.projects = next;
+    window.dispatchEvent(new CustomEvent(PROJECTS_LISTED));
+  }
 });
 
 // ------------------------------------------------------------ project state
@@ -2374,6 +2395,9 @@ function revealUnitInView(ref) {
 
 function navigate(tab, sub = null, filters = null, opts = null) {
   const replace = Boolean(opts && typeof opts === "object" && opts.replace);
+  if (!guardDemoPreview(ctx, { tab })) return;
+  if (!(opts && typeof opts === "object" && opts.force) && tab !== "settings"
+      && confirmLeaveDirtySettings(() => navigate(tab, sub, filters, { ...(opts || {}), force: true }))) return;
   if (tab === "plan" && !PLAN_SUBS.includes(sub)) sub = S.sub || "story";
   setTab(tab, sub);
   if (filters) {
@@ -2431,11 +2455,16 @@ function syncImmersiveMode() {
 }
 window.addEventListener("ark:onboarding-lock", () => syncImmersiveMode());
 
+function reuseLockedWalkthrough(preloaded = null) {
+  const wt = S.tab === "overview" ? appRoot.querySelector?.('[data-onboarding-walkthrough="1"]') : null;
+  if (!wt?.__refreshWalkthrough || !currentOnboardingFlow(ctx).locked) return false;
+  if (preloaded) Object.assign(S, preloaded);
+  return Boolean(wt.__refreshWalkthrough({ relocalize: true }));
+}
 async function renderRoute({ keepScroll = false, preloaded = null } = {}) {
-  if (!S.project) {
-    renderNoProjectState();
-    return;
-  }
+  if (!S.project) { renderNoProjectState(); return; }
+  const demoPreview = isDemoPreviewActive(ctx); setDemoPreviewAttr(demoPreview);
+  if (demoPreview && !isAllowedInDemoPreview({ tab: S.tab })) return navigateWorkspace("home", { replace: true });
   document.body.dataset.tab = S.tab;
   rememberRouteSubtab(S);
   // Auto-collapse left/right/bottom sidebars on full-bleed Global MyBoard
@@ -2450,9 +2479,9 @@ async function renderRoute({ keepScroll = false, preloaded = null } = {}) {
   const seq = ++loadSeq;
   preloadView(S.tab);
   destroyVisuals();
-  if (topbar.dataset.workspace !== workspaceForTab(S.tab)
-      || topbar.dataset.tab !== S.tab) renderTopbar();
+  if (topbar.dataset.workspace !== workspaceForTab(S.tab) || topbar.dataset.tab !== S.tab) renderTopbar();
   syncTopbar();
+  if (reuseLockedWalkthrough(preloaded)) { renderWorkbench(); return; }
   const filterTab = ["ideas", "plan", "map"].includes(S.tab);
   // Workbench shell (desktop): the filter rail is the "Filters" view of
   // whichever sidebar/panel holds it; the page keeps a single column.
@@ -2461,6 +2490,7 @@ async function renderRoute({ keepScroll = false, preloaded = null } = {}) {
   document.body.classList.toggle("rail-hidden", !hasRail);
   cleanupPluginSlots(appRoot);
   clear(appRoot);
+  if (demoPreview && S.tab !== "overview") appRoot.appendChild(demoPreviewBanner(ctx));
   const filtersHost = viewHost("filters");
   if (filtersHost) clear(filtersHost);
   const content = h("div", { class: "content" });
@@ -2575,8 +2605,8 @@ function syncMainSlotsInPlace() {
 }
 
 function renderCurrentOnly() {
-  destroyVisuals();
-  syncTopbar();
+  destroyVisuals(); syncTopbar();
+  if (reuseLockedWalkthrough()) { showInspectorPlaceholder(ctx); renderWorkbench(); return; }
   const content = appRoot.querySelector(".content");
   if (!content) { renderRoute({ keepScroll: true }); return; }
   cleanupMainSlots(content);
@@ -3196,6 +3226,7 @@ function isMobileViewport() {
 }
 
 function openAppMenu({ trigger = document.activeElement, projects = false } = {}) {
+  if ((projects || !isMobileViewport()) && !guardDemoPreview(ctx, { action: "project_switch" })) return;
   if (mobileMenuEl?.isConnected) return;
   // Something else cleared #overlay-root; drop the stale menu state first.
   if (mobileMenuEl) mobileMenuClose?.({ restore: false });
@@ -3319,8 +3350,8 @@ function mobileMenuSheet(act) {
     }, icon(item.icon, "sm"), h("span", null, t(item.labelKey))))),
     h("div", { class: "mobile-menu-actions" },
       h("button", { class: "btn ghost", "data-menu-action": "search", onclick: act(() => openPalette()) }, icon("search", "sm"), t("action.search")),
-      h("button", { class: "btn ghost", onclick: act(() => openCreateUnit(ctx, {})) }, icon("plus", "sm"), t("action.new_node")),
-      h("button", { class: "btn ghost", onclick: act(() => openProjectModal(ctx)) }, icon("folder", "sm"), t("app.mobile.project")),
+      h("button", { class: "btn ghost", onclick: act(() => ctx.openCreate({})) }, icon("plus", "sm"), t("action.new_node")),
+      h("button", { class: "btn ghost", onclick: act(() => { if (guardDemoPreview(ctx, { action: "project_switch" })) openProjectModal(ctx); }) }, icon("folder", "sm"), t("app.mobile.project")),
       getUiMode(S.session?.user) === "simple" ? null : h("button", { class: "btn ghost", onclick: act(() => openInbox(ctx)) }, icon("inbox", "sm"), t("inbox.title")),
       h("button", {
         class: "btn ghost",
@@ -3603,7 +3634,10 @@ function renderTopbar() {
   const tabs = h("nav", { class: "tabs", "aria-label": t("app.nav_primary") });
   const mainTabs = h("div", { class: "tabs-main" });
   tabs.appendChild(mainTabs);
+  const demoPreview = isDemoPreviewActive(ctx);
+  setDemoPreviewAttr(demoPreview);
   for (const [id, label, iconName] of visibleWorkspaces(WORKSPACES, uiMode)) {
+    if (demoPreview && !isAllowedInDemoPreview({ workspace: id })) continue;
     const labelKey = workspaceLabelKey(id, uiMode, label);
     mainTabs.appendChild(h("button", {
       class: `tab ${topTabWorkspace() === id ? "active" : ""}`.trim(),
@@ -3670,6 +3704,7 @@ function renderTopbar() {
   // activity bar; without it (narrower windows) they end the top bar, and
   // phones reach Settings from the bottom tab bar.
   const actions = h("div", { class: "top-actions" },
+    demoPreview ? demoPreviewTopbarPill(ctx) : null,
     h("button", { class: "search-btn top-ctl", type: "button", onclick: () => openPalette(), title: searchTitle() },
       icon("search"), h("span", null, t("action.search")),
       h("span", { class: "kbd palette-kbd", hidden: !getShortcut("palette") }, shortcutLabel(getShortcut("palette")))),
@@ -3722,6 +3757,7 @@ function workspaceButton(id, extraClass, title = null, { side = false } = {}) {
 
 // Settings at one tab (or section): the About button, the palette.
 function openSettingsAt(id) {
+  if (!guardDemoPreview(ctx, { workspace: "settings", action: "settings" })) return;
   const target = settingsTarget(id);
   if (!target) return;
   try {
@@ -4369,7 +4405,7 @@ function onKeyDown(e) {
   if (typing) return;
   if (shortcutMatches(e, getShortcut("newUnit"))) {
     e.preventDefault();
-    openCreateUnit(ctx, {});
+    ctx.openCreate({});
   }
 }
 
@@ -4402,19 +4438,15 @@ function openPalette() {
     { id: "about", label: t("about.button"), cat: t("palette.commands"), run: () => openSettingsAt("about") },
     { id: "editor", label: t("palette.cmd.editor"), cat: t("palette.commands"), run: () => navigateWorkspace("editor") },
     { id: "editor-open", label: t("palette.cmd.editor_open"), cat: t("palette.commands"), run: () => { navigateWorkspace("editor"); setTimeout(focusQuickOpen, 120); } },
-    { id: "new", label: t("palette.cmd.new"), cat: t("palette.commands"), run: () => openCreateUnit(ctx, {}) },
-    { id: "import", label: t("palette.cmd.import"), cat: t("palette.commands"), run: () => openImportModal(ctx) },
-    { id: "assistant", label: t("palette.cmd.assistant"), cat: t("palette.commands"), run: () => openAssistant(ctx) },
+    { id: "new", label: t("palette.cmd.new"), cat: t("palette.commands"), run: () => ctx.openCreate({}) },
+    { id: "import", label: t("palette.cmd.import"), cat: t("palette.commands"), run: () => { if (guardDemoPreview(ctx, { action: "import" })) openImportModal(ctx); } },
+    { id: "assistant", label: t("palette.cmd.assistant"), cat: t("palette.commands"), run: () => { if (guardDemoPreview(ctx, { workspace: "assistant", action: "assistant" })) openAssistant(ctx); } },
     { id: "sessions-view", label: t("palette.cmd.sessions_view"), cat: t("palette.commands"), run: () => openSessionSidebar() },
     { id: "theme", label: t("palette.cmd.theme"), cat: t("palette.commands"), run: () => { toggleTheme(); renderTopbar(); } },
-    { id: "ui-mode", label: t("palette.cmd.ui_mode"), cat: t("palette.commands"), run: () => {
-      const next = getUiMode(S.session?.user) === "simple" ? "full" : "simple";
-      setUiMode(next, S.session?.user);
-      toast(t(`ui_mode.toast.${next}`), "ok");
-    } },
+    { id: "ui-mode", label: t("palette.cmd.ui_mode"), cat: t("palette.commands"), run: () => { if (!guardDemoPreview(ctx, { action: "ui_mode" })) return; if (document.documentElement?.dataset?.onboardingLock === "1") return void toast(t("onboard.demo_preview.blocked_toast"), "info"); const next = getUiMode(S.session?.user) === "simple" ? "full" : "simple"; setUiMode(next, S.session?.user); toast(t(`ui_mode.toast.${next}`), "ok"); } },
     { id: "onboarding", label: t("palette.cmd.onboarding"), cat: t("palette.commands"), run: () => restartOnboardingWalkthrough(ctx) },
     { id: "lang", label: t("palette.cmd.lang"), cat: t("palette.commands"), run: () => changeLanguage(getLang() === "zh" ? "en" : "zh") },
-    { id: "export", label: t("palette.cmd.export"), cat: t("palette.commands"), run: () => openExport() },
+    { id: "export", label: t("palette.cmd.export"), cat: t("palette.commands"), run: () => { if (guardDemoPreview(ctx, { action: "export" })) openExport(); } },
     ...presetCommands(t("workbench.preset.menu")),
     ...projectMoveCommands(ctx),
     ...editorPaletteCommands(),
@@ -4504,6 +4536,7 @@ function openPalette() {
 
 // ------------------------------------------------------------------- export
 function openExport() {
+  if (!guardDemoPreview(ctx, { action: "export" })) return;
   const options = [
     ["json", "JSON", t("app.export.json_desc")],
     ["markdown", "Markdown", t("app.export.markdown_desc")],

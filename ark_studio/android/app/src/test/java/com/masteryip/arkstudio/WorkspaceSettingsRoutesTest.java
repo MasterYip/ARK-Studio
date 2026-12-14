@@ -27,8 +27,11 @@ public class WorkspaceSettingsRoutesTest {
         assertEquals("homeFilter", WorkspaceSettingsActivity.tabOf("#/settings/homeFilter"));
         assertEquals("gpu", WorkspaceSettingsActivity.tabOf("#/settings/gpu"));
         assertEquals("tokens", WorkspaceSettingsActivity.tabOf("#/settings/agentAccess"));
-        assertEquals("agents", WorkspaceSettingsActivity.tabOf("#/settings/assistant"));
-        assertEquals("mine", WorkspaceSettingsActivity.viewOf("#/settings/assistant"));
+        assertEquals("personalAgents", WorkspaceSettingsActivity.tabOf("#/settings/assistant"));
+        assertEquals("", WorkspaceSettingsActivity.viewOf("#/settings/assistant"));
+        assertEquals("personalAgents", WorkspaceSettingsActivity.tabOf("#/settings/personalAgents"));
+        assertEquals("resources", WorkspaceSettingsActivity.tabOf("#/settings/personalResources"));
+        assertEquals("mine", WorkspaceSettingsActivity.viewOf("#/settings/personalResources"));
         assertEquals("input", WorkspaceSettingsActivity.tabOf("#/settings/shortcuts"));
         assertEquals(
                 "projectModelAccounts",

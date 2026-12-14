@@ -29,16 +29,18 @@ func routeCapabilities(path string) []string {
 	}
 	switch {
 	case under("/api/presence", "/api/project/archive", "/api/project/unarchive", "/api/project-move",
-		"/api/projects", "/api/local", "/api/shells", "/api/workspace/terminals", "/api/prompts"):
+		"/api/projects", "/api/local", "/api/shells", "/api/workspace/terminals", "/api/prompts", "/api/chat"):
 		return nil
 	case under("/api/workspace", "/api/task-space"):
 		return []string{org.CapEditFiles}
 	case under("/api/agent-sessions", "/api/sessions", "/api/messages", "/api/agent-messages",
-		"/api/agent-conversations", "/api/chat", "/api/session-contexts", "/api/plugins/ai", "/api/task-handoff"):
+		"/api/agent-conversations", "/api/session-contexts", "/api/plugins/ai", "/api/task-handoff"):
 		return []string{org.CapRunAgents}
 	case under("/api/gpu"):
 		return []string{org.CapUseGPU, org.CapManageProject}
-	case path == "/api/project" || under("/api/project/settings", "/api/project/schedules", "/api/schedules",
+	case path == "/api/project/branches/assign":
+		return []string{org.CapEditGraph}
+	case path == "/api/project" || path == autoApprovalConfigPath || under("/api/project/settings", "/api/project/schedules", "/api/schedules",
 		"/api/project/branches", "/api/project/model-accounts", "/api/blackbox", "/api/worktrees", "/api/agent-rules"):
 		return []string{org.CapManageProject}
 	}
@@ -49,6 +51,9 @@ func routeCapabilities(path string) []string {
 // current write route accepts on projectID.
 func (c *reqCtx) holdsRouteCapability(projectID string) bool {
 	caps := c.projectCapsFor(projectID)
+	if c.path == autoApprovalConfigPath {
+		caps = c.autoApprovalConfigCapsFor(projectID)
+	}
 	for _, name := range routeCapabilities(c.path) {
 		if caps.Has(name) {
 			return true
@@ -67,6 +72,13 @@ func (c *reqCtx) requireRouteCapability() error {
 		return nil
 	}
 	caps := c.projectCaps()
+	if c.path == autoApprovalConfigPath {
+		if p, err := c.currentProject(); err == nil && p != nil {
+			caps = c.autoApprovalConfigCapsFor(p.ID())
+		} else {
+			caps = org.NoneCapabilities()
+		}
+	}
 	for _, name := range names {
 		if caps.Has(name) {
 			return nil

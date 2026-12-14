@@ -522,7 +522,7 @@ public class MediaActivity extends BaseActivity {
         topOverlay.setPadding(Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8));
         topOverlay.setMinimumHeight(Ui.dp(this, 52));
 
-        topOverlay.addView(overlayIcon(R.drawable.ic_web_back, getString(R.string.back), v -> finish()),
+        topOverlay.addView(overlayIcon(R.drawable.ic_web_back, getString(R.string.back), com.masteryip.arkstudio.ui.Async.finish(this)),
                 Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
 
         overlayTitleView = Ui.oneLine(Ui.mediumLabel(this, title, 14.5f, Color.WHITE));

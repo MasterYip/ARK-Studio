@@ -138,6 +138,25 @@ func (a *App) inboxFindSessionForHandoff(ctx context.Context, user, projectID, i
 	return inboxSession{}, false
 }
 
+// inboxFindSessionForExplicit resolves an explicit human-chosen session id for
+// Inbox acceptance: it accepts a manually stopped (user_ended) session so
+// ContinueSession can reopen it, while still rejecting explicitly closed
+// sessions, another person's sessions, or sessions in another project.
+func (a *App) inboxFindSessionForExplicit(ctx context.Context, user, projectID, id string) (inboxSession, bool) {
+	if !sessions.IDRe.MatchString(id) {
+		return inboxSession{}, false
+	}
+	if s, err := a.Sessions.Get(id); err != nil || a.Sessions.IsClosed(s) {
+		return inboxSession{}, false
+	}
+	for _, c := range a.Sessions.Candidates(projectID) {
+		if c.ID == id && a.inboxOwnSession(c.Owner, user) {
+			return inboxSession{Candidate: c}, true
+		}
+	}
+	return inboxSession{}, false
+}
+
 // inboxFindSession is one of the person's candidate sessions of a project.
 func (a *App) inboxFindSession(ctx context.Context, user, projectID, id string) (inboxSession, bool) {
 	if !sessions.IDRe.MatchString(id) {
@@ -293,7 +312,13 @@ func (a *App) inboxDeliver(ctx context.Context, p *project.Project, user string,
 			Set("session_title", pyjson.Str(a.Sessions.MetaValue(s, "title")))
 	case d.session != "":
 		out.Set("mode", "session").Set("session", d.session)
-		sess, ok := a.inboxFindSession(ctx, user, p.ID(), d.session)
+		var sess inboxSession
+		var ok bool
+		if d.auto {
+			sess, ok = a.inboxFindSession(ctx, user, p.ID(), d.session)
+		} else {
+			sess, ok = a.inboxFindSessionForExplicit(ctx, user, p.ID(), d.session)
+		}
 		if !ok {
 			failed("the session is not available in this project any more")
 			break

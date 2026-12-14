@@ -58,9 +58,4 @@
     <string name="sc_last">Last %1$s</string>
     <string name="sc_saved_by">Saved by %1$s</string>
     <string name="picker_demo">Demo</string>
-    <string name="picker_creator_me">Created by you</string>
-    <string name="picker_updated_me">Updated %1$s by you</string>
-    <string name="picker_updated_person">Updated %1$s by %2$s</string>
-    <string name="picker_personal_activity">You · %1$s</string>
-    <string name="picker_updated_ago">Updated %1$s</string>
 </resources>

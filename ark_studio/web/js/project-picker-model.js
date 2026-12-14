@@ -134,8 +134,12 @@ export function arrangeProjects(projects, prefs) {
   return { shown: [...pinned, ...rest], hidden, archived };
 }
 
-// Go-only members of GET /api/projects (server project_people.go).
-const PEOPLE_KEYS = ["creator", "created_by_me", "last_actor", "review_new", "review_total"];
+// Go-only members of GET /api/projects (server project_people.go & project_reviews.go).
+const PEOPLE_KEYS = [
+  "creator", "created_by_me", "last_actor",
+  "review_new", "review_total",
+  "session_waiting", "session_error", "session_unread",
+];
 // last_actor names the change behind "updated" when its time is at most this
 // much before it, or LAST_ACTOR_LAG_MS after it (same tolerance as the server).
 const LAST_ACTOR_LEAD_MS = 60_000;
@@ -215,7 +219,9 @@ export function withKnownActivity(next, previous) {
 export function refreshedProjectRows(shown, fresh) {
   const key = (items) => JSON.stringify((items || []).map((p) => [p.id, p.name, p.description, p.path, p.demo,
     p.my_last_active_at || null, p.updated || null, p.creator || null, p.last_actor || null, p.created_by_me === true,
-    p.review_new ?? null, p.review_total ?? null, isArchived(p)]));
+    p.review_new ?? null, p.review_total ?? null,
+    p.session_waiting ?? null, p.session_error ?? null, p.session_unread ?? null,
+    isArchived(p)]));
   const place = new Map((shown || []).map((p, index) => [p.id, index]));
   const ordered = [...(fresh || [])].map((p, index) => ({ p, index }))
     .sort((a, b) => (place.get(a.p.id) ?? Infinity) - (place.get(b.p.id) ?? Infinity) || a.index - b.index)
@@ -308,11 +314,14 @@ export function createProjectPrefsStore({ storage = null, save = null, onError =
 // GET /api/projects review_new / review_total (server project_reviews.go):
 // Needs you cards with something the person has not seen, and all cards.
 
-/** {fresh, total} of one listed project (0 when the server sent none). */
+/** {fresh, total, sessionWaiting, sessionError, sessionUnread} of one listed project. */
 export function reviewBadge(project = {}) {
   const fresh = Math.max(0, Math.floor(Number(project?.review_new) || 0));
   const total = Math.max(fresh, Math.floor(Number(project?.review_total) || 0));
-  return { fresh, total };
+  const sessionWaiting = Math.max(0, Math.floor(Number(project?.session_waiting) || 0));
+  const sessionError = Math.max(0, Math.floor(Number(project?.session_error) || 0));
+  const sessionUnread = Math.max(sessionWaiting + sessionError, Math.floor(Number(project?.session_unread) || 0));
+  return { fresh, total, sessionWaiting, sessionError, sessionUnread };
 }
 
 /** New review cards in every active, visible, non-demo listed project except `currentId`. */
@@ -326,7 +335,51 @@ export function otherProjectsNew(projects = [], currentId = "", prefs = null) {
 }
 
 /** The list with one project's badge replaced (after POST /api/needs/seen). */
-export function withReviewBadge(projects = [], id = "", { review_new: fresh, review_total: total } = {}) {
+export function withReviewBadge(projects = [], id = "", counts = {}) {
+  const { review_new: fresh, review_total: total } = counts || {};
   if (!Array.isArray(projects) || !id || !Number.isFinite(Number(fresh))) return projects;
-  return projects.map((p) => (p?.id === id ? { ...p, review_new: Number(fresh), review_total: Number(total) || 0 } : p));
+  return projects.map((p) => {
+    if (p?.id !== id) return p;
+    const next = { ...p, review_new: Number(fresh), review_total: Number(total) || 0 };
+    for (const key of ["session_waiting", "session_error", "session_unread"]) {
+      if (counts && key in counts && Number.isFinite(Number(counts[key]))) {
+        next[key] = Math.max(0, Math.floor(Number(counts[key])));
+      }
+    }
+    return next;
+  });
+}
+
+/**
+ * Applies live session-notice counts ({waiting, errors, done}) for one project
+ * by shifting review_new / review_total by the delta from the project's previous
+ * session_unread, preserving non-session Needs-you review counts.
+ */
+export function withSessionUnread(projects = [], id = "", counts = {}) {
+  if (!Array.isArray(projects) || !id) return projects;
+  const waiting = Math.max(0, Math.floor(Number(counts?.waiting) || 0));
+  const errors = Math.max(0, Math.floor(Number(counts?.errors) || 0));
+  const done = Math.max(0, Math.floor(Number(counts?.done) || 0));
+  const nextUnread = waiting + errors + done;
+  let changed = false;
+  const next = projects.map((p) => {
+    if (p?.id !== id) return p;
+    const prevWaiting = Math.max(0, Math.floor(Number(p.session_waiting) || 0));
+    const prevError = Math.max(0, Math.floor(Number(p.session_error) || 0));
+    const prevUnread = Math.max(0, Math.floor(Number(p.session_unread) || 0));
+    if (prevWaiting === waiting && prevError === errors && prevUnread === nextUnread) return p;
+    changed = true;
+    const delta = nextUnread - prevUnread;
+    const nextFresh = Math.max(0, Math.floor(Number(p.review_new) || 0) + delta);
+    const nextTotal = Math.max(nextFresh, Math.floor(Number(p.review_total) || 0) + delta);
+    return {
+      ...p,
+      review_new: nextFresh,
+      review_total: nextTotal,
+      session_waiting: waiting,
+      session_error: errors,
+      session_unread: nextUnread,
+    };
+  });
+  return changed ? next : projects;
 }

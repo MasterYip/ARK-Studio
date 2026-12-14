@@ -338,4 +338,33 @@ func TestGPUJobOwnershipCancelLogsRedactionAndSubmitForbidden(t *testing.T) {
 	if ok, err := hProjAdmin.Post(projAdminCtx, "/api/gpu/jobs/"+jobID+"/cancel", pyjson.NewObject()); !ok || err != nil {
 		t.Fatalf("project admin cancel: ok=%v err=%v", ok, err)
 	}
+
+	// 6. Retry endpoint enforces ownership (bob 403 FORBIDDEN), task-agent token rejected, and 409 QueueErrors map cleanly.
+	if _, err := hMember.Post(&actorCtx{actor: "bob", proj: p}, "/api/gpu/jobs/"+jobID+"/retry", pyjson.NewObject()); err == nil {
+		t.Fatal("bob retry should be 403")
+	} else {
+		var ae *api.Error
+		if !errors.As(err, &ae) || ae.Status != 403 || ae.Code != "FORBIDDEN" {
+			t.Fatalf("bob retry: got %v, want 403 FORBIDDEN", err)
+		}
+	}
+	if _, err := hMember.AgentPost(&actorCtx{actor: "bob", proj: p}, "/api/agent/v1/gpu/jobs/"+jobID+"/retry", pyjson.NewObject()); err == nil {
+		t.Fatal("bob agent retry should be 403")
+	}
+	if ok, err := hMember.TaskPost(&fakeCtx{}, "/api/task-agent/v1/gpu/jobs/"+jobID+"/retry"); !ok || err == nil {
+		t.Fatalf("task-agent retry should be handled and rejected: ok=%v err=%v", ok, err)
+	}
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{&gpudom.QueueError{Status: 409, Msg: "idempotency conflict: mismatch"}, gpudom.CodeIdempotencyConflict},
+		{&gpudom.QueueError{Status: 409, Msg: "active job name conflict: job 'x' is active"}, gpudom.CodeActiveJobNameConflict},
+		{&gpudom.QueueError{Status: 409, Msg: "cannot retry job g1: old instance is still alive"}, gpudom.CodeOldInstanceAlive},
+	} {
+		var ae *api.Error
+		if !errors.As(Err(tc.err), &ae) || ae.Status != 409 || ae.Code != tc.code {
+			t.Fatalf("Err(%v) = %v, want 409 %s", tc.err, Err(tc.err), tc.code)
+		}
+	}
 }

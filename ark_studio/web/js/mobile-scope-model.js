@@ -15,7 +15,7 @@ export const PHONE_PREFIXES = ["/api/bootstrap", "/api/project", "/api/revision"
   "/api/mobile/session", "/api/health", "/api/changes", "/api/events",
   "/api/unit-details",
   "/api/trash",
-  "/api/needs", "/api/me/board", "/api/agent-messages", "/api/agent-conversations",
+  "/api/needs", "/api/me/board", "/api/auto-approval", "/api/agent-messages", "/api/agent-conversations",
   "/api/agent-rules", "/api/reviews", "/api/presence", "/api/prompts", "/api/search",
   "/api/session-contexts", "/api/task-handoff", "/api/plugins/ai", "/api/worktrees", "/api/inbox",
   "/api/workers"];

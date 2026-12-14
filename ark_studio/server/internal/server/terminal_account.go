@@ -25,11 +25,14 @@ package server
 // Linking, unlinking, approvals and every sign-in and failed sign-in go to
 // the audit log, never a password.
 //
-// The own account comes first when a member opens a terminal; then their
-// isolation account, the server's terminal account, and last the server's
-// own account (terminal_settings.go), which is refused when the server
-// runs as root or can use sudo without a password, except for the
-// organization owner.
+// The own account comes first when a member opens a terminal; then any legacy
+// isolation account still present in the org DB's retired `linux_accounts`
+// table (kept read-only for backward compatibility with pre-existing DBs —
+// session-level Linux isolation assignment UI is retired; new accounts are
+// linked via /api/personal/terminal-account), then the server's terminal
+// account, and last the server's own account (terminal_settings.go), which is
+// refused when the server runs as root or can use sudo without a password,
+// except for the organization owner.
 
 import (
 	"context"

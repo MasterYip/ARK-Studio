@@ -7,7 +7,7 @@ package server
 // can mark a node by writing the tag "marker:<id>" in its tags.  The store
 // applies the same rules to agent writes as to the web client: no marker
 // twice, at most one marker of an exclusive group (the last one written
-// wins).  The groups are edited in Settings › Appearance › Node markers
+// wins).  The groups are edited in Settings › Project › Lines & markers › Node markers
 // (PATCH /api/project/settings {"markers": {"groups": [...]}}, admins).
 
 import (

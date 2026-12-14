@@ -191,6 +191,7 @@ func (m *Manager) sendUserMessage(s *Session, text string, entries []*pyjson.Obj
 	}
 	m.mu.Lock()
 	s.Meta.Set("turn_state", "running")
+	s.Meta.Delete("turn_end")
 	clearBackgroundPendingLocked(s)
 	m.saveLocked(s)
 	m.mu.Unlock()

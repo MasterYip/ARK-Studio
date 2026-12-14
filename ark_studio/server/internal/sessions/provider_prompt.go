@@ -42,6 +42,10 @@ func providerProfileGuidance(platform, model, access string) []string {
 		return []string{
 			"- Provider workflow (DeepSeek Harness): Proactively parallelize independent subtasks or backlogged work by launching concurrent native subagent calls (or ARK child sessions via POST /api/agent-sessions for long independent tasks) instead of working serially in a single thread; collect all subagent results before ending your turn and avoid untracked detached background shells.",
 		}
+	case "opencode":
+		return []string{
+			"- Provider workflow (OpenCode): Proactively parallelize independent subtasks or backlogged work via native subagent/task calls (or ARK child sessions via POST /api/agent-sessions for long independent tasks) instead of working serially; collect and verify all results before ending your turn and avoid orphaned background shells.",
+		}
 	case "":
 		return nil
 	default:

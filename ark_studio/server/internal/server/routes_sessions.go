@@ -340,18 +340,16 @@ func (c *reqCtx) resolveAgents(summary *pyjson.Object, username string) (*pyjson
 				env.Set(name, se.Value(name))
 			}
 		}
-		enabled, disabledBy := true, ""
-		if v, ok := projectItem.Get("enabled"); ok && v == false {
-			enabled, disabledBy = false, "project"
-		} else if v, ok := personalItem.Get("enabled"); ok && v != nil {
-			enabled, disabledBy = pyjson.Truthy(v), "personal"
-		} else if v, ok := projectItem.Get("enabled"); ok && v != nil {
-			enabled, disabledBy = pyjson.Truthy(v), "project"
+		projectEnabled, personalDisabled := resolveProviderEnabled(projectItem, personalItem)
+		enabled, disabledBy := projectEnabled && !personalDisabled, ""
+		if !projectEnabled {
+			disabledBy = "project"
+		} else if personalDisabled {
+			disabledBy = "personal"
 		}
-		if enabled {
-			disabledBy = ""
-		}
-		presetsOut.Set(id, pyjson.NewObject("command", command, "env", env, "personal_env_keys", personalEnvKeys, "enabled", enabled, "command_source", source, "disabled_by", disabledBy))
+		presetsOut.Set(id, pyjson.NewObject("command", command, "env", env, "personal_env_keys", personalEnvKeys,
+			"enabled", enabled, "project_enabled", projectEnabled, "personal_disabled", personalDisabled,
+			"command_source", source, "disabled_by", disabledBy))
 		credential := "none"
 		if secretEnv[id] != nil && secretEnv[id].Len() > 0 {
 			credential = "personal"
@@ -535,7 +533,7 @@ func (c *reqCtx) sessionHooks() *sessions.Hooks {
 		OnModelAccountUse:   c.modelAccountUsed,
 		ModelAccountServer:  c.modelAccountServer,
 		ModelAccountPick:    c.modelAccountPick,
-		ModelAccountSwitch:  c.modelAccountSwitch,
+		ModelAccountSwitch:  c.modelAccountSwitch, ModelAccountFallback: c.modelAccountFallback, // D-0390
 		LinuxAccount: func(actor string) (string, error) {
 			// Fails closed (session_isolation.go): a lookup error refuses
 			// the launch instead of running as the server account.

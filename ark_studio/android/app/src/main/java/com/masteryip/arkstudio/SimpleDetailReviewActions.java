@@ -6,12 +6,14 @@
 package com.masteryip.arkstudio;
 
 import android.app.AlertDialog;
+import android.graphics.Color;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -56,7 +58,7 @@ final class SimpleDetailReviewActions {
         }
         TextView tv = Ui.oneLine(Ui.label(host, label, 13.5f, fg, bold));
         pill.addView(tv, Ui.lp(Ui.WRAP, Ui.WRAP));
-        Ui.clickable(pill, v -> onClick.run());
+        Ui.clickable(pill, Async.click(onClick));
         return pill;
     }
 
@@ -111,6 +113,9 @@ final class SimpleDetailReviewActions {
                     input.requestFocus();
                     return;
                 }
+                final String prevStatus = host.loadedUnit != null
+                        ? host.loadedUnit.optString("status", "review")
+                        : "review";
                 positive.setEnabled(false);
                 input.setEnabled(false);
                 Async.run(host, () -> {
@@ -127,20 +132,21 @@ final class SimpleDetailReviewActions {
                     return Boolean.TRUE;
                 }, ok -> {
                     dialog.dismiss();
-                    ArkClient.clearReadCache();
                     if (nextStatus != null) {
                         SimpleFeedCache.removeFeedItem(host.session, host.effectiveProjectId(), host.unitUid, "");
-                    } else {
-                        SimpleFeedCache.markStale();
                     }
-                    BadgeStore.get().invalidate();
-                    SimpleFeedDetailActivity.mutationVersion++;
+                    bumpMutation(nextStatus == null);
                     int toastRes = "accepted".equals(commentKind)
                             ? ("active".equals(nextStatus) ? R.string.simple_approved_toast : R.string.needs_accepted)
                             : "sent_back".equals(commentKind) ? R.string.needs_sent_back
                             : "decided".equals(commentKind) ? R.string.needs_decided
                             : R.string.needs_commented;
-                    host.toast(host.getString(toastRes, host.unitUid));
+                    String msg = host.getString(toastRes, host.unitUid);
+                    if (nextStatus != null && !nextStatus.equals(prevStatus)) {
+                        showUndoBar(host, msg, host.unitUid, host.effectiveProjectId(), prevStatus);
+                    } else {
+                        host.toast(msg);
+                    }
                     host.reload();
                 }, error -> {
                     positive.setEnabled(true);
@@ -150,6 +156,43 @@ final class SimpleDetailReviewActions {
             });
         });
         dialog.show();
+    }
+
+    private static List<CheckBox> addMemberBoxes(
+            SimpleFeedDetailActivity host, LinearLayout body, List<JSONObject> members, boolean capLines) {
+        List<CheckBox> boxes = new ArrayList<>(members.size());
+        int fg = ZhihuReviewCardView.zhihuTitle(host);
+        for (JSONObject m : members) {
+            CheckBox cb = new CheckBox(host);
+            String mUid = SimpleFeedModel.extractUnitUid(m);
+            String mTitle = ReviewUi.str(m, "title");
+            cb.setText(mTitle.isEmpty() ? mUid : (mUid + " · " + mTitle));
+            cb.setTextSize(13.5f);
+            cb.setTextColor(fg);
+            if (capLines) cb.setMaxLines(2);
+            cb.setChecked(true);
+            boxes.add(cb);
+            body.addView(cb, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
+        }
+        return boxes;
+    }
+
+    private static EditText attachCommentInput(
+            SimpleFeedDetailActivity host, LinearLayout body, int hintRes, int topGapDp) {
+        EditText input = Ui.multiline(host, host.getString(hintRes));
+        body.addView(input, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, topGapDp, 0, 0));
+        LinearLayout mentionHost = Ui.column(host);
+        mentionHost.setVisibility(View.GONE);
+        body.addView(mentionHost, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+        MentionPicker.attach(host, input, host.effectiveProjectId(), mentionHost);
+        return input;
+    }
+
+    private static void bumpMutation(boolean markStale) {
+        ArkClient.clearReadCache();
+        if (markStale) SimpleFeedCache.markStale();
+        BadgeStore.get().invalidate();
+        SimpleFeedDetailActivity.mutationVersion++;
     }
 
     static void showReviewGroupDialog(
@@ -173,31 +216,16 @@ final class SimpleDetailReviewActions {
         LinearLayout body = Ui.column(host);
         body.setPadding(Ui.dp(host, 20), Ui.dp(host, 10), Ui.dp(host, 20), 0);
 
-        final List<CheckBox> boxes = new ArrayList<>();
+        final List<CheckBox> boxes;
         if (accept && pendingMembers.size() > 1) {
-            TextView hint = Ui.label(host, host.getString(R.string.review_group_accept_hint),
-                    12.5f, ZhihuReviewCardView.zhihuMuted(host), false);
-            body.addView(hint, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
-            for (JSONObject m : pendingMembers) {
-                CheckBox cb = new CheckBox(host);
-                String mUid = SimpleFeedModel.extractUnitUid(m);
-                String mTitle = ReviewUi.str(m, "title");
-                cb.setText(mTitle.isEmpty() ? mUid : (mUid + " · " + mTitle));
-                cb.setTextSize(13.5f);
-                cb.setTextColor(ZhihuReviewCardView.zhihuTitle(host));
-                cb.setChecked(true);
-                boxes.add(cb);
-                body.addView(cb, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
-            }
+            body.addView(Ui.label(host, host.getString(R.string.review_group_accept_hint),
+                    12.5f, ZhihuReviewCardView.zhihuMuted(host), false),
+                    Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+            boxes = addMemberBoxes(host, body, pendingMembers, false);
+        } else {
+            boxes = new ArrayList<>();
         }
-
-        EditText input = Ui.multiline(host, host.getString(hintRes));
-        body.addView(input, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, boxes.isEmpty() ? 0 : 8, 0, 0));
-        LinearLayout mentionHost = Ui.column(host);
-        mentionHost.setVisibility(View.GONE);
-        body.addView(mentionHost, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
-        MentionPicker.attach(host, input, host.effectiveProjectId(), mentionHost);
-
+        EditText input = attachCommentInput(host, body, hintRes, boxes.isEmpty() ? 0 : 8);
         ScrollView scroller = new ScrollView(host);
         scroller.addView(body);
 
@@ -240,11 +268,9 @@ final class SimpleDetailReviewActions {
                                     .put("members", memberDecisions));
                 }, ok -> {
                     dialog.dismiss();
-                    ArkClient.clearReadCache();
                     SimpleFeedCache.removeFeedItem(
                             host.session, host.effectiveProjectId(), host.unitUid, host.reviewGroupId);
-                    BadgeStore.get().invalidate();
-                    SimpleFeedDetailActivity.mutationVersion++;
+                    bumpMutation(false);
                     String title = host.loadedReviewGroup != null && !ReviewUi.str(host.loadedReviewGroup, "title").isEmpty()
                             ? ReviewUi.str(host.loadedReviewGroup, "title")
                             : (host.initialTitle.isEmpty() ? host.reviewGroupId : host.initialTitle);
@@ -281,31 +307,11 @@ final class SimpleDetailReviewActions {
 
         LinearLayout body = Ui.column(host);
         body.setPadding(Ui.dp(host, 20), Ui.dp(host, 10), Ui.dp(host, 20), 0);
-        TextView hint = Ui.label(host, host.getString(hintTopRes),
-                12.5f, ZhihuReviewCardView.zhihuMuted(host), false);
-        body.addView(hint, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
-
-        final List<CheckBox> boxes = new ArrayList<>(pending.size());
-        for (JSONObject m : pending) {
-            CheckBox cb = new CheckBox(host);
-            String mUid = SimpleFeedModel.extractUnitUid(m);
-            String mTitle = ReviewUi.str(m, "title");
-            cb.setText(mTitle.isEmpty() ? mUid : (mUid + " · " + mTitle));
-            cb.setTextSize(13.5f);
-            cb.setTextColor(ZhihuReviewCardView.zhihuTitle(host));
-            cb.setMaxLines(2);
-            cb.setChecked(true);
-            boxes.add(cb);
-            body.addView(cb, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
-        }
-
-        EditText input = Ui.multiline(host, host.getString(inputHintRes));
-        body.addView(input, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
-        LinearLayout mentionHost = Ui.column(host);
-        mentionHost.setVisibility(View.GONE);
-        body.addView(mentionHost, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
-        MentionPicker.attach(host, input, host.effectiveProjectId(), mentionHost);
-
+        body.addView(Ui.label(host, host.getString(hintTopRes),
+                12.5f, ZhihuReviewCardView.zhihuMuted(host), false),
+                Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+        final List<CheckBox> boxes = addMemberBoxes(host, body, pending, true);
+        EditText input = attachCommentInput(host, body, inputHintRes, 8);
         ScrollView scroller = new ScrollView(host);
         scroller.addView(body);
 
@@ -358,9 +364,7 @@ final class SimpleDetailReviewActions {
                     return handledUids;
                 }, handledUids -> {
                     dialog.dismiss();
-                    ArkClient.clearReadCache();
-                    BadgeStore.get().invalidate();
-                    SimpleFeedDetailActivity.mutationVersion++;
+                    bumpMutation(false);
                     host.seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
                     int toastRes = accept
                             ? (approval ? R.string.simple_autogroup_approved_n : R.string.needs_accepted_n)
@@ -395,31 +399,11 @@ final class SimpleDetailReviewActions {
 
         LinearLayout body = Ui.column(host);
         body.setPadding(Ui.dp(host, 20), Ui.dp(host, 10), Ui.dp(host, 20), 0);
-        TextView hint = Ui.label(host, host.getString(R.string.simple_autogroup_batch_comment_hint),
-                12.5f, ZhihuReviewCardView.zhihuMuted(host), false);
-        body.addView(hint, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
-
-        final List<CheckBox> boxes = new ArrayList<>(members.size());
-        for (JSONObject m : members) {
-            CheckBox cb = new CheckBox(host);
-            String mUid = SimpleFeedModel.extractUnitUid(m);
-            String mTitle = ReviewUi.str(m, "title");
-            cb.setText(mTitle.isEmpty() ? mUid : (mUid + " · " + mTitle));
-            cb.setTextSize(13.5f);
-            cb.setTextColor(ZhihuReviewCardView.zhihuTitle(host));
-            cb.setMaxLines(2);
-            cb.setChecked(true);
-            boxes.add(cb);
-            body.addView(cb, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
-        }
-
-        EditText input = Ui.multiline(host, host.getString(R.string.needs_comment_label));
-        body.addView(input, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
-        LinearLayout mentionHost = Ui.column(host);
-        mentionHost.setVisibility(View.GONE);
-        body.addView(mentionHost, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
-        MentionPicker.attach(host, input, host.effectiveProjectId(), mentionHost);
-
+        body.addView(Ui.label(host, host.getString(R.string.simple_autogroup_batch_comment_hint),
+                12.5f, ZhihuReviewCardView.zhihuMuted(host), false),
+                Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+        final List<CheckBox> boxes = addMemberBoxes(host, body, members, true);
+        EditText input = attachCommentInput(host, body, R.string.needs_comment_label, 8);
         ScrollView scroller = new ScrollView(host);
         scroller.addView(body);
 
@@ -462,10 +446,7 @@ final class SimpleDetailReviewActions {
                     return targetUids.size();
                 }, count -> {
                     dialog.dismiss();
-                    ArkClient.clearReadCache();
-                    SimpleFeedCache.markStale();
-                    BadgeStore.get().invalidate();
-                    SimpleFeedDetailActivity.mutationVersion++;
+                    bumpMutation(true);
                     host.seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
                     host.toast(host.getString(R.string.simple_autogroup_commented_n, count));
                     host.reload();
@@ -478,5 +459,51 @@ final class SimpleDetailReviewActions {
             });
         });
         dialog.show();
+    }
+
+    /** Shows a 5-second floating Undo overlay above the sticky bar without adding inner classes. */
+    static void showUndoBar(SimpleFeedDetailActivity host, String message,
+                            String uid, String projectId, String prevStatus) {
+        if (host.undoBar == null) {
+            LinearLayout bar = Ui.row(host);
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setBackground(Ui.rounded(0xFF1E293B, 0xFF334155, host, 14));
+            bar.setElevation(Ui.dp(host, 8));
+            bar.setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 10), Ui.dp(host, 10));
+            TextView msg = Ui.oneLine(Ui.mediumLabel(host, "", 13.5f, Color.WHITE));
+            bar.addView(msg, Ui.lp(0, Ui.WRAP, 1f));
+            TextView btn = Ui.oneLine(Ui.label(host, host.getString(R.string.undo_action),
+                    13.5f, 0xFF93C5FD, true));
+            btn.setPadding(Ui.dp(host, 12), Ui.dp(host, 6), Ui.dp(host, 12), Ui.dp(host, 6));
+            btn.setBackground(Ui.rounded(0xFF28374E, 0, host, 999));
+            bar.addView(btn, Ui.margins(host, Ui.WRAP, Ui.WRAP, 10, 0, 0, 0));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    Ui.MATCH, Ui.WRAP, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            lp.setMargins(Ui.dp(host, 14), 0, Ui.dp(host, 14), Ui.dp(host, 12));
+            host.stage.addView(bar, lp);
+            host.undoBar = bar;
+            host.undoHideTask = () -> bar.setVisibility(View.GONE);
+        }
+        LinearLayout bar = host.undoBar;
+        TextView msg = (TextView) bar.getChildAt(0);
+        TextView btn = (TextView) bar.getChildAt(1);
+        Async.main().removeCallbacks(host.undoHideTask);
+        msg.setText(message);
+        btn.setEnabled(true);
+        Ui.clickable(btn, v -> {
+            btn.setEnabled(false);
+            Async.main().removeCallbacks(host.undoHideTask);
+            Async.run(host, () -> host.api.forProject(projectId).patch(
+                    "/api/units/" + ArkClient.enc(uid), new JSONObject().put("status", prevStatus)),
+                    ok -> {
+                        bar.setVisibility(View.GONE);
+                        bumpMutation(true);
+                        host.toast(host.getString(R.string.simple_action_undone));
+                        host.reload();
+                    }, err -> { btn.setEnabled(true); host.toastError(err); });
+        });
+        bar.setVisibility(View.VISIBLE);
+        bar.bringToFront();
+        Async.main().postDelayed(host.undoHideTask, 5000L);
     }
 }

@@ -33,6 +33,7 @@ export function createConnectivity({
   let delay = PROBE_MIN_MS;
   let timer = 0;
   let probing = null;
+  let epoch = 0;
   let lastOnline = now();
 
   const set = (next) => {
@@ -50,23 +51,31 @@ export function createConnectivity({
   };
 
   function success() {
+    epoch += 1;
     if (timer) clearTimer(timer);
     timer = 0;
     delay = PROBE_MIN_MS;
     set("online");
   }
 
-  function failure(kind = "offline") {
-    set(kind === "unreachable" ? "unreachable" : "offline");
+  function failure(kind = "offline", { confirm = false } = {}) {
+    const target = kind === "unreachable" ? "unreachable" : "offline";
+    if (confirm && state === "online" && typeof probe === "function") {
+      check();
+      return;
+    }
+    set(target);
     if (!timer && !probing) schedule();
   }
 
   /** Probe now (deduplicated); resolves to true when the server answered. */
   function check() {
     if (probing) return probing;
+    const startedEpoch = epoch;
     probing = (async () => {
       try {
         const { status, data } = await probe();
+        if (epoch !== startedEpoch && state === "online") return true;
         if (isProxyFailure(status, data)) {
           set("unreachable");
           schedule();
@@ -75,6 +84,7 @@ export function createConnectivity({
         success();
         return true;
       } catch {
+        if (epoch !== startedEpoch && state === "online") return true;
         set("offline");
         schedule();
         return false;

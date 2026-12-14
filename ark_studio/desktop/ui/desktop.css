@@ -55,7 +55,7 @@ html[data-desktop-window="downloads"][data-desktop-chrome="custom"] .frame {
   font-size: 0.75rem; -webkit-user-select: none; user-select: none;
 }
 html[data-desktop-chrome="overlay"] .titlebar-name { visibility: hidden; }
-.content { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 4px 28px 26px; }
+.content { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; display: grid; place-items: center; padding: 4px 28px 26px; }
 .shell { width: min(100%, 480px); display: grid; gap: 14px; }
 .brand { display: flex; justify-content: center; padding-bottom: 2px; }
 .brand img { height: 38px; width: auto; }
@@ -136,7 +136,9 @@ code { font: 0.75rem ui-monospace, Consolas, monospace; overflow-wrap: anywhere;
 }
 .update-progress-meta { display: flex; justify-content: space-between; gap: 12px; margin-top: 4px; color: var(--mute); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
-.content { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--mute) 45%, transparent) transparent; }
+@supports (-moz-appearance: none) {
+  .content { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--mute) 45%, transparent) transparent; }
+}
 .content::-webkit-scrollbar { width: 10px; }
 .content::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 6px; background: color-mix(in srgb, var(--mute) 45%, transparent) padding-box; }
 .content::-webkit-scrollbar-track { background: transparent; }

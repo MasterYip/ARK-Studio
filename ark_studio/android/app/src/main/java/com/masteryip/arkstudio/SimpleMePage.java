@@ -44,6 +44,8 @@ final class SimpleMePage extends ShellActivity.Page {
     private boolean overviewFetching;
     private long seenLocalReadVersion = -1L;
     private String lastRenderSignature = "";
+    private String lastNeedsFingerprint = "";
+    private HomeMonitorDeck activeMonitorDeck;
 
     SimpleMePage(ShellActivity activity) {
         super(activity);
@@ -111,6 +113,8 @@ final class SimpleMePage extends ShellActivity.Page {
         bootJson = null;
         overviewFetching = false;
         lastRenderSignature = "";
+        lastNeedsFingerprint = "";
+        activeMonitorDeck = null;
         meProfile = SimpleFeedCache.peekMeProfileFast(a.session);
         if (meProfile != null) {
             a.applyProfileAvatar(meProfile);
@@ -137,6 +141,20 @@ final class SimpleMePage extends ShellActivity.Page {
                     overviewFetching = false;
                     int savedY = scroll.getScrollY();
                     applySnapshot(data);
+                    if (silentTick && content.getChildCount() > 0) {
+                        if (PulseWindowStore.isCurveInteractionRecent()) {
+                            rendered();
+                            return;
+                        }
+                        if (activeMonitorDeck != null && activeMonitorDeck.isAttachedToWindow()) {
+                            HomePulseModel nextPulse = resolveProjectPulse();
+                            if (nextPulse != null && lastNeedsFingerprint.equals(needsFingerprint(nextPulse))) {
+                                activeMonitorDeck.updatePulseInPlace(nextPulse);
+                                rendered();
+                                return;
+                            }
+                        }
+                    }
                     paint();
                     if (savedY > 0) {
                         scroll.post(() -> scroll.scrollTo(0, savedY));
@@ -209,6 +227,7 @@ final class SimpleMePage extends ShellActivity.Page {
 
     private void paint(String sig) {
         lastRenderSignature = sig;
+        activeMonitorDeck = null;
         content.removeAllViews();
         scroll.setClipToPadding(false);
         scroll.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(a));
@@ -458,7 +477,9 @@ final class SimpleMePage extends ShellActivity.Page {
                     a.openSimpleFeedChannel(kind);
                 }
             }));
-            card.addView(new HomeMonitorDeck(a, pulse, true));
+            lastNeedsFingerprint = needsFingerprint(pulse);
+            activeMonitorDeck = new HomeMonitorDeck(a, pulse, true);
+            card.addView(activeMonitorDeck);
         } else if (!loaded || overviewFetching) {
             card.addView(ShimmerSkeletonView.listRows(a, 3), Ui.lp(Ui.MATCH, Ui.WRAP));
         } else {
@@ -634,7 +655,7 @@ final class SimpleMePage extends ShellActivity.Page {
         btn.setBackground(active
                 ? Ui.rounded(Ui.primaryBtn(a), 0, a, 999)
                 : null);
-        Ui.clickable(btn, v -> onTap.run());
+        Ui.clickable(btn, Async.click(onTap));
         return btn;
     }
 
@@ -686,7 +707,7 @@ final class SimpleMePage extends ShellActivity.Page {
 
         LinearLayout btnRow = Ui.row(a);
         Button switchServer = Ui.button(a, a.getString(R.string.switch_server), false, false);
-        switchServer.setOnClickListener(v -> a.startActivity(
+        switchServer.setOnClickListener(Async.startClick(a, 
                 new Intent(a, MainActivity.class).setAction(MainActivity.ACTION_SETUP)));
         btnRow.addView(switchServer, Ui.margins(a, 0, Ui.WRAP, 0, 0, 8, 0));
         ((LinearLayout.LayoutParams) switchServer.getLayoutParams()).weight = 1f;
@@ -706,6 +727,17 @@ final class SimpleMePage extends ShellActivity.Page {
     }
 
     // ------------------------------------------------------- UI & Data Helpers
+
+    private static String needsFingerprint(HomePulseModel pulse) {
+        if (pulse == null || pulse.needs == null) return "";
+        HomePulseModel.NeedsBreakdown n = pulse.needs;
+        return n.approval + ":" + n.approvalUnread + "|"
+                + n.acceptance + ":" + n.acceptanceUnread + "|"
+                + n.decision + ":" + n.decisionUnread + "|"
+                + n.repliesTotal + ":" + n.repliesUnread + "|"
+                + n.assigned + ":" + n.assignedUnread + "|"
+                + n.agent + ":" + n.agentUnread;
+    }
 
     private LinearLayout surfaceCard() {
         LinearLayout card = Ui.column(a);

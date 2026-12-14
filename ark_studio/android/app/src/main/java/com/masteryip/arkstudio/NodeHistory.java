@@ -65,7 +65,7 @@ final class NodeHistory {
     private boolean current(int id) { return dialog.isShowing() && id==sequence; }
     private Button button(LinearLayout row,int label,Runnable action) {
         Button b=Ui.button(a,a.getString(label),false,false);
-        b.setOnClickListener(v->action.run());
+        b.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(action));
         row.addView(b);
         return b;
     }

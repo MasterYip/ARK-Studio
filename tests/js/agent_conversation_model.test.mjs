@@ -4,6 +4,8 @@
 // "Message agent" goes, the thread model and the composer payload.
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
 import * as M from "../../ark_studio/web/js/agent-conversation-model.js";
 import { rowTarget } from "../../ark_studio/web/js/agent-messages-model.js";
@@ -158,3 +160,13 @@ test("agents seen calling ARK: presence, host names and the row target (D-0060)"
   assert.equal(route.to, "conversation");
   assert.equal(route.target, "host:dev-1");
 });
+
+test("T-0622: external conversation header stays pinned at top in 0-session projects and lays out status horizontally", () => {
+  const css = fs.readFileSync(path.resolve(process.cwd(), "ark_studio/web/css/app.css"), "utf8");
+  // Empty-session :has(.sw-empty-line) rules must never hijack .sw-main.sw-ext-on > .sw-ext-host > .sw-ext-head.
+  assert.equal(css.includes(".sw-main:has(.sw-empty-line)"), false, "unguarded .sw-main:has(.sw-empty-line) would hijack external conversation header");
+  assert.match(css, /\.sw-main:not\(\.sw-ext-on\):has\(\.sw-empty-line\)\s+\.sw-main-head\{/);
+  // .sw-ext-head .sw-head-status carries .ssb-status (column in sidebar) and must explicitly reset to row in the main header.
+  assert.match(css, /\.sw-ext-head\s+\.sw-head-status\{[^}]*flex-direction:row/);
+});
+

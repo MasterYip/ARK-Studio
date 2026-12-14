@@ -24,6 +24,7 @@ func switchConsistencyManager(t *testing.T) (*Manager, string, *Hooks) {
 		echoPreset(PlatformAntigravity, "-p", "{prompt}"),
 		echoPreset("gemini", "-p", "{prompt}"),
 		echoPreset("dsh", "headless", "{prompt}"),
+		echoPreset("opencode", "run", "{prompt}"),
 	}
 	for _, p := range presets {
 		p.Set("permission_modes", []any{"read_only", "accept_edits", "full_access"})
@@ -86,13 +87,14 @@ func envMapOf(env []string) map[string]string {
 }
 
 func TestSwitchMatrixRulesAndContextConsistency(t *testing.T) {
-	harnesses := []string{"claude", "codex", PlatformAntigravity, "gemini", "dsh"}
+	harnesses := []string{"claude", "codex", PlatformAntigravity, "gemini", "dsh", "opencode"}
 	profileHint := map[string]string{
 		"claude":            "Provider workflow (Claude Code)",
 		"codex":             "Provider workflow (Codex)",
 		PlatformAntigravity: "Provider workflow (Antigravity)",
 		"gemini":            "Provider workflow (Gemini CLI)",
 		"dsh":               "Provider workflow (DeepSeek Harness)",
+		"opencode":          "Provider workflow (OpenCode)",
 	}
 
 	for _, from := range harnesses {

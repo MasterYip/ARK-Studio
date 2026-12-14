@@ -78,3 +78,51 @@ func TestMCPStdioServerLifecycleAndTools(t *testing.T) {
 		t.Fatalf("resources/read did not return ark://updates: %s", lines[4])
 	}
 }
+
+func TestMCPGPUSubmitForwardsIdempotencyFields(t *testing.T) {
+	var seenBody map[string]any
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == "POST" && r.URL.Path == "/api/agent/v1/gpu/jobs" {
+			_ = json.NewDecoder(r.Body).Decode(&seenBody)
+			_, _ = w.Write([]byte(`{"job":{"id":"gpu_mcp_12345678","status":"queued","idempotency_key":"mcp-idem-1"}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	client := &Client{
+		BaseURL:   ts.URL + "/api/agent/v1",
+		Token:     "tok_test_secret",
+		Project:   "prj_demo",
+		SessionID: "s_self",
+		HTTP:      ts.Client(),
+	}
+	srv := New(client, "2.3.6-test")
+
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ark_gpu_submit","arguments":{"job":"train-1","command":"python train.py","work_dir":"/tmp","idempotency_key":"mcp-idem-1","job_id":"gpu_mcp_12345678","dedupe_active_name":true}}}`,
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	if err := srv.Serve(context.Background(), strings.NewReader(input), &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 responses, got %d:\n%s", len(lines), out.String())
+	}
+	for _, want := range []string{`"idempotency_key"`, `"job_id"`, `"dedupe_active_name"`} {
+		if !strings.Contains(lines[0], want) {
+			t.Fatalf("tools/list ark_gpu_submit schema missing %s: %s", want, lines[0])
+		}
+	}
+	if seenBody["idempotency_key"] != "mcp-idem-1" || seenBody["job_id"] != "gpu_mcp_12345678" || seenBody["dedupe_active_name"] != true {
+		t.Fatalf("ark_gpu_submit did not forward idempotency fields: %+v", seenBody)
+	}
+	if seenBody["session"] != "s_self" {
+		t.Fatalf("ark_gpu_submit did not populate default session: %+v", seenBody)
+	}
+}

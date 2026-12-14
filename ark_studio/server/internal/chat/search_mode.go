@@ -69,6 +69,9 @@ func (e *Env) streamTools() []any {
 	if e.Sessions != nil {
 		tools = append(tools, SessionToolSpecs(e.Scope != nil)...)
 	}
+	if e.API != nil {
+		tools = append(tools, APIToolSpecs(e.Scope != nil)...)
+	}
 	return tools
 }
 

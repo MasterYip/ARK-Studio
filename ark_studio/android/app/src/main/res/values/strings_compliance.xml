@@ -14,10 +14,8 @@
     <string name="about_privacy_policy">Privacy Policy</string>
     <string name="about_terms_of_service">Terms of Service</string>
     <string name="about_icp_filing">MIIT App ICP Filing</string>
-    <string name="about_icp_pending">Pending MIIT App Filing</string>
     <string name="about_channel_label">Distribution</string>
     <string name="about_channel_store">App Store</string>
-    <string name="about_channel_direct">Direct Release</string>
 
     <string name="about_data_summary_title">Privacy &amp; Permissions Summary</string>
     <string name="about_data_summary_body">• Personal Data: Server address, account username, and device session token are stored locally (encrypted) to connect to your self-hosted ARK server.\n• Camera: Used only when you actively scan a pairing QR code.\n• Notifications: Optional alerts for unread runs and messages.\n• Third-Party SDKs: No advertising, analytics, or cross-app tracking SDKs. Uses AndroidX and ZXing QR scanner locally.</string>

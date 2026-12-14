@@ -223,7 +223,8 @@ func mayReview(permission any) bool {
 
 // withNewReviews sets review_new and review_total on every listed project
 // the person may write to, and on every project where units are assigned to
-// them (assignments count for read-only members too).
+// them (assignments count for read-only members too) or their sessions wait
+// for a reply / errored.
 func (c *reqCtx) withNewReviews(projects []any) {
 	user := c.actor()
 	if user == "" || len(projects) == 0 || c.app.Org == nil {
@@ -234,8 +235,10 @@ func (c *reqCtx) withNewReviews(projects []any) {
 		return
 	}
 	others := c.app.Org.HighlightOthers(c.ctx, user)
+	sessionFinishes := c.sessionUnreadFinishesByProject(user)
 	type result struct {
 		fresh, total int
+		session      sessionUnreadCounts
 		ok           bool
 	}
 	results := make([]result, len(projects))
@@ -251,7 +254,8 @@ func (c *reqCtx) withNewReviews(projects []any) {
 				if !ok {
 					continue
 				}
-				mine := org.Viewer(seen, pyjson.Str(item.Value("id")), user, others)
+				id := pyjson.Str(item.Value("id"))
+				mine := org.Viewer(seen, id, user, others)
 				var r result
 				if mayReview(item.Value("permission")) {
 					r.fresh, r.total = store.NewCards(e.cards, mine)
@@ -262,6 +266,9 @@ func (c *reqCtx) withNewReviews(projects []any) {
 				}
 				if fresh, total := newReplies(e.replies, user, mine); total > 0 {
 					r.fresh, r.total, r.ok = r.fresh+fresh, r.total+total, true
+				}
+				if sc := countSessionUnread(sessionFinishes[id], e.cards); sc.total > 0 {
+					r.fresh, r.total, r.session, r.ok = r.fresh+sc.total, r.total+sc.total, sc, true
 				}
 				results[i] = r
 			}
@@ -278,7 +285,11 @@ func (c *reqCtx) withNewReviews(projects []any) {
 	wg.Wait()
 	for i, raw := range projects {
 		if item, ok := raw.(*pyjson.Object); ok && results[i].ok {
-			item.Set("review_new", int64(results[i].fresh)).Set("review_total", int64(results[i].total))
+			item.Set("review_new", int64(results[i].fresh)).
+				Set("review_total", int64(results[i].total)).
+				Set("session_waiting", int64(results[i].session.waiting)).
+				Set("session_error", int64(results[i].session.errors)).
+				Set("session_unread", int64(results[i].session.total))
 		}
 	}
 }
@@ -413,7 +424,15 @@ func (c *reqCtx) postNeedsSeen() error {
 	}
 	af, at := newAssigned(e.assigned, user, seen[id])
 	rf, rt := newReplies(e.replies, user, seen[id])
-	c.ok(pyjson.NewObject("review_new", int64(fresh+af+rf), "review_total", int64(total+at+rt), "new_keys", newKeysOf(e, review, org.Viewer(seen, id, user, c.app.Org.HighlightOthers(c.ctx, user)))))
+	sc := countSessionUnread(c.sessionUnreadFinishesByProject(user)[id], e.cards)
+	c.ok(pyjson.NewObject(
+		"review_new", int64(fresh+af+rf+sc.total),
+		"review_total", int64(total+at+rt+sc.total),
+		"session_waiting", int64(sc.waiting),
+		"session_error", int64(sc.errors),
+		"session_unread", int64(sc.total),
+		"new_keys", newKeysOf(e, review, org.Viewer(seen, id, user, c.app.Org.HighlightOthers(c.ctx, user))),
+	))
 	return nil
 }
 
@@ -612,14 +631,27 @@ func (c *reqCtx) getNeedsHistory() error {
 		}
 	}
 	type row struct {
-		at  string
-		obj *pyjson.Object
+		at   string
+		atTs time.Time
+		obj  *pyjson.Object
 	}
 	rows := make([]row, 0, len(entries))
 	for _, e := range entries {
 		state, at := historyState(e, times)
 		if state == "" {
 			continue // still waits for the person
+		}
+		// Action timestamp (T-0653): for passive read/cleared on replies/mentions,
+		// use the reply timestamp (since) rather than bulk mark-all-read time;
+		// for answered/resolved/done/assigned, use the user's action time (at).
+		actionAt := at
+		if (e.Kind == "reply" || e.Kind == "mention") && (state == "read" || state == "cleared") {
+			if e.Since != "" {
+				actionAt = e.Since
+			}
+		}
+		if actionAt == "" {
+			actionAt = e.Since
 		}
 		who := e.Who
 		name := c.displayNameOf(who)
@@ -628,15 +660,21 @@ func (c *reqCtx) getNeedsHistory() error {
 		}
 		o := pyjson.NewObject("kind", e.Kind, "key", e.Key, "id", e.ID, "uid", e.UID, "title", e.Title,
 			"type", e.Type, "status", e.Status, "who", who, "who_name", name, "body", excerptText(e.Body, 240),
-			"since", e.Since, "state", state, "at", at, "lines", boardStrings(lines[e.UID]))
+			"since", e.Since, "state", state, "at", at, "action_at", actionAt, "lines", boardStrings(lines[e.UID]))
 		actor := who
 		if e.Kind == "assigned" {
 			actor = e.Actor
 		}
 		c.labelRow(p.ID(), o, actor, "who_label", e.Writer) // the agent by session (agent_labels.go)
-		rows = append(rows, row{at, o})
+		parsed, _ := time.Parse(time.RFC3339Nano, actionAt)
+		rows = append(rows, row{at: actionAt, atTs: parsed, obj: o})
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].at > rows[j].at })
+	sort.SliceStable(rows, func(i, j int) bool {
+		if !rows[i].atTs.IsZero() && !rows[j].atTs.IsZero() && !rows[i].atTs.Equal(rows[j].atTs) {
+			return rows[i].atTs.After(rows[j].atTs)
+		}
+		return rows[i].at > rows[j].at
+	})
 	for _, r := range rows {
 		items = append(items, r.obj)
 	}

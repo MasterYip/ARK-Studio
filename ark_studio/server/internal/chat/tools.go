@@ -96,9 +96,21 @@ func toolSpecs(scoped ...bool) []any {
 		fnSpec("create_unit", "Create an ARK unit. Use only when the user asks to create/capture something."+write,
 			params(props("type", enum(types), "title", str(), "body", str(), "status", enum(statuses),
 				"importance", importance(), "tags", pyjson.NewObject("type", "array", "items", str())), "type", "title")),
-		fnSpec("update_unit", "Update title/status/importance/tags of an existing ARK unit."+write,
-			params(props("ref", str(), "title", str(), "status", enum(statuses), "importance", importance(),
-				"tags", pyjson.NewObject("type", "array", "items", str())), "ref")),
+		fnSpec("update_unit", "Update fields of an existing ARK unit (title, body, status, importance, tags, assignee, start_at, end_at, review_note, review_kind, expected_hash)."+write,
+			params(props(
+				"ref", str(),
+				"title", str(),
+				"body", str(),
+				"status", enum(statuses),
+				"importance", importance(),
+				"tags", pyjson.NewObject("type", "array", "items", str()),
+				"assignee", pyjson.NewObject("type", []any{"string", "null"}, "description", "Project member username, or empty/null to unassign."),
+				"start_at", pyjson.NewObject("type", []any{"string", "null"}, "description", "Start date YYYY-MM-DD, or empty/null to clear."),
+				"end_at", pyjson.NewObject("type", []any{"string", "null"}, "description", "End/due date YYYY-MM-DD, or empty/null to clear."),
+				"review_note", str(),
+				"review_kind", enum([]any{store.ReviewKindAcceptance, store.ReviewKindApproval}),
+				"expected_hash", str(),
+			), "ref")),
 		fnSpec("link_units", "Create a directed link between two ARK units."+write,
 			params(props("source", str(), "target", str(), "relation", enum(relations), "note", str()),
 				"source", "target", "relation")),
@@ -320,19 +332,28 @@ func briefUnits(list []any, keys ...string) []any {
 }
 
 func toolCaught(err error) bool {
+	if errors.Is(err, store.ErrUnitTextConflict) {
+		return true
+	}
 	var pe *PyError
 	if errors.As(err, &pe) {
 		return pe.Type == "ValueError" || pe.Type == "DeepSeekError"
 	}
 	var se *store.Error
 	var ve *pyerr.ValueError
-	return errors.As(err, &se) || errors.As(err, &ve)
+	var ae *store.ArchivedError
+	var me *store.MovedError
+	var mge *store.MergedError
+	var rne *store.ReviewNoteError
+	return errors.As(err, &se) || errors.As(err, &ve) || errors.As(err, &ae) ||
+		errors.As(err, &me) || errors.As(err, &mge) || errors.As(err, &rne)
 }
 
 func errMessage(err error) string {
 	var se *store.Error
 	var ve *pyerr.ValueError
 	var pe *PyError
+	var rne *store.ReviewNoteError
 	switch {
 	case errors.As(err, &se):
 		return se.Message
@@ -340,6 +361,8 @@ func errMessage(err error) string {
 		return ve.Message
 	case errors.As(err, &pe):
 		return pe.Message
+	case errors.As(err, &rne):
+		return rne.Message
 	}
 	return err.Error()
 }
@@ -354,7 +377,22 @@ func (e *Env) executeTool(nameV any, argsV any) (*pyjson.Object, bool, error) {
 	if _, isStr := nameV.(string); !isStr {
 		name = "\x00" // no tool matches a non-str name
 	}
+	if apiRes, apiWrite, apiErr, handled := e.executeAPITool(name, args); handled {
+		if apiErr != nil {
+			if toolCaught(apiErr) {
+				return pyjson.NewObject("error", errMessage(apiErr)), false, nil
+			}
+			return nil, false, apiErr
+		}
+		if apiRes == nil {
+			return pyjson.NewObject("error", "Unknown tool: "+pyjson.Str(nameV)), false, nil
+		}
+		return apiRes, apiWrite, nil
+	}
 	write := name == "create_unit" || name == "update_unit" || name == "link_units" || name == "message_agent_session"
+	if write && e.PermissionMode() == assistcfg.PermissionReadOnly {
+		return permissionModeDeniedResult(assistcfg.PermissionReadOnly, name), false, nil
+	}
 	result, err := e.tool(name, args)
 	if err != nil {
 		if toolCaught(err) {
@@ -374,7 +412,7 @@ func (e *Env) tool(name string, args *pyjson.Object) (*pyjson.Object, error) {
 	case "get_context", "search_units", "list_units", "get_unit", "get_neighbors":
 		level = "read"
 	case "create_unit", "update_unit", "link_units":
-		level = "write"
+		level = "edit_graph"
 	case "list_agent_sessions":
 		if !pyjson.Truthy(args.Value("all_projects")) && !strings.EqualFold(projectArg(args), "all") && projectArg(args) != "*" {
 			level = "read"
@@ -385,7 +423,7 @@ func (e *Env) tool(name string, args *pyjson.Object) (*pyjson.Object, error) {
 		}
 	case "message_agent_session":
 		if projectArg(args) != "" || e.Scope == nil {
-			level = "write"
+			level = "run_agents"
 		}
 	}
 	var t *Target
@@ -480,7 +518,8 @@ func (e *Env) tool(name string, args *pyjson.Object) (*pyjson.Object, error) {
 		if err != nil {
 			return nil, err
 		}
-		brief := pick(unit, "uid", "id", "type", "title", "body", "status", "importance", "tags")
+		brief := pick(unit, "uid", "id", "type", "title", "body", "status", "importance", "tags",
+			"assignee", "start_at", "end_at", "content_hash")
 		return e.withProject(t, pyjson.NewObject("unit", brief,
 			"links_out", head(orV(unit.Value("links_out"), []any{}), 20), "links_in", head(orV(unit.Value("links_in"), []any{}), 20)),
 			[]any{brief}), nil
@@ -506,7 +545,10 @@ func (e *Env) tool(name string, args *pyjson.Object) (*pyjson.Object, error) {
 		return e.withProject(t, out, []any{out}), nil
 	case "update_unit":
 		patch := pyjson.NewObject()
-		for _, k := range []string{"title", "status", "importance", "tags"} {
+		for _, k := range []string{
+			"title", "body", "status", "importance", "tags",
+			"assignee", "start_at", "end_at", "review_note", "review_kind", "expected_hash",
+		} {
 			if v, ok := args.Get(k); ok {
 				patch.Set(k, v)
 			}
@@ -515,7 +557,7 @@ func (e *Env) tool(name string, args *pyjson.Object) (*pyjson.Object, error) {
 		if err != nil {
 			return nil, err
 		}
-		out := pick(unit, "uid", "title", "status")
+		out := pick(unit, "uid", "title", "status", "importance", "assignee", "start_at", "end_at", "content_hash")
 		return e.withProject(t, out, []any{out}), nil
 	case "link_units":
 		relation := orEmpty(args.Value("relation"))

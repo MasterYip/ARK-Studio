@@ -89,7 +89,8 @@ func newParser() *pyargparse.Parser {
 		AddExact("--heavy-limit", "heavy_limit", "store", "int", int64(0)).
 		AddExact("--max-subprocesses", "max_subprocesses", "store", "int", int64(0)).
 		AddExact("--max-in-flight", "max_in_flight", "store", "int", int64(0)).
-		AddExact("--request-timeout", "request_timeout", "store", "duration", 30*time.Second)
+		AddExact("--request-timeout", "request_timeout", "store", "duration", 30*time.Second).
+		AddExact("--no-gpu-queue", "no_gpu_queue", "store_true", "", envBool("ARK_GPU_QUEUE_DISABLED"))
 	p.Sub("desktop").Default("root", root).Default("host", "127.0.0.1").Default("port", int64(8890)).
 		Default("no_server", false).Default("remote_url", os.Getenv("ARK_REMOTE_URL")).Default("local", false)
 	p.Sub("remote").Default("user", "").Default("ssh_port", int64(22)).Default("remote_port", int64(8890)).
@@ -130,6 +131,8 @@ func run(argv []string) int {
 			return workerCommand(argv[1:], stdout, stderr)
 		case "demo-agent": // the echo preset's agent (arkstudio/demo_agent.py)
 			return demoagent.Main(argv[1:], os.Stdin, os.Stdout, os.Stderr)
+		case "model-accounts": // Go only: who may use the server's own sign-ins (cli_modelaccounts.go, T-0586)
+			return modelAccountsCommand(argv[1:], stdout, stderr)
 		case "mcp": // Go only: stdio MCP server exposing typed ARK tools to CLI agents
 			return mcpCommand(argv[1:], os.Stdin, stdout, stderr)
 		case "agent": // Go only: `agent watch` (cli_agentwatch.go); `agent context` is the Python parser's

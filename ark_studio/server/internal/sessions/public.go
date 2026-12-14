@@ -55,12 +55,10 @@ func (m *Manager) PresetsPublic(h *Hooks, actor string) []*pyjson.Object {
 	var out []*pyjson.Object
 	for _, base := range m.Presets {
 		preset, _ := m.Preset(pyjson.Str(base.Value("id")), overrides)
-		available := providers.Available(preset)
+		cliAvailable := providers.Available(preset)
 		override := objOr(overrides.Value(pyjson.Str(preset.Value("id"))))
-		disabled := false
-		if v, ok := override.Get("enabled"); ok && v == false {
-			available, disabled = false, true
-		}
+		projectEnabled := overrideProjectEnabled(override)
+		personalDisabled := overridePersonalDisabled(override)
 		modes := presetStrings(preset, "permission_modes")
 		labels := pyjson.NewObject()
 		for _, mode := range modes {
@@ -78,7 +76,7 @@ func (m *Manager) PresetsPublic(h *Hooks, actor string) []*pyjson.Object {
 		cmd := providers.Command(preset)
 		item := pyjson.NewObject(
 			"id", preset.Value("id"), "label", preset.Value("label"), "description", preset.Value("description"),
-			"available", available, "prompt_mode", preset.Value("prompt_mode"), "followup", preset.Value("followup"),
+			"available", false, "prompt_mode", preset.Value("prompt_mode"), "followup", preset.Value("followup"),
 			"models", preset.Value("models"), "efforts", preset.Value("efforts"),
 			"access_modes", preset.Value("permission_modes"), "permission_modes", preset.Value("permission_modes"),
 			"permission_labels", labels, "default_permission_mode", preset.Value("default_permission_mode"),
@@ -88,12 +86,36 @@ func (m *Manager) PresetsPublic(h *Hooks, actor string) []*pyjson.Object {
 			"command_source", or(override.Value("command_source"), "global"),
 			"personal_override", override.Len() > 0, "configured_env", strList(envKeys),
 			"agent_options", agentOptionsPublic(h, pyjson.Str(preset.Value("id"))))
-		accountOptionsPublic(h, actor, pyjson.Str(preset.Value("id")), item)
+		hasPersonalAccount := accountOptionsPublicFor(h, actor, pyjson.Str(preset.Value("id")), item, projectEnabled)
+		disabled := personalDisabled || (!projectEnabled && !hasPersonalAccount)
+		available := cliAvailable && !disabled
+		personalAvailable := hasPersonalAccount && !personalDisabled
+		availabilitySource := ""
+		if available {
+			switch {
+			case projectEnabled && hasPersonalAccount:
+				availabilitySource = "both"
+			case projectEnabled:
+				availabilitySource = "project"
+			default:
+				availabilitySource = "personal"
+			}
+		}
+		item.Set("available", available).
+			Set("project_enabled", projectEnabled).
+			Set("personal_available", personalAvailable).
+			Set("availability_source", availabilitySource)
 		if !available {
 			if disabled {
 				// "project" or "personal": where it was switched off.
-				item.Set("disabled", pyjson.Str(or(override.Value("disabled_by"), "personal")))
-				item.Set("unavailable_reason", "disabled in "+pyjson.Str(or(override.Value("disabled_by"), "personal"))+" settings")
+				disabledBy := "project"
+				if personalDisabled {
+					disabledBy = "personal"
+				} else if v := pyjson.Str(override.Value("disabled_by")); v != "" {
+					disabledBy = v
+				}
+				item.Set("disabled", disabledBy)
+				item.Set("unavailable_reason", "disabled in "+disabledBy+" settings")
 			} else {
 				item.Set("unavailable_reason", cmd[0]+" was not found")
 			}

@@ -80,6 +80,14 @@ func lastFailureText(s *Session) string {
 	}
 	found := ""
 	for _, row := range strings.Split(string(buf), "\n") {
+		if strings.Contains(row, `"kind":"input"`) || strings.Contains(row, `"kind": "input"`) || strings.Contains(row, "› ") {
+			if entry, ok := parseObject(strings.TrimSpace(row)); ok {
+				if strOr(entry.Value("kind")) == "input" || strings.HasPrefix(strOr(entry.Value("line")), "› ") {
+					found = ""
+					continue
+				}
+			}
+		}
 		if !strings.Contains(row, "error") && !strings.Contains(row, "failed") {
 			continue
 		}
@@ -94,6 +102,8 @@ func lastFailureText(s *Session) string {
 		switch strOr(obj.Value("type")) {
 		case "error":
 			if t := strOr(obj.Value("message")); t != "" {
+				found = t
+			} else if t := opencodeErrorText(obj.Value("error")); t != "" {
 				found = t
 			}
 		case "turn.failed":

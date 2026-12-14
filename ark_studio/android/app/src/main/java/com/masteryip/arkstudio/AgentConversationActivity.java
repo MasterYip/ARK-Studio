@@ -113,7 +113,7 @@ public final class AgentConversationActivity extends BaseActivity {
             if (!linkedUid.isEmpty()) {
                 sheet.add(ActionSheet.Item.of("open_unit", a.getString(R.string.ni_details),
                         R.drawable.ic_web_overview, 1,
-                        () -> a.startActivity(NodeActivity.intent(a, linkedUid))));
+                        Async.start(a, NodeActivity.intent(a, linkedUid))));
             }
             if (!targetId.isEmpty()) {
                 sheet.add(ActionSheet.Item.of("copy_target", a.getString(R.string.cm_copy_agent_target),
@@ -223,7 +223,7 @@ public final class AgentConversationActivity extends BaseActivity {
         timer.removeCallbacks(tick);
         String url = "/api/agent-conversations/thread?target=" + ArkClient.enc(target) +
                 (old ? "&before=" + before : "&seen=1" + (version.isEmpty() ? "" : "&known="+ArkClient.enc(version)));
-        Async.run(this, () -> api.get(url), data -> {
+        Async.run(this, Async.get(api, url), data -> {
             loading = false;
             doneRefreshing();
             if (!data.optBoolean("unchanged")) {
@@ -294,7 +294,7 @@ public final class AgentConversationActivity extends BaseActivity {
         for (int i=0; ids != null && i<ids.length(); i++) linked.add(ids.optString(i));
         for (String uid : linked) {
             Button b = Ui.button(this,uid,false,false);
-            b.setOnClickListener(v -> startActivity(NodeActivity.intent(this,uid)));
+            b.setOnClickListener(Async.startClick(this, NodeActivity.intent(this,uid)));
             try {
                 NodeMenu.attach(this, b, new JSONObject().put("uid", uid));
             } catch (org.json.JSONException ignored) {}
@@ -366,7 +366,7 @@ public final class AgentConversationActivity extends BaseActivity {
                 int ticket = ++version;
                 if (pending != null) search.removeCallbacks(pending);
                 pending = () -> Async.run(AgentConversationActivity.this,
-                        () -> api.get("/api/units?q="+ArkClient.enc(query)+"&limit=30&facets=0&slim=1"), data -> {
+                        Async.get(api, "/api/units?q="+ArkClient.enc(query)+"&limit=30&facets=0&slim=1"), data -> {
                             if (ticket != version || !dialog.isShowing()) return;
                             adapter.clear();
                             for (JSONObject unit : SessionThread.objects(data.optJSONArray("items"))) {

@@ -47,17 +47,28 @@ func (c *reqCtx) accountUsable(d modelaccounts.Data, actor, harness string) func
 	for _, a := range c.usableAccounts(d, actor, c.projectIDForAccounts(), harness) {
 		allowed[a.ID] = a
 	}
+	projectEnabled := c.projectHarnessEnabled(harness)
 	root := modelaccounts.Root()
 	return func(id string) bool {
 		if modelaccounts.CoolingDown(modelaccounts.CooldownKey(harness, id)) {
 			return false
 		}
 		if id == modelaccounts.AccountServer {
-			return serverSetupReady(harness)
+			if !projectEnabled {
+				return false
+			}
+			// A sign-in harness switches to its host entry instead (D-0390).
+			return !modelaccounts.HostHarness(harness) && serverSetupReady(harness)
 		}
 		a, ok := allowed[id]
-		if !ok || (isolated && a.Subscription()) {
+		if !ok || (isolated && a.Subscription() && !a.Host) {
 			return false
+		}
+		if !projectEnabled && a.EffectiveScope() != modelaccounts.ScopePersonal {
+			return false
+		}
+		if a.EffectiveScope() == modelaccounts.ScopePersonal {
+			return personalAccountLogin(root, a).Ready(a)
 		}
 		return modelaccounts.LoginOf(root, a, modelAccountEnv).Ready(a)
 	}
@@ -98,7 +109,15 @@ func (c *reqCtx) modelAccountPick(actor, platform string) string {
 		return ""
 	}
 	candidates := d.Candidates(platform)
-	usable := c.accountUsable(d, actor, platform)
+	// A pick stands in for a default: personal and project accounts only,
+	// never a server-wide one (D-0390).
+	anyUsable := c.accountUsable(d, actor, platform)
+	usable := func(id string) bool {
+		if a, ok := d.Find(id); ok && a.EffectiveScope() == modelaccounts.ScopeServer {
+			return false
+		}
+		return anyUsable(id)
+	}
 	switch p.NewSessions {
 	case modelaccounts.PickRoundRobin:
 		return modelaccounts.PickRoundRobinOf(platform, candidates, usable)
@@ -252,12 +271,16 @@ func applyServerProxies(d *modelaccounts.Data, wanted *pyjson.Object) error {
 	return nil
 }
 
-// refreshServerQuota reads the quota of the server's own setup of harness
-// now (Antigravity only).
+// refreshServerQuota reads the quota of the server's own setup of harness now.
 func refreshServerQuota(d modelaccounts.Data, harness string) {
-	if harness != modelaccounts.HarnessAntigravity {
+	hostAcct := modelaccounts.Account{
+		Harness: harness,
+		Method:  modelaccounts.MethodSubscription,
+		Host:    true,
+		Proxy:   modelaccounts.ServerProxy(d, harness),
+	}
+	if !modelaccounts.QuotaCapabilities(hostAcct).CanRefresh {
 		return
 	}
-	proxy, direct := serverProxy(d, harness)
-	modelaccounts.RefreshQuota(modelaccounts.QuotaKey(harness, ""), "", proxy, direct)
+	modelaccounts.RefreshAccountQuota(d, hostAcct, "", modelAccountEnv)
 }

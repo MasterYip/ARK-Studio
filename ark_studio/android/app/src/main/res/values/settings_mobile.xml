@@ -40,7 +40,6 @@
     <string name="web_settings_gravity_hint" formatted="false">Pull toward the canvas centre. Default 0.01151.</string>
     <string name="web_settings_damping" formatted="false">Damping</string>
     <string name="web_settings_damping_hint" formatted="false">Velocity lost each frame. Default 0.30.</string>
-    <string name="web_needs_title" formatted="false">Needs you</string>
     <string name="web_settings_tab_members" formatted="false">Members</string>
     <string name="web_settings_tab_members_hint" formatted="false">Who can open this project, and invite links.</string>
     <string name="web_settings_common_assistant" formatted="false">My Assistant key</string>
@@ -51,8 +50,6 @@
     <string name="web_settings_common_shortcuts_hint" formatted="false">See and change keyboard shortcuts</string>
     <string name="web_settings_mobile_paired_device" formatted="false">This phone is signed in with your account. Pair, limit or remove phones in Settings → Mobile on a computer.</string>
     <string name="web_settings_discard" formatted="false">Discard</string>
-    <string name="mobile_shortcuts">Ctrl+F · Search settings\nEscape · Back</string>
-    <string name="needs_flat">One list</string>
     <string name="needs_by_line">By line</string>
     <string name="needs_no_line">No line</string>
     <string name="picker_fresh_count">%d new</string>

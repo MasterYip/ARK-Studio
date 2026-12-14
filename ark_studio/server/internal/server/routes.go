@@ -300,6 +300,14 @@ func (c *reqCtx) getGraphSnapshot() error {
 	})
 }
 
+func (c *reqCtx) graphLimit() int64 {
+	raw := strings.TrimSpace(c.query.First("limit", ""))
+	if raw == "" || raw == "0" {
+		return 0
+	}
+	return c.qInt("limit", 0, 0, 100000)
+}
+
 func (c *reqCtx) getGraph() error {
 	p, err := c.require("read")
 	if err != nil {
@@ -307,7 +315,7 @@ func (c *reqCtx) getGraph() error {
 	}
 	f := c.filtersFromQuery()
 	withContext := c.qTrue("context")
-	limit := c.qInt("limit", 700, 10, 1200)
+	limit := c.graphLimit()
 	return c.cachedRead(p, func() (*pyjson.Object, error) { return p.Store.Graph(c.ctx, f, withContext, limit) })
 }
 

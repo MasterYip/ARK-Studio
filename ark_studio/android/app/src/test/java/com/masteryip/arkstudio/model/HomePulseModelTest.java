@@ -424,4 +424,84 @@ public class HomePulseModelTest {
         assertEquals(1.2f, com.masteryip.arkstudio.ui.Ui.visibleOwnedBarWeight(1.2, 0.5), 0.01f);
         assertEquals(20.0f, com.masteryip.arkstudio.ui.Ui.visibleOwnedBarWeight(64, 20), 0.01f);
     }
+
+    @Test
+    public void aggregateAllPrefersTopLevelBoardTokenSeriesIncludingHistoricalOnlyProjects() throws Exception {
+        JSONObject topTs = new JSONObject()
+                .put("window_label", "7d")
+                .put("window_min", 10080)
+                .put("bucket_min", 120)
+                .put("session_count", 2)
+                .put("running_count", 1)
+                .put("buckets", new JSONArray().put(4_000_000L).put(1_000_000L))
+                .put("sessions", new JSONArray()
+                        .put(new JSONObject().put("id", "s-hist-proj").put("title", "IntactMimic Hist")
+                                .put("state", "done").put("tokens_1h", 4_000_000L)
+                                .put("buckets", new JSONArray().put(4_000_000L).put(0L)))
+                        .put(new JSONObject().put("id", "s-live-proj").put("title", "Live Runner")
+                                .put("state", "running").put("tokens_1h", 1_000_000L)
+                                .put("buckets", new JSONArray().put(0L).put(1_000_000L))));
+        JSONObject p1Pulse = new JSONObject()
+                .put("health", "healthy")
+                .put("agents", new JSONObject().put("running", 1).put("total", 1))
+                .put("token_series", new JSONObject()
+                        .put("window_min", 10080).put("bucket_min", 120)
+                        .put("buckets", new JSONArray().put(0L).put(1_000_000L))
+                        .put("sessions", new JSONArray()
+                                .put(new JSONObject().put("id", "s-live-proj").put("title", "Live Runner")
+                                        .put("state", "running").put("tokens_1h", 1_000_000L)
+                                        .put("buckets", new JSONArray().put(0L).put(1_000_000L)))));
+        JSONObject board = new JSONObject()
+                .put("token_series", topTs)
+                .put("projects", new JSONArray()
+                        .put(new JSONObject().put("id", "p1").put("name", "P1").put("pulse", p1Pulse)));
+
+        HomePulseModel agg = HomePulseModel.aggregateAll(board, null, "p1");
+        assertNotNull(agg);
+        assertEquals(10080, agg.tokenSeries.windowMin);
+        assertEquals(5_000_000L, agg.tokenSeries.totalInWindow());
+        assertEquals(2, agg.tokenSeries.sessionCount);
+        assertEquals(1, agg.tokenSeries.runningCount);
+        assertEquals("s-hist-proj", agg.tokenSeries.sessions.get(0).id);
+
+        // Even when projects[] is empty (0 running & 0 unread), top-level historical token_series still renders.
+        JSONObject histOnlyBoard = new JSONObject()
+                .put("token_series", topTs)
+                .put("projects", new JSONArray());
+        HomePulseModel histAgg = HomePulseModel.aggregateAll(histOnlyBoard, null, "p1");
+        assertNotNull(histAgg);
+        assertEquals(5_000_000L, histAgg.tokenSeries.totalInWindow());
+        assertEquals(2, histAgg.tokenSeries.sessions.size());
+    }
+
+    @Test
+    public void aggregateAllLegacyFallbackPreventsCrossWindowAliasing() throws Exception {
+        // Stale cached overview for p1 at 6h (360 min) must not corrupt 7d (10080 min) board buckets.
+        JSONObject staleOverview = new JSONObject().put("runtime_pulse", new JSONObject()
+                .put("health", "healthy")
+                .put("token_series", new JSONObject()
+                        .put("window_min", 360).put("bucket_min", 5)
+                        .put("buckets", new JSONArray().put(999_000L).put(999_000L))));
+        JSONObject p1Board7d = new JSONObject()
+                .put("health", "healthy")
+                .put("token_series", new JSONObject()
+                        .put("window_min", 10080).put("bucket_min", 120)
+                        .put("buckets", new JSONArray().put(100L).put(200L).put(300L)));
+        JSONObject p2Board7d = new JSONObject()
+                .put("health", "healthy")
+                .put("token_series", new JSONObject()
+                        .put("window_min", 10080).put("bucket_min", 120)
+                        .put("buckets", new JSONArray().put(10L).put(20L).put(30L)));
+        JSONObject legacyBoard = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject().put("id", "p1").put("name", "P1").put("pulse", p1Board7d))
+                .put(new JSONObject().put("id", "p2").put("name", "P2").put("pulse", p2Board7d)));
+
+        HomePulseModel agg = HomePulseModel.aggregateAll(legacyBoard, staleOverview, "p1");
+        assertNotNull(agg);
+        assertEquals(10080, agg.tokenSeries.windowMin);
+        assertEquals(3, agg.tokenSeries.buckets.length);
+        assertEquals(110L, agg.tokenSeries.buckets[0]);
+        assertEquals(220L, agg.tokenSeries.buckets[1]);
+        assertEquals(330L, agg.tokenSeries.buckets[2]);
+    }
 }

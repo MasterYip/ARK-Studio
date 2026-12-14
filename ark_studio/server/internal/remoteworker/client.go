@@ -40,6 +40,7 @@ type ClientConfig struct {
 	ReadOnly          bool // if true, server edits are never written back to local dir
 	SyncInterval      time.Duration
 	TelemetryInterval time.Duration
+	ReadTimeout       time.Duration
 	GPUProbeFn        func(ctx context.Context) ([]GPUDeviceTelemetry, bool, error)
 	TLSConfig         *tls.Config
 	Version           string
@@ -261,6 +262,11 @@ func (c *Client) RunOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	readTimeout := c.cfg.ReadTimeout
+	if readTimeout <= 0 {
+		readTimeout = defaultWorkerReadTimeout
+	}
+	conn.SetReadTimeout(readTimeout)
 	defer conn.Close(wsock.CloseNormal, "") //nolint:errcheck
 
 	// 1. Send hello.

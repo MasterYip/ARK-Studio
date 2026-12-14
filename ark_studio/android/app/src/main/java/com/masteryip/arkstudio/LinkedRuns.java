@@ -24,7 +24,7 @@ final class LinkedRuns {
         content.addView(button);
         button.setOnClickListener(v -> {
             button.setEnabled(false);
-            Async.run(a, () -> a.api.get("/api/agent-sessions"), result -> {
+            Async.run(a, Async.get(a.api, "/api/agent-sessions"), result -> {
                 button.setEnabled(true);
                 List<JSONObject> matches = Transcript.sortSessions(result.optJSONArray("sessions"));
                 matches.removeIf(s -> !Transcript.linkedTo(s, uid) || s.optString("id").isEmpty());

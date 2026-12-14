@@ -221,6 +221,10 @@ func mergeWorkerNodesIntoConfig(cfg *pyjson.Object, bridge WorkerTunnelBridge) (
 	if len(nodes) == 0 {
 		return cfg, false
 	}
+	sortedNodes := append([]WorkerNode(nil), nodes...)
+	sort.Slice(sortedNodes, func(i, j int) bool {
+		return sortedNodes[i].WorkerID < sortedNodes[j].WorkerID
+	})
 	var out *pyjson.Object
 	if cfg == nil {
 		out = defaultZeroConfigQueueConfig()
@@ -228,7 +232,7 @@ func mergeWorkerNodesIntoConfig(cfg *pyjson.Object, bridge WorkerTunnelBridge) (
 		out = cfg.Copy()
 	}
 	origServers, _ := out.Value("servers").([]any)
-	servers := make([]any, 0, len(origServers)+len(nodes))
+	servers := make([]any, 0, len(origServers)+len(sortedNodes))
 	usedNames := map[string]bool{}
 	usedWorkerIDs := map[string]bool{}
 	for _, item := range origServers {
@@ -242,7 +246,7 @@ func mergeWorkerNodesIntoConfig(cfg *pyjson.Object, bridge WorkerTunnelBridge) (
 			}
 		}
 	}
-	for _, node := range nodes {
+	for _, node := range sortedNodes {
 		if usedWorkerIDs[node.WorkerID] {
 			continue
 		}
@@ -451,6 +455,11 @@ func (b *workerTunnelBackend) Launch(ctx context.Context, server, job, cfg *pyjs
 	if mode == "" {
 		mode = "managed"
 	}
+	gpuList := make([]int, len(gpuIndices))
+	copy(gpuList, gpuIndices)
+	if mode != "direct" && len(gpuList) == 0 {
+		mappedEnv["CUDA_VISIBLE_DEVICES"] = ""
+	}
 	workDir := mapPath(pyjson.Str(orEmpty(job.Value("work_dir"))), maps, serverName)
 	cmdText := mapText(pyjson.Str(job.Value("command")), maps, serverName)
 
@@ -486,24 +495,44 @@ func (b *workerTunnelBackend) Launch(ctx context.Context, server, job, cfg *pyjs
 		Command:    cmdText,
 		WorkDir:    workDir,
 		Env:        mappedEnv,
-		GPUIndices: append([]int(nil), gpuIndices...),
+		GPUIndices: gpuList,
 		TimeoutMin: timeoutMin,
 		Mode:       mode,
 	})
 	if err != nil {
+		// Reconcile once in case the worker started the job before the RPC dropped/timed out.
+		pollCtx, pollCancel := context.WithTimeout(ctx, 5*time.Second)
+		st, pollErr := b.deps.WorkerBridge.PollComputeJob(pollCtx, wid, jobID)
+		pollCancel()
+		if pollErr == nil && st.Status == "running" {
+			pgid := st.PID
+			return LaunchResult{
+				Status:         "running",
+				PID:            st.PID,
+				PGID:           pgid,
+				LogPath:        st.LogPath,
+				TelemetryLevel: b.TelemetryLevel(server),
+				Reconciled:     true,
+			}, nil
+		}
 		msg := err.Error()
 		if resp.Error != "" {
 			msg = resp.Error
 		}
-		return LaunchResult{Status: "errored", Error: pytext.Prefix(msg, 500), TelemetryLevel: b.TelemetryLevel(server)}, nil
+		return LaunchResult{Status: "errored", Error: pytext.Prefix(msg, 500), TelemetryLevel: b.TelemetryLevel(server), Reconciled: true}, nil
 	}
 	st := resp.Status
 	if st == "" {
 		st = "running"
 	}
+	pgid := resp.PGID
+	if pgid == 0 && resp.PID > 0 {
+		pgid = resp.PID
+	}
 	return LaunchResult{
 		Status:         st,
 		PID:            resp.PID,
+		PGID:           pgid,
 		LogPath:        resp.LogPath,
 		TelemetryLevel: b.TelemetryLevel(server),
 	}, nil

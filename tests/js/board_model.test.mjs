@@ -492,10 +492,12 @@ test("aggregateRuntimePulse preserves 7d/30d token series windows and MyBoard/Ho
 
   const boardUiSrc = await readFile(new URL("../../ark_studio/web/js/board-ui.js", import.meta.url), "utf8");
   assert.match(boardUiSrc, /api\.meBoard\(\{\s*project,\s*fresh,\s*pulseWindow:/);
-  assert.match(boardUiSrc, /onRefreshPulse:\s*\(\{\s*window:\s*win\s*\}\s*=\s*\{\}\)\s*=>\s*reload\(true,\s*win\)/);
+  assert.match(boardUiSrc, /fetchTokenSeriesWindow/);
+  assert.match(boardUiSrc, /onRefreshPulse:\s*async\s*\(\{\s*window:\s*win,\s*fresh\s*=\s*false\s*\}\s*=\s*\{\}\)/);
   assert.match(boardUiSrc, /PULSE_WINDOW_CHANGED/);
 
   const overviewSrc = await readFile(new URL("../../ark_studio/web/js/views/overview.js", import.meta.url), "utf8");
+  assert.match(overviewSrc, /fetchTokenSeriesWindow/);
   assert.match(overviewSrc, /api\.overview\(\s*\{\s*noCache:\s*true\s*\}/);
 
   const appSrc = await readFile(new URL("../../ark_studio/web/js/app.js", import.meta.url), "utf8");

@@ -189,6 +189,7 @@ func (c *reqCtx) createProjectRecord(body *pyjson.Object) (*project.Project, err
 	if err := c.app.Org.Log(c.ctx, actorID, "project.create", p.ID(), pyjson.NewObject("name", name)); err != nil {
 		return nil, err
 	}
+	c.app.seedProjectAccounts(c.ctx, p.ID(), actor) // routes_modelaccounts_project.go (D-0391)
 	return p, nil
 }
 

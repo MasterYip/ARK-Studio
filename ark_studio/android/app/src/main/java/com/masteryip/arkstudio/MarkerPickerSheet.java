@@ -222,7 +222,7 @@ final class MarkerPickerSheet {
 
         TextView closeBtn = Ui.label(a, "×", 20f, Ui.muted(a), false);
         closeBtn.setGravity(Gravity.CENTER);
-        Ui.clickable(closeBtn, v -> dialog.dismiss());
+        Ui.clickable(closeBtn, Async.dismiss(dialog));
         header.addView(closeBtn, Ui.lp(Ui.dp(a, 32), Ui.dp(a, 32)));
         sheet.addView(header, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
 
@@ -345,7 +345,7 @@ final class MarkerPickerSheet {
             }
         };
 
-        Ui.clickable(createSubmitBtn, v -> submitNewFolder.run());
+        Ui.clickable(createSubmitBtn, Async.click(submitNewFolder));
         folderInput.setOnEditorActionListener((tv, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 submitNewFolder.run();
@@ -441,7 +441,7 @@ final class MarkerPickerSheet {
                 emptyTv.setLineSpacing(Ui.dp(a, 2f), 1f);
                 emptyCard.addView(emptyTv, Ui.lp(0, Ui.WRAP, 1f));
                 if (!readOnly) {
-                    Ui.clickable(emptyCard, v -> openComposer.run());
+                    Ui.clickable(emptyCard, Async.click(openComposer));
                 }
                 bodyHost.addView(emptyCard, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
             } else {

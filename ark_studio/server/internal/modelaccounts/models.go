@@ -21,6 +21,7 @@ package modelaccounts
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -53,7 +54,7 @@ var modelCache = struct {
 
 // modelsKey is what the list depends on.
 func modelsKey(a Account) string {
-	return strings.Join([]string{a.Harness, a.BaseURL, a.KeyEnv, a.KeyKind}, "\x00")
+	return strings.Join([]string{a.Harness, a.BaseURL, a.KeyEnv, a.KeyKind, a.APIKeyHint}, "\x00")
 }
 
 // ListsModels reports an account whose models ARK can ask for.
@@ -84,7 +85,17 @@ func ForgetModels(id string) {
 // HTTPGet fetches a model list (tests replace it): status, body, error.
 // proxy "" with direct false uses the server's own proxy variables.
 var HTTPGet = func(raw string, headers [][2]string, proxy string, direct bool) (int, []byte, error) {
-	transport := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	if u, err := url.Parse(strings.TrimSpace(raw)); err == nil {
+		if ip := net.ParseIP(u.Hostname()); ip != nil && isBlockedMetadataIP(ip) {
+			return 0, nil, errBlockedProbeTarget
+		}
+	}
+	transport := &http.Transport{
+		Proxy:             http.ProxyFromEnvironment,
+		DialContext:       safeProbeDialContext,
+		DisableKeepAlives: true,
+	}
+	defer transport.CloseIdleConnections()
 	if direct {
 		transport.Proxy = nil
 	} else if proxy != "" {
@@ -120,7 +131,11 @@ func RefreshModels(d Data, a Account, getenv func(string) string) ModelList {
 	if err != nil {
 		ml.Error = err.Error()
 	} else if key == "" {
-		ml.Error = "The key variable " + a.KeyEnv + " is not set on the server."
+		if a.KeyEnv != "" {
+			ml.Error = "The key variable " + a.KeyEnv + " is not set on the server."
+		} else {
+			ml.Error = "No API key is stored for this account."
+		}
 	} else {
 		ml.Models, ml.Error = discover(a, key, EffectiveProxy(d, a), a.Proxy == ProxyDirect)
 	}

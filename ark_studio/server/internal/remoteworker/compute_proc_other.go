@@ -20,6 +20,18 @@ func processAlive(pid int) bool {
 	return err == nil
 }
 
+func processGroupAlive(pgid int) bool {
+	return processAlive(pgid)
+}
+
+func jobProcessGroupAlive(pgid int, _ string) bool {
+	return processAlive(pgid)
+}
+
+func processAliveForJob(pid int, _ string) bool {
+	return processAlive(pid)
+}
+
 func terminateProcessGroup(pid int) error {
 	if pid <= 0 {
 		return nil

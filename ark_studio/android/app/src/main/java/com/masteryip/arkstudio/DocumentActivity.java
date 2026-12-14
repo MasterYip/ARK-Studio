@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.webkit.*;
 
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 
 import org.json.JSONObject;
@@ -36,7 +37,7 @@ public final class DocumentActivity extends BaseActivity {
         uid = getIntent().getStringExtra("uid");
         buildFrame(uid, true);
         addAction(
-                getString(R.string.web_editor), v -> startActivity(EditorActivity.unit(this, uid)));
+                getString(R.string.web_editor), Async.startClick(this, EditorActivity.unit(this, uid)));
         reload();
     }
 
@@ -44,7 +45,7 @@ public final class DocumentActivity extends BaseActivity {
     protected void reload() {
         com.masteryip.arkstudio.ui.Async.run(
                 this,
-                () -> api.get("/api/units/" + ArkClient.enc(uid)),
+                com.masteryip.arkstudio.ui.Async.get(api, "/api/units/" + ArkClient.enc(uid)),
                 result -> {
                     doneRefreshing();
                     JSONObject unit = result.optJSONObject("unit");

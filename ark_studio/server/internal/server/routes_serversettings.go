@@ -54,7 +54,7 @@ func (c *reqCtx) serverSettingsPayload() (*pyjson.Object, error) {
 		return nil, err
 	}
 	sources, envNames := pyjson.NewObject(), pyjson.NewObject()
-	for _, key := range []string{"base_url", "model", "reasoning_effort", "timeout"} {
+	for _, key := range []string{"base_url", "model", "reasoning_effort", "timeout", "permission_mode"} {
 		sources.Set(key, layer.Sources[key])
 		envNames.Set(key, layer.EnvNames[key])
 	}

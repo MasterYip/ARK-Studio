@@ -430,3 +430,207 @@ func TestOrgAdminIncludedInProjectMemberAndEnumerationClosure(t *testing.T) {
 		}
 	}
 }
+
+func TestGrantPreservesCapabilitiesWhenOmitted(t *testing.T) {
+	m, ctx := setupCapabilitiesOrg(t)
+	anaID, _ := m.UserIDFor(ctx, "ana")
+	bobID, _ := m.UserIDFor(ctx, "bob")
+
+	userCapsRaw := func(uid string) string {
+		t.Helper()
+		r, ok, err := m.row(ctx, "SELECT capabilities_json FROM project_grants WHERE project_id='prj_1' AND user_id=?", uid)
+		if err != nil || !ok {
+			t.Fatalf("read user grant caps: ok=%v err=%v", ok, err)
+		}
+		return r.Str("capabilities_json")
+	}
+	teamCapsRaw := func(tid string) string {
+		t.Helper()
+		r, ok, err := m.row(ctx, "SELECT capabilities_json FROM team_grants WHERE project_id='prj_1' AND team_id=?", tid)
+		if err != nil || !ok {
+			t.Fatalf("read team grant caps: ok=%v err=%v", ok, err)
+		}
+		return r.Str("capabilities_json")
+	}
+
+	// --- User grants ---
+	// (d) Brand-new grant without capabilities defaults to "{}".
+	if _, err := m.GrantProject(ctx, "Boss", "prj_1", pyjson.NewObject("user", "ana", "permission", "write")); err != nil {
+		t.Fatalf("new user grant without caps: %v", err)
+	}
+	if got := userCapsRaw(anaID); got != "{}" {
+		t.Fatalf("new user grant capabilities_json = %q, want {}", got)
+	}
+
+	// (c) Explicitly passing new capabilities updates them.
+	if _, err := m.GrantProject(ctx, "Boss", "prj_1", pyjson.NewObject(
+		"user", "ana", "permission", "write",
+		"capabilities", pyjson.NewObject(
+			"use_gpu", true,
+			"edit_files", false,
+			"allowed_gpu_servers", []any{"gpu-b", "gpu-a"},
+		),
+	)); err != nil {
+		t.Fatalf("set explicit user caps: %v", err)
+	}
+	storedCustom := userCapsRaw(anaID)
+	if storedCustom == "{}" {
+		t.Fatalf("expected non-empty capabilities_json after explicit set")
+	}
+
+	// (a) Updating permission with capabilities omitted preserves capabilities_json.
+	res, err := m.GrantProject(ctx, "Boss", "prj_1", pyjson.NewObject("user", "ana", "permission", "admin"))
+	if err != nil {
+		t.Fatalf("update user permission omitting caps: %v", err)
+	}
+	if got := userCapsRaw(anaID); got != storedCustom {
+		t.Fatalf("omitted caps overwrote user capabilities_json: got %q, want %q", got, storedCustom)
+	}
+	resCaps, _ := res.Value("capabilities").(*pyjson.Object)
+	if resCaps == nil || resCaps.Value("use_gpu") != true || resCaps.Value("edit_files") != false || resCaps.Value("manage_project") != true {
+		t.Fatalf("returned capabilities did not reflect preserved overrides: %v", resCaps)
+	}
+	eff, err := m.ProjectCapabilities(ctx, "ana", "prj_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !eff.UseGPU || eff.EditFiles || !eff.ManageProject || !reflect.DeepEqual(eff.AllowedGPUServers, []string{"gpu-a", "gpu-b"}) {
+		t.Fatalf("effective user caps after omitted-caps permission update = %+v", eff)
+	}
+
+	// (b) Explicitly passing {} resets capabilities_json to "{}".
+	resReset, err := m.GrantProject(ctx, "Boss", "prj_1", pyjson.NewObject(
+		"user", "ana", "permission", "write", "capabilities", pyjson.NewObject(),
+	))
+	if err != nil {
+		t.Fatalf("reset user caps with {}: %v", err)
+	}
+	if got := userCapsRaw(anaID); got != "{}" {
+		t.Fatalf("explicit {} user capabilities_json = %q, want {}", got)
+	}
+	eff, _ = m.ProjectCapabilities(ctx, "ana", "prj_1")
+	if eff.UseGPU || !eff.EditFiles || len(eff.AllowedGPUServers) != 0 {
+		t.Fatalf("user caps after explicit {} reset = %+v (res=%v)", eff, resReset)
+	}
+
+	// Explicit null also resets capabilities_json to "{}".
+	if _, err := m.GrantProject(ctx, "Boss", "prj_1", pyjson.NewObject(
+		"user", "ana", "permission", "write",
+		"capabilities", pyjson.NewObject("use_gpu", true, "allowed_gpu_servers", []any{"gpu-a"}),
+	)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.GrantProject(ctx, "Boss", "prj_1", pyjson.NewObject(
+		"user", "ana", "permission", "write", "capabilities", nil,
+	)); err != nil {
+		t.Fatalf("reset user caps with explicit null: %v", err)
+	}
+	if got := userCapsRaw(anaID); got != "{}" {
+		t.Fatalf("explicit null user capabilities_json = %q, want {}", got)
+	}
+
+	// --- Team grants ---
+	team, err := m.CreateTeam(ctx, "Boss", pyjson.NewObject("name", "gpu-squad"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tid := pyjson.Str(team.Value("id"))
+	if _, err := m.AddTeamMember(ctx, "Boss", tid, pyjson.NewObject("user", "bob")); err != nil {
+		t.Fatal(err)
+	}
+
+	// (d) Brand-new team grant without capabilities defaults to "{}".
+	if _, err := m.GrantTeam(ctx, "Boss", "prj_1", pyjson.NewObject("team_id", tid, "permission", "write")); err != nil {
+		t.Fatalf("new team grant without caps: %v", err)
+	}
+	if got := teamCapsRaw(tid); got != "{}" {
+		t.Fatalf("new team grant capabilities_json = %q, want {}", got)
+	}
+
+	// (c) Explicitly passing new team capabilities updates them.
+	if _, err := m.GrantTeam(ctx, "Boss", "prj_1", pyjson.NewObject(
+		"team_id", tid, "permission", "write",
+		"capabilities", pyjson.NewObject("use_gpu", true, "edit_files", false, "allowed_gpu_servers", []any{"gpu-t1"}),
+	)); err != nil {
+		t.Fatalf("set explicit team caps: %v", err)
+	}
+	storedTeamCustom := teamCapsRaw(tid)
+
+	// (a) Updating team permission with capabilities omitted preserves capabilities_json.
+	tRes, err := m.GrantTeam(ctx, "Boss", "prj_1", pyjson.NewObject("team_id", tid, "permission", "read"))
+	if err != nil {
+		t.Fatalf("update team permission omitting caps: %v", err)
+	}
+	if got := teamCapsRaw(tid); got != storedTeamCustom {
+		t.Fatalf("omitted caps overwrote team capabilities_json: got %q, want %q", got, storedTeamCustom)
+	}
+	tCaps, _ := tRes.Value("capabilities").(*pyjson.Object)
+	if tCaps == nil || tCaps.Value("use_gpu") != true || tCaps.Value("edit_files") != false {
+		t.Fatalf("returned team capabilities missing preserved overrides: %v", tCaps)
+	}
+	bobEff, _ := m.ProjectCapabilities(ctx, "bob", "prj_1")
+	if !bobEff.UseGPU || bobEff.EditFiles || !reflect.DeepEqual(bobEff.AllowedGPUServers, []string{"gpu-t1"}) {
+		t.Fatalf("bob effective caps via team after omitted-caps update = %+v", bobEff)
+	}
+
+	// (b) Explicitly passing {} resets team capabilities_json to "{}".
+	if _, err := m.GrantTeam(ctx, "Boss", "prj_1", pyjson.NewObject(
+		"team_id", tid, "permission", "write", "capabilities", pyjson.NewObject(),
+	)); err != nil {
+		t.Fatalf("reset team caps with {}: %v", err)
+	}
+	if got := teamCapsRaw(tid); got != "{}" {
+		t.Fatalf("explicit {} team capabilities_json = %q, want {}", got)
+	}
+
+	// --- Ceiling / escalation checks when capabilities is omitted ---
+	// Give ana custom GPU capability; give bob manage_members WITHOUT use_gpu.
+	if _, err := m.GrantProject(ctx, "Boss", "prj_1", pyjson.NewObject(
+		"user", "ana", "permission", "write",
+		"capabilities", pyjson.NewObject("use_gpu", true, "allowed_gpu_servers", []any{"gpu-1"}),
+	)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.GrantProject(ctx, "Boss", "prj_1", pyjson.NewObject(
+		"user", "bob", "permission", "write",
+		"capabilities", pyjson.NewObject("manage_members", true),
+	)); err != nil {
+		t.Fatal(err)
+	}
+	// bob lacks use_gpu -> updating ana without capabilities MUST be blocked (preserved use_gpu exceeds bob's ceiling).
+	if _, err := m.GrantProject(ctx, "bob", "prj_1", pyjson.NewObject("user", "ana", "permission", "read")); err == nil {
+		t.Fatalf("expected GRANT_ABOVE_OWN when manager without use_gpu updates grant with preserved use_gpu")
+	} else {
+		var oe *Error
+		if !errors.As(err, &oe) || oe.Code != "GRANT_ABOVE_OWN" {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if p, _ := m.ProjectPermission(ctx, "ana", "prj_1"); p != "write" {
+		t.Fatalf("blocked grant update mutated ana permission to %q", p)
+	}
+	// Give bob use_gpu restricted to gpu-other -> still cannot retain ana's gpu-1.
+	if _, err := m.GrantProject(ctx, "Boss", "prj_1", pyjson.NewObject(
+		"user", "bob", "permission", "write",
+		"capabilities", pyjson.NewObject("manage_members", true, "use_gpu", true, "allowed_gpu_servers", []any{"gpu-other"}),
+	)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.GrantProject(ctx, "bob", "prj_1", pyjson.NewObject("user", "ana", "permission", "read")); err == nil {
+		t.Fatalf("expected GRANT_ABOVE_OWN when manager's GPU allowlist excludes preserved gpu-1")
+	}
+	// Once bob holds admin (unrestricted all caps), bob CAN update ana's permission omitting caps and preserve them.
+	if _, err := m.GrantProject(ctx, "Boss", "prj_1", pyjson.NewObject(
+		"user", "bob", "permission", "admin", "capabilities", pyjson.NewObject(),
+	)); err != nil {
+		t.Fatal(err)
+	}
+	_ = bobID
+	if _, err := m.GrantProject(ctx, "bob", "prj_1", pyjson.NewObject("user", "ana", "permission", "read")); err != nil {
+		t.Fatalf("project admin updating ana omitting caps: %v", err)
+	}
+	anaAfter, _ := m.ProjectCapabilities(ctx, "ana", "prj_1")
+	if !anaAfter.UseGPU || !reflect.DeepEqual(anaAfter.AllowedGPUServers, []string{"gpu-1"}) {
+		t.Fatalf("project admin omitted-caps update lost ana GPU overrides: %+v", anaAfter)
+	}
+}

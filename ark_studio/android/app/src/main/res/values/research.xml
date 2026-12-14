@@ -16,13 +16,10 @@
   <string name="rs_document">Document</string>
   <string name="rs_timeline">Timeline</string>
   <string name="rs_exact">Only this line (exclude child lines)</string>
-  <string name="rs_add_member">Add a member</string>
   <string name="rs_pin">Pin line as a topic</string>
   <string name="rs_attachment">Attachment</string>
   <string name="rs_remove">Remove from selection</string>
   <string name="rs_confirm_remove">Remove %1$s from %2$s?</string>
-  <string name="rs_planned">Planned</string>
-  <string name="rs_activity">Activity</string>
   <string name="rs_history">History</string>
   <string name="rs_selected">%1$d selected</string>
   <string name="rs_select_items">Select %1$d items</string>

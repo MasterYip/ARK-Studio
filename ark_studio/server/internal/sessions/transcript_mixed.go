@@ -28,6 +28,8 @@ func (b *transcriptBuilder) defaultHarness() string {
 		return PlatformAntigravity
 	case b.dshMode:
 		return "dsh"
+	case b.opencodeMode:
+		return "opencode"
 	default:
 		return ""
 	}
@@ -46,6 +48,7 @@ func (b *transcriptBuilder) resetTurnState() {
 	b.agy.said = false
 	b.geminiOpen = nil
 	b.dshResetOpen()
+	b.opencodeResetStderrTool()
 }
 
 // platformEventLine dispatches a stdout JSON event line through strictly
@@ -61,6 +64,9 @@ func (b *transcriptBuilder) platformEventLine(line string, at any) bool {
 		return b.brokenEventLine(text, at)
 	}
 	if b.antigravityEventObj(obj, at) {
+		return true
+	}
+	if b.opencodeEventObj(obj, at) {
 		return true
 	}
 	if b.codexEventObj(obj, at) {
@@ -95,6 +101,9 @@ func (b *transcriptBuilder) brokenEventLine(text string, at any) bool {
 				tool.Set("status", "ok").Set("output", "(output too long; see the raw log)").Set("completed_at", at)
 			}
 		}
+		return true
+	}
+	if b.opencodeBrokenLine(text, at) {
 		return true
 	}
 	if geminiBrokenRe.MatchString(text) {
@@ -174,6 +183,13 @@ func (b *transcriptBuilder) handleStderr(line string, at any) {
 		}
 		return
 	}
+	if opencodeStepHeaderRe.MatchString(line) {
+		b.seenOpenCode = true
+		b.turnHarness = "opencode"
+		b.opencodeResetStderrTool()
+		b.openAssistant = nil
+		return
+	}
 	if reMatches(reasoningMarkerRe, line) {
 		b.reasoningStream = true
 		if strings.HasPrefix(strings.ToLower(trimmed), "dsh:") && b.turnHarness == "" {
@@ -216,6 +232,8 @@ func (b *transcriptBuilder) handleStderr(line string, at any) {
 		b.antigravityStderr(line, at)
 	case "dsh":
 		b.dshStderr(line, at, &b.reasoningStream)
+	case "opencode":
+		b.opencodeStderr(line, at)
 	default:
 		b.genericStderr(line, at)
 	}

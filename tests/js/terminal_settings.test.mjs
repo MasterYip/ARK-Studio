@@ -28,12 +28,14 @@ test("the panel shows the off state and a switch only when the server allows it"
   assert.match(src, /terminal\.off_ask/);
 });
 
-test("Settings › Admin has the terminal switch and account", () => {
-  const src = web("js/admin-panel.js");
+test("Settings › Admin › Server status has the terminal switch and account", () => {
+  const src = web("js/views/server-settings.js");
   assert.match(src, /api\.terminalSettings\(\)/);
   assert.match(src, /data-terminal-enabled/);
   assert.match(src, /data-terminal-account/);
   assert.match(src, /data\.accounts_supported/);
+  const adminSrc = web("js/admin-panel.js");
+  assert.doesNotMatch(adminSrc, /api\.terminalSettings\(\)/, "server-wide terminal toggle moved out of Admin › Accounts");
   const api = web("js/api.js");
   assert.match(api, /terminalSettings: \(\) => request\("\/api\/org\/terminal"/);
   assert.match(api, /saveTerminalSettings: \(body\) => request\("\/api\/org\/terminal", \{ method: "POST"/);

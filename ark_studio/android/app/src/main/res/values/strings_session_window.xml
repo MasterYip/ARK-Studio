@@ -10,7 +10,6 @@
     <string name="sw_today">Today</string>
     <string name="sw_yesterday">Yesterday</string>
     <string name="sw_command">Ran a command</string>
-    <string name="sw_locked">The current turn uses these settings.</string>
     <string name="sw_queued">Queued turns (%1$d)</string>
     <string name="sw_model_name">Model</string>
     <string name="sw_effort">Reasoning effort</string>

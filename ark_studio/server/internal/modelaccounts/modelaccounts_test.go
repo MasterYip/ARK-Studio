@@ -450,7 +450,7 @@ func TestKindAndDefaults(t *testing.T) {
 	d := Data{Accounts: []Account{sub, key}, ServerDefaults: map[string]string{HarnessCodex: key.ID},
 		Defaults: map[string]map[string]string{"p1": {HarnessCodex: sub.ID}, "p2": {HarnessCodex: AccountServer}}}
 	if d.DefaultFor("p1", HarnessCodex) != sub.ID || d.DefaultFor("p2", HarnessCodex) != AccountServer ||
-		d.DefaultFor("p3", HarnessCodex) != key.ID || d.DefaultFor("p3", HarnessClaude) != "" {
+		d.DefaultFor("p3", HarnessCodex) != "" || d.DefaultFor("p3", HarnessClaude) != "" { // no server-wide fallback
 		t.Fatal("defaults")
 	}
 	d.Forget(key.ID)

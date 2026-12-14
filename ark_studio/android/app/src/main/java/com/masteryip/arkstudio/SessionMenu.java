@@ -168,7 +168,7 @@ public final class SessionMenu {
                                     .withLabel(a.getString(R.string.run_show_task))
                                     .withSubtitle(taskRef)
                                     .withAction(
-                                            () -> a.startActivity(TaskActivity.intent(a, taskRef))));
+                                            com.masteryip.arkstudio.ui.Async.start(a, TaskActivity.intent(a, taskRef))));
                     break;
                 case ID_HISTORY:
                     hydrated.add(
@@ -194,7 +194,7 @@ public final class SessionMenu {
                                                                                                     .put(
                                                                                                             "title",
                                                                                                             name)),
-                                                                            ok -> reload.run()))));
+                                                                            com.masteryip.arkstudio.ui.Async.then(reload)))));
                     break;
                 case ID_STOP:
                     hydrated.add(
@@ -211,11 +211,8 @@ public final class SessionMenu {
                                                                     R.string.stop,
                                                                     (d, w) ->
                                                                             a.call(
-                                                                                    () ->
-                                                                                            a.api.post(
-                                                                                                    path
-                                                                                                            + "/stop",
-                                                                                                    new JSONObject()),
+                                                                                    com.masteryip.arkstudio.ui.Async.post(a.api, path
+                                                                                                            + "/stop", null),
                                                                                     ok -> {
                                                                                         a.toast(
                                                                                                 a.getString(
@@ -236,11 +233,8 @@ public final class SessionMenu {
                                                             title,
                                                             () ->
                                                                     a.call(
-                                                                            () ->
-                                                                                    a.api.post(
-                                                                                            path
-                                                                                                    + "/relaunch",
-                                                                                            new JSONObject()),
+                                                                            com.masteryip.arkstudio.ui.Async.post(a.api, path
+                                                                                                    + "/relaunch", null),
                                                                             ok -> {
                                                                                 JSONObject next =
                                                                                         ok.optJSONObject(
@@ -284,7 +278,7 @@ public final class SessionMenu {
                                                                                                     .put(
                                                                                                             "closed",
                                                                                                             true)),
-                                                                            ok -> reload.run()))));
+                                                                            com.masteryip.arkstudio.ui.Async.then(reload)))));
                     break;
                 case ID_DELETE:
                     hydrated.add(
@@ -347,7 +341,7 @@ public final class SessionMenu {
                                     a.getString(R.string.run_show_task),
                                     R.drawable.ic_pulse_tasks,
                                     1,
-                                    () -> a.startActivity(TaskActivity.intent(a, taskRef)))
+                                    com.masteryip.arkstudio.ui.Async.start(a, TaskActivity.intent(a, taskRef)))
                             .withSubtitle(taskRef));
         }
         builder.add(
@@ -375,7 +369,7 @@ public final class SessionMenu {
                                             title,
                                             () ->
                                                     a.call(
-                                                            () -> a.api.delete(ctxPath),
+                                                            com.masteryip.arkstudio.ui.Async.delete(a.api, ctxPath),
                                                             ok -> {
                                                                 if (onReload != null)
                                                                     onReload.run();
@@ -483,7 +477,7 @@ public final class SessionMenu {
                                                     : a.api.post(
                                                             path + "/archive",
                                                             new JSONObject().put("end", true)),
-                                    ok -> afterDelete.run());
+                                    com.masteryip.arkstudio.ui.Async.then(afterDelete));
                         })
                 .show();
     }

@@ -571,9 +571,8 @@ final class BadgeStore {
                 synchronized (this) {
                     if (targetScope.equals(scope)) {
                         if (sameProject && resp != null && resp.has("review_new") && resp.has("review_total")) {
-                            UnreadBadges.NeedsBadge next = new UnreadBadges.NeedsBadge(
-                                    resp.optInt("review_total", needs.total),
-                                    resp.optInt("review_new", needs.unseen));
+                            UnreadBadges.NeedsBadge next = UnreadBadges.NeedsBadge.fromReviewCounts(
+                                    resp, needs.total, needs.unseen);
                             if (!next.equals(needs)) {
                                 needs = next;
                                 changed = true;
@@ -611,9 +610,8 @@ final class BadgeStore {
                     if (unread) openedKeys.remove(dedupeKey);
                     else openedKeys.add(dedupeKey);
                     if (resp != null && resp.has("review_new") && resp.has("review_total")) {
-                        UnreadBadges.NeedsBadge next = new UnreadBadges.NeedsBadge(
-                                resp.optInt("review_total", needs.total),
-                                resp.optInt("review_new", needs.unseen));
+                        UnreadBadges.NeedsBadge next = UnreadBadges.NeedsBadge.fromReviewCounts(
+                                resp, needs.total, needs.unseen);
                         if (!next.equals(needs)) {
                             needs = next;
                             changed = true;

@@ -9,6 +9,7 @@ export const ASSISTANT_DEFAULTS = Object.freeze({
   base_url: "https://tokenhub.tencentmaas.com/v1",
   model: "deepseek-v4.1-flash-1017",
   reasoning_effort: "high",
+  permission_mode: "read_write",
 });
 
 function nonEmpty(value) {

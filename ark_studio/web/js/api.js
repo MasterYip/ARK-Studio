@@ -265,12 +265,13 @@ if (typeof window !== "undefined") window.__ARK_SYNC__ = syncState; // diagnosti
 // Server reachability (connectivity.js).  Every response clears it; a
 // failed request enters it and starts the health probe, so the offline state
 // always ends once the server answers again, even if nothing else is sent.
+const PROBE_TIMEOUT_MS = 12_000;
 async function probeHealth() {
   const controller = typeof AbortController === "function" ? new AbortController() : null;
-  const timer = setTimeout(() => controller?.abort(), 8000);
+  const timer = setTimeout(() => controller?.abort(), PROBE_TIMEOUT_MS);
   try {
     const response = await fetch(appUrl("/api/health"), {
-      cache: "no-store", headers: authHeaders(), signal: controller?.signal,
+      cache: "no-store", headers: authHeaders(), signal: controller?.signal, priority: "high",
     });
     let data = null;
     try { data = await response.json(); } catch { /* proxy page */ }
@@ -371,7 +372,7 @@ async function exchange(path, opts) {
     if (timer) clearTimeout(timer);
     if (error.name === "AbortError" && !controller) throw error;
     logNet({ path, method: opts.method || "GET", status: 0, ms: Math.round(performance.now() - started), served: "error" });
-    connectivity.failure("offline");
+    connectivity.failure("offline", { confirm: true });
     const failure = new Error(t("api.network_error"));
     failure.network = true;
     throw failure;
@@ -383,7 +384,7 @@ async function exchange(path, opts) {
     if (timer) clearTimeout(timer);
     if (error.name === "AbortError" && !controller) throw error;
     logNet({ path, method: opts.method || "GET", status: 0, ms: Math.round(performance.now() - started), served: "error" });
-    connectivity.failure("offline");
+    connectivity.failure("offline", { confirm: true });
     const failure = new Error(t("api.network_error"));
     failure.network = true;
     throw failure;
@@ -1014,25 +1015,12 @@ export const api = {
     `/api/org/users/${encodeURIComponent(id)}/password`, { method: "POST", body }),
   orgTeams: () => request("/api/org/teams"),
   orgProject: (id) => request(`/api/org/projects/${encodeURIComponent(id)}`),
-  linuxAccounts: (userId) => request(
-    `/api/org/users/${encodeURIComponent(userId)}/linux-accounts`),
-  assignLinuxAccount: (userId, account) => request(
-    `/api/org/users/${encodeURIComponent(userId)}/linux-accounts`,
-    { method: "POST", body: { account } }),
-  revokeLinuxAccount: (userId, account) => request(
-    `/api/org/users/${encodeURIComponent(userId)}/linux-accounts/${encodeURIComponent(account)}`,
-    { method: "DELETE" }),
-  sessionIsolation: () => request("/api/org/session-isolation"),
-  saveSessionIsolation: (body) => request("/api/org/session-isolation", { method: "POST", body }),
   // Terminals switch and terminal account (terminal_settings.go).
   terminalSettings: () => request("/api/org/terminal", { noCache: true }),
   saveTerminalSettings: (body) => request("/api/org/terminal", { method: "POST", body }),
   // Your own Linux account for terminals (terminal_account.go).
   terminalAccount: () => request("/api/personal/terminal-account", { noCache: true }),
   saveTerminalAccount: (body) => request("/api/personal/terminal-account", { method: "POST", body }),
-  personalEnvironment: () => request("/api/personal/settings?scope=environment"),
-  savePersonalEnvironment: (body) => request(
-    "/api/personal/settings?scope=environment", { method: "POST", body }),
   createOrgTeam: (body) => request("/api/org/teams", { method: "POST", body }),
   updateOrgTeam: (id, body) => request(`/api/org/teams/${encodeURIComponent(id)}`,
     { method: "PATCH", body }),
@@ -1088,7 +1076,7 @@ export const api = {
   modelAccountLoginKill: (terminal) => request(
     `/api/server/model-accounts/login/${encodeURIComponent(terminal)}/kill`, { method: "POST", body: {}, write: false }),
   projectModelAccounts: () => request("/api/project/model-accounts", { noCache: true }),
-  saveProjectModelAccounts: (defaults) => request("/api/project/model-accounts", { method: "POST", body: { defaults } }),
+  saveProjectModelAccounts: (defaults, accounts) => request("/api/project/model-accounts", { method: "POST", body: accounts ? { project_accounts: accounts, accounts } : { defaults } }),
   setupConfirm: (body) => request("/api/skills/setup/confirm", { method: "POST", body }),
   // Multi-user setup (docs/operations/multi-user-setup.md): resource, remove, location,
   // host, propose, verify, request-access, draft.
@@ -1149,7 +1137,7 @@ export const api = {
   resolveComment: (id, commentId, resolved = true) => request(
     `/api/units/${encodeURIComponent(id)}/comments/${encodeURIComponent(commentId)}/resolve`, { method: "POST", body: { resolved } }),
   graph: (params = {}) => request(`/api/graph${qs(params)}`),
-  graphActivity: (days = 7) => request(`/api/graph/activity${qs({ days })}`),
+  graphActivity: (days = 7, params = {}) => request(`/api/graph/activity${qs({ days, ...params })}`),
   // Lite snapshot: no node bodies (most of the bytes); graphBodies() adds them
   // for text filtering.  Both revalidate through GET /api/changes.
   graphSnapshot: (options = {}) => request("/api/graph/snapshot?bodies=0", options),
@@ -1189,7 +1177,7 @@ export const api = {
   chat: (limit = 100) => request(`/api/chat?limit=${limit}`),
   assistantConfig: () => request("/api/assistant/config"),
   saveAssistantConfig: (body) => request("/api/assistant/config", { method: "POST", body }),
-  testAssistantConfig: () => request("/api/assistant/config/test", { method: "POST", body: {} }),
+  testAssistantConfig: (body = {}) => request("/api/assistant/config/test", { method: "POST", body }),
   chatSend: (message, extra = {}) => request("/api/chat", { method: "POST", body: { message, ...extra } }),
   chatStream: (message, onEvent, extra = {}, options = {}) => chatStreamRequest(message, onEvent, extra, options),
   chatAttachStream: (streamId, onEvent, options = {}) => chatAttachStreamRequest(streamId, onEvent, options),

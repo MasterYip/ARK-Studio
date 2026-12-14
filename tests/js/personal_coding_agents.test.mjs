@@ -21,8 +21,12 @@ test("personalAgents is a top-level Personal tab available without an open proje
   const tab = SETTINGS_TABS.find((item) => item.id === "personalAgents");
   assert.ok(tab, "personalAgents tab exists");
   assert.equal(tab.scope, "personal");
-  assert.deepEqual(tab.sections, ["personalAgents"]);
+  assert.deepEqual(tab.sections, ["personalAgents", "sessionDefaults", "assistant", "personalAgentRules"]);
   assert.equal(sectionScope("personalAgents"), "personal");
+  assert.equal(sectionScope("assistant"), "personal");
+  assert.equal(sectionScope("sessionDefaults"), "personal");
+  assert.equal(sectionScope("localWorker"), "device");
+  assert.equal(sectionScope("personalAgentRules"), "personal");
   assert.equal(SIMPLE_SETTINGS_TAB_IDS.has("personalAgents"), true);
 
   // Available even when hasProject is false.
@@ -38,11 +42,11 @@ test("personalAgents is a top-level Personal tab available without an open proje
     scope: "personal",
   });
 
-  // Project › Agents no longer hides personalAgents behind its project-only Just me view.
+  // Project › Agents no longer hides personal sections behind a project-only Just me view.
   const projectAgentsTab = SETTINGS_TABS.find((item) => item.id === "agents");
   assert.ok(projectAgentsTab);
   assert.ok(!projectAgentsTab.sections.includes("personalAgents"));
-  assert.ok(!(projectAgentsTab.mine || []).includes("personalAgents"));
+  assert.equal(projectAgentsTab.mine, undefined);
 });
 
 test("settings.js does not restrict personalAgents to projectOnly and removes Linux account assignment UI", () => {
@@ -71,7 +75,14 @@ test("personal-model-accounts-panel.js wires /api/personal/model-accounts and is
   assert.match(panelSrc, /method:\s*"POST"/);
   assert.match(panelSrc, /method:\s*"PATCH"/);
   assert.match(panelSrc, /method:\s*"DELETE"/);
+  assert.match(panelSrc, /\baccountRow\(/,
+    "personal panel should reuse shared accountRow from model-account-manager.js (T-0590)");
+
+  const managerSrc = readRepo("ark_studio/web/js/model-account-manager.js");
+  assert.match(managerSrc, /\bwhoLine\(\{\s*\.\.\.account,\s*harness\s*\},\s*t\)/,
+    "shared accountRow should render email + provider details via whoLine (T-0587/T-0590)");
 
   const swSrc = readRepo("ark_studio/web/sw.js");
   assert.match(swSrc, /\.\/js\/personal-model-accounts-panel\.js/);
+  assert.match(swSrc, /\.\/js\/model-account-manager\.js/);
 });

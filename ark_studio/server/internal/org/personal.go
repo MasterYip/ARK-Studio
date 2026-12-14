@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"arkstudio/go/internal/assistcfg"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/compat/pyurl"
@@ -107,7 +108,7 @@ func (m *Manager) PersonalSettingsPublic(ctx context.Context, username, scope st
 	}
 	if scope == "assistant" {
 		values := pyjson.NewObject()
-		for _, k := range []string{"base_url", "model", "reasoning_effort"} {
+		for _, k := range []string{"base_url", "model", "reasoning_effort", "permission_mode"} {
 			if v := internal.Value(k); !emptyish(v) {
 				values.Set(k, v)
 			}
@@ -226,7 +227,7 @@ func invalid(msg string) error { return &Error{400, msg, "INVALID_SETTINGS"} }
 // accepted from older clients and dropped (D-0055: server setting only).
 func cleanAssistantPatch(patch *pyjson.Object) (*pyjson.Object, error) {
 	allowed := map[string]bool{"base_url": true, "model": true, "reasoning_effort": true, "timeout": true,
-		"api_key": true, "clear_key": true}
+		"permission_mode": true, "api_key": true, "clear_key": true}
 	var unknown []string
 	for _, k := range patch.Keys() {
 		if !allowed[k] {
@@ -262,6 +263,13 @@ func cleanAssistantPatch(patch *pyjson.Object) (*pyjson.Object, error) {
 			return nil, invalid("reasoning_effort must be one of high, low, max, medium")
 		}
 		clean.Set("reasoning_effort", effort)
+	}
+	if patch.Has("permission_mode") {
+		mode := pytext.Lower(pytext.Strip(anyAsStr(patch.Value("permission_mode"))))
+		if mode != "" && !assistcfg.ValidPermissionMode(mode) {
+			return nil, invalid("permission_mode must be one of read_only, read_write, full_access")
+		}
+		clean.Set("permission_mode", mode)
 	}
 	return clean, nil
 }
@@ -305,7 +313,7 @@ func (m *Manager) SavePersonalAssistant(ctx context.Context, username string, bo
 		return nil, invalid("api_key is too long")
 	}
 	data := pyjson.NewObject()
-	for _, k := range []string{"base_url", "model", "reasoning_effort"} {
+	for _, k := range []string{"base_url", "model", "reasoning_effort", "permission_mode"} {
 		if v := current.Value(k); !emptyish(v) {
 			data.Set(k, v)
 		}

@@ -612,11 +612,6 @@ public final class Notifications {
         return item.projectName;
     }
 
-    /** Concise single-line summary used inside grouped InboxStyle summaries. */
-    static String itemText(Context c, NotifyFeed.Item item) {
-        return NotifyFeed.formatConciseTitle(shortTag(c, item), item.title, item.count, item.linkRef);
-    }
-
     /** "PredActor_Rebuttal: 3 new for review · 1 decision" with one line per item. */
     static String summaryText(Context c, NotifyFeed.Group g) {
         List<String> parts = new ArrayList<>();

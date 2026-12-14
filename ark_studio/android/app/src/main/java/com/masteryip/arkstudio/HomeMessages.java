@@ -222,7 +222,7 @@ final class HomeMessages {
                     sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     card.addView(sub);
                 }
-                Ui.clickable(card, v -> a.startActivity(RunActivity.intent(a, id, name)));
+                Ui.clickable(card, Async.startClick(a, RunActivity.intent(a, id, name)));
                 SessionMenu.attach(a, card, item, null, true, refresh, refresh);
                 List<ReviewUi.Action> sessionActions = new ArrayList<>();
                 JSONArray approvals = item.optJSONArray("approvals");

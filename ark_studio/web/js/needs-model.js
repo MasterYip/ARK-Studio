@@ -977,33 +977,31 @@ export function openedKeys(unit = {}, needsYou = []) {
 // dealt with (GET /api/needs/history), one list, newest first.
 export const HISTORY_KINDS = ["decision", "review", "assigned", "reply"]; // i18n-ignore: kind ids, labels come from t()
 
-/** One History entry from a unit with a needs: outcome. */
+export function historyTimestampMs(v) { const s = String(v || "").trim(); const ms = s ? Date.parse(s) : 0; return Number.isFinite(ms) ? ms : 0; }
 export function historyFromUnit(unit = {}) {
   const value = needsValueOf(unit.tags);
   return {
     kind: unit.type === "decision" ? "decision" : "review", key: `u:${unit.uid}`, uid: unit.uid, title: unit.title || "",
-    type: unit.type || "", status: unit.status || "", review_kind: unit.review_kind || "", state: value, at: unit.updated_at || "", who: unit.assignee_effective || unit.assignee || "",
+    type: unit.type || "", status: unit.status || "", review_kind: unit.review_kind || "", state: value, at: unit.outcome_at || unit.updated_at || "", who: unit.assignee_effective || unit.assignee || "",
     assignee_effective: unit.assignee_effective || unit.assignee || "",
     branches: (unit.tags || []).filter((tag) => typeof tag === "string" && tag.startsWith("branch:")).map((tag) => tag.slice(7)),
   };
 }
-
-/** One History entry from GET /api/needs/history (mentions are replies with sub "mention"). */
 export function historyFromNotice(item = {}) {
+  const kind = item.kind === "assigned" ? "assigned" : "reply", state = String(item.state || "").toLowerCase();
+  const at = item.action_at || (kind === "reply" && (state === "read" || state === "cleared") ? (item.since || item.at || "") : (item.at || item.since || ""));
+  const rawCid = item.comment_id ?? item.id;
+  const commentId = kind === "reply" && rawCid != null && rawCid !== "" && Number(rawCid) > 0 ? Number(rawCid) : null;
   return {
-    kind: item.kind === "assigned" ? "assigned" : "reply", sub: item.kind === "mention" ? "mention" : "",
-    key: item.key || "", uid: item.uid || "", title: item.title || "", type: item.type || "", state: item.state || "",
-    at: item.at || item.since || "", who: item.who || "", whoName: item.who_label || item.who_name || item.who || "", body: item.body || "",
-    // An agent's session ids beside its label (who_label, agent_labels.go), or null.
+    kind, sub: item.kind === "mention" ? "mention" : "", commentId, key: item.key || "", uid: item.uid || "", title: item.title || "", type: item.type || "", state: item.state || "",
+    at, who: item.who || "", whoName: item.who_label || item.who_name || item.who || "", body: item.body || "",
     whoRow: item.who_label ? { session: item.session || "", agent_session: item.agent_session || "" } : null,
     assignee_effective: "", branches: Array.isArray(item.lines) ? item.lines : [],
   };
 }
-
-/** Both lists as one, newest first. */
 export function mergeHistory(units = [], notices = []) {
   return [...units.map(historyFromUnit), ...notices.map(historyFromNotice)]
-    .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    .sort((a, b) => (historyTimestampMs(b.at) - historyTimestampMs(a.at)) || String(b.at || "").localeCompare(String(a.at || "")));
 }
 
 /** Counts for the kind chips: `{ all, <kind>, mention }`. */

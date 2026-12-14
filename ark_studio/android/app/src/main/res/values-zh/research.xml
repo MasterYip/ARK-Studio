@@ -16,13 +16,10 @@
   <string name="rs_document">文档</string>
   <string name="rs_timeline">时间线</string>
   <string name="rs_exact">只看当前研究线（不含子线）</string>
-  <string name="rs_add_member">添加成员</string>
   <string name="rs_pin">将研究线固定为话题</string>
   <string name="rs_attachment">附件</string>
   <string name="rs_remove">移出话题或研究线</string>
   <string name="rs_confirm_remove">将 %1$s 从 %2$s 移出？</string>
-  <string name="rs_planned">计划日期</string>
-  <string name="rs_activity">活动日期</string>
   <string name="rs_history">处理历史</string>
   <string name="rs_selected">已选 %1$d 项</string>
   <string name="rs_select_items">选择 %1$d 项</string>

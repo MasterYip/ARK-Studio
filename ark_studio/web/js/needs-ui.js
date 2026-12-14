@@ -33,6 +33,7 @@ import { openConversation } from "./agent-messages.js";
 import { revealElement } from "./comment-reveal.js";
 import { currentUsername, displayName } from "./users.js";
 import { assigneeChip } from "./assignee.js";
+import { preserveLineFoldScroll } from "./line-fold-scroll.js";
 import { attachChipGroupMenu } from "./filter-chip-menu.js";
 import { needsGroupAction } from "./filter-group-model.js";
 import { tagTree } from "./tag-tree.js";
@@ -574,7 +575,16 @@ export function needsFilterBar(facets, filter, onChange, { foldKey = "needs" } =
     const counted = group === "branch" ? values.filter((item) => !item.value || item.exact !== 0) : values;
     const hidden = (filter[group] || []).filter((value) => counted.some((item) => item.value === value));
     const shown = counted.length - hidden.length;
-    const apply = (next) => { openGroup = `${foldKey}|${group}`; onChange(next); };
+    const apply = (next) => {
+      const pop = bar.querySelector(`.needs-filter[data-group="${group}"] .needs-filter-pop`);
+      const prevTop = pop ? pop.scrollTop : 0;
+      openGroup = `${foldKey}|${group}`;
+      onChange(next);
+      if (prevTop) {
+        const nextPop = document.querySelector(`.needs-filter[data-group="${group}"][open] .needs-filter-pop`);
+        if (nextPop) nextPop.scrollTop = prevTop;
+      }
+    };
     const allToggle = h("input", {
       type: "checkbox", checked: hidden.length === 0,
       "aria-label": `${t("filters.all")} ${groupLabel[group]}`,
@@ -917,7 +927,7 @@ function needsThumb(ctx, media, index, preview) {
   const lazyVideo = () => h("video", { "data-src": `${src}#t=0.1`, muted: true, playsinline: true, preload: "metadata" });
   let stage;
   if (kind === "image") {
-    stage = h("img", { src: still, alt: label, loading: "lazy", decoding: "async" });
+    stage = h("img", { src: still, alt: label, loading: "lazy", decoding: "async", fetchpriority: "low" });
     // A thumbnail the server could not make: try original, else fall back to extension badge (never "?").
     let triedOrig = still === src;
     stage.addEventListener("error", () => {
@@ -1772,7 +1782,7 @@ export function lineTreeSections(ctx, tree, { cards, headExtra = null, rerender 
   const section = (node) => {
     const open = !folded.has(node.key);
     const head = branchSectionHead(ctx, node, node.total ?? node.items.length,
-      node.key ? { fold: { open, toggle: () => runLineFold(ctx, tree, { cmd: "toggle", focus: node.key }, rerender) } } : {});
+      node.key ? { fold: { open, toggle: (ev) => runLineFold(ctx, tree, { cmd: "toggle", focus: node.key }, rerender, { anchorEl: ev?.currentTarget?.closest?.(".needs-branch-head") || null }) } } : {});
     head.tabIndex = 0;
     headExtra?.(node, head);
     const el = h("section", { class: `needs-branch depth-${Math.min(node.depth || 0, 4)}`, dataset: { branch: node.key } }, head);
@@ -1804,32 +1814,37 @@ export function loadLineFolds(ctx) {
 }
 
 /** Runs a fold command (needs-model.js foldTree), saves it, redraws and keeps focus on the line. */
-export function runLineFold(ctx, tree, command, rerender) {
+export function runLineFold(ctx, tree, command, rerender, { anchorEl = null, containerEl = null } = {}) {
   const next = foldTree(loadLineFolds(ctx), tree, command);
   try { localStorage.setItem(lineFoldKey(ctx), JSON.stringify([...next])); } catch { /* storage unavailable */ }
-  rerender();
-  if (command.focus != null) {
-    const projectKey = needsProjectKey(ctx);
-    requestAnimationFrame(() => {
-      const scope = (projectKey && document.querySelector(`.hc-panel[data-hc-project="${CSS.escape(projectKey)}"]`))
-        || document;
-      scope.querySelector(`.needs-branch-head[data-branch="${CSS.escape(command.focus)}"]`)?.focus({ preventScroll: true });
-    });
-  }
+  const projectKey = needsProjectKey(ctx);
+  const containerSelector = projectKey ? `.hc-panel[data-hc-project="${CSS.escape(projectKey)}"]` : "";
+  const findScope = () => (containerSelector && document.querySelector(containerSelector)) || document.querySelector(".needs-panel") || document;
+  const headSel = command.focus != null ? `.needs-branch-head[data-branch="${CSS.escape(command.focus)}"]` : "";
+  const beforeAnchor = anchorEl || (headSel ? findScope().querySelector(headSel) : null);
+  preserveLineFoldScroll({
+    anchorEl: beforeAnchor,
+    containerEl: containerEl || beforeAnchor?.closest?.(".hc-panel, .needs-panel, .needs-branches") || findScope(),
+    containerSelector,
+    focusBranchKey: command.focus,
+    focusSelector: headSel,
+    rerender,
+    findAnchorAfter: headSel ? () => findScope().querySelector(headSel) : null,
+  });
 }
 
 /** The fold toolbar: Expand all / Collapse all / L1-L3 (as the topic outline). */
 export function lineFoldBar(ctx, tree, rerender) {
   const depth = Math.min(3, treeDepth(tree));
-  const run = (command) => runLineFold(ctx, tree, command, rerender);
+  const run = (command, ev) => runLineFold(ctx, tree, command, rerender, { containerEl: ev?.currentTarget?.closest?.(".hc-panel, .needs-panel, .needs-branches") || null });
   return h("div", { class: "needs-fold-bar", role: "group", "aria-label": t("needs.fold.label"), title: t("needs.fold.keys") },
     h("button", { class: "btn sm ghost", type: "button", "data-fold": "unfold", title: t("topic.unfold_all"), "aria-label": t("topic.unfold_all"),
-      onclick: () => run({ cmd: "unfoldAll" }) }, icon("arrowDown", "sm"), h("span", { class: "fold-label" }, t("topic.unfold_all"))),
+      onclick: (ev) => run({ cmd: "unfoldAll" }, ev) }, icon("arrowDown", "sm"), h("span", { class: "fold-label" }, t("topic.unfold_all"))),
     h("button", { class: "btn sm ghost", type: "button", "data-fold": "fold", title: t("topic.fold_all"), "aria-label": t("topic.fold_all"),
-      onclick: () => run({ cmd: "foldAll" }) }, icon("arrowRight", "sm"), h("span", { class: "fold-label" }, t("topic.fold_all"))),
+      onclick: (ev) => run({ cmd: "foldAll" }, ev) }, icon("arrowRight", "sm"), h("span", { class: "fold-label" }, t("topic.fold_all"))),
     ...Array.from({ length: depth > 1 ? depth : 0 }, (_, i) => h("button", {
       class: "btn sm ghost", type: "button", dataset: { foldLevel: String(i + 1) }, title: t("topic.fold_level_hint", { n: i + 1 }),
-      onclick: () => run({ cmd: "showLevel", level: i + 1 }),
+      onclick: (ev) => run({ cmd: "showLevel", level: i + 1 }, ev),
     }, `L${i + 1}`)));
 }
 
@@ -1867,7 +1882,7 @@ document.addEventListener("keydown", (event) => {
   if (!current) return;
   const head = document.activeElement?.closest?.(".needs-branch-head");
   const focus = document.activeElement?.closest?.(".needs-branch")?.dataset.branch || "";
-  const run = (command) => runLineFold(current.ctx, current.tree, { ...command, focus: command.focus ?? focus }, current.rerender);
+  const run = (command) => runLineFold(current.ctx, current.tree, { ...command, focus: command.focus ?? focus }, current.rerender, { anchorEl: head || null });
   if (foldChordState) {
     const { combo } = foldChordState;
     endFoldChord();

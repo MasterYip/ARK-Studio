@@ -79,6 +79,42 @@ type Conn struct {
 	isClient bool
 	MaxSize  int           // largest accepted message (default 1 MiB)
 	WriteTTL time.Duration // per-write deadline (default 30 s)
+
+	rmu         sync.Mutex
+	readTimeout time.Duration
+	pongHandler func()
+}
+
+// SetPongHandler registers an optional callback invoked whenever a Pong control
+// frame is received during ReadMessage.
+func (c *Conn) SetPongHandler(fn func()) {
+	c.rmu.Lock()
+	c.pongHandler = fn
+	c.rmu.Unlock()
+}
+
+// SetReadTimeout configures a sliding per-frame read deadline renewed whenever
+// any WebSocket frame (including Ping/Pong) is received. Pass <= 0 to disable.
+func (c *Conn) SetReadTimeout(d time.Duration) {
+	c.rmu.Lock()
+	c.readTimeout = d
+	c.rmu.Unlock()
+	if d > 0 {
+		c.nc.SetReadDeadline(time.Now().Add(d)) //nolint:errcheck
+	} else {
+		c.nc.SetReadDeadline(time.Time{}) //nolint:errcheck
+	}
+}
+
+// TouchReadDeadline extends the underlying connection's read deadline by the
+// configured read timeout (no-op when no read timeout is set).
+func (c *Conn) TouchReadDeadline() {
+	c.rmu.Lock()
+	d := c.readTimeout
+	c.rmu.Unlock()
+	if d > 0 {
+		c.nc.SetReadDeadline(time.Now().Add(d)) //nolint:errcheck
+	}
 }
 
 // Accept checks the handshake and takes over the connection. It writes
@@ -187,11 +223,13 @@ func (c *Conn) fail(code int, reason string) error {
 func (c *Conn) ReadMessage() (op byte, data []byte, err error) {
 	var msg []byte
 	var msgOp byte
+	c.TouchReadDeadline()
 	for {
 		f, err := c.readFrame(c.MaxSize - len(msg))
 		if err != nil {
 			return 0, nil, err
 		}
+		c.TouchReadDeadline()
 		switch f.op {
 		case opPing:
 			if err := c.write(opPong, f.data); err != nil {
@@ -199,6 +237,12 @@ func (c *Conn) ReadMessage() (op byte, data []byte, err error) {
 			}
 			continue
 		case opPong:
+			c.rmu.Lock()
+			fn := c.pongHandler
+			c.rmu.Unlock()
+			if fn != nil {
+				fn()
+			}
 			continue
 		case opClose:
 			code := CloseNormal

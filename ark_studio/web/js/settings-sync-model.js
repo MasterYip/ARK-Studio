@@ -12,7 +12,8 @@ export function settingsViewKey(S = {}) {
   const project = S.project || {};
   const session = S.session || {};
   return JSON.stringify({
-    project: [project.id || "", project.name || "", project.path || "", Boolean(project.demo), project.settings || null],
+    project: [project.id || "", project.name || "", project.description || "", Boolean(project.archived),
+      project.path || "", Boolean(project.demo), project.settings || null],
     session: [session.user || "", session.role || "", Boolean(session.is_admin), Boolean(session.local),
       session.project_permission || "", session.project_capabilities || null],
     theme: S.theme || "",

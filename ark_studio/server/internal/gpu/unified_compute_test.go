@@ -1366,7 +1366,7 @@ func TestBuildJobScriptHasExitTrapForExplicitExitCodes(t *testing.T) {
 	srv := pyjson.NewObject("name", "node-a", "backend", "ssh_exec")
 	job := pyjson.NewObject("id", "gpu_trap1", "work_dir", "/tmp", "command", "echo boom; exit 7", "execution_mode", "managed")
 	_, script := buildJobScript(cfg, job, srv, nil)
-	if !strings.Contains(script, `trap 'code=$?; [ -f "$ARK_GPU_JOB_STATUS" ] || echo "$code" > "$ARK_GPU_JOB_STATUS"' EXIT`) {
-		t.Fatalf("expected EXIT trap in job.sh to capture explicit exit codes, got:\n%s", script)
+	if !strings.Contains(script, `trap 'code=$?; [ -f "$ARK_GPU_JOB_STATUS" ] || { tmp="${ARK_GPU_JOB_STATUS}.tmp.$$"; printf '\''%s\n'\'' "$code" > "$tmp" && mv -f "$tmp" "$ARK_GPU_JOB_STATUS"; }' EXIT`) {
+		t.Fatalf("expected atomic EXIT trap in job.sh to capture explicit exit codes, got:\n%s", script)
 	}
 }

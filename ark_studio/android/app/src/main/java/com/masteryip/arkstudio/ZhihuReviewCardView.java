@@ -63,10 +63,6 @@ public final class ZhihuReviewCardView {
         return Ui.isDark(c) ? Ui.color(c, R.color.ark_bar) : 0xFFFFFFFF;
     }
 
-    static int zhihuTopicCardBg(Context c) {
-        return Ui.isDark(c) ? Ui.codeBg(c) : 0xFFF2F4F8;
-    }
-
     static int zhihuNestedReplyBg(Context c) {
         return Ui.isDark(c) ? Ui.codeBg(c) : 0xFFF5F7FA;
     }
@@ -294,6 +290,8 @@ public final class ZhihuReviewCardView {
         authorTap.setContentDescription(a.getString(R.string.simple_open_author_dialog, sourceName));
         Ui.clickable(authorTap, v -> SimpleFeedPage.openAuthorDialog(a, item));
         authorRow.addView(authorTap, Ui.lp(Ui.WRAP, Ui.WRAP));
+        TextView linePill = FeedLinePill.card(a, item.branches, onClick); // T-0583: research line before · project
+        if (linePill != null) authorRow.addView(linePill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 2, 0));
 
         StringBuilder authorSuffix = new StringBuilder();
         if (!item.projectName.isEmpty() && !item.projectName.equals(sourceName)) {
@@ -399,28 +397,28 @@ public final class ZhihuReviewCardView {
             footer.addView(iconActionPill(a, R.drawable.ic_zhihu_upvote,
                     a.getString(primaryLabelRes),
                     zhihuBlue(a), zhihuBlueSoft(a), true,
-                    () -> a.startActivity(SimpleFeedDetailActivity.intentWithAction(
+                    com.masteryip.arkstudio.ui.Async.start(a, SimpleFeedDetailActivity.intentWithAction(
                             a, item, isApproval ? SimpleFeedDetailActivity.ACTION_APPROVE
                                     : SimpleFeedDetailActivity.ACTION_ACCEPT, false))),
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
             footer.addView(iconActionFlat(a, R.drawable.ic_zhihu_downvote,
                     a.getString(R.string.simple_action_send_back_short),
                     zhihuMuted(a),
-                    () -> a.startActivity(SimpleFeedDetailActivity.intentWithAction(
+                    com.masteryip.arkstudio.ui.Async.start(a, SimpleFeedDetailActivity.intentWithAction(
                             a, item, SimpleFeedDetailActivity.ACTION_SEND_BACK, false))),
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 10, 0));
         } else if (canWrite && !item.isSession() && isDecision) {
             footer.addView(iconActionPill(a, R.drawable.ic_zhihu_upvote,
                     a.getString(R.string.simple_action_decide_short),
                     zhihuBlue(a), zhihuBlueSoft(a), true,
-                    () -> a.startActivity(SimpleFeedDetailActivity.intentWithAction(
+                    com.masteryip.arkstudio.ui.Async.start(a, SimpleFeedDetailActivity.intentWithAction(
                             a, item, SimpleFeedDetailActivity.ACTION_DECIDE, false))),
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 10, 0));
         } else if (canWrite && !item.isSession() && isQuestion) {
             footer.addView(iconActionPill(a, R.drawable.ic_zhihu_reply,
                     a.getString(R.string.simple_action_reply),
                     zhihuBlue(a), zhihuBlueSoft(a), true,
-                    () -> a.startActivity(SimpleFeedDetailActivity.intentWithAction(
+                    com.masteryip.arkstudio.ui.Async.start(a, SimpleFeedDetailActivity.intentWithAction(
                             a, item, SimpleFeedDetailActivity.ACTION_REPLY, true))),
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 10, 0));
         } else if (item.isSession()) {
@@ -438,7 +436,7 @@ public final class ZhihuReviewCardView {
                     : a.getString(R.string.simple_comment_reply);
             LinearLayout commentBtn = (LinearLayout) iconActionFlat(a, R.drawable.ic_zhihu_comment,
                     commentPillText, zhihuMuted(a),
-                    () -> a.startActivity(SimpleFeedDetailActivity.intentWithAction(a, item, "", true)));
+                    com.masteryip.arkstudio.ui.Async.start(a, SimpleFeedDetailActivity.intentWithAction(a, item, "", true)));
             if (commentBtn.getChildCount() > 0 && commentBtn.getChildAt(commentBtn.getChildCount() - 1) instanceof TextView) {
                 commentCountLabel = (TextView) commentBtn.getChildAt(commentBtn.getChildCount() - 1);
             }
@@ -455,12 +453,11 @@ public final class ZhihuReviewCardView {
         footerMeta.setGravity(Gravity.END);
         footer.addView(footerMeta, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
         card.addView(footer, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 9, 0, 0));
+        AutoApprovalUi.attachFeedCard(a, card, footer, authorRow, item, onClick);
 
         card.setTag(new LiveStateHandle(
                 card, null, null, freshBadgeView, badge, commentCountLabel, footerMeta, null, false));
-        Ui.clickable(card, v -> {
-            if (onClick != null) onClick.run();
-        });
+        Ui.clickable(card, v -> { if (onClick != null) onClick.run(); });
         NodeMenu.attachFeedItem(a, card, item, onClick, null);
         return card;
     }
@@ -516,7 +513,7 @@ public final class ZhihuReviewCardView {
         };
         syncVisual.run();
 
-        Ui.clickable(btn, v -> MarkerPickerSheet.show(a, projectId, unitUid, null, updatedTags -> syncVisual.run()));
+        Ui.clickable(btn, v -> MarkerPickerSheet.show(a, projectId, unitUid, null, m -> syncVisual.run()));
         return btn;
     }
 
@@ -607,6 +604,7 @@ public final class ZhihuReviewCardView {
             teaserPill.setPadding(Ui.dp(a, 8), Ui.dp(a, 4), Ui.dp(a, 8), Ui.dp(a, 4));
             center.addView(teaserPill, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 7, 0, 0));
         }
+        AutoApprovalUi.attachHotRow(a, row, center, metaRow, item, onClick);
         row.addView(center, Ui.lp(0, Ui.WRAP, 1));
 
         // Right 96×68dp rounded thumbnail (tapping opens MediaActivity directly)
@@ -615,9 +613,7 @@ public final class ZhihuReviewCardView {
             row.addView(thumb, Ui.margins(a, Ui.dp(a, 96), Ui.dp(a, 68), 10, 2, 0, 0));
         }
         row.setTag(new LiveStateHandle(row, null, null, null, null, hotCommentsPill, null, heatView, true));
-        Ui.clickable(row, v -> {
-            if (onClick != null) onClick.run();
-        });
+        Ui.clickable(row, v -> { if (onClick != null) onClick.run(); });
         NodeMenu.attachFeedItem(a, row, item, onClick, null);
         return row;
     }
@@ -773,7 +769,7 @@ public final class ZhihuReviewCardView {
         }
         TextView tv = Ui.oneLine(Ui.label(c, label, 12.5f, fg, bold));
         row.addView(tv, Ui.lp(Ui.WRAP, Ui.WRAP));
-        if (onTap != null) Ui.clickable(row, v -> onTap.run());
+        if (onTap != null) Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(onTap));
         return row;
     }
 
@@ -794,7 +790,7 @@ public final class ZhihuReviewCardView {
         }
         TextView tv = Ui.oneLine(Ui.label(c, label, textSp, fg, false));
         row.addView(tv, Ui.lp(Ui.WRAP, Ui.WRAP));
-        if (onTap != null) Ui.clickable(row, v -> onTap.run());
+        if (onTap != null) Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(onTap));
         return row;
     }
 

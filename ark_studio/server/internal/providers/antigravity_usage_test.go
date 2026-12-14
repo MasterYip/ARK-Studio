@@ -38,3 +38,33 @@ func TestAntigravityUsage(t *testing.T) {
 		t.Fatal("no quota in an error")
 	}
 }
+
+func TestAntigravityUsageMultiGroupPartialVsFullExhaustion(t *testing.T) {
+	at := time.Date(2026, 12, 13, 14, 40, 0, 0, time.UTC)
+	// Partial exhaustion: Claude/GPT 7d is 0%, Gemini 7d (86%) and 5h (92%) are healthy.
+	partial := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[` +
+		`{"name":"Gemini Models","buckets":[` +
+		`{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.86,"reset_time":"2026-12-20T06:32:00Z"},` +
+		`{"id":"gemini-5h","window":"5h","remaining_fraction":0.92,"reset_time":"2026-12-13T18:17:00Z"}]},` +
+		`{"name":"Claude and GPT models","buckets":[` +
+		`{"id":"3p-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2026-12-16T02:40:00Z"},` +
+		`{"id":"3p-5h","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}`
+	got := AntigravityUsage([]byte(partial), at)
+	if got == nil {
+		t.Fatal("expected quota object")
+	}
+	if got.Value("status") != "allowed_warning" {
+		t.Fatalf("partial multi-group exhaustion must be allowed_warning, got %v (%s)", got.Value("status"), pyjson.Dumps(got))
+	}
+
+	// Full exhaustion: both Gemini and Claude/GPT have an exhausted bucket.
+	full := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[` +
+		`{"name":"Gemini Models","buckets":[` +
+		`{"id":"gemini-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2026-12-20T06:32:00Z"}]},` +
+		`{"name":"Claude and GPT models","buckets":[` +
+		`{"id":"3p-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2026-12-16T02:40:00Z"}]}]}}}`
+	gotFull := AntigravityUsage([]byte(full), at)
+	if gotFull == nil || gotFull.Value("status") != "rejected" {
+		t.Fatalf("all-groups exhaustion must be rejected, got %s", pyjson.Dumps(gotFull))
+	}
+}

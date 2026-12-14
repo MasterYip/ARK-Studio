@@ -658,6 +658,7 @@ func (c *reqCtx) buildMeBoard(user string, auth bool, only string, now time.Time
 		needs = append(needs, ip.groups["decision"]...)
 		pulses[ip.p.id] = c.buildRuntimePulseWithDetail(ip.p.id, gpuOv, needs, det.repliesUnread, 0, 0, det)
 	}
+	boardTS := aggregateBoardTokenSeries(list, pulses, parsePulseWindow(c.query.First("pulse_window", "")), now)
 	if only == "" {
 		kept := list[:0]
 		for _, ip := range list {
@@ -702,7 +703,7 @@ func (c *reqCtx) buildMeBoard(user string, auth bool, only string, now time.Time
 		}
 		out = append(out, entry)
 	}
-	body := pyjson.NewObject("generated_at", store.MarkTimeOf(now), "scope", scope, "projects", out,
+	body := pyjson.NewObject("generated_at", store.MarkTimeOf(now), "scope", scope, "projects", out, "token_series", boardTS,
 		"totals", pyjson.NewObject("total", int64(total), "new", int64(fresh)),
 		"session_prefs", pyjson.NewObject("done_unread", snap.prefs.DoneUnread, "show_done_unread", snap.prefs.ShowDoneUnread))
 	return body, nil

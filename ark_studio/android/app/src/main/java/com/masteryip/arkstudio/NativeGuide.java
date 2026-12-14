@@ -48,7 +48,7 @@ final class NativeGuide {
                 R.string.guide_tour_resume,
                 () ->
                         a.call(
-                                () -> a.api.get("/api/me"),
+                                com.masteryip.arkstudio.ui.Async.get(a.api, "/api/me"),
                                 result -> {
                                     JSONObject profile = result.optJSONObject("profile");
                                     JSONObject prefs =
@@ -83,7 +83,7 @@ final class NativeGuide {
                                                                 new JSONObject()
                                                                         .put("step", step)
                                                                         .put("status", status)))),
-                ok -> then.run());
+                com.masteryip.arkstudio.ui.Async.then(then));
     }
 
     private static void navigate(BaseActivity a, int raw) {
@@ -156,8 +156,7 @@ final class NativeGuide {
                                 a.root.removeView(card);
                                 if ("ark-demo".equals(a.session.projectId))
                                     a.call(
-                                            () ->
-                                                    a.api.get(
+                                            com.masteryip.arkstudio.ui.Async.get(a.api, 
                                                             "/api/units?tags=tutorial%3Atopic&limit=10&slim=1"),
                                             reply -> {
                                                 JSONArray units = reply.optJSONArray("items");
@@ -186,7 +185,7 @@ final class NativeGuide {
         button.setTextSize(12);
         button.setMinWidth(0);
         button.setMinimumWidth(0);
-        button.setOnClickListener(v -> action.run());
+        button.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(action));
         bar.addView(button, Ui.lp(0, Ui.WRAP, 1));
     }
 }

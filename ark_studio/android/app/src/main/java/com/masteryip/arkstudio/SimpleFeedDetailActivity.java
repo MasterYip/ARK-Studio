@@ -56,6 +56,7 @@ import com.masteryip.arkstudio.model.ReviewNote;
 import com.masteryip.arkstudio.model.SimpleCommentModel;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.feed.FeedMediaExtractor;
+import com.masteryip.arkstudio.model.feed.FeedResearchLines;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
@@ -197,10 +198,13 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     final Set<Long> expandedReplyThreads = new HashSet<>();
     final Set<Long> expandedLongComments = new HashSet<>();
     long highlightedCommentId = -1L;
-    private boolean showResolvedComments = false;
+    boolean showResolvedComments = false;
     SimpleCommentModel.SortMode commentSortMode = SimpleCommentModel.SortMode.DEFAULT;
 
     private final SimpleDetailCommentComposer commentComposer = new SimpleDetailCommentComposer(this);
+    private final AutoApprovalUi.DetailController autoApproval = new AutoApprovalUi.DetailController(this);
+    LinearLayout undoBar;
+    Runnable undoHideTask;
 
     // Zhihu Fig 3/4 draggable half-expanded -> full bottom-sheet drawer for Comments & Attachments
     private View drawerScrim;
@@ -349,6 +353,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         scroll.setBackgroundColor(surface);
         content.setBackgroundColor(surface);
         if (!displayUid.isEmpty()) setSubtitle(displayUid);
+        addIconAction(R.drawable.ic_web_more, getString(R.string.nav_more), v -> openCurrentItemContextMenu());
         installOverlayAndStickyBar();
         seenMutationVersion = mutationVersion;
 
@@ -521,6 +526,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
     @Override
     protected void reload() {
+        autoApproval.loadForDetail();
         if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
             reloadReviewGroup();
             return;
@@ -1075,6 +1081,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        if (undoHideTask != null) Async.main().removeCallbacks(undoHideTask);
         commentComposer.dismissIfShowing();
         destroyRichWebViews(content);
         super.onDestroy();
@@ -1198,6 +1205,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             NodeMenu.showForReviewGroup(this, projId, projName, rg, null, this::reload);
             return;
         }
+        if (targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP) { AutoApprovalDialogs.openAutoGroupDetailMenu(this); return; }
         JSONObject unit = loadedUnit != null ? loadedUnit : new JSONObject();
         try {
             String uid = !unitUid.isEmpty() ? unitUid : displayUid;
@@ -1210,7 +1218,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             }
         } catch (JSONException ignored) {}
         if (!unit.optString("uid", "").isEmpty()) {
-            NodeMenu.showForProject(this, projId, projName, unit, false, null, null, this::reload);
+            NodeMenu.showForProject(this, projId, projName, unit, false, null, AutoApprovalDialogs.detailMenuItems(this, projId, unit, this::reload), this::reload);
         }
     }
 
@@ -1323,19 +1331,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     this, targetProjectId, projDisplay, resolvedSessionId, dialogUnitUid, titleStr));
             authorBar.addView(authorTap, Ui.lp(0, Ui.WRAP, 1));
         }
-        TextView headerKindChip;
-        if (targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP) {
-            int batchN = Math.max(2, members != null && members.length() > 0
-                    ? members.length() : autoGroupMemberUids.size());
-            String agLabel = getString(SimpleFeedModel.KIND_APPROVAL.equals(kind)
-                    ? R.string.simple_kind_autogroup_approval
-                    : R.string.simple_kind_autogroup_delivery, batchN);
-            headerKindChip = Ui.chip(this, agLabel,
-                    ZhihuReviewCardView.kindColor(this, kind),
-                    ZhihuReviewCardView.kindSoft(this, kind));
-        } else {
-            headerKindChip = ZhihuReviewCardView.kindChip(this, kind);
-        }
+        TextView headerKindChip = buildHeaderStatusChip(kind, meta, members);
         authorBar.addView(headerKindChip,
                 Ui.margins(this, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
         authorBlock.addView(authorBar, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -1344,8 +1340,12 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         FlowLayout metaFlow = new FlowLayout(this, 6, 5);
         int pillBg = ZhihuReviewCardView.zhihuPillBg(this);
         int muted = ZhihuReviewCardView.zhihuMuted(this);
+        // T-0583: research line chip first; with lines the project is muted text, not a #pill.
+        List<String> lines = FeedResearchLines.forDetail(loadedUnit, initialRawItem, members);
+        if (!lines.isEmpty()) metaFlow.addView(FeedLinePill.detail(this, lines));
         if (!projDisplay.isEmpty() && !projDisplay.equals(who)) {
-            metaFlow.addView(buildAuthorMetaChip("#" + projDisplay, muted, pillBg));
+            metaFlow.addView(lines.isEmpty() ? buildAuthorMetaChip("#" + projDisplay, muted, pillBg)
+                    : buildAuthorMetaChip(projDisplay, muted, Color.TRANSPARENT));
         }
         if (!displayUid.isEmpty()) {
             TextView uidChip = buildAuthorMetaChip(displayUid, muted, pillBg);
@@ -1386,6 +1386,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             authorBlock.addView(metaFlow, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
         }
         article.addView(authorBlock, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 14));
+        autoApproval.mountInto(article);
 
         // Soft #F0F6FF Review Focus callout with 3dp left #0066FF accent bar
         if (reviewNote != null && !reviewNote.trim().isEmpty()) {
@@ -1712,7 +1713,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             if (!mUid.isEmpty()) {
                 Runnable openMember = () -> startActivity(intentForUnit(
                         this, targetProjectId, targetProjectName, mUid, mTitle, mType));
-                Ui.clickable(card, v -> openMember.run());
+                Ui.clickable(card, Async.click(openMember));
                 ActionSheet.bindLongPress(card, () -> NodeMenu.showForProject(
                         this, targetProjectId, targetProjectName, m, true, openMember, null, this::reload));
             }
@@ -1790,21 +1791,6 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         commentComposer.toggleResolveComment(commentId, resolved);
     }
 
-    private void scrollToCommentsSection() {
-        if (commentsSectionAnchor == null || scroll == null) {
-            int maxScroll = Math.max(0, content.getHeight() - scroll.getHeight());
-            scroll.smoothScrollTo(0, maxScroll);
-            return;
-        }
-        scroll.post(() -> {
-            int y = 0;
-            for (View v = commentsSectionAnchor; v != null && v != content; v = (View) v.getParent()) {
-                y += v.getTop();
-            }
-            scroll.smoothScrollTo(0, Math.max(0, y - Ui.dp(this, 8)));
-        });
-    }
-
     // ----------------------------------------- Signature Zhihu Sticky Bottom Bar
 
     private void renderStickyBarForUnit(JSONObject unit, int commentCount) {
@@ -1879,31 +1865,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }
 
         int attachCount = collectAttachmentItems().size();
-        boolean compactWrite = inReview && attachCount > 0;
-        addStickyWriteControl(compactWrite, () -> openCommentComposer(false, -1L, -1L, "", ""));
-
-        if (attachCount > 0) {
-            View attachBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_attach,
-                    String.valueOf(attachCount),
-                    ZhihuReviewCardView.zhihuMuted(this), 14f, 20,
-                    () -> openDrawer(DRAWER_TAB_ATTACHMENTS));
-            attachBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 5), Ui.dp(this, 6));
-            stickyBar.addView(attachBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
-        }
-
-        if (!unitUid.isEmpty()) {
-            View starBtn = ZhihuReviewCardView.markerStarButton(
-                    this, effectiveProjectId(), unitUid, effectiveUnit, 20, 13.5f);
-            starBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 5), Ui.dp(this, 6));
-            stickyBar.addView(starBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
-        }
-
-        View countBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_comment,
-                getString(R.string.simple_action_comment, commentCount),
-                ZhihuReviewCardView.zhihuMuted(this), 14f, 21,
-                () -> openDrawer(DRAWER_TAB_COMMENTS));
-        countBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
-        stickyBar.addView(countBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
+        addStickyWriteControl(inReview, () -> openCommentComposer(false, -1L, -1L, "", ""));
+        addStickyTrailingActions(attachCount, commentCount, effectiveUnit);
     }
 
     private void renderStickyBarForReviewGroup(int commentCount) {
@@ -1942,30 +1905,28 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }
 
         int attachCount = collectAttachmentItems().size();
-        boolean compactWrite = !rgClosed && attachCount > 0;
-        addStickyWriteControl(compactWrite, this::showReviewGroupCommentDialog);
+        addStickyWriteControl(!rgClosed, this::showReviewGroupCommentDialog);
+        addStickyTrailingActions(attachCount, commentCount, loadedUnit != null ? loadedUnit : initialRawItem);
+    }
 
+    private void addStickyTrailingActions(int attachCount, int commentCount, JSONObject starUnit) {
         if (attachCount > 0) {
             View attachBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_attach,
-                    String.valueOf(attachCount),
-                    ZhihuReviewCardView.zhihuMuted(this), 14f, 20,
+                    String.valueOf(attachCount), ZhihuReviewCardView.zhihuMuted(this), 14f, 20,
                     () -> openDrawer(DRAWER_TAB_ATTACHMENTS));
             attachBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 5), Ui.dp(this, 6));
             stickyBar.addView(attachBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
         }
-
+        if (commentCount < 0) return;
         if (!unitUid.isEmpty()) {
             View starBtn = ZhihuReviewCardView.markerStarButton(
-                    this, effectiveProjectId(), unitUid,
-                    loadedUnit != null ? loadedUnit : initialRawItem, 20, 13.5f);
+                    this, effectiveProjectId(), unitUid, starUnit, 20, 13.5f);
             starBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 5), Ui.dp(this, 6));
             stickyBar.addView(starBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
         }
-
         View countBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_comment,
                 getString(R.string.simple_action_comment, commentCount),
-                ZhihuReviewCardView.zhihuMuted(this), 14f, 21,
-                () -> openDrawer(DRAWER_TAB_COMMENTS));
+                ZhihuReviewCardView.zhihuMuted(this), 14f, 21, () -> openDrawer(DRAWER_TAB_COMMENTS));
         countBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
         stickyBar.addView(countBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
     }
@@ -2001,18 +1962,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 8, 0));
         }
 
-        int attachCount = collectAttachmentItems().size();
-        boolean compactWrite = hasPending && attachCount > 0;
-        addStickyWriteControl(compactWrite, this::showAutoGroupBatchCommentDialog);
-
-        if (attachCount > 0) {
-            View attachBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_attach,
-                    String.valueOf(attachCount),
-                    ZhihuReviewCardView.zhihuMuted(this), 14f, 20,
-                    () -> openDrawer(DRAWER_TAB_ATTACHMENTS));
-            attachBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 5), Ui.dp(this, 6));
-            stickyBar.addView(attachBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
-        }
+        addStickyWriteControl(hasPending, this::showAutoGroupBatchCommentDialog);
+        addStickyTrailingActions(collectAttachmentItems().size(), -1, null);
     }
 
     private void addStickyWriteControl(boolean compactIconOnly, Runnable onTap) {
@@ -2028,7 +1979,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             editBtn.addView(icon, new FrameLayout.LayoutParams(
                     Ui.dp(this, 20), Ui.dp(this, 20), Gravity.CENTER));
-            Ui.clickable(editBtn, v -> onTap.run());
+            Ui.clickable(editBtn, Async.click(onTap));
             stickyBar.addView(editBtn, Ui.margins(this, Ui.dp(this, 40), Ui.dp(this, 40), 0, 0, 4, 0));
             return;
         }
@@ -2037,7 +1988,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         writePill.setGravity(Gravity.CENTER_VERTICAL);
         writePill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
         writePill.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
-        Ui.clickable(writePill, v -> onTap.run());
+        Ui.clickable(writePill, Async.click(onTap));
         stickyBar.addView(writePill, Ui.lp(0, Ui.dp(this, 40), 1f));
     }
 
@@ -2279,7 +2230,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 active ? ZhihuReviewCardView.zhihuTitle(this) : ZhihuReviewCardView.zhihuMuted(this),
                 active));
         tv.setPadding(Ui.dp(this, 2), Ui.dp(this, 4), Ui.dp(this, 2), Ui.dp(this, 4));
-        Ui.clickable(tv, v -> onTap.run());
+        Ui.clickable(tv, Async.click(onTap));
         return tv;
     }
 
@@ -2395,6 +2346,36 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         out = FeedMediaExtractor.mergeUniqueMedia(out, initialMedia);
         return FeedMediaExtractor.annotateNewRoundAndSortNewestFirst(
                 out, loadedReview, loadedReviewGroup, initialRawItem);
+    }
+
+    private TextView buildHeaderStatusChip(String kind, SimpleFeedModel.ArticleMeta meta, JSONArray members) {
+        if (targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP) {
+            if (autoGroupLoaded && !loadedAutoGroupMembers.isEmpty() && pendingAutoGroupMembers().isEmpty()) {
+                return Ui.chip(this, Labels.of(this, "done"), Ui.semOk(this), Ui.semOkBg(this));
+            }
+            int n = Math.max(2, members != null && members.length() > 0 ? members.length() : autoGroupMemberUids.size());
+            return Ui.chip(this, getString(SimpleFeedModel.KIND_APPROVAL.equals(kind)
+                    ? R.string.simple_kind_autogroup_approval : R.string.simple_kind_autogroup_delivery, n),
+                    ZhihuReviewCardView.kindColor(this, kind), ZhihuReviewCardView.kindSoft(this, kind));
+        }
+        if (targetKind == SimpleFeedModel.TargetKind.UNIT && loadedUnit != null) {
+            String st = safe(loadedUnit.optString("status", "")).toLowerCase(Locale.ROOT);
+            String tp = safe(loadedUnit.optString("type", "")).toLowerCase(Locale.ROOT);
+            String out = meta == null ? "" : safe(meta.roundOutcome).toLowerCase(Locale.ROOT);
+            boolean sentBack = "sent-back".equals(out) || "sent_back".equals(out);
+            if (!st.isEmpty() && !"review".equals(st) && !(("open".equals(st)) && ("decision".equals(tp) || "question".equals(tp)))) {
+                String lbl = "done".equals(st) && ("decision".equals(tp) || SimpleFeedModel.KIND_DECISION.equals(initialKind))
+                        ? getString(R.string.needs_outcome_decided)
+                        : sentBack ? getString(R.string.needs_outcome_sent_back)
+                        : "active".equals(st) && "accepted".equals(out)
+                                && (SimpleFeedModel.KIND_APPROVAL.equals(initialKind) || "approval".equalsIgnoreCase(loadedUnit.optString("review_kind", "")))
+                        ? getString(R.string.needs_approved) : Labels.of(this, st);
+                int fg = sentBack ? Ui.semWarn(this) : ("done".equals(st) || "accepted".equals(out) ? Ui.semOk(this) : Ui.statusColor(this, st));
+                int bg = sentBack ? Ui.semWarnBg(this) : ("done".equals(st) || "accepted".equals(out) ? Ui.semOkBg(this) : Ui.statusSoft(this, st));
+                return Ui.chip(this, lbl, fg, bg);
+            }
+        }
+        return ZhihuReviewCardView.kindChip(this, kind);
     }
 
     private String resolveDisplayKind(String status, String unitType, JSONObject unit) {

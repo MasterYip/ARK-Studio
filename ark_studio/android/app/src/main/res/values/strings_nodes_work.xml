@@ -18,7 +18,6 @@
     <string name="node_relation">Relation from %1$s to %2$s</string>
     <string name="node_image">Attach image</string>
     <string name="node_uploading">Uploading image…</string>
-    <string name="node_open_image">View attached image</string>
     <string name="node_empty_relations">No relations</string>
     <string name="map_open_details">Open node</string>
     <string name="map_outgoing">Links from this node</string>

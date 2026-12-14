@@ -26,12 +26,28 @@ func modelAccountsTestEnv(t *testing.T) (string, map[string]string) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("GEMINI_CLI_HOME", "")
 	t.Setenv("XDG_DATA_HOME", "")
-	// No relay is asked for its models: tests answer for it.
+	// Nor this machine's key variables (they would make a host entry appear).
+	for _, h := range modelaccounts.Harnesses {
+		spec, _ := modelaccounts.SpecOf(h)
+		for _, name := range spec.SetupKeys {
+			t.Setenv(name, "")
+		}
+	}
+	// No relay is asked for its models or quota: tests answer for it.
 	oldGet := modelaccounts.HTTPGet
 	modelaccounts.HTTPGet = func(raw string, headers [][2]string, proxy string, direct bool) (int, []byte, error) {
 		return 403, []byte(`{"error":{"message":"API key group platform is not gemini"}}`), nil
 	}
 	t.Cleanup(func() { modelaccounts.HTTPGet = oldGet })
+	oldQuotaGet := modelaccounts.QuotaHTTPGet
+	modelaccounts.QuotaHTTPGet = func(raw string, headers [][2]string, proxy string, direct bool) (int, []byte, error) {
+		return 404, []byte(`{"error":"mocked"}`), nil
+	}
+	modelaccounts.ResetQuotaCache()
+	t.Cleanup(func() {
+		modelaccounts.QuotaHTTPGet = oldQuotaGet
+		modelaccounts.ResetQuotaCache()
+	})
 	vals := map[string]string{"RELAY_KEY": "sk-relay-SECRET-value-0123456789"}
 	old := modelAccountEnv
 	modelAccountEnv = func(k string) string {
@@ -272,8 +288,8 @@ func launchEnv(l *modelaccounts.Launch, k, v string) bool {
 
 // A registered folder whose auth.json holds an API key and whose
 // config.toml names a relay is an API-key account with that relay; its key
-// never leaves the server.  The server-wide default applies where the
-// project names none, and "server" in a project picks the server's own setup.
+// never leaves the server.  There is no server-wide default: only a project
+// (or personal) default picks it.
 func TestModelAccountImportedKeyFolderAndServerDefault(t *testing.T) {
 	modelAccountsTestEnv(t)
 	home := os.Getenv("HOME")
@@ -300,19 +316,21 @@ func TestModelAccountImportedKeyFolderAndServerDefault(t *testing.T) {
 		t.Fatalf("relay folder: %s", r.raw)
 	}
 
-	if r := gpuCall(t, app, "POST", modelAccountsSettingsPath, map[string]any{"defaults": map[string]any{"claude": id}}, owner); r.code != 400 {
-		t.Fatalf("wrong harness default: %d %s", r.code, r.raw)
-	}
-	r = gpuCall(t, app, "POST", modelAccountsSettingsPath, map[string]any{"defaults": map[string]any{"codex": id}}, owner)
-	if r.code != 200 || r.body["server_defaults"].(map[string]any)["codex"] != id || r.body["proxy"] != "" {
-		t.Fatalf("server default: %d %s", r.code, r.raw)
-	}
-	if a := r.body["accounts"].([]any)[0].(map[string]any); a["server_default"] != true {
-		t.Fatalf("marker: %s", r.raw)
+	if r := gpuCall(t, app, "POST", modelAccountsSettingsPath, map[string]any{"defaults": map[string]any{"codex": id}}, owner); r.code != 400 ||
+		!strings.Contains(r.raw, "MODEL_ACCOUNT_SERVER_DEFAULT") {
+		t.Fatalf("no server-wide default: %d %s", r.code, r.raw)
 	}
 	c := &reqCtx{app: app, ctx: context.Background(), user: "owner", forcedProject: projectID}
+	if got := c.modelAccountDefault("owner", "codex"); got != "" {
+		t.Fatalf("no fallback without a personal or project default: %q", got)
+	}
+	projectHeaders := map[string]string{"Cookie": owner["Cookie"], "X-ARK-Project": projectID}
+	if r := gpuCall(t, app, "POST", projectModelAccountsPath, map[string]any{"defaults": map[string]any{"codex": id}}, projectHeaders); r.code != 200 ||
+		r.body["defaults"].(map[string]any)["codex"] != id {
+		t.Fatalf("project default: %d %s", r.code, r.raw)
+	}
 	if got := c.modelAccountDefault("owner", "codex"); got != id {
-		t.Fatalf("server default used: %q", got)
+		t.Fatalf("project default used: %q", got)
 	}
 	opts, def := c.modelAccountOptions("owner", "codex")
 	optsJSON := string(pyjson.Dumps(opts))
@@ -324,18 +342,11 @@ func TestModelAccountImportedKeyFolderAndServerDefault(t *testing.T) {
 	if err != nil || l.ConfigDir == "" || !launchEnv(l, "CODEX_HOME", l.ConfigDir) {
 		t.Fatalf("launch: %+v %v", l, err)
 	}
-	projectHeaders := map[string]string{"Cookie": owner["Cookie"], "X-ARK-Project": projectID}
-	if r := gpuCall(t, app, "POST", projectModelAccountsPath, map[string]any{"defaults": map[string]any{"codex": "server"}}, projectHeaders); r.code != 200 ||
-		r.body["defaults"].(map[string]any)["codex"] != "server" ||
-		r.body["server_defaults"].(map[string]any)["codex"].(map[string]any)["label"] != "Relay folder" {
-		t.Fatalf("project server choice: %d %s", r.code, r.raw)
+	if r := gpuCall(t, app, "POST", modelAccountsPath+"/"+id+"/delete", map[string]any{}, owner); r.code != 200 {
+		t.Fatalf("delete: %d %s", r.code, r.raw)
 	}
-	if got := c.modelAccountDefault("owner", "codex"); got != modelaccounts.AccountServer {
-		t.Fatalf("project picks the server's setup: %q", got)
-	}
-	if r := gpuCall(t, app, "POST", modelAccountsPath+"/"+id+"/delete", map[string]any{}, owner); r.code != 200 ||
-		r.body["server_defaults"].(map[string]any)["codex"] != "" {
-		t.Fatalf("delete clears the default: %d %s", r.code, r.raw)
+	if got := c.modelAccountDefault("owner", "codex"); got != "" {
+		t.Fatalf("delete clears the project default: %q", got)
 	}
 }
 
@@ -383,9 +394,8 @@ func TestModelAccountsGemini(t *testing.T) {
 	if !found {
 		t.Fatalf("login problem on the row: %s", r.raw)
 	}
-	// Server default for Gemini, and an unknown harness refused.
-	if r := gpuCall(t, app, "POST", modelAccountsSettingsPath, map[string]any{"defaults": map[string]any{"gemini": id}}, owner); r.code != 200 ||
-		r.body["server_defaults"].(map[string]any)["gemini"] != id {
+	// No server-wide default for Gemini either, and an unknown harness refused.
+	if r := gpuCall(t, app, "POST", modelAccountsSettingsPath, map[string]any{"defaults": map[string]any{"gemini": id}}, owner); r.code != 400 {
 		t.Fatalf("gemini default: %d %s", r.code, r.raw)
 	}
 	if r := gpuCall(t, app, "POST", modelAccountsSettingsPath, map[string]any{"defaults": map[string]any{"shell": id}}, owner); r.code != 400 {

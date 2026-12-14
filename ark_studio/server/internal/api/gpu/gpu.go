@@ -176,11 +176,14 @@ var (
 	reJob         = api.PyRe(`^/api/gpu/jobs/([^/]+)$`, false)
 	reLogs        = api.PyRe(`^/api/gpu/jobs/([^/]+)/logs$`, false)
 	reCancel      = api.PyRe(`^/api/gpu/jobs/([^/]+)/cancel$`, false)
+	reRetry       = api.PyRe(`^/api/gpu/jobs/([^/]+)/retry$`, false)
 	reTaskLogs    = api.PyRe(`^/api/task-agent/v1/gpu/jobs/([^/]+)/logs$`, false)
 	reTaskJob     = api.PyRe(`^/api/task-agent/v1/gpu/jobs/([^/]+)$`, false)
 	reTaskCancel  = api.PyRe(`^/api/task-agent/v1/gpu/jobs/([^/]+)/cancel$`, false)
+	reTaskRetry   = api.PyRe(`^/api/task-agent/v1/gpu/jobs/([^/]+)/retry$`, false)
 	reAgentJob    = api.PyRe(`^/api/agent/v1/gpu/jobs/([^/]+)(/logs)?$`, false)
 	reAgentCancel = api.PyRe(`^/api/agent/v1/gpu/jobs/([^/]+)/cancel$`, false)
+	reAgentRetry  = api.PyRe(`^/api/agent/v1/gpu/jobs/([^/]+)/retry$`, false)
 	reDigits      = regexp.MustCompile(`\A[0-9]+\z`)
 )
 
@@ -190,6 +193,7 @@ func IsAgentJobPath(path string) bool { return reAgentJob.MatchString(path) }
 // gpuErr maps the GPU package errors like do_GET / do_POST.
 func Err(err error) error {
 	var ge *gpudom.Error
+	var qe *gpudom.QueueError
 	var ve *gpudom.ValueError
 	var ie *gpudom.InternalError
 	var oe *gpudom.OverflowError
@@ -200,6 +204,8 @@ func Err(err error) error {
 		return nil
 	case errors.As(err, &ge):
 		return api.Err(ge.Status, ge.Message, ge.Code)
+	case errors.As(err, &qe):
+		return api.Err(qe.Status, qe.Msg, gpudom.QueueErrorCode(qe, "queue_invalid"))
 	case errors.As(err, &ve):
 		return &pyerr.ValueError{Message: ve.Msg}
 	case errors.As(err, &ie):
@@ -417,8 +423,26 @@ func orStrAny(v any) any {
 	return v
 }
 
+func withIdempotencyHeader(c api.Ctx, body *pyjson.Object) *pyjson.Object {
+	hdr := strings.TrimSpace(c.Header("Idempotency-Key"))
+	if hdr == "" {
+		return body
+	}
+	if body != nil {
+		if strings.TrimSpace(api.StrOr(body.Value("idempotency_key"))) != "" ||
+			strings.TrimSpace(api.StrOr(body.Value("client_request_id"))) != "" {
+			return body
+		}
+		out := body.Copy()
+		out.Set("idempotency_key", hdr)
+		return out
+	}
+	return pyjson.NewObject("idempotency_key", hdr)
+}
+
 // submitProjectGPUJob is Handler._submit_project_gpu_job.
 func (h Handlers) submitProjectJob(c api.Ctx, body *pyjson.Object) error {
+	body = withIdempotencyHeader(c, body)
 	if body != nil && body.Has("steps") {
 		return h.submitProjectWorkflow(c, body)
 	}
@@ -441,12 +465,17 @@ func (h Handlers) submitProjectJob(c api.Ctx, body *pyjson.Object) error {
 	if err != nil {
 		return Err(err)
 	}
-	c.OK(pyjson.NewObject("job", job))
+	resp := pyjson.NewObject("job", job)
+	if pyjson.Truthy(job.Value("idempotent_replay")) {
+		resp.Set("idempotent_replay", true)
+	}
+	c.OK(resp)
 	return nil
 }
 
 // submitProjectWorkflow submits a multi-step DAG workflow for the current project.
 func (h Handlers) submitProjectWorkflow(c api.Ctx, body *pyjson.Object) error {
+	body = withIdempotencyHeader(c, body)
 	p, sc, err := h.scope(c, "write")
 	if err != nil {
 		return err
@@ -486,6 +515,33 @@ func (h Handlers) cancelProjectJob(c api.Ctx, id string) error {
 	return nil
 }
 
+func (h Handlers) retryProjectJob(c api.Ctx, id string) error {
+	p, job, err := h.projectJobWithProject(c, id, "write")
+	if err != nil {
+		return err
+	}
+	if err := h.requireJobOwnerOrAdmin(c, p, job, "retry another member's GPU job"); err != nil {
+		return err
+	}
+	_, sc, err := h.scope(c, "write")
+	if err != nil {
+		return err
+	}
+	if !sc.MaySubmit() {
+		return api.Err(403, "GPU job submission is not permitted for your account.", gpudom.CodeForbidden)
+	}
+	var wake gpudom.Wake
+	if h.Wake != nil {
+		wake = h.Wake(c, p.ID(), api.StrOr(job.Value("session")))
+	}
+	retried, err := h.Svc().QueueRetryWake(sc, id, wake)
+	if err != nil {
+		return Err(err)
+	}
+	c.OK(pyjson.NewObject("job", retried))
+	return nil
+}
+
 // gpuPost answers POST /api/gpu/* (do_POST, after the JSON body).
 func (h Handlers) Post(c api.Ctx, path string, body *pyjson.Object) (bool, error) {
 	switch path {
@@ -515,6 +571,9 @@ func (h Handlers) Post(c api.Ctx, path string, body *pyjson.Object) (bool, error
 	}
 	if m := reCancel.FindStringSubmatch(path); m != nil {
 		return true, h.cancelProjectJob(c, m[1])
+	}
+	if m := reRetry.FindStringSubmatch(path); m != nil {
+		return true, h.retryProjectJob(c, m[1])
 	}
 	return false, nil
 }
@@ -565,7 +624,7 @@ func (h Handlers) AgentGet(c api.Ctx, path string, projectID string) error {
 	return reply(c)(h.Svc().QueueLogs(pyjson.Str(job.Value("id")), tail))
 }
 
-// agentGPUPost answers POST /api/agent/v1/gpu/jobs, /workflows and .../cancel.
+// agentGPUPost answers POST /api/agent/v1/gpu/jobs, /workflows, .../cancel and .../retry.
 func (h Handlers) AgentPost(c api.Ctx, path string, body *pyjson.Object) (bool, error) {
 	if path == "/api/agent/v1/gpu/jobs" {
 		return true, h.submitProjectJob(c, body)
@@ -575,6 +634,9 @@ func (h Handlers) AgentPost(c api.Ctx, path string, body *pyjson.Object) (bool, 
 	}
 	if m := reAgentCancel.FindStringSubmatch(path); m != nil {
 		return true, h.cancelProjectJob(c, m[1])
+	}
+	if m := reAgentRetry.FindStringSubmatch(path); m != nil {
+		return true, h.retryProjectJob(c, m[1])
 	}
 	return false, nil
 }
@@ -634,7 +696,8 @@ func (h Handlers) TaskGet(c api.Ctx, path string, s *sessions.Session) (bool, er
 // check); handled false for other paths.
 func (h Handlers) TaskPost(c api.Ctx, path string) (bool, error) {
 	cancel := reTaskCancel.FindStringSubmatch(path)
-	if path != "/api/task-agent/v1/gpu/jobs" && path != "/api/task-agent/v1/gpu/workflows" && cancel == nil {
+	retry := reTaskRetry.FindStringSubmatch(path)
+	if path != "/api/task-agent/v1/gpu/jobs" && path != "/api/task-agent/v1/gpu/workflows" && cancel == nil && retry == nil {
 		return false, nil
 	}
 	if _, err := c.RequireTaskAgent(); err != nil {

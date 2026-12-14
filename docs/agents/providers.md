@@ -367,11 +367,12 @@ no automatic switching. Organization admins manage them in Settings › Agent
 providers: every harness card with accounts is in the main list (the Echo
 demo, the local shell and an operator command, which have no credentials,
 stay in the folded catalog) and lists its login methods under it, the
-server's own setup first ("Server default": the CLI's default folder and the
-server's variables), then the accounts, each with its kind (ChatGPT, Claude,
+accounts by scope (server-wide, project, personal; the server's own sign-in
+is one of them, see below), each with its kind (ChatGPT, Claude,
 Google or OpenCode sign-in, or API key), who it is signed in as or which key
 variable and relay it uses, proxy, its models, status, usage and limits, and
-the actions sign in, sign out, read models, make default, edit and remove.
+the actions sign in, sign out, read models, project default, make personal,
+edit and remove.
 "Add account" is on the card.
 
 | Harness | Sign-in folder | API key |
@@ -450,15 +451,75 @@ is set as `HTTPS_PROXY`/`HTTP_PROXY` (both spellings) with
 listed ones; organization admins may use any account in the projects it is
 open to. Members see only accounts they may use.
 
-**Defaults.** Organization admins mark one login method per harness as the
-server-wide default ("Make default"; the server's own setup unless an account
-is chosen). A project admin can set the project's own default per agent
-(Project › Agents › Model accounts): follow the server setting, the server's
-own setup (`"server"`), or an account. The project's choice wins.
+**The server's own sign-in is an account (D-0390).** The sign-in of the
+server's own account for each agent with a sign-in (Codex `~/.codex`, Claude
+Code `~/.claude` and `~/.claude.json`, Gemini CLI `~/.gemini`, Antigravity
+`~/.gemini/antigravity-cli`, OpenCode `~/.local/share/opencode`) is a normal
+account entry, "Server sign-in (Codex)" and so on, marked *Server sign-in*
+(`host: true`) and pointing at that folder. ARK adds the missing entries when
+the server starts (and `ark-server model-accounts ensure-host`), once per
+agent whose folder exists: server-wide, for every member and project, with
+the agent's former server proxy. An entry that is removed stays removed;
+`settings {host_accounts: [<harness>]}` (the card's *Add server sign-in*) or
+`ensure-host --force` adds it again. Project defaults and switching orders
+that named `"server"` for these agents now name the entry. Like any account,
+it can be edited (who may use it, proxy), made personal, or removed; it signs
+in and out only with the CLI on the server (`MODEL_ACCOUNT_HOST_SIGNIN`).
+Created and adopted entries are audited (`model_account.host_ensure`).
 
+Agents that only take a key (Cursor, DSH) keep the server's own setup
+("Server default": the server's key variables), which sessions use when no
+account is named.
+
+**Making a server account personal.** *Make personal…* in an account's menu
+(`POST /api/server/model-accounts/{id}/personal`, `{owner}`: a user id or
+username) turns a server-wide or project account, a server sign-in entry
+included, into that user's personal account with the same id and folder, so
+its sign-in keeps working without a new login. Project defaults that named it
+are dropped; it becomes the owner's personal default for its harness unless
+they have one; it stays in the switching order (only its owner can use it
+now). Accounts that read their key from a server variable, or hold a stored
+key, cannot be converted (add the key as a new personal account). Audited as
+`model_account.to_personal`. The command line does the same on the
+organization database (for runbooks):
+
+```
+ark-server model-accounts --org-db runtime/org.sqlite3 show
+ark-server model-accounts --org-db runtime/org.sqlite3 ensure-host [--harness codex] [--force]
+ark-server model-accounts --org-db runtime/org.sqlite3 to-personal --id ma_… --owner <user id|username>
+ark-server model-accounts --org-db runtime/org.sqlite3 to-personal --host codex --owner <user id|username>
+```
+
+`--dry-run` before the command prints the result without saving it.
+
+**New projects start with the server's accounts (D-0391).** When a project
+is created (`POST /api/projects` with any template, the desktop app's project
+creation, and the first-run demo project), every server-wide account of an
+agent with a sign-in that the creator may use in it (its member and project
+filters) is added to the project, and the first one per agent (in the
+switching order) becomes the project's default where it has none. Agents that
+only take a key (Cursor, DSH) are not touched. Projects that existed before
+are not changed (D-0392): their managers add accounts in Project › Agents ›
+Model accounts. There, *Server accounts in this project* lists them; project
+managers remove or add one (`POST /api/project/model-accounts {accounts:
+[id, ...]}`; a default that names a removed one is dropped) and replace the
+default per agent. Seeding is audited (`model_account.project_seed`). Making
+an account personal takes it out of every project.
+
+**Defaults.** There is no server-wide default any more (`settings {defaults}`
+is refused with `MODEL_ACCOUNT_SERVER_DEFAULT`). A session that names no
+account uses the person's personal default (Settings › Personal › My
+coding agents), else the project's default (Project › Agents › Model
+accounts, set by a project admin: an account, or `"server"` for agents that
+only take a key); with "prefer personal" off the project's comes first. With
+neither, an agent with a sign-in does not fall back to the server's own
+sign-in: the start is refused with `MODEL_ACCOUNT_REQUIRED` (409), whose
+message points to My coding agents. A server-wide account can still
+be chosen explicitly by everyone it is open to. Sessions that already run
+keep their account.
 **Starting a session.** `POST /api/agent-sessions` takes `model_account`: an
-account id, `"server"` for the server's own setup, or empty for the default
-(the project's, else the server-wide one). The Run dialog shows an Account field next to the agent;
+account id, `"server"` for the server's own setup (agents that only take a
+key), or empty for the default (personal, else the project's). The Run dialog shows an Account field next to the agent;
 `GET /api/agent-sessions/presets` lists `account_options` and
 `default_account` per agent. The session records `model_account`; every later
 turn, resume, relaunch and fork uses it again (a fork may name another
@@ -497,39 +558,38 @@ default) for a session whose account runs out of usage:
   waits.
 - **Do not switch**: no switch and no offer.
 
-An account (or the server default) that hit its limit cools down until the
+An account (or the server default of an agent that only takes a key) that hit its limit cools down until the
 reset time its error names, else for an hour; **Use again now** ends it early.
 New sessions that name no account and have no default can also take turns
 (round robin) or take the least used account. The order list holds the
-accounts and the server default; it is edited with drag or the arrows.
+accounts (and, for agents that only take a key, the server default); it is edited with drag or the arrows.
 
 **Account actions.** Each account row has a menu (right-click the row, or
-its ⋯ button): make or unset the default, the current project's default,
-edit, sign in again, sign out, read models, check quota, use again now, view
+its ⋯ button): the current project's default, edit, make personal, sign in again, sign out, read models, check quota, use again now, view
 details and remove (with a confirmation). Actions that do not apply are
 greyed out. The agent card's header opens its details (CLI, sign-in source,
 models with their efforts, access modes, every account's state); its menu
 also refreshes the catalog, adds an account and opens the switching policy,
 new-session preference and account order.
 
-**Server default row.** It can be made the default (when an account is the
-default), the current project's default, and given its own proxy
-(`server_proxies`); its sign-in stays on the server.
+**Server default row** (agents that only take a key). It can be the current
+project's default and given its own proxy (`server_proxies`).
 
 **Endpoints** (Go only, organization admins; the person at the computer in
 local mode):
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/server/model-accounts` | accounts with their kind (`chatgpt`, `claude_ai`, `api_key`), sign-in state (e-mail, plan, relay base URL), usage and limits; the server's own setup per harness; `server_defaults` |
+| `GET /api/server/model-accounts` | accounts with their kind (`chatgpt`, `claude_ai`, `api_key`), sign-in state (e-mail, plan, relay base URL), usage and limits; the server's own setup per harness (`host_account`: its entry) |
 | `POST /api/server/model-accounts` | add (`label, harness, method, key_env, base_url, key_kind, config_dir, proxy, all_members, members, all_projects, projects`) |
 | `POST /api/server/model-accounts/{id}` | change name, key settings, proxy or access |
 | `POST /api/server/model-accounts/{id}/login` | open the login terminal (`mode: device \| browser`) |
 | `POST /api/server/model-accounts/{id}/signout` | remove the sign-in |
 | `POST /api/server/model-accounts/{id}/delete` | remove the account (and the folder ARK made) |
 | `POST /api/server/model-accounts/{id}/quota` | read an Antigravity sign-in's remaining quota now |
-| `POST /api/server/model-accounts/settings` | the accounts' default proxy (`proxy`), the server-wide default per harness (`defaults: {codex: id \| ""}`), `switching: {default \| <harness>: {mode, order, exclude, new_sessions}}`, `server_proxies: {<harness>: proxy \| "direct" \| ""}`, `refresh_quota: "antigravity"`, `clear_cooldown: {harness, id}` |
-| `GET/POST /api/project/model-accounts` | accounts usable here; the project's defaults (project admins change them) |
+| `POST /api/server/model-accounts/{id}/personal` | make it the personal account of `owner` (same id and folder) |
+| `POST /api/server/model-accounts/settings` | the accounts' default proxy (`proxy`), `switching: {default \| <harness>: {mode, order, exclude, new_sessions}}`, `server_proxies: {<harness>: proxy \| "direct" \| ""}`, `refresh_quota: "antigravity"`, `clear_cooldown: {harness, id}`, `host_accounts: [<harness>]` (add the server sign-in entry again) |
+| `GET/POST /api/project/model-accounts` | accounts usable here; the project's defaults and `project_accounts` (project admins change them: `defaults`, `accounts`) |
 
 No reply holds a token or key value. Adding, changing, removing, signing in or
 out, defaults, the proxy and each use are written to the audit log.

@@ -971,10 +971,12 @@ type transcriptBuilder struct {
 	geminiTasks                                             map[*pyjson.Object]bool   // Gemini-owned tasks for scoped settlement
 	antigravityMode                                         bool                      // Antigravity CLI stream-json (transcript_antigravity.go)
 	agy                                                     agyState
-	dshMode                                                 bool // DSH headless --json (transcript_dsh.go)
-	dsh                                                     dshTranscriptState
-	turnHarness                                             string // harness detected in the current turn (reset on input)
-	seenClaude, seenCodex, seenAgy, seenGemini, seenDsh     bool
+	dshMode                                                               bool // DSH headless --json (transcript_dsh.go)
+	dsh                                                                   dshTranscriptState
+	opencodeMode                                                          bool // OpenCode run --format json (transcript_opencode.go)
+	opencode                                                              opencodeTranscriptState
+	turnHarness                                                           string // harness detected in the current turn (reset on input)
+	seenClaude, seenCodex, seenAgy, seenGemini, seenDsh, seenOpenCode     bool
 }
 
 func (b *transcriptBuilder) nextID(prefix string) string {
@@ -1240,7 +1242,8 @@ func transcriptRows(stdout, stderr []*pyjson.Object, outBase, errBase int) []tra
 func newTranscriptBuilder(in TranscriptInput) *transcriptBuilder {
 	b := &transcriptBuilder{tools: map[string]*pyjson.Object{}, permissions: map[string]*pyjson.Object{}, reported: pyjson.NewObject(),
 		codexMode: pytext.Lower(in.Platform) == "codex", geminiMode: pytext.Lower(in.Platform) == "gemini",
-		antigravityMode: pytext.Lower(in.Platform) == PlatformAntigravity, dshMode: pytext.Lower(in.Platform) == "dsh"}
+		antigravityMode: pytext.Lower(in.Platform) == PlatformAntigravity, dshMode: pytext.Lower(in.Platform) == "dsh",
+		opencodeMode: pytext.Lower(in.Platform) == "opencode"}
 	if pytext.Strip(in.Prompt) != "" {
 		b.addMessage("user", in.Prompt, in.PromptAt, "prompt", false)
 	}
@@ -1278,6 +1281,7 @@ func (b *transcriptBuilder) feed(combined []transcriptRow) {
 			continue
 		}
 		b.reasoningStream = false
+		b.opencodeResetStderrTool()
 		if b.platformEventLine(line, at) {
 			continue
 		}
@@ -1313,6 +1317,8 @@ func (b *transcriptBuilder) finalize(in TranscriptInput) *pyjson.Object {
 	}
 	items := b.items
 	b.capToolItems(items)
+	terminal := in.Status == "stopped" || in.Status == "errored" || in.Status == "failed" || in.Status == "archived"
+	items = settleToolItems(items, terminal, active)
 	var lastActive *pyjson.Object
 	for _, it := range items {
 		if t := it.Value("type"); t == "message" || t == "tool" {
@@ -1412,6 +1418,9 @@ func (b *transcriptBuilder) finalize(in TranscriptInput) *pyjson.Object {
 		pyjson.Str(stats.Value("tools")), pyjson.Str(stats.Value("errors")),
 		strOr(last.Value("id")), strOr(last.Value("at")), strOr(last.Value("status")),
 		string(lastText), pyjson.Str(usage.Value("total_tokens")), permissionSignature(items)}, "|")
+	if in.Waiting {
+		signature += "|w"
+	}
 	if b.childEvents > 0 {
 		signature += "|c" + b.childSignature()
 	}
@@ -1421,6 +1430,71 @@ func (b *transcriptBuilder) finalize(in TranscriptInput) *pyjson.Object {
 	}
 	return pyjson.NewObject("session", in.SessionID, "status", in.Status, "active", active,
 		"generated_at", NowISO(), "items", list, "stats", stats, "usage", usage, "signature", signature)
+}
+
+func isBackgroundOrSubagentTool(it *pyjson.Object) bool {
+	if task, _ := it.Value("task").(*pyjson.Object); task != nil {
+		if pyjson.Truthy(task.Value("background")) {
+			return true
+		}
+		if taskRunning(strOr(task.Value("status"))) && pytext.Lower(strOr(task.Value("type"))) == "agent" {
+			return true
+		}
+	}
+	if input, _ := it.Value("input").(*pyjson.Object); input != nil {
+		if pyjson.Truthy(input.Value("run_in_background")) || pyjson.Truthy(input.Value("IsDaemon")) ||
+			pyjson.Truthy(input.Value("is_daemon")) || pyjson.Truthy(input.Value("is_background")) {
+			return true
+		}
+	}
+	if meta, _ := it.Value("meta").(*pyjson.Object); meta != nil && pyjson.Truthy(meta.Value("isAsync")) {
+		return true
+	}
+	return false
+}
+
+// settleToolItems returns a finalized view of items where unsettled "running"
+// tool items are shallow-copied as "stopped" once a session reaches a terminal
+// state (or once a turn is no longer active for non-background tools), without
+// mutating b.items so cached builders can still be fed if resumed.
+func settleToolItems(items []*pyjson.Object, terminal, active bool) []*pyjson.Object {
+	if active && !terminal {
+		return items
+	}
+	var out []*pyjson.Object
+	for i, it := range items {
+		if it.Value("type") != "tool" {
+			continue
+		}
+		statusRunning := it.Value("status") == "running"
+		task, _ := it.Value("task").(*pyjson.Object)
+		taskRun := task != nil && taskRunning(strOr(task.Value("status")))
+		if terminal {
+			if !statusRunning && !taskRun {
+				continue
+			}
+		} else if !statusRunning || isBackgroundOrSubagentTool(it) {
+			continue
+		}
+		if out == nil {
+			out = make([]*pyjson.Object, len(items))
+			copy(out, items)
+		}
+		cp := it.Copy()
+		if statusRunning {
+			cp.Set("status", "stopped")
+		}
+		if taskRun {
+			taskCopy := task.Copy()
+			taskCopy.Set("status", "stopped")
+			cp.Set("task", taskCopy)
+		}
+		out[i] = cp
+	}
+	if out != nil {
+		return out
+	}
+	return items
 }
 
 // subagentTokens sums native sub-agent tokens across tool/task items,

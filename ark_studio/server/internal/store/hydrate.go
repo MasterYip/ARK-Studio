@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"time"
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
@@ -19,7 +20,19 @@ func groupRows(ctx context.Context, q sqlitedb.Querier, query string, idList []a
 	if len(idList) == 0 {
 		return nil, nil
 	}
-	return sqlitedb.Query(ctx, q, strings.Replace(query, "{marks}", sqlitedb.Marks(len(idList)), -1), append(append([]any{}, idList...), extra...)...)
+	if len(idList) <= topicSQLBatchSize || strings.Count(query, "{marks}") != 1 {
+		return sqlitedb.Query(ctx, q, strings.Replace(query, "{marks}", sqlitedb.Marks(len(idList)), -1), append(append([]any{}, idList...), extra...)...)
+	}
+	var out []sqlitedb.Row
+	for off := 0; off < len(idList); off += topicSQLBatchSize {
+		batch := idList[off:min(off+topicSQLBatchSize, len(idList))]
+		rows, err := sqlitedb.Query(ctx, q, strings.Replace(query, "{marks}", sqlitedb.Marks(len(batch)), 1), append(append([]any{}, batch...), extra...)...)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	return out, nil
 }
 
 // tagsFor is Store._tags_for.
@@ -296,6 +309,17 @@ func (s *Store) hydrateWith(ctx context.Context, q sqlitedb.Querier, rows []sqli
 	if err != nil {
 		return nil, err
 	}
+	var outcomeIDs []any
+	for _, r := range rows {
+		id := r.Int("id")
+		if hasNeedsOutcomeTag(tags[id]) {
+			outcomeIDs = append(outcomeIDs, id)
+		}
+	}
+	outcomeTimes, err := outcomeTimesFor(ctx, q, outcomeIDs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]*pyjson.Object, len(rows))
 	for i, r := range rows {
 		id := r.Int("id")
@@ -310,6 +334,84 @@ func (s *Store) hydrateWith(ctx context.Context, q sqlitedb.Querier, rows []sqli
 			includeBody, e.nameOrNil(), effFrom, comments[id])
 		if r.Str("type") == "topic" {
 			out[i].Set("member_count", memberCounts[id])
+		}
+		if ts := outcomeTimes[id]; ts != "" {
+			out[i].Set("outcome_at", ts)
+		}
+	}
+	return out, nil
+}
+
+func hasNeedsOutcomeTag(tags []string) bool {
+	for _, t := range tags {
+		switch t {
+		case "needs:accepted", "needs:sent-back", "needs:decided", "needs:dismissed":
+			return true
+		}
+	}
+	return false
+}
+
+// outcomeTimesFor returns the latest timestamp when a person decided/accepted/
+// sent-back/dismissed each unit (T-0653), combining unit.needs activity,
+// review_rounds.closed_at, and review_group_members.decided_at so subsequent
+// agent edits to updated_at never reshuffle approval history.
+func outcomeTimesFor(ctx context.Context, q sqlitedb.Querier, idList []any) (map[int64]string, error) {
+	out := map[int64]string{}
+	if len(idList) == 0 {
+		return out, nil
+	}
+	bestTime := map[int64]time.Time{}
+	consider := func(uid int64, raw string) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return
+		}
+		if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			if prev, ok := bestTime[uid]; !ok || parsed.After(prev) {
+				bestTime[uid] = parsed
+				out[uid] = raw
+			}
+			return
+		}
+		if _, ok := bestTime[uid]; !ok && raw > out[uid] {
+			out[uid] = raw
+		}
+	}
+	rows, err := groupRows(ctx, q, `SELECT unit_id, MAX(at) AS t FROM activity
+		WHERE unit_id IN ({marks}) AND action='unit.needs'
+		AND json_extract(detail_json,'$.to') IN ('accepted','sent-back','decided','dismissed')
+		GROUP BY unit_id`, idList)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		consider(r.Int("unit_id"), r.Str("t"))
+	}
+	if has, err := hasTable(ctx, q, "review_rounds"); err != nil {
+		return nil, err
+	} else if has {
+		rows, err = groupRows(ctx, q, `SELECT unit_id, MAX(closed_at) AS t FROM review_rounds
+			WHERE unit_id IN ({marks}) AND closed_at IS NOT NULL AND closed_at <> ''
+			GROUP BY unit_id`, idList)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			consider(r.Int("unit_id"), r.Str("t"))
+		}
+	}
+	if has, err := hasTable(ctx, q, "review_group_members"); err != nil {
+		return nil, err
+	} else if has {
+		rows, err = groupRows(ctx, q, `SELECT unit_id, MAX(decided_at) AS t FROM review_group_members
+			WHERE unit_id IN ({marks}) AND decided_at IS NOT NULL AND decided_at <> ''
+			GROUP BY unit_id`, idList)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			consider(r.Int("unit_id"), r.Str("t"))
 		}
 	}
 	return out, nil

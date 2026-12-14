@@ -154,7 +154,7 @@ func TestPersonalProjectServerPrecedence(t *testing.T) {
 	owner := sessionCookie(app, "owner")
 	ana := as(app, "ana", projectID)
 
-	// Server-wide account + default.
+	// Server-wide account; it can no longer be a server-wide default.
 	r := gpuCall(t, app, "POST", modelAccountsPath, map[string]any{
 		"label": "Server Codex", "harness": "codex", "method": "api_key",
 		"key_env": "RELAY_KEY", "all_members": true, "all_projects": true,
@@ -163,7 +163,7 @@ func TestPersonalProjectServerPrecedence(t *testing.T) {
 		t.Fatalf("server account: %d %s", r.code, r.raw)
 	}
 	srvID := r.body["account"].(map[string]any)["id"].(string)
-	if r := gpuCall(t, app, "POST", modelAccountsSettingsPath, map[string]any{"defaults": map[string]any{"codex": srvID}}, owner); r.code != 200 {
+	if r := gpuCall(t, app, "POST", modelAccountsSettingsPath, map[string]any{"defaults": map[string]any{"codex": srvID}}, owner); r.code != 400 {
 		t.Fatalf("server default: %d %s", r.code, r.raw)
 	}
 
@@ -198,7 +198,7 @@ func TestPersonalProjectServerPrecedence(t *testing.T) {
 	if got := anaCtx.modelAccountDefault("ana", "codex"); got != persID {
 		t.Fatalf("ana default = %q, want personal %q", got, persID)
 	}
-	// 2. Owner (no personal default) gets project shared default over server default.
+	// 2. Owner (no personal default) gets the project shared default.
 	if got := ownerCtx.modelAccountDefault("owner", "codex"); got != projID {
 		t.Fatalf("owner default = %q, want project %q", got, projID)
 	}

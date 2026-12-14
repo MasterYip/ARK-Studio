@@ -117,7 +117,7 @@ public final class EditorActivity extends BaseActivity {
                                 : "/api/workspace/tree?depth=1&path=" + ArkClient.enc(tabs.dir);
         Async.run(
                 this,
-                () -> api.get(path),
+                com.masteryip.arkstudio.ui.Async.get(api, path),
                 result -> {
                     if (request != generation) return;
                     listing = result;
@@ -357,7 +357,7 @@ public final class EditorActivity extends BaseActivity {
         if (b.unit) {
             sheet.add(ActionSheet.Item.of("details", getString(R.string.map_open_details),
                     R.drawable.ic_web_overview, 2,
-                    () -> startActivity(NodeActivity.intent(this, b.key))));
+                    com.masteryip.arkstudio.ui.Async.start(this, NodeActivity.intent(this, b.key))));
         }
         sheet.add(ActionSheet.Item.of("reload", getString(R.string.oe_reload),
                 R.drawable.ic_web_refresh, 2, () -> confirmDiscard(b, () -> loadDoc(tabKey))));
@@ -455,7 +455,7 @@ public final class EditorActivity extends BaseActivity {
                     bar,
                     getString(R.string.map_open_details),
                     false,
-                    () -> startActivity(NodeActivity.intent(this, b.key)));
+                    com.masteryip.arkstudio.ui.Async.start(this, NodeActivity.intent(this, b.key)));
         else {
             action(bar, getString(R.string.oe_diff), false, () -> diff(b.key));
             action(bar, getString(R.string.rs_history), false, () -> history(b.key));
@@ -798,7 +798,7 @@ public final class EditorActivity extends BaseActivity {
 
     private void diff(String path, String base) {
         call(
-                () -> api.get("/api/workspace/diff?base=" + ArkClient.enc(base) + "&path=" + ArkClient.enc(path)),
+                com.masteryip.arkstudio.ui.Async.get(api, "/api/workspace/diff?base=" + ArkClient.enc(base) + "&path=" + ArkClient.enc(path)),
                 r ->
                         reader(
                                 path,
@@ -810,7 +810,7 @@ public final class EditorActivity extends BaseActivity {
 
     private void history(String path) {
         call(
-                () -> api.get("/api/workspace/timeline?path=" + ArkClient.enc(path) + "&limit=100"),
+                com.masteryip.arkstudio.ui.Async.get(api, "/api/workspace/timeline?path=" + ArkClient.enc(path) + "&limit=100"),
                 r -> {
                     List<JSONObject> entries = rows(r.optJSONArray("entries"));
                     if (entries.isEmpty()) {
@@ -843,7 +843,7 @@ public final class EditorActivity extends BaseActivity {
         boolean inside = entry.optBoolean("inside", true);
         action(actions, getString(R.string.ew_open_version), false, () -> {
             dialog.dismiss();
-            call(() -> api.get("/api/workspace/show?path=" + ArkClient.enc(historicalPath)
+            call(com.masteryip.arkstudio.ui.Async.get(api, "/api/workspace/show?path=" + ArkClient.enc(historicalPath)
                             + "&rev=" + ArkClient.enc(rev)),
                     snapshot -> reader(title, text(snapshot, "content"), null));
         }).setEnabled(inside);
@@ -886,7 +886,7 @@ public final class EditorActivity extends BaseActivity {
     private Button action(LinearLayout row, String text, boolean selected, Runnable click) {
         Button b = Ui.segment(this, text, selected);
         b.setSelected(selected);
-        b.setOnClickListener(v -> click.run());
+        b.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(click));
         row.addView(b);
         return b;
     }

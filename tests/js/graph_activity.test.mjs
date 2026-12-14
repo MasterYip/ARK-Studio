@@ -9,9 +9,10 @@ import test from "node:test";
 
 import { GraphFilterIndex } from "../../ark_studio/web/js/graph-filter.js";
 import {
-  ACTIVITY_FILTER, activityAgeDays, activityFilterValue, activityScores, filterByActivity, setActivitySource,
-  ACTIVITY_DEFAULTS, DAY_RANGE, DAY_SLIDER_STEPS, computeActivityAlphas, daysToSlider, sliderToDays, roundDays, decayAlpha, edgeActivityAlpha, focusAlpha,
-  lastActivityMs, loadActivitySettings, mixAlpha, normalizeActivitySettings, quantizeAlpha, saveActivitySettings,
+  ACTIVITY_FILTER, activityAgeDays, activityFilterValue, activityIgnoreTagsParam, activityScores, filterByActivity, setActivitySource,
+  ACTIVITY_DEFAULTS, DAY_RANGE, DAY_SLIDER_STEPS, computeActivityAlphas, daysToSlider, sliderToDays, roundDays, decayAlpha, edgeActivityAlpha,
+  effectiveActivityMs, focusAlpha, lastActivityMs, loadActivitySettings, mixAlpha, normalizeActivitySettings, normalizeIgnoredTagPrefixes,
+  quantizeAlpha, saveActivitySettings,
 } from "../../ark_studio/web/js/graph-activity-model.js";
 
 const DAY = 86400000;
@@ -119,6 +120,41 @@ test("the last activity is the latest of the server time and the node's own time
   assert.equal(lastActivityMs(node, "2026-11-10T00:00:00+00:00"), Date.parse("2026-11-20T00:00:00Z"));
   assert.equal(lastActivityMs({}, null), null);
   assert.equal(lastActivityMs({ updated_at: "not a date" }, undefined), null);
+});
+
+test("filtered activity trusts server timestamp over tag-bumped updated_at and normalizes ignore_tags (T-0606)", () => {
+  assert.equal(ACTIVITY_DEFAULTS.ignoreMetaTags, true);
+  assert.equal(activityIgnoreTagsParam(ACTIVITY_DEFAULTS), "1");
+  assert.equal(activityIgnoreTagsParam({ ignoreMetaTags: false }), "0");
+  assert.equal(normalizeIgnoredTagPrefixes(" Branch:, LINE, branch, custom: "), "branch, line, custom");
+  assert.equal(activityIgnoreTagsParam({ ignoreMetaTags: true, ignoredTagPrefixes: "Branch:, custom" }), "branch,custom");
+
+  const now = Date.parse("2026-12-13T12:00:00Z");
+  const oldNodeReorged = { id: 10, created_at: "2026-11-01T00:00:00+00:00", updated_at: "2026-12-13T11:59:00+00:00" };
+  const oldNodeNoRows = { id: 11, created_at: "2026-11-01T00:00:00+00:00", updated_at: "2026-12-13T11:59:00+00:00" };
+  const freshNode = { id: 12, created_at: "2026-11-01T00:00:00+00:00", updated_at: "2026-12-13T11:59:00+00:00" };
+
+  assert.equal(effectiveActivityMs(oldNodeReorged, "2026-11-01T00:00:00+00:00", true), Date.parse("2026-11-01T00:00:00Z"));
+  assert.equal(effectiveActivityMs(oldNodeNoRows, null, true), Date.parse("2026-11-01T00:00:00Z"));
+
+  const filteredData = {
+    filtered: true,
+    last: { 10: "2026-11-01T00:00:00+00:00", 12: "2026-12-13T11:59:00+00:00" },
+    count: { 12: 1 },
+  };
+  const alphas = computeActivityAlphas([oldNodeReorged, oldNodeNoRows, freshNode], filteredData, { curve: "exp", days: 7, min: 0.15 }, now);
+  assert.ok(alphas.get(10) < 0.2, `reorged old node should stay faded, got ${alphas.get(10)}`);
+  assert.ok(alphas.get(11) < 0.2, `node without substantive rows should fall back to created_at, got ${alphas.get(11)}`);
+  assert.ok(alphas.get(12) > 0.99, `fresh substantive node should stay opaque, got ${alphas.get(12)}`);
+
+  // Turning off filtering (filtered: false) allows tag-bumped updated_at / server timestamp to brighten node 10.
+  const unfilteredAlphas = computeActivityAlphas(
+    [oldNodeReorged],
+    { filtered: false, last: { 10: "2026-12-13T11:59:00+00:00" }, count: { 10: 1 } },
+    { curve: "exp", days: 7, min: 0.15, ignoreMetaTags: false },
+    now,
+  );
+  assert.ok(unfilteredAlphas.get(10) > 0.99);
 });
 
 test("computeActivityAlphas: last-activity source, missing times, live agents", () => {

@@ -7,7 +7,7 @@
 // the Settings header, the "ARK Studio was updated to ..." card and the
 // activity bar's About button (with a dot while the app has an update).
 // Data: desktop-update-model.js; the update state is shared (update-state.js).
-import { h, relativeTime } from "./dom.js";
+import { h, relativeTime, copyText } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
@@ -17,9 +17,7 @@ import {
 } from "./desktop-update-model.js";
 import { serverVersion as _serverVersion, updatedNoticeCard as _updatedNoticeCard, updateProgressBar, watchUpdateProgress } from "./desktop-update.js";
 import { announceUpdate, appUpdateHub, latestUpdate, onUpdate, publishUpdate, refreshUpdate } from "./update-state.js";
-import {
-  mergeAddedDir, normalizeWorkerDirs, patchBridgeDirs, removeDirAt, renderLocalWorkerCard,
-} from "./remote-worker-card.js";
+import { createLocalWorkerSettingsPanel } from "./remote-worker-card.js";
 
 export const serverVersion = _serverVersion;
 export const updatedNoticeCard = _updatedNoticeCard;
@@ -220,127 +218,7 @@ export function appSettingsPanel() {
   }, icon(iconName, "sm"), label);
   const desktopWorker = typeof window !== "undefined" ? window.__ARK_DESKTOP__?.worker || null : null;
   if (desktopWorker) {
-    let info = null;
-    let busy = false;
-    const startWithDirs = async ({ dirs = null, addDir = null, removeDir = null, allowAccess = true, toastKey = "" } = {}) => {
-      const cur = info || (await desktopWorker.status().catch(() => null)) || {};
-      const name = cur.name || cur.hostname || "";
-      const workerId = cur.workerId || "";
-      const tokRes = await api.workerToken({
-        name,
-        worker_id: workerId,
-        persistent: allowAccess,
-      });
-      const opts = {
-        dir: addDir || (Array.isArray(dirs) ? dirs[0] : "") || cur.dir || cur.defaultDir || "",
-        token: tokRes?.token || "",
-        name: tokRes?.name || name,
-        workerId: tokRes?.worker_id || workerId,
-        allowAccess,
-      };
-      if (Array.isArray(dirs)) opts.dirs = dirs;
-      if (addDir) opts.addDir = addDir;
-      if (removeDir) opts.removeDir = removeDir;
-      info = await desktopWorker.start(opts);
-      if (toastKey) toast(t(toastKey), "ok");
-    };
-    const drawWorker = () => {
-      workerBox.replaceChildren(
-        h("h3", { class: "about-update-title" }, t("session.sidebar.worker_drawer_title")),
-        renderLocalWorkerCard({
-          bridge: desktopWorker,
-          info,
-          busy,
-          onToggleAllow: async (checked) => {
-            if (busy) return;
-            busy = true;
-            drawWorker();
-            try {
-              if (checked) {
-                const cur = info || (await desktopWorker.status().catch(() => null)) || {};
-                const { dirs } = normalizeWorkerDirs(cur);
-                await startWithDirs({
-                  dirs: dirs.length ? dirs : null,
-                  allowAccess: true,
-                  toastKey: "session.sidebar.worker_allow_on_toast",
-                });
-              } else {
-                info = await desktopWorker.stop();
-                toast(t("session.sidebar.worker_allow_off_toast"), "ok");
-              }
-            } catch (err) {
-              toast(err?.message || String(err), "err");
-            } finally {
-              busy = false;
-              drawWorker();
-            }
-          },
-          onAddDir: async () => {
-            if (busy) return;
-            try {
-              const cur = info || (await desktopWorker.status().catch(() => null)) || {};
-              const { dirs } = normalizeWorkerDirs(cur);
-              const picked = await desktopWorker.pickDir(dirs[dirs.length - 1] || cur.defaultDir || "");
-              if (!picked) return;
-              const merged = mergeAddedDir(dirs, picked);
-              if (!merged.added) {
-                toast(t("session.sidebar.worker_dir_exists"));
-                return;
-              }
-              if (cur.running || cur.allowAccess) {
-                busy = true;
-                drawWorker();
-                await startWithDirs({
-                  dirs: merged.dirs,
-                  addDir: picked,
-                  allowAccess: Boolean(cur.allowAccess),
-                  toastKey: "session.sidebar.worker_dir_added_toast",
-                });
-              } else {
-                info = patchBridgeDirs(cur, merged.dirs);
-              }
-            } catch (err) {
-              toast(err?.message || String(err), "err");
-            } finally {
-              busy = false;
-              drawWorker();
-            }
-          },
-          onRemoveDir: async (target) => {
-            if (busy) return;
-            try {
-              const cur = info || (await desktopWorker.status().catch(() => null)) || {};
-              const { dirs } = normalizeWorkerDirs(cur);
-              const nextDirs = removeDirAt(dirs, target);
-              if (cur.running || cur.allowAccess) {
-                busy = true;
-                drawWorker();
-                if (nextDirs.length === 0) {
-                  info = await desktopWorker.start({ dirs: [], removeDir: target, allowAccess: false });
-                  toast(t("session.sidebar.worker_dir_removed_toast"), "ok");
-                } else {
-                  await startWithDirs({
-                    dirs: nextDirs,
-                    removeDir: target,
-                    allowAccess: Boolean(cur.allowAccess),
-                    toastKey: "session.sidebar.worker_dir_removed_toast",
-                  });
-                }
-              } else {
-                info = patchBridgeDirs(cur, nextDirs);
-              }
-            } catch (err) {
-              toast(err?.message || String(err), "err");
-            } finally {
-              busy = false;
-              drawWorker();
-            }
-          },
-        }),
-      );
-    };
-    drawWorker();
-    desktopWorker.status?.().then((s) => { if (s) { info = s; drawWorker(); } }).catch(() => {});
+    workerBox.append(createLocalWorkerSettingsPanel({ api, copyText, toast, bridge: desktopWorker }));
   }
   panel.append(
     h("h3", { class: "settings-app-title" }, t("app.title_long")),

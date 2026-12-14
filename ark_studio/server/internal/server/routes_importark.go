@@ -64,7 +64,7 @@ func (c *reqCtx) importArkGet(path string) error {
 	switch strings.TrimPrefix(path, importArkBase) {
 	case "graph":
 		f := c.filtersFromQuery()
-		graph, err := src.Store.Graph(c.ctx, f, c.qTrue("context"), c.qInt("limit", 700, 10, 1200))
+		graph, err := src.Store.Graph(c.ctx, f, c.qTrue("context"), c.graphLimit())
 		if err != nil {
 			return err
 		}

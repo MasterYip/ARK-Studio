@@ -202,3 +202,75 @@ func TestEndToEndMirrorAndNonBlockingJobsOverHTTPS(t *testing.T) {
 		return gerr == nil && s.Status == JobStatusKilled
 	})
 }
+
+func TestMirrorIgnoresDemoDirectories(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{
+		"src/app.go",
+		".demo/cache.bin",
+		".demo-template/seed.json",
+		".demo-build-3782881870/assets/big.png",
+		"nested/.demo-build-99/out.txt",
+	} {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("payload"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := NewMirrorEngine(root)
+	found, _, err := m.Scan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found["src/app.go"].Path != "src/app.go" {
+		t.Fatalf("expected only src/app.go after ignoring .demo* dirs, got %v", found)
+	}
+}
+
+func TestMirrorScanCooldownForceAndIdleBackoff(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := NewMirrorEngine(root)
+	m.MinScanInterval = 5 * time.Second
+
+	first, _, err := m.Scan()
+	if err != nil || len(first) != 1 {
+		t.Fatalf("first scan: %v len=%d", err, len(first))
+	}
+	if err := os.WriteFile(filepath.Join(root, "b.txt"), []byte("v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Within MinScanInterval, Scan() returns cached manifest without re-walking disk.
+	cached, _, err := m.Scan()
+	if err != nil || len(cached) != 1 {
+		t.Fatalf("expected cached scan len=1 within cooldown, got %d err=%v", len(cached), err)
+	}
+	// ScanForce() bypasses cooldown and sees b.txt immediately.
+	forced, _, err := m.ScanForce()
+	if err != nil || len(forced) != 2 {
+		t.Fatalf("expected forced scan len=2, got %d err=%v", len(forced), err)
+	}
+
+	// Idle watch interval doubles up to cap and resets on changes.
+	base := 2 * time.Second
+	if got := nextWatchInterval(base, base, false); got != 4*time.Second {
+		t.Fatalf("idle step 1 = %v, want 4s", got)
+	}
+	if got := nextWatchInterval(base, 4*time.Second, false); got != 8*time.Second {
+		t.Fatalf("idle step 2 = %v, want 8s", got)
+	}
+	if got := nextWatchInterval(base, 8*time.Second, false); got != 8*time.Second {
+		t.Fatalf("idle cap = %v, want 8s", got)
+	}
+	if got := nextWatchInterval(base, 8*time.Second, true); got != base {
+		t.Fatalf("active reset = %v, want %v", got, base)
+	}
+	if got := nextWatchInterval(50*time.Millisecond, 50*time.Millisecond, false); got != 50*time.Millisecond {
+		t.Fatalf("fast test interval should not back off, got %v", got)
+	}
+}

@@ -1108,7 +1108,7 @@ func (s *Service) QueueStatusFor(sc Scope) (*pyjson.Object, error) {
 func asGpuError(err error, code string) error {
 	var qe *QueueError
 	if errors.As(err, &qe) {
-		return &Error{qe.Status, qe.Msg, code}
+		return &Error{qe.Status, qe.Msg, QueueErrorCode(qe, code)}
 	}
 	return err
 }

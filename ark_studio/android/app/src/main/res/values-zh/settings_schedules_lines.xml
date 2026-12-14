@@ -58,9 +58,4 @@
     <string name="sc_last">上次 %1$s</string>
     <string name="sc_saved_by">%1$s 保存</string>
     <string name="picker_demo">示例</string>
-    <string name="picker_creator_me">我创建</string>
-    <string name="picker_updated_me">我更新于 %1$s</string>
-    <string name="picker_updated_person">%2$s 更新于 %1$s</string>
-    <string name="picker_personal_activity">我 · %1$s</string>
-    <string name="picker_updated_ago">更新于 %1$s</string>
 </resources>

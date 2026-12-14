@@ -152,6 +152,7 @@ func TestNudgeWakesStoppedDSHSessionOnHumanAcceptance(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell mock script test runs on POSIX")
 	}
+	t.Setenv("ARK_DSH_STREAM", "0")
 	app, _ := localGPUApp(t)
 	r := gpuCall(t, app, "POST", "/api/units", map[string]any{"type": "task", "title": "Ship DSH adapter"}, nil)
 	if r.code != 200 {
@@ -256,6 +257,132 @@ printf '{"type":"final","sessionId":"%s","reason":{"kind":"completed"},"text":"d
 	}
 	if !strings.Contains(stdinStr, "ARK UPDATE for ARK session "+s.ID) || !strings.Contains(stdinStr, "Accepted! Please proceed to next step.") {
 		t.Fatalf("turn 2 stdin missing ARK UPDATE:\n%s", stdinStr)
+	}
+}
+
+// T-0648: a stopped OpenCode session that emitted its camelCase sessionID in
+// turn 1 is picked up by NudgeDeps().Sessions() and automatically woken via
+// `--session <ses_...>` when a human posts a comment/批注 on its unit.
+func TestNudgeWakesStoppedOpenCodeSessionOnHumanComment(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell mock script test runs on POSIX")
+	}
+	app, _ := localGPUApp(t)
+	r := gpuCall(t, app, "POST", "/api/units", map[string]any{"type": "task", "title": "Ship OpenCode resume"}, nil)
+	if r.code != 200 {
+		t.Fatalf("unit: %d %s", r.code, r.raw)
+	}
+	uid := r.body["unit"].(map[string]any)["uid"].(string)
+
+	recordDir := t.TempDir()
+	script := filepath.Join(t.TempDir(), "mock-opencode-nudge.sh")
+	body := `#!/bin/sh
+set -eu
+sess_id="ses_4d9e8a1b2c3d"
+prev=""
+resumed="0"
+for a in "$@"; do
+  if [ "$prev" = "--session" ]; then
+    sess_id="$a"
+    resumed="1"
+    prev=""
+  else
+    prev="$a"
+  fi
+done
+if [ "$resumed" = "1" ]; then
+  printf '%s\n' "$@" > "` + recordDir + `/turn2.args"
+  printf 'ARK_WAKE=%s\n' "${ARK_WAKE:-}" > "` + recordDir + `/turn2.env"
+else
+  printf '%s\n' "$@" > "` + recordDir + `/turn1.args"
+  printf 'ARK_WAKE=%s\n' "${ARK_WAKE:-}" > "` + recordDir + `/turn1.env"
+fi
+printf '{"type":"step_start","timestamp":1765620000100,"sessionID":"%s","part":{"id":"p1","type":"step-start"}}\n' "$sess_id"
+printf '{"type":"text","timestamp":1765620000200,"sessionID":"%s","part":{"id":"p2","type":"text","text":"opencode ok resumed=%s"}}\n' "$sess_id" "$resumed"
+printf '{"type":"step_finish","timestamp":1765620000300,"sessionID":"%s","part":{"id":"p3","type":"step-finish","reason":"stop"}}\n' "$sess_id"
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	m := app.Sessions
+	m.Presets = []*pyjson.Object{pyjson.NewObject(
+		"id", "opencode", "label", "OpenCode", "available", true,
+		"command", []any{script, "run", "{prompt}"},
+		"prompt_mode", "arg", "followup", false,
+		"permission_modes", []any{"read_only", "plan", "full_access"},
+	)}
+	hooks := (&reqCtx{app: app, ctx: context.Background(), user: org.LocalUsername}).sessionHooks()
+	s, err := m.Start(hooks, pyjson.NewObject(
+		"platform", "opencode", "prompt", "work on "+uid, "task_ref", uid, "access_mode", "full_access",
+	), "http://127.0.0.1:1", org.LocalUsername)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = m.Close(s.ID)
+		waitUntil(t, "opencode session closed", func() bool { return !m.IsActive(s) })
+	})
+	waitUntil(t, "opencode turn 1 stopped", func() bool { return !m.IsActive(s) })
+
+	if got := pyjson.Str(m.MetaValue(s, "native_session_id")); got != "ses_4d9e8a1b2c3d" {
+		t.Fatalf("expected captured OpenCode native_session_id=ses_4d9e8a1b2c3d, got %q", got)
+	}
+	if !m.Resumable(s) {
+		t.Fatalf("expected stopped OpenCode session to be resumable")
+	}
+	if !app.sessionWakeable(s.ID) {
+		t.Fatalf("expected stopped OpenCode session to be wakeable")
+	}
+	env1Bytes, err := os.ReadFile(filepath.Join(recordDir, "turn1.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(env1Bytes), "ARK_WAKE=ark") {
+		t.Fatalf("turn 1 missing ARK_WAKE=ark: %q", string(env1Bytes))
+	}
+
+	// Verify NudgeDeps().Sessions() picks up the stopped OpenCode session.
+	d := app.NudgeDeps()
+	found := false
+	for _, ns := range d.Sessions() {
+		if ns.ID == s.ID && ns.Stopped {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("NudgeDeps().Sessions() did not include stopped OpenCode session %s", s.ID)
+	}
+
+	// Prime nudger cursor, then post a human comment/批注 on the unit.
+	n := &sessionnudge.Nudger{D: d}
+	ctx := context.Background()
+	n.Tick(ctx)
+	commentText := "批注：请补充 OpenCode 恢复与唤醒回归验证"
+	if r = gpuCall(t, app, "POST", "/api/units/"+uid+"/comments", map[string]any{"body": commentText}, nil); r.code != 200 {
+		t.Fatalf("comment: %d %s", r.code, r.raw)
+	}
+	if got := n.Tick(ctx); len(got) != 1 || got[0] != s.ID {
+		t.Fatalf("nudger did not wake stopped OpenCode session %s: %v", s.ID, got)
+	}
+	waitUntil(t, "opencode turn 2 resumed and finished", func() bool {
+		_, err := os.Stat(filepath.Join(recordDir, "turn2.args"))
+		return err == nil && !m.IsActive(s)
+	})
+	argsBytes, err := os.ReadFile(filepath.Join(recordDir, "turn2.args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	argsStr := string(argsBytes)
+	if !strings.Contains(argsStr, "run\n--format\njson\n--session\nses_4d9e8a1b2c3d\n") {
+		t.Fatalf("turn 2 args missing expected --format json --session ses_4d9e8a1b2c3d sequence:\n%s", argsStr)
+	}
+	if !strings.Contains(argsStr, "ARK UPDATE for ARK session "+s.ID) || !strings.Contains(argsStr, commentText) {
+		t.Fatalf("turn 2 prompt missing ARK UPDATE or human comment:\n%s", argsStr)
+	}
+	if strings.Contains(argsStr, "ARK SESSION (added by ARK") {
+		t.Fatalf("resumed OpenCode nudge turn duplicated ARK SESSION preamble:\n%s", argsStr)
 	}
 }
 

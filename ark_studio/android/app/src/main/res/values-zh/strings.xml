@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="servers_heading">服务器</string>
-    <string name="servers_subtitle">登录局域网或互联网上的 ARK 服务器。</string>
+    <string name="servers_subtitle">连接局域网或云端 ARK 服务器</string>
     <string name="no_servers_title">还没有服务器</string>
-    <string name="no_servers_body">在电脑上打开 ARK 设置 → 移动端，扫描配对二维码；或使用 ARK 账号登录。</string>
+    <string name="no_servers_body">在电脑上打开 ARK 设置 → 手机，扫描配对二维码；或使用 ARK 账号登录。</string>
     <string name="sign_in_scan">扫描配对二维码</string>
     <string name="sign_in_account">使用账号登录</string>
-    <string name="pairing_tip">电脑端：设置 → 移动端 会显示配对二维码。只有账号登录需要密码，且密码不会保存在手机上。</string>
+    <string name="pairing_tip">电脑端：设置 → 手机 会显示配对二维码。只有账号登录需要密码，且密码不会保存在手机上。</string>
     <string name="server_options">服务器选项</string>
     <string name="server_active">当前</string>
     <string name="server_unreachable">无法连接</string>
@@ -25,11 +25,11 @@
     <string name="delete_server_title">移除服务器？</string>
     <string name="delete_server_message">从手机移除 %1$s？服务器可连接时会同时吊销本设备会话。</string>
     <string name="server_url_label">服务器地址</string>
-    <string name="url_hint">https://ark.example.net 或 http://192.168.1.20:8890</string>
+    <string name="url_hint">https://ark.example.net 或局域网地址</string>
     <string name="username">用户名</string>
     <string name="password">密码</string>
     <string name="read_only_device">本手机只读</string>
-    <string name="password_never_stored">密码只发送一次以换取设备令牌，不会被保存。可随时在 设置 → 移动端 吊销本设备。</string>
+    <string name="password_never_stored">密码只发送一次以换取设备令牌，不会被保存。可随时在 设置 → 手机 吊销本设备。</string>
     <string name="sign_in">登录</string>
     <string name="required">必填</string>
     <string name="invalid_url">请输入完整的 http(s) 地址，例如 https://ark.example.net/</string>
@@ -40,7 +40,7 @@
     <string name="sign_in_unreachable">无法连接该服务器。请检查地址，并确认手机与服务器在同一网络（或公网地址可访问）。</string>
     <string name="sign_in_invalid">用户名或密码错误。</string>
     <string name="sign_in_rate_limited">尝试次数过多，请 %1$d 秒后再试。</string>
-    <string name="sign_in_no_accounts">该 ARK 服务器未启用账号登录，请改用 设置 → 移动端 的二维码配对。</string>
+    <string name="sign_in_no_accounts">该 ARK 服务器未启用账号登录，请改用 设置 → 手机 的二维码配对。</string>
     <string name="sign_in_old_server">该 ARK 服务器版本过旧，不支持应用内账号登录。请升级 ARK 或使用二维码配对。</string>
     <string name="sign_in_bad_response">服务器没有返回设备会话。</string>
     <string name="secure_store_failed">无法安全保存会话：%1$s</string>
@@ -49,12 +49,12 @@
     <string name="scan_invalid">该二维码不包含 ARK 服务器地址。</string>
     <string name="pairing">正在配对…</string>
     <string name="pair_failed">配对失败</string>
-    <string name="pair_used">该二维码已被使用，请在 设置 → 移动端 重新生成。</string>
-    <string name="pair_expired">该二维码已过期或无效，请在 设置 → 移动端 重新生成。</string>
+    <string name="pair_used">该二维码已被使用，请在 设置 → 手机 重新生成。</string>
+    <string name="pair_expired">该二维码已过期或无效，请在 设置 → 手机 重新生成。</string>
     <string name="sign_out">退出登录</string>
     <string name="sign_out_confirm">退出 %1$s？服务器上的设备会话会被吊销。</string>
     <string name="signed_out">已退出登录</string>
-    <string name="signed_out_offline">已在本机退出。服务器暂时无法连接，请在 设置 → 移动端 吊销本设备。</string>
+    <string name="signed_out_offline">已在本机退出。服务器暂时无法连接，请在 设置 → 手机 吊销本设备。</string>
     <string name="signed_out_revoked">本设备已退出或被吊销，请重新登录。</string>
     <string name="switch_server">切换服务器</string>
     <string name="switch_account">切换账号</string>
@@ -87,11 +87,9 @@
     <string name="file_link_copied">该链接指向 ARK 服务器上的文件，路径已复制：%1$s</string>
 
     <string name="switch_project">切换</string>
-    <string name="only_one_project">该账号只有一个项目。</string>
     <string name="switched_project">已切换到 %1$s</string>
     <string name="setup_status">项目设置</string>
     <string name="setup_hint">打开工程配置</string>
-    <string name="count_units">节点</string>
     <string name="count_open_tasks">未完成任务</string>
     <string name="count_ideas">想法</string>
     <string name="count_overdue">已逾期</string>
@@ -110,7 +108,6 @@
     <string name="status_quiet">少有活动</string>
     <string name="status_archived">已归档</string>
     <string name="column_empty">“%1$s”中没有任务。</string>
-    <string name="open_board_web">在网页版中打开完整看板</string>
     <string name="task">任务</string>
     <string name="change_status">修改状态</string>
     <string name="status_changed">已移到 %1$s</string>
@@ -119,7 +116,6 @@
     <string name="note_added">已添加备注</string>
     <string name="note_explainer">备注会保存为一个与此任务关联的笔记节点。</string>
 
-    <string name="open_in_web">编辑器</string>
     <string name="body">正文</string>
     <string name="empty_body">没有正文。</string>
     <string name="rich_body">图表、公式或 HTML</string>
@@ -132,12 +128,10 @@
     <string name="starts">开始 %1$s</string>
     <string name="due">截止 %1$s</string>
     <string name="updated">更新于 %1$s</string>
-    <string name="open_externally">打开</string>
     <string name="video_failed">此视频无法在这里播放，可用“打开”尝试其他应用。</string>
 
     <string name="runs_summary">%1$d 个进行中 · 共 %2$d 个</string>
     <string name="no_runs">还没有智能体运行。</string>
-    <string name="open_runs_web">在网页版中打开运行</string>
     <string name="approvals_pending">有 %1$d 项审批待处理</string>
     <string name="run_running">运行中</string>
     <string name="run_idle">空闲</string>
@@ -152,8 +146,6 @@
     <string name="stopping">正在停止…</string>
     <string name="web_short">网页</string>
     <string name="composer_hint">给智能体发消息…</string>
-    <string name="composer_steer">运行中：消息将作为引导（steer）发送。</string>
-    <string name="composer_continue">已停止：发送后会继续运行一轮。</string>
     <string name="send">发送</string>
     <string name="steer">引导</string>
     <string name="continue_run">继续</string>
@@ -172,17 +164,14 @@
     <string name="gpu_queue">队列</string>
     <string name="gpu_queue_empty">队列为空。</string>
     <string name="gpu_read_only_note">手机端只读：请在电脑或任务智能体中提交或取消任务。</string>
-    <string name="open_gpu_web">在网页版中打开 GPU</string>
     <string name="gpu_online">在线</string>
     <string name="gpu_offline">离线</string>
-    <string name="gpu_yours">%1$d 个任务</string>
     <string name="gpu_util">利用率 %1$s</string>
     <string name="gpu_owned">本项目 %1$s</string>
     <string name="gpu_owned_est">本项目 ≈%1$s</string>
     <string name="gpu_mem">显存 %1$s / %2$s</string>
 
     <string name="project_line">项目：%1$s</string>
-    <string name="web_workspaces">在网页版中打开</string>
     <string name="web_map">图谱</string>
     <string name="web_editor">编辑器</string>
     <string name="web_ideas">研究 · 想法</string>
@@ -230,7 +219,6 @@
     <string name="notify_ch_session_done_desc">你的智能体会话完成一轮、等待你回复</string>
     <string name="notify_session_done">等待你回复</string>
     <string name="notify_session_error">出错停止</string>
-    <string name="notify_session_error_reason">%1$s 出错：%2$s</string>
     <string name="notify_tag_review">验收</string>
     <string name="notify_tag_review_group">验收组</string>
     <string name="notify_tag_decision">决策</string>
@@ -247,8 +235,6 @@
     <string name="notify_kind_approval">等待审批</string>
     <string name="notify_kind_session_error">会话错误</string>
     <string name="notify_kind_session_done">已完成的会话</string>
-    <string name="notify_item_title">%1$s · %2$s</string>
-    <string name="notify_item_count">%1$s（%2$d 项）</string>
     <string name="notify_sum_review">%1$d 项新的待审阅</string>
     <string name="notify_sum_decision">%1$d 项待决策</string>
     <string name="notify_sum_approval">%1$d 个审批请求</string>
@@ -257,8 +243,6 @@
     <string name="notify_ch_assigned">分配给你</string>
     <string name="notify_ch_assigned_desc">别人分配给你的节点</string>
     <string name="notify_kind_assigned">分配给你</string>
-    <string name="notify_assigned_one">%1$s 给你分配了：%2$s</string>
-    <string name="notify_assigned_many">%1$s 给你分配了 %2$d 个节点</string>
     <string name="notify_sum_assigned">分配给你 %1$d 项</string>
     <string name="notify_sum_sep">" · "</string>
     <string name="account">账号</string>
@@ -381,9 +365,7 @@
     <!-- 待你处理与审阅请求（网页版 needs-ui.js，needs.* / review_req.*） -->
     <string name="needs_you">待你处理</string>
     <string name="needs_empty">目前没有需要你处理的事项。</string>
-    <string name="needs_summary">%1$d 项待处理 · %2$d 项是我的</string>
     <string name="needs_show_all">显示全部 %1$d 项</string>
-    <string name="needs_kind_review">验收</string>
     <string name="needs_kind_decision">决策</string>
     <string name="needs_accept">接受</string>
     <string name="needs_send_back">退回</string>
@@ -395,11 +377,11 @@
     <string name="needs_send_back_title">退回 %1$s</string>
     <string name="needs_comment_title">批注 %1$s</string>
     <string name="needs_decide_title">决策 %1$s</string>
-    <string name="needs_accept_note">给 agent 的说明（可选）</string>
+    <string name="needs_accept_note">给智能体的说明（可选）</string>
     <string name="needs_send_back_reason">简短说明（还需要做什么）</string>
-    <string name="needs_comment_label">你的批注（agent 会读取；不改变状态）</string>
+    <string name="needs_comment_label">你的批注（智能体会读取；不改变状态）</string>
     <string name="needs_decide_answer">选择的选项或答复</string>
-    <string name="needs_bulk_note">给 agent 的备注（可选，会添加到每一项）</string>
+    <string name="needs_bulk_note">给智能体的备注（可选，会添加到每一项）</string>
     <string name="needs_reason_required">请先写一句说明。</string>
     <string name="needs_none_selected">请至少选择一项。</string>
     <string name="needs_accepted">已接受 %1$s</string>
@@ -452,10 +434,8 @@
     <string name="refresh">刷新</string>
     <string name="refreshing">正在刷新…</string>
     <string name="server_refreshed">已刷新服务器</string>
-    <string name="back_again_servers">再按一次返回服务器列表</string>
     <string name="back_again_servers_button">再按一次返回服务器列表</string>
     <string name="back_again_servers_gesture">再滑一次返回服务器列表</string>
-    <string name="project_switch_unsupported">此服务器还不支持手机切换项目。请将 ARK 服务器更新到 2.1.4 或更高版本。</string>
 
     <!-- Cloudflare 隧道：确认与重新链接 -->
     <string name="chip_tunnel">Cloudflare 隧道</string>
@@ -467,7 +447,7 @@
     <string name="pair_confirm_expired">请求未在有效期内确认。请重新扫描二维码。</string>
     <string name="relink">重新链接</string>
     <string name="relink_title">重新链接到新地址</string>
-    <string name="relink_body">Cloudflare 快速隧道重启后地址会变化。此时电脑上的 设置 → 移动端 会显示重新链接二维码和短代码。手机会在新地址验证服务器密钥，验证通过后保留登录状态。</string>
+    <string name="relink_body">Cloudflare 快速隧道重启后地址会变化。此时电脑上的 设置 → 手机 会显示重新链接二维码和短代码。手机会在新地址验证服务器密钥，验证通过后保留登录状态。</string>
     <string name="relink_hint">短代码或新地址</string>
     <string name="relink_scan">扫描二维码</string>
     <string name="relink_network_note">部分网络访问 trycloudflare.com 可能较慢或无法访问。打不开时可换一个网络再试。</string>
@@ -475,8 +455,8 @@
     <string name="relink_done">已重新链接到 %1$s</string>
     <string name="relink_failed">未重新链接</string>
     <string name="relink_invalid">请输入电脑上显示的短代码（例如 able-baker-charlie-delta）或新地址。</string>
-    <string name="relink_unknown">本手机尚未与该服务器配对。请先在电脑的 设置 → 移动端 扫描配对二维码。</string>
-    <string name="relink_no_key">本手机还没有 %1$s 的密钥，无法验证新地址。请用 设置 → 移动端 的二维码重新配对。</string>
+    <string name="relink_unknown">本手机尚未与该服务器配对。请先在电脑的 设置 → 手机 扫描配对二维码。</string>
+    <string name="relink_no_key">本手机还没有 %1$s 的密钥，无法验证新地址。请用 设置 → 手机 的二维码重新配对。</string>
     <string name="relink_other_server">%1$s 上是另一台 ARK 服务器，而不是 %2$s。登录状态仍保留在旧地址。</string>
     <string name="relink_bad_signature">%1$s 上的服务器无法证明自己是 %2$s。登录状态仍保留在旧地址。</string>
     <string name="relink_no_identity">%1$s 没有响应身份验证。它可能运行的是旧版 ARK，或者不是你的服务器。</string>
@@ -547,22 +527,21 @@
     <string name="pulse_view_all">查看全部</string>
     <string name="pulse_agents_running">%1$d 运行中</string>
     <string name="pulse_agents_waiting">%1$d 等待中</string>
-    <string name="pulse_agents_errored">%1$d 异常</string>
     <string name="pulse_agents_stalled">%1$d 停滞</string>
     <string name="pulse_agents_empty">暂无活跃智能体会话</string>
     <string name="pulse_agents_sub">%1$d 子代理</string>
     <string name="pulse_agents_bg">%1$d 后台</string>
     <string name="pulse_agents_children">+%1$d 子会话</string>
-    <string name="pulse_token_window">近 %1$d 分钟 · %2$s tokens</string>
-    <string name="pulse_token_empty">近一小时无 Token 消耗</string>
+    <string name="pulse_token_window_scope">近 %1$s · %2$s tokens</string>
+    <string name="pulse_token_window_scope_sessions">近 %1$s · %2$s tokens · %3$d 会话</string>
+    <string name="pulse_token_empty_scope">近 %1$s 无消耗 · 点击切换范围</string>
+    <string name="pulse_curve_now">现在</string>
+    <string name="pulse_curve_tap_cd">Token 曲线（当前 %1$s），点击中部切换时间范围</string>
     <string name="pulse_gpu_unconfigured">未配置 GPU 集群</string>
     <string name="pulse_gpu_summary">%1$d 运行 · %2$d 排队 · 空闲 %3$d/%4$d</string>
     <string name="pulse_gpu_summary_simple">%1$d 运行 · %2$d 排队</string>
     <string name="pulse_gpu_no_jobs">暂无运行或排队中的 GPU 任务</string>
     <string name="pulse_gpu_no_occupied">当前无占用 GPU 的任务</string>
-    <string name="pulse_gpu_ours">本项目</string>
-    <string name="pulse_gpu_free">空闲</string>
-    <string name="pulse_gpu_busy">占用</string>
     <string name="pulse_gpu_slots_count">空闲 %1$d/%2$d · 本项目 %3$d</string>
     <string name="pulse_gpu_util_mem">算力 %1$d%% · 显存 %2$d%%</string>
     <string name="pulse_dev_summary">%1$d 在线 · %2$d 延迟 · %3$d 离线</string>
@@ -583,17 +562,13 @@
     <string name="myboard_projects_count">%1$d 个项目</string>
     <string name="myboard_fold">折叠</string>
     <string name="myboard_unfold">展开</string>
-    <string name="myboard_runtime_toggle">运行态</string>
     <string name="myboard_no_messages_active">暂无待办 · 运行中</string>
-    <string name="myboard_unread_only">仅未读</string>
 
     <!-- T-0273: 统一使用模式（默认 / 高级 / Web） -->
     <string name="ui_mode_label">使用模式</string>
     <string name="ui_mode_default">默认</string>
     <string name="ui_mode_advanced">高级</string>
     <string name="ui_mode_web">Web</string>
-    <string name="ui_mode_simple">简单版</string>
-    <string name="ui_mode_full">完整版</string>
     <string name="ui_mode_simple_desc">原生清爽阅读流、知乎消息中心与精简看板</string>
     <string name="ui_mode_full_desc">原生完整科研工作台，含图谱、任务、GPU 与全部设置</string>
     <string name="ui_mode_web_desc">在应用内使用完整 ARK Studio 网页端</string>
@@ -603,17 +578,11 @@
     <string name="ui_mode_feed_layout">动态页布局</string>
     <string name="ui_mode_layout_waterfall">小红书瀑布流</string>
     <string name="ui_mode_layout_zhihu">知乎阅读流</string>
-    <string name="simple_layout_toggle_waterfall">瀑布流</string>
-    <string name="simple_layout_toggle_zhihu">阅读流</string>
     <string name="simple_nav_feed">首页</string>
-    <string name="simple_nav_review">地图</string>
     <string name="simple_nav_map">地图</string>
     <string name="simple_map_full">完整地图</string>
-    <string name="simple_map_topics">专题</string>
     <string name="simple_map_all_lines">全部研究线</string>
-    <string name="simple_map_lines_short">研究线</string>
     <string name="simple_map_pick_mode">切换图模式</string>
-    <string name="simple_map_pick_line">筛选研究线</string>
     <string name="simple_map_scope_title">专题与研究线</string>
     <string name="simple_map_doc_short">文档</string>
     <string name="simple_map_more_actions">更多地图操作</string>
@@ -630,15 +599,12 @@
     <string name="simple_nav_me">我的</string>
     <string name="simple_search_hint">搜索动态、任务、工程…</string>
     <string name="simple_search_btn">搜索</string>
-    <string name="simple_tab_following">关注</string>
     <string name="simple_tab_all">推荐</string>
     <string name="simple_tab_hot">热榜</string>
     <string name="simple_tab_approval">审批</string>
     <string name="simple_tab_acceptance">验收</string>
     <string name="simple_tab_decision">决策</string>
     <string name="simple_tab_assigned">分配给你</string>
-    <string name="simple_tab_question">提问</string>
-    <string name="simple_topic_meta">%1$d 条待处理 · %2$d 运行中</string>
     <string name="simple_topic_meta_pending">%1$d 条待处理</string>
     <string name="simple_ticker_unread">未读</string>
     <string name="simple_hot_comments">+%1$d 批注</string>
@@ -647,6 +613,8 @@
     <string name="simple_hot_tag_new">新</string>
     <string name="simple_badge_important">重要</string>
     <string name="simple_badge_new">新</string>
+    <string name="feed_line_pill_desc">研究线：%1$s</string>
+    <string name="feed_line_pill_all">研究线\n%1$s</string>
     <string name="simple_media_new_badge">新</string>
     <string name="simple_video_tag">VIDEO</string>
     <string name="simple_play_video">▶ 播放视频</string>
@@ -659,14 +627,11 @@
     <string name="simple_comment_reply">回复</string>
     <string name="simple_comment_reply_to">回复 @%1$s</string>
     <string name="simple_comment_reply_inline">%1$s 回复 %2$s</string>
-    <string name="simple_comment_expand_replies">展开剩余 %1$d 条回复</string>
     <string name="simple_comment_expand_resolved_replies">展开 %1$d 条回复</string>
     <string name="simple_comment_resolved_badge">已解决</string>
     <string name="simple_comment_collapse_replies">收起回复</string>
     <string name="simple_comment_expand_body">展开全文</string>
     <string name="simple_comment_collapse_body">收起</string>
-    <string name="simple_comment_folded_resolved">已折叠 %1$d 条已解决批注</string>
-    <string name="simple_comment_hide_resolved">收起已解决批注</string>
     <string name="simple_comment_resolve">解决</string>
     <string name="simple_comment_reopen">重开</string>
     <string name="simple_add_title">快速开始</string>
@@ -678,24 +643,9 @@
     <string name="simple_add_task_sub">向当前工程添加可执行任务</string>
     <string name="simple_add_session">启动智能体会话</string>
     <string name="simple_add_session_sub">拉起新的编码或科研 Agent 会话</string>
-    <string name="simple_all_projects">全部工程</string>
-    <string name="simple_projects_selected">已选 %1$d 个工程</string>
-    <string name="simple_filter_projects_title">筛选工程</string>
-    <string name="simple_filter_all">全部</string>
-    <string name="simple_filter_acceptance">待验收</string>
-    <string name="simple_filter_approval">待审批</string>
-    <string name="simple_filter_decision">待决策</string>
-    <string name="simple_filter_question">AI 提问</string>
-    <string name="simple_filter_session">会话</string>
     <string name="simple_feed_empty">当前筛选条件下暂无动态</string>
     <string name="simple_feed_reset_filter">查看全部</string>
-    <string name="simple_review_empty">太棒了，当前没有待审阅事项</string>
-    <string name="simple_review_count">%1$d 项待审阅</string>
-    <string name="simple_review_all_projects">全部工程</string>
-    <string name="simple_review_current_project">仅当前工程</string>
     <string name="simple_read_more">… 阅读全文</string>
-    <string name="simple_tap_review">去审阅 ›</string>
-    <string name="simple_tap_view">查看 ›</string>
     <string name="simple_kind_acceptance">待验收</string>
     <string name="simple_kind_approval">待审批</string>
     <string name="simple_kind_decision">待决策</string>
@@ -718,8 +668,6 @@
     <string name="simple_autogroup_commented_n">已向 %1$d 项添加批注</string>
     <string name="simple_autogroup_all_resolved">本批所有条目均已处理完成。</string>
     <string name="simple_kind_other">动态</string>
-    <string name="simple_media_count">%1$d 附件</string>
-    <string name="simple_comment_count">%1$d 条批注</string>
     <string name="simple_scroll_to_bottom">↓ 一键到底</string>
     <string name="simple_scroll_to_top">↑ 回到顶部</string>
     <string name="simple_review_focus_title">审阅焦点</string>
@@ -731,24 +679,12 @@
     <string name="simple_action_comment">%1$d</string>
     <string name="simple_action_comment_pill">写批注…</string>
     <string name="simple_action_comment_hint">写下批注或审阅意见…</string>
-    <string name="simple_detail_preview_only">摘要视图</string>
     <string name="simple_detail_attachments">相关附件</string>
     <string name="simple_drawer_comments">评论 %1$d</string>
     <string name="simple_drawer_attachments">附件 %1$d</string>
     <string name="simple_drawer_no_attachments">暂无附件</string>
     <string name="simple_detail_members">包含内容（%1$d 项）</string>
-    <string name="simple_me_tab_overview">我的概览</string>
-    <string name="simple_me_tab_global_board">总看板</string>
-    <string name="simple_me_tab_project_monitor">工程监控</string>
-    <string name="simple_me_metric_pending">待我处理</string>
-    <string name="simple_me_metric_agents">运行中 Agent</string>
-    <string name="simple_me_metric_projects">工程数</string>
-    <string name="simple_me_board_heading">我的看板</string>
-    <string name="simple_me_board_desc">跨工程总看板与当前工程实时运行监控</string>
-    <string name="simple_me_open_global_board">总看板</string>
-    <string name="simple_me_open_monitor">工程监控</string>
     <string name="simple_me_switch_project">切换工程</string>
-    <string name="simple_me_open_full_home">切换完整版</string>
     <string name="simple_open_author_dialog">进入与 %1$s 的对话</string>
     <string name="simple_author_chat_pill">对话 ›</string>
     <string name="simple_unread_badge">未读</string>
@@ -792,7 +728,6 @@
     <string name="widget_board_desc">实时展示待办、智能体、GPU 与设备状态，自适应 1×4 / 2×2 / 4×2 / 4×4 等任意尺寸</string>
     <string name="widget_kpi_needs">待处理</string>
     <string name="widget_kpi_needs_short">待办</string>
-    <string name="widget_kpi_needs_unread">未读 %1$d</string>
     <string name="widget_kpi_agents">智能体</string>
     <string name="widget_kpi_agents_short">智能体</string>
     <string name="widget_kpi_agents_running">运行中</string>
@@ -800,11 +735,8 @@
     <string name="widget_kpi_gpu_short">GPU</string>
     <string name="widget_kpi_devices">设备</string>
     <string name="widget_kpi_devices_short">设备</string>
-    <string name="widget_section_agents">活跃智能体</string>
     <string name="widget_agents_idle">当前暂无运行中的智能体</string>
     <string name="widget_tap_sign_in">点击登录 ARK Studio</string>
-    <string name="widget_footer_agents">运行 %1$d · 等待 %2$d · 异常 %3$d</string>
-    <string name="widget_footer_gpu">GPU 运行 %1$d · 排队 %2$d</string>
     <string name="widget_tab_v1">遥测</string>
     <string name="widget_tab_v5">极密</string>
     <string name="widget_tab_v7">行动</string>
@@ -827,7 +759,6 @@
     <string name="widget_swimlane_meta">15格/1h</string>
     <string name="widget_sessions_meta">%1$d跑·%2$d待</string>
     <string name="widget_total_pulse">总脉冲</string>
-    <string name="widget_gpu_util_mem_short">算力 %1$d%% · 显存 %2$d%%</string>
     <string name="widget_gpu_free_ratio">%1$d闲/%2$d</string>
     <string name="widget_gpu_jobs_short">跑 %1$d · 排 %2$d</string>
     <string name="widget_gpu_ours_short">我方 %1$d卡</string>
@@ -835,15 +766,12 @@
     <string name="widget_gpu_occupied_meta">已占 %1$d台</string>
     <string name="widget_gpu_occupied_none">无已占用</string>
     <string name="widget_gpu_free_word">空闲</string>
-    <string name="widget_gpu_label_compute">算力</string>
-    <string name="widget_gpu_label_vram">显存</string>
     <string name="widget_devs_online_short">%1$s在线</string>
     <string name="widget_dev_jobs">%1$d任务</string>
     <string name="widget_dev_idle">空闲</string>
     <string name="widget_chip_approval">审 %1$d</string>
     <string name="widget_chip_acceptance">验 %1$d</string>
     <string name="widget_chip_decision">决 %1$d</string>
-    <string name="widget_v5_needs_fmt">%1$d 总 · %2$d新 · 审%3$d 验%4$d 决%5$d</string>
     <string name="widget_v5_pulse">脉冲</string>
     <string name="widget_v5_hint">点脉冲行切泳道 · 点圆点翻页</string>
     <string name="widget_queue_header">待我处理与待回复（%1$d/%2$d）</string>
@@ -867,17 +795,12 @@
     <string name="widget_v5_lbl_sess">会话</string>
     <string name="widget_v5_lbl_nodes">节点</string>
     <string name="widget_v5_lbl_dev">设备</string>
-    <string name="widget_v5_lbl_top">首办</string>
     <string name="widget_v5_chip_reply">复 %1$d</string>
     <string name="simple_composer_image_desc">插入图片</string>
     <string name="simple_composer_expand_desc">展开输入框</string>
     <string name="simple_composer_remove_image">移除图片</string>
     <string name="simple_composer_max_images">每条评论最多添加 %1$d 张图片</string>
     <string name="simple_me_simple_board">看板</string>
-    <string name="simple_me_board_todo">待办总览</string>
-    <string name="simple_me_board_monitor">工程监控</string>
-    <string name="simple_me_expand_board">展开完整总看板 ›</string>
-    <string name="simple_me_collapse_board">收起总看板 ∧</string>
     <string name="simple_me_settings_heading">常用设置</string>
     <string name="simple_me_appearance">外观与主题</string>
     <string name="font_size_label">字体大小</string>
@@ -894,7 +817,6 @@
     <string name="simple_quick_menu_title">快捷设置与范围</string>
     <string name="simple_scope_current_project">当前工作工程</string>
     <string name="simple_scope_feed_projects">首页工程筛选</string>
-    <string name="simple_scope_all_selected">全部工程</string>
     <string name="simple_scope_select_all">全选全部</string>
     <string name="simple_scope_clear_all">清空全部</string>
     <string name="simple_scope_projects_all_summary">全部 %1$d 个工程</string>
@@ -909,8 +831,6 @@
     <string name="simple_scope_assignee_count">%1$d 项</string>
     <string name="simple_search_all_nodes_banner">全部节点搜索 · %1$d 条结果</string>
     <string name="simple_search_all_nodes_loading">正在全部节点中搜索…</string>
-    <string name="simple_scope_filtered_hint">已筛选 %1$d/%2$d 个工程</string>
-    <string name="simple_scope_manage">管理 ›</string>
     <string name="simple_quick_display">显示与模式</string>
     <string name="simple_msg_replies">评论回复</string>
     <string name="simple_msg_mentions">\@我的</string>
@@ -1010,4 +930,24 @@
     <string name="simple_unit_pick_project">选择 %1$s 所属工程</string>
     <string name="run_standby">待命</string>
     <string name="run_waiting">等你回复</string>
+    <string name="quick_capture_type_badge">类型：%1$s · 切换</string>
+    <string name="quick_capture_add_tags">+ 添加标签（可选）</string>
+    <string name="quick_capture_dispatch_agent">创建并交给智能体规划/执行</string>
+    <string name="quick_capture_dispatch_hint">创建后自动打开智能体派发窗口，让 AI 后台拆解执行</string>
+    <string name="quick_capture_create_and_dispatch">创建并派发</string>
+    <string name="offline_demo_entry">先逛逛离线示例审阅流</string>
+    <string name="offline_demo_title">离线示例审阅流</string>
+    <string name="offline_demo_banner">离线示例体验 · 配对电脑后同步真实项目</string>
+    <string name="offline_demo_pair_now">去配对</string>
+    <string name="offline_demo_status">待审阅示例 %1$d 项</string>
+    <string name="offline_demo_done">示例审阅已全部完成 · 点击重置</string>
+    <string name="offline_demo_card1" formatted="false">流浪地球 FPS|交付 · 待验收|行星发动机重力场着色器压测报告已交付|RTX 4090 下 12 万暴雪粒子稳定 60 FPS，帧时间 P99 从 21.4ms 降至 13.8ms，附带着色器剖析报告。</string>
+    <string name="offline_demo_card2" formatted="false">流浪地球 FPS|计划 · 待审批|重型机甲 HUD 离线资源包分片方案|将驾驶舱 UI 贴图按 3 档 LOD 分片加载，冷启动内存预计降低 38%，待批准后由智能体开始实施。</string>
+    <string name="offline_demo_card3" formatted="false">科研工作流|待决策|多智能体评测基线选型：精度优先还是吞吐优先？|方案 A 采用三轮自洽验证（pass@1 提升 6.2%）；方案 B 吞吐高 2.4 倍，适合夜间全量回归。</string>
+    <string name="undo_action">撤销</string>
+    <string name="simple_action_undone">已撤销操作</string>
+    <string name="graph_loading_stage_canvas">正在准备图谱画布…</string>
+    <string name="graph_loading_slow_hint">加载时间较长，点击重新加载</string>
+    <string name="session_new_short">新建</string>
+    <string name="session_history_short">历史</string>
 </resources>

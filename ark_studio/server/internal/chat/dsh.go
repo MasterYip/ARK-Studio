@@ -40,15 +40,21 @@ func (e *Env) runDSH(text string, status *pyjson.Object) (*pyjson.Object, error)
 	if base == "" {
 		base = "http://127.0.0.1:8890"
 	}
-	token := e.AgentToken
-	if token == "" {
-		token = os.Getenv("ARK_AGENT_TOKEN")
+	token := ""
+	allowServerToken := !e.MultiUser || e.AllowDSHToken
+	if allowServerToken {
+		token = e.AgentToken
+		if token == "" {
+			token = os.Getenv("ARK_AGENT_TOKEN")
+		}
 	}
 	prompt := "You are the ARK project agent, working inside the local `.ark` project folder.\n" +
 		"You may edit files and use the ARK HTTP API to read or write nodes, links, and settings.\n" +
 		"Project: " + e.ProjectName + " (" + e.ProjectPath + ")\n" +
-		"API base: " + base + "\n" +
-		"API token: " + token + "\n"
+		"API base: " + base + "\n"
+	if allowServerToken || token != "" {
+		prompt += "API token: " + token + "\n"
+	}
 	if e.Infohub != nil && e.Infohub.Len() > 0 {
 		path, err := infohubPath(e.Infohub)
 		if err != nil {
@@ -75,6 +81,16 @@ func (e *Env) runDSH(text string, status *pyjson.Object) (*pyjson.Object, error)
 	cmd := exec.CommandContext(ctx, parts[0], parts[1:]...)
 	procx.SetArgvCmdline(cmd, parts)
 	cmd.Dir = e.ProjectPath
+	if !allowServerToken {
+		filtered := make([]string, 0, len(os.Environ()))
+		for _, kv := range os.Environ() {
+			if strings.HasPrefix(kv, "ARK_AGENT_TOKEN=") || strings.HasPrefix(kv, "ARK_SERVER_AGENT_TOKEN=") {
+				continue
+			}
+			filtered = append(filtered, kv)
+		}
+		cmd.Env = filtered
+	}
 	cmd.Stdin = strings.NewReader(input)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

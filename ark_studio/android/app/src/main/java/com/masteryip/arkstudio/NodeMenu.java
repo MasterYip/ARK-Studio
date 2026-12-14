@@ -286,7 +286,7 @@ public final class NodeMenu {
             return;
         }
         JSONObject unit = buildUnitJsonFromFeedItem(item);
-        showForProject(a, item.projectId, item.projectName, unit, true, onOpen, null, refresh);
+        showForProject(a, item.projectId, item.projectName, unit, true, onOpen, AutoApprovalDialogs.feedMenuItems(a, item, refresh), refresh);
     }
 
     private static void showForAutoGroup(
@@ -304,6 +304,7 @@ public final class NodeMenu {
                         ZhihuReviewCardView.kindSoft(a, item.kind), false)
                 .title(item.title)
                 .subtitle(subtitle.isEmpty() ? item.projectName : subtitle);
+        AutoApprovalDialogs.prependMenuItem(a, sheet, item, refresh);
         if (onOpen != null) {
             sheet.add(ActionSheet.Item.of("open", a.getString(R.string.ni_details),
                     R.drawable.ic_web_overview, 1, onOpen));
@@ -338,13 +339,13 @@ public final class NodeMenu {
             sheet.add(ActionSheet.Item.of("batch_accept",
                     a.getString(isApproval ? R.string.simple_action_approve_all : R.string.review_accept_all),
                     R.drawable.ic_pulse_check, 2,
-                    () -> a.startActivity(SimpleFeedDetailActivity.intentWithAction(
+                    com.masteryip.arkstudio.ui.Async.start(a, SimpleFeedDetailActivity.intentWithAction(
                             a, item, isApproval ? SimpleFeedDetailActivity.ACTION_APPROVE
                                     : SimpleFeedDetailActivity.ACTION_ACCEPT, false))));
             sheet.add(ActionSheet.Item.of("batch_send_back",
                     a.getString(R.string.needs_send_back),
                     R.drawable.ic_web_undo, 2,
-                    () -> a.startActivity(SimpleFeedDetailActivity.intentWithAction(
+                    com.masteryip.arkstudio.ui.Async.start(a, SimpleFeedDetailActivity.intentWithAction(
                             a, item, SimpleFeedDetailActivity.ACTION_SEND_BACK, false))));
         }
         if (!item.groupMemberUids.isEmpty()) {
@@ -812,6 +813,7 @@ public final class NodeMenu {
             }
         }
 
+        AutoApprovalDialogs.prependReviewGroupMenuItem(a, hydrated, projectId, group, done);
         ActionSheet.Builder sheet = ActionSheet.with(a);
         if (!sameProject && projectName != null && !projectName.trim().isEmpty()) {
             sheet.pill(projectName.trim(), Ui.accent(a), Ui.accentSoft(a), false);

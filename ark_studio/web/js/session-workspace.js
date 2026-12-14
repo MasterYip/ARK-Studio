@@ -35,6 +35,7 @@ import {
 import { TRANSCRIPT_SHARE_MS, transcriptKey } from "./session-stream-model.js";
 import { capFirst, fmtDuration, textValue, renderToolGroup as renderToolGroupRow, inlineRename } from "./session-thread-parts.js";
 import { createActivityChips, activityRow } from "./session-activity.js";
+import { createSessionJumpPill } from "./session-jump-pill.js";
 import { activityList, activitySignature, blockKeyFor } from "./session-activity-model.js";
 import {
   composerKeyAction, composerHintKey, composerPlaceholderKey, sendNowMode, imageContext, windowBlocks, drawLimit, turnRunning, stopLabelKey, stopBackgroundMode,
@@ -58,6 +59,7 @@ import { SESSION_NOTICES, sessionNotices, sessionTurnEnded, viewSession } from "
 import { createAgentConversation, presenceMark } from "./agent-conversation.js";
 import { filterConversations, agentName, conversationPresence, THREAD_POLL_MS } from "./agent-conversation-model.js";
 import { accountModelOptions, alternativeAccounts, chosenAccountOption, composerAccountChoices } from "./model-accounts-model.js";
+import { lowQuotaNotice } from "./quota-bar.js";
 import { composerProviders } from "./launch-dialog-model.js";
 import { cachedSessionPresets, loadSessionPresets, onSessionPresetsChanged, switchedOffNote } from "./session-presets.js";
 import {
@@ -162,13 +164,12 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   let taskArtifactsError = "";
   const openTools = new Set();
   const blockNodes = new Map();
-  let stickToBottom = true;
-  let unseen = false;
   let liveTimer = null;
   let liveState = null;
   let composerInput = null;
   let collapsedGroups = new Set();
   const expandedFamilies = new Set();
+  const collapsedFamilies = new Set();
   let revealedToken = "";
   let contextOpen = false;
   let steerEditing = null;
@@ -301,12 +302,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   const liveTimeNode = h("span", { class: "sw-live-time" });
   const liveRow = h("div", { class: "sw-live-row hidden", role: "status" },
     h("span", { class: "sw-live-spark" }, h("i"), h("i"), h("i")), liveLabelNode, liveTimeNode);
-  const jumpLabel = h("span", null, "");
-  const jumpButton = h("button", {
-    class: "sw-jump", type: "button", onclick: () => scrollThread(true, true),
-  }, icon("arrowDown", "sm"), jumpLabel);
-  jumpButton.classList.add("hidden");
-  const threadWrap = h("div", { class: "sw-thread-wrap" }, thread, jumpButton);
+  const jumpPill = createSessionJumpPill({ thread, className: "sw-jump" });
+  const threadWrap = h("div", { class: "sw-thread-wrap" }, thread, jumpPill.el);
   const composerHost = h("div", { class: "sw-composer" });
   // Sub-agents and background tasks of the open session (Paseo-style chips).
   const activityChips = createActivityChips({
@@ -528,6 +525,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     artifactState = { path: "", for: "", data: null, loading: false, error: "", preview: null, previewLoading: false };
     rawState = { stream: "stdout", offsets: { stdout: 0, stderr: 0 }, entries: [], following: true, loading: false, error: "", for: id };
     openTools.clear(); activityCount = ""; mainData = null; pageLimit = PAGE_BLOCKS;
+    jumpPill.reset();
     activityChips.update([], { session: null });
     viewSession(ctx, id);
     if (!syncSessionListSelection(listBody, { selectedId, selectedExternal, unseenMap: sessionNotices(ctx).unseen, tr: t })) paintList({ force: true });
@@ -822,7 +820,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     const renderFamily = (root) => {
       const children = folded.childrenByRoot.get(root.id);
       if (!children || !children.length) return sessionRow(root);
-      const open = expandedFamilies.has(root.id) || folded.autoExpanded.has(root.id);
+      const open = !collapsedFamilies.has(root.id) && (expandedFamilies.has(root.id) || folded.autoExpanded.has(root.id));
       const activeKids = children.filter((item) => isActiveSession(item.session)).length;
       const toggleLabel = activeKids
         ? t("session.list.children_toggle_active", { n: children.length, active: activeKids })
@@ -836,8 +834,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           dataset: { familyToggle: root.id },
           onclick: (event) => {
             event.stopPropagation();
-            if (expandedFamilies.has(root.id)) expandedFamilies.delete(root.id);
-            else expandedFamilies.add(root.id);
+            if (open) { expandedFamilies.delete(root.id); collapsedFamilies.add(root.id); }
+            else { collapsedFamilies.delete(root.id); expandedFamilies.add(root.id); }
             paintList({ force: true });
           },
         },
@@ -1375,7 +1373,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   function showConversationTab() {
     openTools.clear();
     pageLimit = PAGE_BLOCKS;
-    stickToBottom = true;
+    jumpPill.reset();
     paintTabs();
     composerHost.classList.toggle("hidden", Boolean(activeTab()));
     loadTranscript(true);
@@ -1518,7 +1516,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     if (!key) return;
     if (key.startsWith("tools-")) openTools.add(key);
     blockNodes.delete(key);
-    stickToBottom = false;
+    jumpPill.setStickToBottom(false);
     paintThread();
     const node = blockNodes.get(key)?.node;
     if (!node) return;
@@ -1542,9 +1540,10 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       pageLimit += PAGE_BLOCKS;
       sessionStream.setTail(viewKey(), (transcript.items?.length || 0) + 400).catch(() => {});
     }
-    stickToBottom = false;
+    jumpPill.setStickToBottom(false);
     paintThread();
     thread.scrollTop += thread.scrollHeight - before;
+    jumpPill.sync();
   }
 
   function resetThreadDom() {
@@ -1557,15 +1556,12 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     clear(thread);
     if (node) thread.appendChild(node);
     stopLiveTimer();
-    updateJump();
+    jumpPill.setDisabled(true);
   }
 
   function paintThread(forceBottom = false) {
     const session = current();
-    if (forceBottom) {
-      stickToBottom = true;
-      unseen = false;
-    }
+    if (forceBottom) jumpPill.reset();
     if (!session) {
       refreshActivity([], null);
       showThreadState(null);
@@ -1605,8 +1601,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       clear(thread);
       thread.appendChild(column);
     }
-    const followBottom = stickToBottom;
-    const previousHeight = thread.scrollHeight;
+    const followBottom = jumpPill.stickToBottom;
     const animate = blockNodes.size > 0;
     // Progressive drawing: a new view starts with the newest blocks.
     if (!blockNodes.size) drawn = 0;
@@ -1656,26 +1651,30 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         if (destroyed) return;
         const height = thread.scrollHeight;
         const top = thread.scrollTop;
-        const bottom = stickToBottom;
+        const bottom = jumpPill.stickToBottom;
         paintThread();
         if (!bottom) thread.scrollTop = top + (thread.scrollHeight - height);
       }, 16);
     }
+    const last = blocks[blocks.length - 1];
+    jumpPill.observeTail(last ? `${last.key}:${blockSignature(last)}` : "", {
+      follow: followBottom,
+      disabled: threadMode === "raw",
+    });
     if (followBottom) {
-      scrollThread(true);
       // Images, KaTeX and code highlighting can settle a frame later.
-      requestAnimationFrame(() => { if (!destroyed && stickToBottom) scrollThread(true); });
-    } else if (thread.scrollHeight > previousHeight + 2) {
-      unseen = true;
+      requestAnimationFrame(() => { if (!destroyed && jumpPill.stickToBottom) scrollThread(true); });
     }
-    updateJump();
   }
 
   function blockExtraSignature(block) {
     if (block.kind === "permission") {
       return `${approvalBusy.has(block.item.request_id) ? 1 : 0}:${isActiveSession(current()) ? 1 : 0}`;
     }
-    if (block.kind === "tools") return openTools.has(block.key) ? "open" : "";
+    if (block.kind === "tools") {
+      const cur = current();
+      return `${openTools.has(block.key) ? "open" : ""}:${isActiveSession(cur) ? 1 : 0}:${turnRunning(cur) ? 1 : 0}`;
+    }
     return "";
   }
 
@@ -1816,9 +1815,9 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   }
 
   function renderToolGroup(block) {
+    const cur = current(), opts = { sessionEnded: !isActiveSession(cur), turnActive: turnRunning(cur) };
     return renderToolGroupRow(block, {
-      openSet: openTools,
-      summary: toolGroupSummary(block.items),
+      openSet: openTools, summary: toolGroupSummary(block.items, opts), ...opts,
       onToggle: () => {
         const entry = blockNodes.get(block.key);
         if (entry) entry.signature = `${blockSignature(block)}#${blockExtraSignature(block)}`;
@@ -1948,28 +1947,13 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       h("div", { class: "sw-perm-foot" }, footerText));
   }
 
-  function nearBottom() {
-    return thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 48;
-  }
-
   function scrollThread(force, smooth = false) {
-    if (force) {
-      stickToBottom = true;
-      unseen = false;
-      if (smooth && typeof thread.scrollTo === "function") {
-        thread.scrollTo({ top: thread.scrollHeight, behavior: "smooth" });
-      } else {
-        thread.scrollTop = thread.scrollHeight;
-      }
-    }
-    updateJump();
+    if (force) jumpPill.jumpToBottom(smooth);
+    else updateJump();
   }
 
   function updateJump() {
-    const hidden = threadMode === "raw" || stickToBottom || nearBottom();
-    jumpButton.classList.toggle("hidden", hidden);
-    jumpButton.classList.toggle("unseen", unseen);
-    jumpLabel.textContent = unseen ? t("tasks.thread.new_messages") : t("tasks.thread.jump_latest");
+    jumpPill.setDisabled(threadMode === "raw");
   }
 
   // ----------------------------------------------------------------- raw logs
@@ -2085,11 +2069,6 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     } catch (err) { ctx.toast(err.message, "err"); }
   }
 
-  thread.addEventListener("scroll", () => {
-    stickToBottom = nearBottom();
-    if (stickToBottom) unseen = false;
-    updateJump();
-  }, { passive: true });
   thread.addEventListener("click", async (event) => {
     // file: links are handled globally (app.js), before this listener runs.
     const image = event.target.closest?.("img.rich-img");
@@ -2399,7 +2378,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
             try {
               const data = await sendQueuedNow(session.id, item.id);
               ctx.toast(t(data.mode === "interrupt" ? "session.toast.sent_now_interrupt" : "session.toast.sent_now"), "ok");
-              stickToBottom = true;
+              jumpPill.jumpToBottom(false);
               await refreshSessions();
               loadTranscript(false);
             } catch (err) { ctx.toast(err.message, "err"); }
@@ -2747,7 +2726,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         draftBySession[session.id] = "";
         dropDraft(input);
         input.value = "";
-        stickToBottom = true;
+        jumpPill.jumpToBottom(false);
         clearContext(session);
         releaseImages(images());
         sessionImages.delete(session.id);
@@ -3214,10 +3193,12 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       title: [accessLabel, accessSelect.title].filter(Boolean).join(" · "),
     }, icon(choices.access_mode === "full_access" ? "shield" : choices.access_mode === "read_only" ? "eye" : "shield", "sm"),
       accessSelect);
+    const selectedAccountOpt = chosenAccountOption(preset, choices.model_account || session.model_account || preset?.default_account || "");
     const box = h("div", { class: "sw-composer-box" },
       picker.input,
       contextPickerOpen ? renderContextPicker(session) : null,
       approvalBanner(session),
+      lowQuotaNotice(selectedAccountOpt),
       steerQueuePanel(session),
       configPanel,
       contextChips(session),
@@ -3642,7 +3623,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   function activitySection(session) {
     const items = transcriptFor === session.id ? (transcript?.items || []) : [];
     const tools = items.filter((item) => item.type === "tool");
-    const summary = toolGroupSummary(tools);
+    const summary = toolGroupSummary(tools, { sessionEnded: !isActiveSession(session), turnActive: turnRunning(session) });
     const sources = contextItemsFor(session);
     const errors = items.filter((item) => item.type === "error").length;
     const stat = (iconName, label, value) => h("div", { class: `sw-activity-stat ${value ? "" : "zero"}`.trim() },
@@ -4333,6 +4314,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       destroyed = true;
       clearInterval(externalTimer);
       external.destroy();
+      jumpPill.destroy();
       activityChips.destroy();
       viewSession(ctx, "");
       window.removeEventListener("popstate", onHistory);

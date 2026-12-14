@@ -119,7 +119,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
             case "#/myboard":
                 Async.run(
                         this,
-                        () -> api.get("/api/me/board?fresh=1"),
+                        com.masteryip.arkstudio.ui.Async.get(api, "/api/me/board?fresh=1"),
                         data -> {
                             doneRefreshing();
                             board = data;
@@ -157,7 +157,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
     private void button(LinearLayout parent, String text, Runnable action) {
         Button b = Ui.button(this, text, false, false);
         parent.addView(b);
-        b.setOnClickListener(v -> action.run());
+        b.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(action));
     }
 
     private LinearLayout row(LinearLayout parent, String title, String detail, Runnable open) {
@@ -167,7 +167,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
             TextView d = Ui.small(this, detail);
             card.addView(d);
         }
-        if (open != null) Ui.clickable(card, v -> open.run());
+        if (open != null) Ui.clickable(card, com.masteryip.arkstudio.ui.Async.click(open));
         parent.addView(card, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 3, 0, 3));
         return card;
     }
@@ -345,7 +345,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                                                         .title(filePath)
                                                         .add(ActionSheet.Item.of("open", getString(R.string.cm_open_file),
                                                                 R.drawable.ic_web_overview, 1,
-                                                                () -> startActivity(WorkspaceFilesActivity.intent(this)
+                                                                com.masteryip.arkstudio.ui.Async.start(this, WorkspaceFilesActivity.intent(this)
                                                                         .putExtra("path", filePath)
                                                                         .putExtra("preview", true))))
                                                         .add(ActionSheet.Item.of("editor", getString(R.string.cm_open_in_editor),
@@ -370,7 +370,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                                 });
                     }
                 };
-        go.setOnClickListener(v -> run.run());
+        go.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(run));
         field.setOnEditorActionListener(
                 (v, id, e) -> {
                     run.run();
@@ -627,7 +627,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
         button(
                 inventory,
                 getString(R.string.web_files),
-                () -> startActivity(WorkspaceFilesActivity.intent(this)));
+                com.masteryip.arkstudio.ui.Async.start(this, WorkspaceFilesActivity.intent(this)));
         button(inventory, getString(R.string.nav_gpu), () -> WorkspaceMenu.open(this, WebRoutes.GPU));
         new AlertDialog.Builder(this).setTitle(R.string.shell_resources).setView(scroll)
                 .setPositiveButton(android.R.string.ok, null).show();

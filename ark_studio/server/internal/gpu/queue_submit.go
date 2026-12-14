@@ -26,6 +26,9 @@ type jobSpec struct {
 	dependsOn                                                        []any
 	resourceSpec                                                     *pyjson.Object
 	tags                                                             []any
+	idempotencyKey, payloadHash                                      string
+	explicitJobID, dedupeActiveName                                  bool
+	maxRetries                                                       int64
 }
 
 func strField(body *pyjson.Object, keys ...string) string {
@@ -251,14 +254,25 @@ func (q *Queue) validateStep(body *pyjson.Object, cfg *pyjson.Object, symbolicSt
 			spec.tags = append(spec.tags, s)
 		}
 	}
+	idemKey, clientJobID, dedupeActive, maxRetries, err := parseSubmitIdempotencyFields(body)
+	if err != nil {
+		return nil, err
+	}
 	if preID != "" {
 		spec.id = preID
+	} else if clientJobID != "" {
+		spec.id = clientJobID
+		spec.explicitJobID = true
 	} else {
 		spec.id = newJobID()
 	}
+	spec.idempotencyKey = idemKey
+	spec.dedupeActiveName = dedupeActive
+	spec.maxRetries = maxRetries
 	spec.owner = pytext.Prefix(pytext.Strip(strField(body, "owner")), 80)
 	spec.session = pytext.Prefix(pytext.Strip(strField(body, "session")), 80)
 	spec.task = pytext.Prefix(pytext.Strip(strField(body, "task", "task_ref")), 80)
+	spec.payloadHash = jobPayloadHash(spec)
 	return spec, nil
 }
 
@@ -313,8 +327,8 @@ const insertJobSQL = `INSERT INTO gpu_jobs
                  min_free_memory_mb,max_utilization_pct,tags_json,error,log,log_path,wake,notified,
                  cpu_cores,min_free_ram_mb,max_cpu_pct,execution_mode,group_id,
                  depends_on_json,depend_policy,backend,external_id,external_state,
-                 telemetry_level,resource_spec_json)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+                 telemetry_level,resource_spec_json,idempotency_key,payload_hash,max_retries)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
 func insertJobArgs(job *jobSpec, now string, wake Wake) []any {
 	return []any{
@@ -324,6 +338,7 @@ func insertJobArgs(job *jobSpec, now string, wake Wake) []any {
 		job.cpuCores, job.minFreeRAM, job.maxCPUPct, job.executionMode, job.groupID,
 		string(pyjson.DumpsASCII(job.dependsOn)), job.dependPolicy, job.backend, "", "",
 		job.telemetryLevel, string(pyjson.Dumps(job.resourceSpec)),
+		job.idempotencyKey, job.payloadHash, job.maxRetries,
 	}
 }
 
@@ -344,14 +359,14 @@ func (q *Queue) SubmitWake(body *pyjson.Object, start bool, check func(cfg *pyjs
 		}
 	}
 	now := clock.UTCNow()
-	err = q.exec(insertJobSQL, insertJobArgs(job, now, wake)...)
+	out, _, err := q.insertJobIdempotent(job, now, wake)
 	if err != nil {
 		return nil, err
 	}
 	if start {
 		q.Start()
 	}
-	return q.Get(job.id)
+	return out, nil
 }
 
 // SubmitWorkflow validates an acyclic multi-step DAG workflow and inserts all
@@ -380,7 +395,12 @@ func (q *Queue) SubmitWorkflowWake(body *pyjson.Object, start bool, check func(c
 	if len(stepsRaw) > 64 {
 		return nil, qerr("workflow can have at most 64 steps")
 	}
-	groupID := pytext.Strip(strField(body, "group_id"))
+	wfIdemKey, err := parseIdempotencyKey(body)
+	if err != nil {
+		return nil, err
+	}
+	explicitGroupID := pytext.Strip(strField(body, "group_id"))
+	groupID := explicitGroupID
 	if groupID == "" {
 		groupID = newWorkflowGroupID()
 	} else if !jobLabel(groupID, true) {
@@ -422,6 +442,7 @@ func (q *Queue) SubmitWorkflowWake(body *pyjson.Object, start bool, check func(c
 	// Cycle detection (Kahn's algorithm) across intra-workflow depends_on edges.
 	inDegree := map[string]int{}
 	adj := map[string][]string{}
+	rawStepDeps := make([][]string, len(stepObjs))
 	for _, sid := range stepIDs {
 		inDegree[sid] = 0
 	}
@@ -431,6 +452,7 @@ func (q *Queue) SubmitWorkflowWake(body *pyjson.Object, start bool, check func(c
 		if err != nil {
 			return nil, err
 		}
+		rawStepDeps[i] = deps
 		for _, dep := range deps {
 			if dep == sid {
 				return nil, qerr("workflow contains a dependency cycle involving " + pyjson.Repr(sid))
@@ -496,20 +518,16 @@ func (q *Queue) SubmitWorkflowWake(body *pyjson.Object, start bool, check func(c
 	}
 
 	now := clock.UTCNow()
-	ctx := context.Background()
-	err = q.db.Write(ctx, func(tx sqlitedb.Querier) error {
-		for _, spec := range specs {
-			if _, err := tx.ExecContext(ctx, insertJobSQL, insertJobArgs(spec, now, wake)...); err != nil {
-				return err
-			}
-		}
-		return nil
-	}, nil)
+	wfHash := workflowPayloadHash(explicitGroupID, specs, stepIDs, rawStepDeps)
+	replayOut, replayed, err := q.insertWorkflowIdempotent(defaultProject, wfIdemKey, wfHash, specs, now, wake)
 	if err != nil {
 		return nil, err
 	}
 	if start {
 		q.Start()
+	}
+	if replayed {
+		return replayOut, nil
 	}
 	jobsOut := make([]any, 0, len(specs))
 	jobObjs := make([]*pyjson.Object, 0, len(specs))
@@ -682,8 +700,7 @@ func validJobID(s string) bool {
 }
 
 func killCommand(pid int64) string {
-	p := strconv.FormatInt(pid, 10)
-	return "kill -TERM -" + p + " 2>/dev/null || kill -TERM " + p + " 2>/dev/null || true"
+	return killShellCommand(pid, "", "", killGraceDecisec)
 }
 
 func pidOf(job *pyjson.Object) (int64, bool) {
@@ -693,28 +710,7 @@ func pidOf(job *pyjson.Object) (int64, bool) {
 
 // Cancel is GpuQueue.cancel.
 func (q *Queue) Cancel(id string) (*pyjson.Object, error) {
-	job, err := q.Get(id)
-	if err != nil {
-		return nil, err
-	}
-	switch job.Value("status") {
-	case "completed", "errored", "canceled":
-		return job, nil
-	}
-	cfg, err := q.loadConfig()
-	if err != nil {
-		return nil, err
-	}
-	if server := findServer(cfg, job.Value("server")); server != nil {
-		_ = q.backendFor(server).Cancel(context.Background(), server, job, cfg)
-	}
-	now := clock.UTCNow()
-	if err := q.exec("UPDATE gpu_jobs SET status='canceled', updated_at=?, ended_at=?, error=? WHERE id=?",
-		now, now, "canceled by user", id); err != nil {
-		return nil, err
-	}
-	q.NotifyFinished()
-	return q.Get(id)
+	return q.cancelJob(id)
 }
 
 // Logs is GpuQueue.logs.

@@ -62,7 +62,6 @@ public final class Images {
     private static final Pattern MEDIA_RAW_URL = Pattern.compile("^(.*)/api/media/([^/?#]+)/raw$");
     private static final Object DISK_EVICT_LOCK = new Object();
     private static final AtomicLong DISK_APPROX_BYTES = new AtomicLong(-1L);
-    private static final Set<String> PREFETCHING = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private static final Map<String, Boolean> THUMB_UNAVAILABLE = Collections.synchronizedMap(
             new LinkedHashMap<String, Boolean>(64, 0.75f, true) {
                 @Override
@@ -104,12 +103,16 @@ public final class Images {
     }
 
     /**
-     * Returns the server {@code /thumb} candidate URL for thumbnails ({@code maxPx <= 480}),
-     * or {@code ""} when full-resolution fetch should be used directly.
+     * Returns the server {@code /thumb?w=} candidate URL for thumbnails ({@code maxPx <= 480}),
+     * snapping {@code w} to server buckets ({@code 160}/{@code 320}/{@code 480}), or {@code ""}
+     * when full-resolution fetch should be used directly.
      */
     public static String thumbCandidateUrl(String url, int maxPx) {
         if (maxPx <= 0 || maxPx > 480) return "";
-        return videoThumbUrl(url);
+        String base = videoThumbUrl(url);
+        if (base.isEmpty()) return "";
+        int w = maxPx <= 160 ? 160 : (maxPx <= 320 ? 320 : 480);
+        return base + "?w=" + w;
     }
 
     /** Returns whether {@code thumbUrl} previously returned 404/415/501 for {@code projectId}. */
@@ -194,31 +197,6 @@ public final class Images {
             }
         }, error -> {
             // leave the placeholder
-        });
-    }
-
-    /** Warms memory and disk caches off the UI thread without binding to an ImageView. */
-    public static void prefetchForProject(Activity owner, ArkClient api, AccountSession session,
-                                          String projectId, String url, int maxPx) {
-        if (session == null || api == null || url == null || url.isEmpty()) return;
-        String scopeProject = (projectId == null || projectId.isEmpty()) ? session.projectId : projectId;
-        if (isDirectThumbUrl(url) && isThumbUnavailable(scopeProject, url)) return;
-        String key = cacheKey(session, scopeProject, url, maxPx);
-        if (MemoryCache.INSTANCE.get(key) != null || IN_FLIGHT.containsKey(key)) return;
-        if (!PREFETCHING.add(key)) return;
-        File cacheDir = diskCacheDir(owner);
-        Async.runBackground(() -> {
-            try {
-                if (MemoryCache.INSTANCE.get(key) != null) return;
-                Bitmap bitmap = fetchCoalesced(cacheDir, key, api, url, maxPx, scopeProject);
-                if (bitmap != null) {
-                    MemoryCache.INSTANCE.put(key, bitmap);
-                }
-            } catch (Exception ignored) {
-                // Best-effort prefetch.
-            } finally {
-                PREFETCHING.remove(key);
-            }
         });
     }
 

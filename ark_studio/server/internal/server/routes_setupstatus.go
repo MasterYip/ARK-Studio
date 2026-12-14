@@ -9,7 +9,7 @@ package server
 //   (?refresh=1 probes the agent CLIs again instead of using the cache)
 //
 // A read-only list of cheap checks on the machine ARK runs on, for Settings ›
-// Overview and for the external agent that runs the "ARK & dependency
+// Admin › Server status and for the external agent that runs the "ARK & dependency
 // config" prompt:
 //
 //   {ready, mode, platform, version, generated_at,
@@ -370,7 +370,7 @@ func (c *reqCtx) setupAssistantCheck() setupCheck {
 		return ch
 	}
 	ch.State, ch.Detail = "missing", "No Assistant key; the built-in Assistant and scheduled tasks need one."
-	ch.Fix = "Settings › Personal › Assistant: paste an API key (the person does this; never put a key in a prompt or file)."
+	ch.Fix = "Settings › Personal › My coding agents › My Assistant: paste an API key (the person does this; never put a key in a prompt or file)."
 	return ch
 }
 

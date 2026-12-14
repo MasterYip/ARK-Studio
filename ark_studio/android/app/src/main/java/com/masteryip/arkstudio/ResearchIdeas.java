@@ -106,7 +106,7 @@ final class ResearchIdeas {
 
     static void checks(BaseActivity a) {
         a.call(
-                () -> a.api.get("/api/assistant/insights"),
+                com.masteryip.arkstudio.ui.Async.get(a.api, "/api/assistant/insights"),
                 res -> {
                     LinearLayout list = Ui.card(a);
                     ScrollView scroller = new ScrollView(a);
@@ -268,7 +268,7 @@ final class ResearchIdeas {
                     }
                 });
         dialog.show();
-        search.setOnClickListener(v -> load.run());
+        search.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(load));
         load.run();
     }
 

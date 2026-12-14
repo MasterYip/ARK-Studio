@@ -156,7 +156,7 @@ final class WorkspaceMenu {
                     files,
                     R.drawable.ic_web_folder, a.getString(R.string.web_files),
                     d,
-                    () -> a.startActivity(WorkspaceFilesActivity.intent(a)));
+                    com.masteryip.arkstudio.ui.Async.start(a, WorkspaceFilesActivity.intent(a)));
             action(a, files, R.drawable.ic_nav_tasks, a.getString(R.string.nav_tasks), d, () -> open(a, WebRoutes.BOARD));
         }
         d.show();
@@ -224,7 +224,7 @@ final class WorkspaceMenu {
     static void open(BaseActivity a, String route) {
         Intent target = destination(a, route);
         if (target == null) return;
-        if ((target.getFlags() & (Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) != 0) a.leaveWorkspace(() -> a.startActivity(target));
+        if ((target.getFlags() & (Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) != 0) a.leaveWorkspace(com.masteryip.arkstudio.ui.Async.start(a, target));
         else a.startActivity(target);
     }
 

@@ -389,15 +389,15 @@ public final class UiModeStore {
         sheet.show();
     }
 
-    /** Unified device-local Simple Mode scope: when true, Messages & Me Board aggregate ALL projects. */
+    /** Unified device-local Simple Mode scope: defaults to true so Feed, Messages & Me Board aggregate ALL projects. */
     public static boolean isAllProjectsScope(Context c, AccountSession session) {
-        if (c == null) return false;
+        if (c == null) return true;
         SharedPreferences p = prefs(c);
         String prefix = scopePrefix(session);
         if (!prefix.isEmpty() && p.contains(prefix + KEY_BOARD_ALL_PROJECTS)) {
-            return p.getBoolean(prefix + KEY_BOARD_ALL_PROJECTS, false);
+            return p.getBoolean(prefix + KEY_BOARD_ALL_PROJECTS, true);
         }
-        return p.getBoolean(KEY_BOARD_ALL_PROJECTS, false);
+        return p.getBoolean(KEY_BOARD_ALL_PROJECTS, true);
     }
 
     public static void setAllProjectsScope(Context c, AccountSession session, boolean allProjects) {

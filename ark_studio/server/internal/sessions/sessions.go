@@ -83,7 +83,7 @@ var (
 	activeStatuses = map[string]bool{"starting": true, "running": true, "stopping": true}
 	statusOrder    = map[string]int{"running": 0, "idle": 1, "starting": 2, "stopping": 3, "errored": 4, "stopped": 5}
 	// NativeResumePlatforms is NATIVE_RESUME_PLATFORMS.
-	NativeResumePlatforms = []string{"claude", "codex", "gemini", PlatformAntigravity, "dsh"}
+	NativeResumePlatforms = []string{"claude", "codex", "gemini", PlatformAntigravity, "dsh", "opencode"}
 )
 
 func isReadOnlyMode(m string) bool { return m == "read_only" || m == "plan" }
@@ -199,17 +199,18 @@ type Hooks struct {
 	ModelAccountDefault func(actor, platform string) string
 	ModelAccountOptions func(actor, platform string) ([]any, string)
 	OnModelAccountUse   func(actor, sessionID, accountID, platform string)
-	// ModelAccountServer is the launch of the server's own setup of the
-	// platform (its proxy; nil = nothing to add).  ModelAccountPick picks
-	// the account of a new session that names none and has no default
-	// (round robin, least used; "" = the server's own setup).
-	// ModelAccountSwitch is the switching policy of the platform for
-	// actor's session that ran out of usage on account `current`: the
-	// mode (modelaccounts.SwitchAsk|Auto|Never) and, for auto, the next
-	// usable account not in tried (account_switch.go).
-	ModelAccountServer func(platform string) *modelaccounts.Launch
-	ModelAccountPick   func(actor, platform string) string
-	ModelAccountSwitch func(actor, platform, current string, tried []string) (mode, next, label string)
+	// ModelAccountServer is the launch of the server's own setup of the platform (its proxy; nil = nothing to
+	// add).  ModelAccountPick picks the account of a new session that names none and has no default (round
+	// robin, least used; "" = the server's own setup).  ModelAccountSwitch is the switching policy of the
+	// platform for actor's session that ran out of usage on account `current`: the mode
+	// (modelaccounts.SwitchAsk|Auto|Never) and, for auto, the next usable account not in tried
+	// (account_switch.go).  ModelAccountFallback decides a start that would use the server's own setup (no
+	// account found, or AccountServer asked for when explicit): "" = the server's own setup, an account id to
+	// use instead, or a refusal (a sign-in harness never falls back, D-0390).
+	ModelAccountServer   func(platform string) *modelaccounts.Launch
+	ModelAccountPick     func(actor, platform string) string
+	ModelAccountSwitch   func(actor, platform, current string, tried []string) (mode, next, label string)
+	ModelAccountFallback func(actor, platform string, explicit bool) (string, error)
 }
 
 // FolderInput is what the folder of a session is resolved from.

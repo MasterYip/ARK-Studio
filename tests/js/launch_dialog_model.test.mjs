@@ -246,3 +246,30 @@ test("presets read for one project are never shown for another", () => {
   assert.equal(m.presetsForProject(null, "prj_a"), null);
   assert.equal(m.presetsForProject({ project: "prj_a" }, "prj_a"), null);
 });
+
+test("personal + project harness union is enabled by default and toggleable to project-only (T-0628)", () => {
+  const mixed = [
+    { id: "claude", available: true, project_enabled: true, personal_available: false, availability_source: "project" },
+    { id: "codex", available: true, project_enabled: false, personal_available: true, availability_source: "personal" },
+    { id: "gemini", available: true, project_enabled: true, personal_available: true, availability_source: "both" },
+    { id: "cursor", available: false, disabled: "project", project_enabled: false, personal_available: false, availability_source: "" },
+  ];
+  // Default: union of personal existing + project activated.
+  assert.deepEqual(m.launchProviders(mixed).map((p) => p.id), ["claude", "codex", "gemini"]);
+  assert.deepEqual(m.composerProviders(mixed).providers.map((p) => p.id), ["claude", "codex", "gemini"]);
+  // Optional toggle: project-only hides personal-only harnesses.
+  assert.deepEqual(m.launchProviders(mixed, { includePersonal: false }).map((p) => p.id), ["claude", "gemini"]);
+  assert.deepEqual(m.composerProviders(mixed, "", { includePersonal: false }).providers.map((p) => p.id), ["claude", "gemini"]);
+  // disabledProviders only includes truly unavailable presets (never personal-only available ones).
+  assert.deepEqual(m.disabledProviders(mixed).map((p) => p.id), ["cursor"]);
+  assert.equal(m.isPersonalOnlyPreset(mixed[0]), false);
+  assert.equal(m.isPersonalOnlyPreset(mixed[1]), true);
+  assert.equal(m.isPersonalOnlyPreset(mixed[2]), false);
+  assert.equal(m.hasPersonalOnlyProviders(mixed), true);
+  const personalT = (key, vars = {}) => ({
+    "tasks.launcher.provider_personal_only": `${vars.provider}（个人可用）`,
+    "tasks.launcher.provider_unauth": `${vars.provider} — 未登录`,
+  })[key] || key;
+  assert.equal(m.providerOptionLabel(mixed[1], "Codex", personalT), "Codex（个人可用）");
+  assert.equal(m.providerOptionLabel(mixed[0], "Claude Code", personalT), "Claude Code");
+});

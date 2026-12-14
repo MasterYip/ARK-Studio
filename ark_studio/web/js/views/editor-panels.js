@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip).
 // SPDX-License-Identifier: AGPL-3.0-only
-// The Editor's side views for the open file: Outline (its headings or
-// functions, folded together with the Markdown preview) and Timeline (its
-// git history).  views/editor.js owns the documents and passes a host:
+// The Editor's side views for the open document: Outline (Markdown headings,
+// node body headings, or code symbols) and Timeline (Git commits for workspace
+// files, or Node Text History revisions for ARK node tabs).
+// views/editor.js owns the documents and passes a host:
 //
 //   host.doc()            the focused group's document (see editor.js docInfo)
+//   host.ctx?.()          the app context (for node history modals & write permissions)
 //   host.jump(index)      show outline item `index` in the editor
 //   host.toggle(id)       fold / unfold one outline item
 //   host.fold(action)     a folding command (shortcuts.js FOLD_ACTIONS ids)
@@ -21,6 +23,15 @@ import { api } from "../api.js";
 import { toast } from "../components.js";
 import { openContextMenu } from "../context-menu.js";
 import { buildTree } from "../outline-model.js";
+import {
+  outlineEmptyKey, timelineTargetFor, classifyNodeHistoryMessage, classifyNodeHistoryActor,
+  nodeTimelineState, createTimelineStore,
+} from "../editor-node-panels-model.js";
+import { openNodeHistory, NODE_HISTORY_CHANGED_EVENT } from "../node-history.js";
+import { UNIT_SAVED_EVENT } from "../unit-edit.js";
+import { canAssign } from "../assign-menu.js";
+import { syncNodeHistoryToolbar } from "./node-outline-bridge.js";
+import { selectNodeRevision, clearNodeRevision } from "./node-revision-view.js";
 
 export const EDITOR_DOC = "ark:editor-doc";
 
@@ -50,11 +61,12 @@ export function createOutlinePanel(host) {
     clear(list);
     rows = [];
     note.hidden = true;
-    const say = (key) => { note.textContent = t(key); note.hidden = false; };
-    if (!doc) { say("editor.outline.no_file"); return; }
-    if (doc.loading) { say("action.loading"); return; }
-    if (!doc.supported) { say("editor.outline.unsupported"); return; }
-    if (!doc.items.length) { say(doc.viewer === "markdown" ? "editor.outline.no_headings" : "editor.outline.no_symbols"); return; }
+    const emptyKey = outlineEmptyKey(doc);
+    if (emptyKey) {
+      note.textContent = t(emptyKey);
+      note.hidden = false;
+      return;
+    }
     const walk = (nodes, depth) => {
       for (const node of nodes) {
         const open = !doc.collapsed.has(node.id);
@@ -152,61 +164,195 @@ export function createTimelinePanel(host) {
   const list = h("div", { class: "ed-timeline-list", role: "list", "aria-label": t("workbench.view.timeline") });
   const note = h("div", { class: "ed-panel-note" });
   const el = h("div", { class: "ed-timeline", dataset: { panel: "timeline" } }, note, list);
-  const cache = new Map();   // path -> { loading, data, error }
   let painted = "";
 
-  async function load(path, { force = false } = {}) {
-    const known = cache.get(path);
-    if (known && !force && (known.loading || known.data)) return;
-    cache.set(path, { loading: true });
-    paint(true);
-    let next;
-    try {
-      next = { data: await api.workspaceTimeline(path, 100) };
-    } catch (err) {
-      next = { error: localizeServer(err.message) || err.message };
-    }
-    cache.set(path, next);
-    paint(true);
+  const store = createTimelineStore({
+    loadFile: (target) => api.workspaceTimeline(target.path, 100),
+    loadNode: (target) => api.nodeHistory(target.uid, { limit: 50, offset: 0 }, target.projectId || undefined),
+    formatError: (err) => localizeServer(err.message) || err.message,
+  });
+
+  function loadTarget(target, { force = false } = {}) {
+    store.load(target, {
+      force,
+      onStateChange: (changedKey, entry) => {
+        if (target.kind === "node" && entry?.data) {
+          syncNodeHistoryToolbar(target.uid, Boolean(entry.data.enabled));
+        }
+        // Only repaint when the currently focused editor tab still matches this key.
+        if (el.isConnected && timelineTargetFor(host.doc()).cacheKey === changedKey) paint(true);
+      },
+    });
   }
 
-  function paint(force = false) {
-    const doc = host.doc();
-    const path = doc?.historyPath || "";
-    const state = path ? cache.get(path) : null;
-    const signature = `${path}|${doc?.rev || ""}|${state?.loading ? "l" : ""}|${state?.data ? "d" : ""}|${state?.error || ""}`;
-    if (!force && signature === painted) return;
-    painted = signature;
-    clear(list);
-    note.hidden = true;
-    const say = (text, cls = "") => { note.textContent = text; note.className = `ed-panel-note ${cls}`.trim(); note.hidden = false; };
-    if (!path) { say(t("editor.timeline.no_file")); return; }
-    if (!state) { load(path); return; }
-    if (state.loading) { say(t("action.loading")); return; }
-    if (state.error) { say(state.error, "err"); return; }
-    const data = state.data || {};
+  function formatNodeRevisionSubject(version) {
+    const info = classifyNodeHistoryMessage(version?.message);
+    if (info.labelKey) return { info, text: t(info.labelKey, info.params || {}) };
+    return { info, text: info.raw || String(version?.id || "").slice(0, 8) };
+  }
+
+  function formatNodeActor(author) {
+    const actor = classifyNodeHistoryActor(author);
+    if (actor.kind === "agent") return `${t("editor.timeline.node_actor_agent")} ${actor.name}`;
+    if (actor.kind === "human_ui") return t("editor.timeline.node_actor_ui");
+    return actor.name || t("editor.timeline.node_actor_unknown");
+  }
+
+  function renderNodeRevisionRows(target, versions, head) {
+    const viewRevInPlace = (version, { toggle = true } = {}) => {
+      if (!target.tabKey) return;
+      selectNodeRevision(target.tabKey, version, { uid: target.uid, projectId: target.projectId, toggle });
+    };
+    const openDiff = (version) => {
+      openNodeHistory(target.unit, host.ctx?.() || null, { to: version.id, view: "diff" });
+    };
+    const isLive = !target.rev;
+    const currentRow = h("div", {
+      class: `ed-timeline-row is-current ${isLive ? "on" : ""}`.trim(), role: "listitem", tabindex: "0",
+      "aria-current": isLive ? "true" : undefined,
+      title: t("editor.timeline.node_current"),
+      dataset: { nodeCurrent: "1" },
+    },
+      h("span", { class: "ed-timeline-dot kind-current", "aria-hidden": "true" }),
+      h("div", { class: "ed-timeline-main" },
+        h("div", { class: "subject" }, t("editor.timeline.node_current")),
+        h("div", { class: "meta" }, t(target.dirty ? "editor.timeline.node_current_unsaved" : "editor.timeline.node_current_meta"))));
+    currentRow.addEventListener("click", () => { if (target.tabKey) clearNodeRevision(target.tabKey); });
+    currentRow.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") { event.preventDefault(); if (target.tabKey) clearNodeRevision(target.tabKey); }
+      if (event.key === "ArrowDown") { event.preventDefault(); currentRow.nextElementSibling?.focus(); }
+    });
+    list.appendChild(currentRow);
+
+    for (const version of versions) {
+      const { info, text: subject } = formatNodeRevisionSubject(version);
+      const actorText = formatNodeActor(version.author);
+      const short = String(version.id || "").slice(0, 8);
+      const dotCls = [
+        "ed-timeline-dot",
+        (info.kind === "checkpoint" || info.kind === "enable") ? "kind-checkpoint" : "",
+        (info.kind === "restore" || info.kind === "apply") ? "kind-restore" : "",
+      ].filter(Boolean).join(" ");
+      const isHead = Boolean(head && version.id === head);
+      const isActive = Boolean(target.rev && version.id === target.rev);
+      const row = h("div", {
+        class: `ed-timeline-row ${isHead ? "is-head" : ""} ${isActive ? "on" : ""}`.trim(), role: "listitem", tabindex: "0",
+        "aria-current": isActive ? "true" : undefined,
+        title: `${subject}\n${actorText} · ${fmtDateTime(version.created_at)}\n${short}`,
+        dataset: { rev: version.id, nodeRev: version.id },
+      },
+        h("span", { class: dotCls, "aria-hidden": "true" }),
+        h("div", { class: "ed-timeline-main" },
+          h("div", { class: "subject" }, subject),
+          h("div", { class: "meta" }, `${actorText} · ${relativeTime(version.created_at)}`,
+            short ? h("span", { class: "renamed" }, ` · ${short}`) : null)),
+        h("button", {
+          class: "icon-btn ed-timeline-compare", type: "button",
+          title: t("editor.timeline.node_open_diff"), "aria-label": t("editor.timeline.node_open_diff"),
+          onclick: (event) => { event.stopPropagation(); openDiff(version); },
+        }, icon("git", "sm")));
+      row.addEventListener("click", () => viewRevInPlace(version, { toggle: true }));
+      row.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") { event.preventDefault(); viewRevInPlace(version, { toggle: true }); }
+        if (event.key === "ArrowDown") { event.preventDefault(); row.nextElementSibling?.focus(); }
+        if (event.key === "ArrowUp") { event.preventDefault(); row.previousElementSibling?.focus(); }
+      });
+      row.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        openContextMenu({ x: event.clientX, y: event.clientY, items: [
+          { label: t("editor.timeline.node_view_version"), icon: "eye", onClick: () => viewRevInPlace(version, { toggle: false }) },
+          { label: t("editor.timeline.node_open_diff"), icon: "git", onClick: () => openDiff(version) },
+          { label: t("editor.timeline.copy_hash"), icon: "copy", onClick: () => navigator.clipboard?.writeText(version.id) },
+        ] });
+      });
+      list.appendChild(row);
+    }
+  }
+
+  function renderNodeTimeline(target, entry, say) {
+    const view = nodeTimelineState(entry);
+    if (view.status === "idle") { loadTarget(target); return; }
+    if (view.status === "loading") { say(t("action.loading")); return; }
+    if (view.status === "error") { say(view.error, "err"); return; }
+    if (view.status === "unavailable") { say(t("history.git_required")); return; }
+    syncNodeHistoryToolbar(target.uid, view.status === "ready" || view.status === "empty");
+
+    if (view.status === "disabled") {
+      clear(note);
+      note.className = "ed-panel-note ed-timeline-disabled";
+      note.appendChild(h("div", null, t("editor.timeline.node_disabled")));
+      const ctx = host.ctx?.() || null;
+      if (canAssign(ctx?.S)) {
+        const enableBtn = h("button", {
+          class: "btn sm ed-timeline-action", type: "button", dataset: { enableNodeHistory: target.uid },
+          onclick: async () => {
+            enableBtn.disabled = true;
+            try {
+              const updated = await api.setNodeHistory(target.uid, true, target.projectId || undefined);
+              store.setData(target.cacheKey, updated);
+              syncNodeHistoryToolbar(target.uid, true);
+              window.dispatchEvent(new CustomEvent(NODE_HISTORY_CHANGED_EVENT, {
+                detail: { uid: target.uid, project: target.projectId, data: updated },
+              }));
+              toast(t("editor.timeline.node_enabled_toast"), "ok");
+              paint(true);
+            } catch (err) {
+              enableBtn.disabled = false;
+              toast(localizeServer(err.message) || err.message, "err");
+            }
+          },
+        }, icon("clock", "sm"), t("editor.timeline.enable_history"));
+        note.appendChild(enableBtn);
+      }
+      note.hidden = false;
+      if (view.versions.length) renderNodeRevisionRows(target, view.versions, view.head);
+      return;
+    }
+
+    if (view.status === "empty") {
+      say(t("editor.timeline.node_empty"));
+      if (view.pending) list.appendChild(h("div", { class: "ed-timeline-banner" }, t("editor.timeline.node_pending")));
+      return;
+    }
+
+    if (view.pending) list.appendChild(h("div", { class: "ed-timeline-banner" }, t("editor.timeline.node_pending")));
+    renderNodeRevisionRows(target, view.versions, view.head);
+    if (view.hasMore) {
+      list.appendChild(h("button", {
+        class: "btn sm ghost ed-timeline-more", type: "button",
+        onclick: () => openNodeHistory(target.unit, host.ctx?.() || null),
+      }, t("editor.timeline.node_more", { n: view.versions.length })));
+    }
+  }
+
+  function renderFileTimeline(target, entry, say) {
+    if (!entry) { loadTarget(target); return; }
+    if (entry.loading) { say(t("action.loading")); return; }
+    if (entry.error) { say(entry.error, "err"); return; }
+    const data = entry.data || {};
     if (!data.is_repo) { say(t("editor.timeline.no_repo")); return; }
     const entries = data.entries || [];
     if (!entries.length) { say(t("editor.timeline.empty")); return; }
-    for (const entry of entries) {
+    const path = target.path;
+    for (const item of entries) {
       const row = h("div", {
-        class: `ed-timeline-row ${doc.rev && entry.rev.startsWith(doc.rev) ? "on" : ""}`.trim(), role: "listitem", tabindex: "0",
-        title: `${entry.subject}\n${entry.author} · ${fmtDateTime(entry.time)}\n${entry.short}${entry.path !== path ? ` · ${entry.path}` : ""}`,
-        dataset: { rev: entry.rev },
+        class: `ed-timeline-row ${target.rev && item.rev.startsWith(target.rev) ? "on" : ""}`.trim(), role: "listitem", tabindex: "0",
+        title: `${item.subject}\n${item.author} · ${fmtDateTime(item.time)}\n${item.short}${item.path !== path ? ` · ${item.path}` : ""}`,
+        dataset: { rev: item.rev },
       },
         h("span", { class: "ed-timeline-dot", "aria-hidden": "true" }),
         h("div", { class: "ed-timeline-main" },
-          h("div", { class: "subject" }, entry.subject || entry.short),
-          h("div", { class: "meta" }, `${entry.author} · ${relativeTime(entry.time)}`,
-            entry.path !== path ? h("span", { class: "renamed" }, ` · ${entry.path}`) : null)),
+          h("div", { class: "subject" }, item.subject || item.short),
+          h("div", { class: "meta" }, `${item.author} · ${relativeTime(item.time)}`,
+            item.path !== path ? h("span", { class: "renamed" }, ` · ${item.path}`) : null)),
         h("button", {
           class: "icon-btn ed-timeline-compare", type: "button", title: t("editor.timeline.compare"), "aria-label": t("editor.timeline.compare"),
-          disabled: entry.inside === false ? true : undefined,
-          onclick: (event) => { event.stopPropagation(); host.openDiff(path, entry); },
+          disabled: item.inside === false ? true : undefined,
+          onclick: (event) => { event.stopPropagation(); host.openDiff(path, item); },
         }, icon("git", "sm")));
       const open = (pin) => {
-        if (entry.inside === false) { toast(t("editor.timeline.outside"), "err"); return; }
-        host.openRev(entry.path, entry, { pin });
+        if (item.inside === false) { toast(t("editor.timeline.outside"), "err"); return; }
+        host.openRev(item.path, item, { pin });
       };
       row.addEventListener("click", () => open(false));
       row.addEventListener("dblclick", () => open(true));
@@ -219,8 +365,8 @@ export function createTimelinePanel(host) {
         event.preventDefault();
         openContextMenu({ x: event.clientX, y: event.clientY, items: [
           { label: t("editor.timeline.open_version"), icon: "file", onClick: () => open(true) },
-          { label: t("editor.timeline.compare"), icon: "git", disabled: entry.inside === false, onClick: () => host.openDiff(path, entry) },
-          { label: t("editor.timeline.copy_hash"), icon: "copy", onClick: () => navigator.clipboard?.writeText(entry.rev) },
+          { label: t("editor.timeline.compare"), icon: "git", disabled: item.inside === false, onClick: () => host.openDiff(path, item) },
+          { label: t("editor.timeline.copy_hash"), icon: "copy", onClick: () => navigator.clipboard?.writeText(item.rev) },
         ] });
       });
       list.appendChild(row);
@@ -228,19 +374,56 @@ export function createTimelinePanel(host) {
     if (data.truncated) list.appendChild(h("div", { class: "ed-panel-note" }, t("editor.timeline.truncated", { n: entries.length })));
   }
 
+  function paint(force = false) {
+    const doc = host.doc();
+    const target = timelineTargetFor(doc);
+    const entry = target.cacheKey ? store.get(target.cacheKey) : null;
+    const signature = `${target.cacheKey}|${target.rev || ""}|${target.dirty ? "1" : "0"}|${entry?.seq || 0}|${entry?.loading ? "l" : ""}|${entry?.data ? "d" : ""}|${entry?.error || ""}`;
+    if (!force && signature === painted) return;
+    painted = signature;
+    clear(list);
+    clear(note);
+    note.hidden = true;
+    const say = (text, cls = "") => { note.textContent = text; note.className = `ed-panel-note ${cls}`.trim(); note.hidden = false; };
+    if (target.kind === "none") { say(t("editor.timeline.no_file")); return; }
+    if (target.kind === "node") { renderNodeTimeline(target, entry, say); return; }
+    renderFileTimeline(target, entry, say);
+  }
+
   let frame = 0;
-  window.addEventListener(EDITOR_DOC, () => {
+  const schedule = () => {
     if (frame) return;
     frame = requestAnimationFrame(() => { frame = 0; if (el.isConnected) paint(); });
+  };
+  window.addEventListener(EDITOR_DOC, schedule);
+  window.addEventListener(NODE_HISTORY_CHANGED_EVENT, (event) => {
+    const { uid, project, data } = event.detail || {};
+    if (!uid) return;
+    const active = timelineTargetFor(host.doc());
+    if (data && active.kind === "node" && active.uid === uid && (!project || !active.projectId || active.projectId === project)) {
+      store.setData(active.cacheKey, data);
+      syncNodeHistoryToolbar(uid, Boolean(data.enabled));
+    } else {
+      store.forgetNode(uid, project || "");
+      if (data) syncNodeHistoryToolbar(uid, Boolean(data.enabled));
+    }
+    if (el.isConnected) paint(true);
+  });
+  window.addEventListener(UNIT_SAVED_EVENT, (event) => {
+    const uid = event.detail?.unit?.uid;
+    if (!uid) return;
+    store.forgetNode(uid);
+    const active = timelineTargetFor(host.doc());
+    if (el.isConnected && active.kind === "node" && active.uid === uid) paint(true);
   });
   return {
     el,
     shown: () => paint(true),
     refresh: () => {
-      const path = host.doc()?.historyPath;
-      if (path) load(path, { force: true });
+      const target = timelineTargetFor(host.doc());
+      if (target.kind !== "none") loadTarget(target, { force: true });
     },
     // A saved file has new history once committed; drop what we know.
-    forget: (path) => { cache.delete(path); paint(true); },
+    forget: (path) => { store.forgetFile(path); paint(true); },
   };
 }

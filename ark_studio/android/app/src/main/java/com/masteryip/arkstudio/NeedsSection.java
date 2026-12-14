@@ -68,7 +68,7 @@ final class NeedsSection {
         all.addView(icon, Ui.margins(a, Ui.dp(a, 15), Ui.dp(a, 15), compactHeader ? 0 : 4, 0, 0, 0));
         all.setContentDescription(viewAllLabel);
         all.setTooltipText(viewAllLabel);
-        Ui.clickable(all, v -> a.startActivity(ResearchActivity.intent(a, "#/research/review")));
+        Ui.clickable(all, com.masteryip.arkstudio.ui.Async.startClick(a, ResearchActivity.intent(a, "#/research/review")));
         head.addView(all);
         content.addView(head);
 
@@ -412,7 +412,7 @@ final class NeedsSection {
                 a.startActivity(ResearchActivity.intent(a, "#/research/review"));
             }
         };
-        Ui.clickable(card, v -> openGroup.run());
+        Ui.clickable(card, com.masteryip.arkstudio.ui.Async.click(openGroup));
         ActionSheet.bindLongPress(card, () -> NodeMenu.showForReviewGroup(
                 a, group, openGroup,
                 refresh == null ? null : refresh::run));

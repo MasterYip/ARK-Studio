@@ -134,12 +134,12 @@ test("the Run dialog labels say what each account signs in with", () => {
   assert.equal(rows[2].label, "Relay — model_accounts.kind_short.api_key · relay.example");
 });
 
-test("accounts are grouped under their harness with the server default first", () => {
+test("accounts are grouped under their harness, with no server-wide default", () => {
   const groups = M.harnessGroups({ harnesses: ["codex", "claude"], server_defaults: { codex: "ma_b", claude: "gone" },
     default_setup: [{ harness: "codex", config_dir: "~/.codex" }],
     accounts: [{ id: "ma_a", harness: "claude" }, { id: "ma_b", harness: "codex" }] });
   assert.deepEqual(groups.map((g) => [g.harness, g.accounts.map((a) => a.id), g.defaultId, g.setup.config_dir || ""]),
-    [["codex", ["ma_b"], "ma_b", "~/.codex"], ["claude", ["ma_a"], "", ""]]);
+    [["codex", ["ma_b"], "", "~/.codex"], ["claude", ["ma_a"], "", ""]]);
   assert.deepEqual(M.harnessGroups({}).map((g) => g.harness), ["codex", "claude", "gemini", "antigravity", "opencode", "cursor", "dsh"]);
 });
 
@@ -167,7 +167,7 @@ test("every harness with accounts gets its own group, Gemini and OpenCode includ
   assert.deepEqual(groups.map((g) => g.harness), data.harnesses);
   const gemini = groups.find((g) => g.harness === "gemini");
   assert.equal(gemini.accounts.length, 2);
-  assert.equal(gemini.defaultId, "ma_2");
+  assert.equal(gemini.defaultId, "");
   assert.equal(gemini.setup.login.email, "g@example.com");
   assert.equal(groups.find((g) => g.harness === "dsh").accounts.length, 0);
   assert.ok(M.HARNESSES.includes("gemini") && M.HARNESSES.includes("opencode"));
@@ -187,6 +187,23 @@ test("a Google sign-in is its own kind; an OpenCode sign-in names its providers"
   assert.equal(M.accountKind({ harness: "opencode", login: { state: "signed_in" } }), "opencode");
   assert.equal(M.whoLine({ harness: "opencode", method: "subscription", kind: "opencode", login: { state: "signed_in", provider: "anthropic, openai" } }, t),
     "anthropic, openai");
+  // OpenCode v2.5+ opencode.db OAuth sign-in shows both email and provider list, not stored-key text (T-0587).
+  const ocOAuth = {
+    harness: "opencode",
+    method: "subscription",
+    kind: "opencode",
+    login: { state: "signed_in", method: "opencode", kind: "opencode", email: "oauth@example.com", provider: "anthropic, google, google-ai-plan" },
+  };
+  assert.equal(M.accountKind(ocOAuth), "opencode");
+  assert.equal(M.whoLine(ocOAuth, t), "oauth@example.com · anthropic, google, google-ai-plan");
+  assert.equal(
+    M.accountOptionLabel({ id: "ma_oc1", label: "Server sign-in (OpenCode)", harness: "opencode", ready: true, kind: "opencode", email: "oauth@example.com", provider: "anthropic, google, google-ai-plan" }, t),
+    "Server sign-in (OpenCode) — model_accounts.kind_short.opencode · oauth@example.com",
+  );
+  assert.equal(
+    M.accountOptionLabel({ id: "ma_oc2", label: "Work OpenCode", harness: "opencode", ready: true, kind: "opencode", provider: "github-copilot" }, t),
+    "Work OpenCode — model_accounts.kind_short.opencode · github-copilot",
+  );
 });
 
 test("problems the account hit become its status", () => {
@@ -352,4 +369,20 @@ test("Google AI Studio / Gemini API quota pool labels, options and Antigravity b
     assert.ok(EN[key], `missing EN ${key}`);
     assert.ok(ZH[key], `missing ZH ${key}`);
   }
+});
+
+test("accountOptionLabel appends localized pool scope suffix to disambiguate personal/project/server accounts (T-0628)", async () => {
+  const { ZH } = await load("i18n-zh.js");
+  const { EN } = await load("i18n-en.js");
+  const zh = (k, vars = {}) => (ZH[k] || k).replace(/\{(\w+)\}/g, (_, n) => vars[n] ?? "");
+  const en = (k, vars = {}) => (EN[k] || k).replace(/\{(\w+)\}/g, (_, n) => vars[n] ?? "");
+  const pers = { id: "ma_p", label: "Main", scope: "personal", harness: "codex", method: "api_key", ready: true, base_url: "https://relay.example/v1" };
+  const proj = { id: "ma_j", label: "Main", scope: "project", harness: "codex", method: "api_key", ready: true, base_url: "https://relay.example/v1" };
+  const srv = { id: "ma_s", label: "Main", scope: "server", harness: "codex", method: "subscription", ready: false, reason: "signed_out" };
+  assert.equal(M.accountOptionLabel(pers, zh), "Main — API · relay.example [个人]");
+  assert.equal(M.accountOptionLabel(proj, zh), "Main — API · relay.example [项目]");
+  assert.equal(M.accountOptionLabel(pers, en), "Main — API · relay.example [Personal]");
+  assert.equal(M.accountOptionLabel(proj, en), "Main — API · relay.example [Project]");
+  assert.equal(M.accountOptionLabel(srv, en), "Main (not signed in) [Server]");
+  assert.notEqual(M.accountOptionLabel(pers, zh), M.accountOptionLabel(proj, zh));
 });

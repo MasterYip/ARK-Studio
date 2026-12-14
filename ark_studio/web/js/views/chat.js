@@ -21,6 +21,7 @@ import {
   stopAssistantRun,
   clearAssistantSession,
   renderAssistantMessage,
+  updateAssistantProposal,
   isAssistantUnconfigured,
   assistantModelLabel,
 } from "../assistant-store.js";
@@ -359,6 +360,7 @@ export function renderChat(host, ctx) {
       startedAt: st.liveStartedAt || Date.now(),
       onPaint: follow,
       ctx,
+      onProposalUpdate: updateAssistantProposal,
     });
     const el = h("div", { class: "chat-msg assistant streaming" },
       h("div", { class: "chat-prose" }, response.el),

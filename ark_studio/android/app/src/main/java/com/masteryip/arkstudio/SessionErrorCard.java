@@ -158,7 +158,7 @@ final class SessionErrorCard {
         toggleBtn.setMinHeight(Ui.dp(host, 36));
         toggleBtn.setBackground(Ui.rounded(Ui.cardColor(host), stroke, host, 999));
         toggleBtn.setPadding(Ui.dp(host, 10), Ui.dp(host, 4), Ui.dp(host, 10), Ui.dp(host, 4));
-        Ui.clickable(toggleBtn, v -> onToggle.run());
+        Ui.clickable(toggleBtn, com.masteryip.arkstudio.ui.Async.click(onToggle));
         actions.addView(toggleBtn, Ui.margins(host, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
 
         TextView meta = Ui.oneLine(Ui.label(host,

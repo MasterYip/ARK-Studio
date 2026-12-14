@@ -170,7 +170,7 @@ final class EditorReplace {
                             dialog.getButton(-1).setEnabled(false);
                             Async.run(
                                     e,
-                                    () -> e.api.post("/api/workspace/replace", write),
+                                    com.masteryip.arkstudio.ui.Async.post(e.api, "/api/workspace/replace", write),
                                     answer -> {
                                         dialog.dismiss();
                                         form.dismiss();

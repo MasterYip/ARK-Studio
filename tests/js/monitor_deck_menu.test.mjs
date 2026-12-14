@@ -352,7 +352,7 @@ test("Agent Activity context menu switches time range, toggles grid, and copies 
   assert.ok(win6h, "expected 6h option");
   win6h.dispatch("click");
   assert.equal(memStorage.get("ark.home.curveWindow"), "6h");
-  assert.deepEqual(refreshes, [{ window: "6h", fresh: true }]);
+  assert.deepEqual(refreshes, [{ window: "6h" }]);
   // Optimistic immediate UI update: X-axis ticks & button reflect 6h immediately.
   const xAfter6h = root.findAll((el) => el.hasClass("hw-axis-x")).map((el) => el.textContent);
   assert.deepEqual(xAfter6h, ["-6h", "-3h", "now"]);
@@ -495,7 +495,7 @@ test("Token Curve time-range pill gives instant optimistic feedback, supports 30
   win30d.dispatch("click");
 
   assert.equal(memStorage.get("ark.home.curveWindow"), "30d");
-  assert.deepEqual(refreshes, [{ window: "30d", fresh: true }]);
+  assert.deepEqual(refreshes, [{ window: "30d" }]);
 
   // Optimistic zero-latency loading feedback while request is in flight.
   const wrapLoading = root1.findAll((el) => el.hasClass("hw-chart-wrap"))[0];

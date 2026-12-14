@@ -55,22 +55,9 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Launcher: saved servers, the two sign-in paths and the app's settings.
- *
- * Like the former Web APK, every saved server shows its address and the
- * signed-in account, can be refreshed, and opens with its saved session (no new
- * sign-in). Sign-out and removing a server are explicit actions in the server's
- * menu; back from the site only returns here.
- *
- * <ul>
- *   <li>Scan QR: the desktop pairing URL carries {@code #pair=<code>}; the code is
- *   claimed once via {@code POST /api/mobile/pair/claim} and never stored.</li>
- *   <li>Account: server URL + username + password via {@code POST /api/mobile/login};
- *   the password is sent once and dropped, only the device token is kept.</li>
- *   <li>Through a Cloudflare Tunnel the claim waits for the computer to confirm
- *   a 6-digit code, and a quick tunnel's new address is re-linked after a
- *   signature check ({@link TunnelFlows}).</li>
- * </ul>
+ * Launcher: saved servers, QR/account sign-in paths, offline demo preview, and app settings.
+ * Saved sessions reopen directly; QR codes claim once via {@code POST /api/mobile/pair/claim},
+ * password login trades once for a device token, and tunnel flows use {@link TunnelFlows}.
  */
 public class MainActivity extends AppCompatActivity {
     public static final String EXTRA_MESSAGE = "message";
@@ -308,8 +295,9 @@ public class MainActivity extends AppCompatActivity {
         names.setPadding(Ui.dp(this, 10), 0, 0, 0);
         names.addView(Ui.oneLine(Ui.label(this, getString(R.string.app_name), 19f,
                 ZhihuReviewCardView.zhihuTitle(this), true)));
-        TextView sub = Ui.oneLine(Ui.label(this, getString(R.string.servers_subtitle), 12f,
-                ZhihuReviewCardView.zhihuMuted(this), false));
+        TextView sub = Ui.label(this, getString(R.string.servers_subtitle), 12f,
+                ZhihuReviewCardView.zhihuMuted(this), false);
+        sub.setMaxLines(2);
         names.addView(sub, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 2, 0, 0));
         header.addView(names, Ui.lp(0, Ui.WRAP, 1f));
 
@@ -323,7 +311,7 @@ public class MainActivity extends AppCompatActivity {
         gear.setScaleType(ImageView.ScaleType.FIT_CENTER);
         settingsBtn.addView(gear, new FrameLayout.LayoutParams(
                 Ui.dp(this, 19), Ui.dp(this, 19), Gravity.CENTER));
-        Ui.clickable(settingsBtn, v -> startActivity(AppSettingsActivity.intent(this)));
+        Ui.clickable(settingsBtn, Async.startClick(this, AppSettingsActivity.intent(this)));
         header.addView(settingsBtn, Ui.margins(this, Ui.dp(this, 38), Ui.dp(this, 38), 10, 0, 0, 0));
 
         page.addView(header, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -432,6 +420,11 @@ public class MainActivity extends AppCompatActivity {
             TextView body = Ui.label(this, getString(R.string.no_servers_body), 13f,
                     ZhihuReviewCardView.zhihuMuted(this), false);
             empty.addView(body, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+            TextView demoBtn = pillButton(getString(R.string.offline_demo_entry),
+                    ZhihuReviewCardView.zhihuBlueSoft(this), ZhihuReviewCardView.zhihuBlue(this),
+                    13.5f, false, 40);
+            Ui.clickable(demoBtn, Async.startClick(this, new Intent(this, OfflineDemoActivity.class)));
+            empty.addView(demoBtn, Ui.margins(this, Ui.MATCH, Ui.dp(this, 40), 0, 14, 0, 0));
             list.addView(empty, Ui.lp(Ui.MATCH, Ui.WRAP));
             return;
         }

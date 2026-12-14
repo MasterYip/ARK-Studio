@@ -52,10 +52,10 @@ func NeedsHistory(ctx context.Context, q sqlitedb.Querier, user string, limit in
 	}
 	cutoff := clock.Format(clock.Now().Add(-ReplyWindow))
 	var out []HistoryEntry
-	// Replies to user's comments, with user's first answer on the thread since.
+	// Replies to user's comments, with user's latest answer on the thread since.
 	rows, err := sqlitedb.Query(ctx, q, `SELECT c.id, c.unit_id, c.author, c.body, c.created_at, u.uid, u.title, u.type, u.status,
             COALESCE(c.resolved_at, p.resolved_at, '') AS resolved_at,
-            COALESCE((SELECT MIN(l.created_at) FROM unit_comments l WHERE l.unit_id=c.unit_id AND l.id>c.id
+            COALESCE((SELECT MAX(l.created_at) FROM unit_comments l WHERE l.unit_id=c.unit_id AND l.id>c.id
                 AND l.author=p.author COLLATE NOCASE AND l.reply_to IN (c.id, p.id)), '') AS answered_at
         FROM unit_comments c
         JOIN unit_comments p ON p.id=c.reply_to AND p.unit_id=c.unit_id
@@ -78,7 +78,7 @@ func NeedsHistory(ctx context.Context, q sqlitedb.Querier, user string, limit in
 	// Comments naming user that are not replies to them.
 	rows, err = sqlitedb.Query(ctx, q, `SELECT c.id, c.unit_id, c.author, c.body, c.created_at, u.uid, u.title, u.type, u.status,
             COALESCE(p.author, '') AS parent_author, COALESCE(c.resolved_at, '') AS resolved_at,
-            COALESCE((SELECT MIN(l.created_at) FROM unit_comments l WHERE l.unit_id=c.unit_id AND l.id>c.id
+            COALESCE((SELECT MAX(l.created_at) FROM unit_comments l WHERE l.unit_id=c.unit_id AND l.id>c.id
                 AND l.author=? COLLATE NOCASE AND l.reply_to=c.id), '') AS answered_at
         FROM unit_comments c
         JOIN units u ON u.id=c.unit_id

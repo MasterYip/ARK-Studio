@@ -359,16 +359,16 @@ or the aliases `gpu_memory_mb` / `memory_mb`. The default is
    server. Servers are compared by the busiest GPU the job would get.
 
 **Project.** `POST /api/gpu/jobs` files the job under the session's currently
-selected project, and job lists and cancel are project-scoped. The GPU
+selected project, and job lists, cancel and retry are project-scoped. The GPU
 UI endpoints need a signed-in session. Agents use
 `/api/agent/v1/gpu/jobs` with their personal bearer token and `X-ARK-Project`;
-listing, job detail, `/logs` and `POST /<id>/cancel` use the same namespace.
-Read scope permits inspection; submission and cancellation require write scope
+listing, job detail, `/logs`, `POST /<id>/cancel` and `POST /<id>/retry` use the same namespace.
+Read scope permits inspection; submission, cancellation and retry require write scope
 and the account's current project write grant. No browser password or helper
 login session is needed.
 
 Task-session read tokens use `/api/task-agent/v1/gpu/jobs` to list and read
-their own session's jobs only; they cannot submit or cancel
+their own session's jobs only; they cannot submit, cancel or retry
 (`403 GPU_WRITE_TOKEN_REQUIRED`). A full-access session submits and cancels
 with its write-scoped `ARK_AGENT_TOKEN` on `/api/agent/v1/gpu/jobs`, which also
 needs the person's current project write grant. The ordinary project API still uses the browser's selected
@@ -436,3 +436,101 @@ Multi-step DAG pipelines can be submitted atomically via
 `POST /api/gpu/workflows` or `POST /api/agent/v1/gpu/workflows` (or by passing
 `steps: [...]` to `POST .../jobs`), with cycle detection and automatic
 cascade-cancel when `depend_policy: "all_ok"`.
+
+## Queue idempotency, single-leader lease, retries & process lifecycle
+
+### Single-leader dispatcher lease & disabling the queue
+
+The queue SQLite database (`~/.ark/gpu_servers.yaml.queue.sqlite3`, opened in
+`WAL` mode) enforces single-leader dispatching across processes and server
+instances:
+
+- **Cross-process lease (`gpu_queue_leases` + `flock`).** Before each
+  `Tick()` / `reap()` / `launch()` round, a dispatcher acquires both an OS-level
+  exclusive `flock` on `<queue_db>.dispatch.lock` and an atomic TTL row lease in
+  the `gpu_queue_leases` table (default 30 s TTL, renewed on each tick, and
+  released on graceful `Queue.Close()`). Standby processes that do not hold the
+  lease skip dispatching, preventing duplicate launches if two servers point at
+  the same queue database.
+- **Disabling the queue for ephemeral servers.** Start ephemeral, CI, smoke-test
+  or benchmark `ark-server` instances with `--no-gpu-queue` on `ark-server serve`
+  or `ARK_GPU_QUEUE_DISABLED=1` (also accepts `true`). When disabled, the
+  background queue dispatcher is not started and the server will not contend on
+  `~/.ark/gpu_servers.yaml.queue.sqlite3`.
+
+### Job & workflow submission idempotency
+
+Submission endpoints (`POST /api/gpu/jobs`, `POST /api/agent/v1/gpu/jobs`,
+`POST /api/gpu/workflows`, `POST /api/agent/v1/gpu/workflows`, and the MCP
+`ark_gpu_submit` tool) support safe client retries without duplicating jobs:
+
+- **`idempotency_key` / `Idempotency-Key` header.** Supply an
+  `idempotency_key` JSON field (alias `client_request_id`, max 128 characters,
+  no control characters) or an `Idempotency-Key` HTTP request header (the JSON
+  field takes precedence when both are sent). Keys are scoped per project and
+  enforced by a unique SQLite index (`gpu_jobs_project_idem_uq`).
+- **Explicit `job_id`.** Single-job submissions may also pass a client-chosen
+  `job_id` matching `^gpu_[A-Za-z0-9_-]{8,64}$`.
+- **Replay vs. conflict.** Repeating a submission with the same key (or
+  `job_id`) and an identical canonical job/workflow specification returns HTTP
+  `200` with `"idempotent_replay": true` and the existing job (or workflow)
+  record without creating a second job. Reusing the same key or `job_id` with a
+  different payload (or a `job_id` owned by another project) returns HTTP `409`
+  with error code `GPU_IDEMPOTENCY_CONFLICT`.
+- **Active-name deduplication (`dedupe_active_name: true`).** Optional boolean
+  on job submission that rejects the request with HTTP `409`
+  (`GPU_ACTIVE_JOB_NAME_CONFLICT`) if the project already has a `queued`,
+  `starting` or `running` job with the same `job` name.
+
+### Dispatch fencing & safe retries
+
+- **Atomic CAS claim & `dispatch_token` fencing.** Claiming a queued job
+  transitions `queued → starting` with an atomic compare-and-swap
+  (`WHERE id=? AND status='queued'`), increments `attempt`, and writes a unique
+  `dispatch_token`. After backend launch completes, the `starting → running`
+  update is fenced by `WHERE id=? AND status='starting' AND dispatch_token=? AND cancel_requested_at IS NULL`.
+  If a concurrent `Cancel()` won the race while launch was in flight, the
+  dispatcher immediately cancels the newly spawned process instead of leaving an
+  orphan or resurrecting the canceled job.
+- **Ambiguous launch reconciliation.** If a shell or worker launch fails due to
+  a transport error, the dispatcher performs a one-shot `Poll()` before marking
+  the job `errored`, adopting the process if it actually started on the target
+  host.
+- **Explicit retry (`POST /api/gpu/jobs/<id>/retry`, `POST /api/agent/v1/gpu/jobs/<id>/retry`).**
+  Jobs may declare `max_retries` (`0..10`, default `0`) at submission time.
+  Only `errored` or `canceled` jobs can be retried (other states return `409
+  GPU_JOB_NOT_RETRYABLE`). Before inserting the linked retry row (`retry_of`,
+  incremented `attempt`), the queue runs `VerifyDeadOrKill`: it polls the
+  backend and, if the previous attempt is still alive, terminates its process
+  group (`SIGTERM → SIGKILL`) and re-polls to confirm exit. If the old instance
+  remains alive or the host/worker is unreachable and cannot be verified dead,
+  retry is refused with `409 GPU_OLD_INSTANCE_ALIVE`. Concurrent active retries
+  for the same source job return `409 GPU_IDEMPOTENCY_CONFLICT`.
+
+### Execution-layer idempotency, orphan PGID cleanup & `wsock` watchdog
+
+- **SSH & local shell backends (`ssh_gpu`, `ssh_exec`, `local_exec`).**
+  Launches serialize per job directory via `flock -w 10` on
+  `<state_dir>/<job_id>/launch.lock`. Before spawning a new `setsid -f` process
+  group, the launcher checks `<state_dir>/<job_id>/pid` and verifies the live
+  process's `/proc/<pid>/environ` contains `ARK_GPU_JOB_ID=<job_id>` (guarding
+  against PID reuse); if already running, it adopts and returns the live
+  PID/PGID. Both `pid` and `status` files are written via atomic temp-file
+  rename. Cancellation kills the full process group (`kill -TERM -<pgid>`,
+  waiting up to 5 s before escalating to `kill -KILL -<pgid>`), verifying
+  `ARK_GPU_JOB_ID` before signaling.
+- **`ark-worker` (`worker_tunnel`) `ComputeSupervisor`.** Launches acquire a
+  per-job mutex and inspect persisted atomic `status.json` plus live process
+  group / `/proc/<pid>/environ` `ARK_GPU_JOB_ID` ownership, making duplicate
+  `job.launch` RPCs idempotent. Both `Cancel()` (default 5 s grace) and
+  post-exit sweeps in `waitManagedJob` / `Poll()` (default 1 s grace) terminate
+  any lingering child processes in the job's process group via
+  `SIGTERM → SIGKILL` escalation so detached workers or DataLoader processes are
+  never orphaned. Timeouts follow the same `SIGTERM → SIGKILL` escalation.
+  Worker reconciliation reports all active jobs plus up to 32 recent terminal
+  jobs (with log tails capped at 4 KiB per job).
+- **Worker WebSocket keepalive & read watchdog (`wsock`).** The worker hub sends
+  WebSocket `Ping` frames every 20 s (`PingInterval`), and both hub and worker
+  client enforce a sliding 65 s read deadline (`ReadTimeout`) refreshed on every
+  incoming frame (including `Pong`), detecting half-open connections promptly
+  and detaching dead worker sessions cleanly.

@@ -2,11 +2,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package modelaccounts
 
-// Remaining quota of Antigravity accounts (providers/antigravity_usage.go):
-// `agy -p /usage --output-format json` in the account's gemini dir (the
-// server's own ~/.gemini for its setup).  It makes no model call.  The
-// answer is kept per account for QuotaTTL; the settings page reads it in
-// the background (EnsureQuota) and asks again on demand (RefreshQuota).
+// Unified provider quota cache, singleflight prober orchestration, anti-rate-limit
+// backoff, summary computation, and local budget fallback (T-0631 / T-0632 / T-0633).
+//
+// Policy A:
+//   - On-demand cached probing (HTTP API TTL 8m, CLI agy TTL 12m)
+//   - Passive real-time stream snapshots (Claude rate_limit_event, Codex token_count)
+//   - Manual refresh with 30s debounce + in-flight singleflight + max 4 concurrent probes
+//   - 429/5xx exponential backoff (5m -> 15m -> 30m -> 60m)
+//   - 404/405 unsupported cached 24h so custom relays are never spammed
+//   - Persistent redacted snapshots in <ARK_PRIVATE_DIR>/model-accounts-quota.json (0600)
 
 import (
 	"bytes"
@@ -22,24 +27,154 @@ import (
 	"arkstudio/go/internal/providers"
 )
 
-// QuotaTTL is how long a quota answer is shown before it is read again.
-const QuotaTTL = 10 * time.Minute
+// Quota TTLs and anti-rate-limit constants.
+const (
+	QuotaTTL            = 10 * time.Minute // legacy alias
+	QuotaHTTPTTL        = 8 * time.Minute
+	QuotaCLITTL         = 12 * time.Minute
+	QuotaUnsupportedTTL = 24 * time.Hour
+	QuotaManualDebounce = 30 * time.Second
 
-const agyUsageTimeout = 45 * time.Second
+	agyUsageTimeout = 45 * time.Second
+)
 
-// Quota is the last quota answer of an account (active poll or passive stream).
-type Quota struct {
-	Limits *pyjson.Object // the rate-limit shape; nil when none
-	Error  string
-	At     time.Time
-	Source string // "poll" | "stream"
+// Unified quota schema enums.
+const (
+	QuotaKindWindow      = "window"
+	QuotaKindCredit      = "credit"
+	QuotaKindBudget      = "budget"
+	QuotaKindUnsupported = "unsupported"
+
+	ProbeStateOK          = "ok"
+	ProbeStateStale       = "stale"
+	ProbeStateRateLimited = "rate_limited"
+	ProbeStateAuthError   = "auth_error"
+	ProbeStateUnsupported = "unsupported"
+	ProbeStateError       = "error"
+
+	QuotaSourcePollCLI     = "poll_cli"
+	QuotaSourcePollAPI     = "poll_api"
+	QuotaSourceStream      = "stream"
+	QuotaSourceRollout     = "rollout"
+	QuotaSourceLocalBudget = "local_budget"
+
+	QuotaHealthOK        = "ok"
+	QuotaHealthWarn      = "warn"
+	QuotaHealthLow       = "low"
+	QuotaHealthExhausted = "exhausted"
+	QuotaHealthUnknown   = "unknown"
+)
+
+var quotaBackoffSchedule = []time.Duration{
+	5 * time.Minute,
+	15 * time.Minute,
+	30 * time.Minute,
+	60 * time.Minute,
 }
+
+// CreditQuota is the remaining balance/credit of an API-key provider or relay.
+type CreditQuota struct {
+	Currency  string   `json:"currency,omitempty"`
+	Remaining *float64 `json:"remaining,omitempty"`
+	Total     *float64 `json:"total,omitempty"`
+	Used      *float64 `json:"used,omitempty"`
+	Unlimited bool     `json:"unlimited,omitempty"`
+	ExpiresAt string   `json:"expires_at,omitempty"`
+}
+
+// Public returns the JSON representation of CreditQuota.
+func (c *CreditQuota) Public() any {
+	if c == nil {
+		return nil
+	}
+	out := pyjson.NewObject("currency", c.Currency, "unlimited", c.Unlimited, "expires_at", c.ExpiresAt)
+	if c.Remaining != nil {
+		out.Set("remaining", *c.Remaining)
+	}
+	if c.Total != nil {
+		out.Set("total", *c.Total)
+	}
+	if c.Used != nil {
+		out.Set("used", *c.Used)
+	}
+	return out
+}
+
+// QuotaCaps describes whether and how an account's quota can be observed.
+type QuotaCaps struct {
+	CanRefresh bool   `json:"can_refresh"`
+	Mode       string `json:"mode"` // "upstream" | "passive" | "budget_only"
+}
+
+// Public returns the JSON representation of QuotaCaps.
+func (c QuotaCaps) Public() *pyjson.Object {
+	mode := c.Mode
+	if mode == "" {
+		mode = "passive"
+	}
+	return pyjson.NewObject("can_refresh", c.CanRefresh, "mode", mode)
+}
+
+// QuotaSummary is the compact, redacted quota badge exposed on account rows and presets.
+type QuotaSummary struct {
+	Health              string   `json:"health"`
+	ShortLabel          string   `json:"short_label"`
+	MinRemainingPercent *float64 `json:"min_remaining_percent,omitempty"`
+}
+
+// Public returns the JSON representation of QuotaSummary.
+func (s QuotaSummary) Public() *pyjson.Object {
+	health := s.Health
+	if health == "" {
+		health = QuotaHealthUnknown
+	}
+	out := pyjson.NewObject("health", health, "short_label", s.ShortLabel)
+	if s.MinRemainingPercent != nil {
+		out.Set("min_remaining_percent", *s.MinRemainingPercent)
+	}
+	return out
+}
+
+// Quota is the last quota answer of an account (active poll, passive stream, or local budget).
+type Quota struct {
+	Kind       string
+	Limits     *pyjson.Object // backward-compatible rate-limit shape; nil when none
+	Credit     *CreditQuota
+	Budget     *BudgetQuota
+	ProbeState string
+	Error      string
+	At         time.Time
+	Source     string // "poll_cli" | "poll_api" | "stream" | "rollout" | "local_budget"
+	NextAfter  time.Time
+	Failures   int
+	Stale      bool
+}
+
+type quotaFlight struct {
+	done chan struct{}
+	res  Quota
+}
+
+var quotaProbeSem = make(chan struct{}, 4)
 
 var quotaCache = struct {
 	sync.Mutex
-	m       map[string]Quota
-	pending map[string]bool
-}{m: map[string]Quota{}, pending: map[string]bool{}}
+	m          map[string]Quota
+	inflight   map[string]*quotaFlight
+	loadedPath string
+}{
+	m:        map[string]Quota{},
+	inflight: map[string]*quotaFlight{},
+}
+
+// ResetQuotaCache clears in-memory quota state (for tests).
+func ResetQuotaCache() {
+	quotaCache.Lock()
+	quotaCache.m = map[string]Quota{}
+	quotaCache.inflight = map[string]*quotaFlight{}
+	quotaCache.loadedPath = ""
+	quotaCache.Unlock()
+}
 
 // AgyUsage runs `agy -p /usage` with the gemini dir (""= the server's own)
 // and the proxy (tests replace it).
@@ -95,116 +230,359 @@ var AgyUsage = func(dir, proxy string, direct bool) ([]byte, string) {
 	if msg == "" {
 		msg = "agy reported no quota."
 	}
-	return nil, shortText(msg)
+	return nil, sanitizeQuotaError(msg)
 }
 
 // QuotaKey is the cache key of an account, or of the server's own setup
 // of harness (id "" or AccountServer).
 func QuotaKey(harness, id string) string { return CooldownKey(harness, id) }
 
+// QuotaCapabilities reports whether and how ARK can monitor an account's quota.
+func QuotaCapabilities(a Account) QuotaCaps {
+	if _, caps, ok := matchQuotaProber(a); ok {
+		return caps
+	}
+	if a.Budget != nil && a.Budget.LimitTokens > 0 {
+		return QuotaCaps{CanRefresh: false, Mode: "budget_only"}
+	}
+	return QuotaCaps{CanRefresh: false, Mode: "passive"}
+}
+
+// HasQuota reports whether ARK can actively refresh the remaining quota of a.
+func HasQuota(a Account) bool {
+	return QuotaCapabilities(a).CanRefresh
+}
+
 // CachedQuota is the last answer for key (ok false: never read).
 func CachedQuota(key string) (Quota, bool) {
 	quotaCache.Lock()
 	defer quotaCache.Unlock()
+	loadPersistedQuotasLocked()
 	q, ok := quotaCache.m[key]
 	return q, ok
 }
 
-// RefreshQuota reads the quota of a gemini dir now and keeps it.
+// RefreshQuota reads the Antigravity quota of a gemini dir now and keeps it.
+// Retained for backward compatibility with direct Antigravity callers/tests.
 func RefreshQuota(key, dir, proxy string, direct bool) Quota {
-	out, msg := AgyUsage(dir, proxy, direct)
-	q := Quota{At: Now()}
-	if len(out) > 0 {
-		q.Limits = providers.AntigravityUsage(out, q.At)
+	a := Account{
+		ID:        key,
+		Harness:   HarnessAntigravity,
+		Method:    MethodSubscription,
+		ConfigDir: dir,
 	}
-	if q.Limits == nil {
-		if msg == "" {
-			msg = "agy reported no quota."
-		}
-		q.Error = msg
+	if dir == "" {
+		a.Host = true
 	}
-	quotaCache.Lock()
-	quotaCache.m[key] = q
-	quotaCache.Unlock()
-	if q.Limits != nil {
-		noteQuotaWindows(key, q.Limits)
-	}
-	return q
+	return runQuotaProbe(agyQuotaProber{}, QuotaProbeInput{
+		Acct:   a,
+		Key:    key,
+		Proxy:  proxy,
+		Direct: direct,
+	}, true)
 }
 
-// noteQuotaWindows starts a cooldown when a window is used up (remaining <= 0,
-// used >= 100, or status == "rejected").
+// RefreshAccountQuota probes an account's upstream quota with singleflight,
+// concurrency cap (max 4), 30s manual debounce, backoff, and AUD-04 enforcement.
+func RefreshAccountQuota(d Data, a Account, root string, getenv func(string) string) (Quota, bool) {
+	prober, _, ok := matchQuotaProber(a)
+	if !ok {
+		return Quota{}, false
+	}
+	// AUD-04 defense in depth: personal accounts NEVER consult server env vars.
+	if a.EffectiveScope() == ScopePersonal {
+		getenv = func(string) string { return "" }
+	}
+	key := QuotaKey(a.Harness, a.ID)
+	q := runQuotaProbe(prober, QuotaProbeInput{
+		Data:   d,
+		Acct:   a,
+		Key:    key,
+		Root:   root,
+		Proxy:  EffectiveProxy(d, a),
+		Direct: a.Proxy == ProxyDirect,
+		Getenv: getenv,
+	}, true)
+	return q, true
+}
+
+// EnsureAccountQuota triggers a non-blocking background probe when an account's
+// cached quota is missing, stale, or past TTL and not in backoff / unsupported cache.
+func EnsureAccountQuota(d Data, a Account, root string, getenv func(string) string) {
+	prober, _, ok := matchQuotaProber(a)
+	if !ok {
+		return
+	}
+	if a.EffectiveScope() == ScopePersonal {
+		getenv = func(string) string { return "" }
+	}
+	key := QuotaKey(a.Harness, a.ID)
+	now := Now()
+	quotaCache.Lock()
+	loadPersistedQuotasLocked()
+	prev, had := quotaCache.m[key]
+	if _, busy := quotaCache.inflight[key]; busy {
+		quotaCache.Unlock()
+		return
+	}
+	if had {
+		if !prev.NextAfter.IsZero() && now.Before(prev.NextAfter) {
+			quotaCache.Unlock()
+			return
+		}
+		if !prev.Stale && !prev.At.IsZero() && now.Sub(prev.At) < prober.TTL() {
+			quotaCache.Unlock()
+			return
+		}
+	}
+	quotaCache.Unlock()
+
+	go runQuotaProbe(prober, QuotaProbeInput{
+		Data:   d,
+		Acct:   a,
+		Key:    key,
+		Root:   root,
+		Proxy:  EffectiveProxy(d, a),
+		Direct: a.Proxy == ProxyDirect,
+		Getenv: getenv,
+	}, false)
+}
+
+// EnsureQuota reads Antigravity quota in the background when older than TTL.
+func EnsureQuota(key, dir, proxy string, direct bool) {
+	a := Account{
+		ID:        key,
+		Harness:   HarnessAntigravity,
+		Method:    MethodSubscription,
+		ConfigDir: dir,
+	}
+	if dir == "" {
+		a.Host = true
+	}
+	now := Now()
+	quotaCache.Lock()
+	loadPersistedQuotasLocked()
+	prev, had := quotaCache.m[key]
+	if _, busy := quotaCache.inflight[key]; busy {
+		quotaCache.Unlock()
+		return
+	}
+	if had && !prev.Stale && now.Sub(prev.At) < QuotaCLITTL {
+		quotaCache.Unlock()
+		return
+	}
+	quotaCache.Unlock()
+	go runQuotaProbe(agyQuotaProber{}, QuotaProbeInput{
+		Acct:   a,
+		Key:    key,
+		Proxy:  proxy,
+		Direct: direct,
+	}, false)
+}
+
+func runQuotaProbe(prober QuotaProber, in QuotaProbeInput, manual bool) Quota {
+	now := Now()
+	quotaCache.Lock()
+	loadPersistedQuotasLocked()
+	prev, had := quotaCache.m[in.Key]
+	// Manual refresh debounce (30s): avoid upstream spam while allowing immediate refresh of stale/disk entries.
+	if manual && had && !prev.Stale && !prev.At.IsZero() && now.Sub(prev.At) < QuotaManualDebounce &&
+		prev.ProbeState == ProbeStateOK {
+		quotaCache.Unlock()
+		return prev
+	}
+	if !manual && had {
+		if !prev.NextAfter.IsZero() && now.Before(prev.NextAfter) {
+			quotaCache.Unlock()
+			return prev
+		}
+		if !prev.Stale && !prev.At.IsZero() && now.Sub(prev.At) < prober.TTL() {
+			quotaCache.Unlock()
+			return prev
+		}
+	}
+	if f, busy := quotaCache.inflight[in.Key]; busy {
+		quotaCache.Unlock()
+		<-f.done
+		return f.res
+	}
+	flight := &quotaFlight{done: make(chan struct{})}
+	quotaCache.inflight[in.Key] = flight
+	in.Prev = prev
+	in.HasPrv = had
+	quotaCache.Unlock()
+
+	completed := false
+	defer func() {
+		if !completed {
+			quotaCache.Lock()
+			if quotaCache.inflight[in.Key] == flight {
+				delete(quotaCache.inflight, in.Key)
+			}
+			quotaCache.Unlock()
+			close(flight.done)
+		}
+	}()
+
+	res := func() Quota {
+		quotaProbeSem <- struct{}{}
+		defer func() { <-quotaProbeSem }()
+		return prober.Probe(in)
+	}()
+
+	resAt := res.At
+	if resAt.IsZero() {
+		resAt = Now()
+		res.At = resAt
+	}
+	switch res.ProbeState {
+	case ProbeStateOK:
+		res.Failures = 0
+		res.NextAfter = resAt.Add(prober.TTL())
+		res.Stale = false
+	case ProbeStateUnsupported:
+		res.Kind = QuotaKindUnsupported
+		res.Failures = 0
+		res.NextAfter = resAt.Add(QuotaUnsupportedTTL)
+		res.Stale = false
+	case ProbeStateRateLimited, ProbeStateError:
+		failures := 1
+		if had {
+			failures = prev.Failures + 1
+		}
+		res.Failures = failures
+		idx := failures - 1
+		if idx >= len(quotaBackoffSchedule) {
+			idx = len(quotaBackoffSchedule) - 1
+		}
+		res.NextAfter = resAt.Add(quotaBackoffSchedule[idx])
+	case ProbeStateAuthError:
+		res.Failures = 1
+		res.NextAfter = resAt.Add(quotaBackoffSchedule[0])
+	}
+
+	quotaCache.Lock()
+	quotaCache.m[in.Key] = res
+	flight.res = res
+	delete(quotaCache.inflight, in.Key)
+	path, raw := snapshotPersistedQuotasLocked()
+	quotaCache.Unlock()
+	completed = true
+	close(flight.done)
+
+	writePersistedQuotas(path, raw)
+	if res.Limits != nil {
+		noteQuotaWindows(in.Key, res.Limits)
+	}
+	return res
+}
+
+// noteQuotaWindows starts an account-wide cooldown only when every independent
+// model group is exhausted (remaining <= 0 or used >= 100; or status ==
+// "rejected" on a single-group account). When at least one model group still
+// has remaining quota, any stale cooldown is cleared so healthy groups stay
+// usable (T-0651).
 func noteQuotaWindows(key string, limits *pyjson.Object) {
-	var until time.Time
 	rejected := strings.EqualFold(pyjson.Str(limits.Value("status")), "rejected")
 	windows, _ := limits.Value("windows").([]any)
+	type groupState struct {
+		exhausted            bool
+		latestExhaustedReset time.Time
+		latestReset          time.Time
+	}
+	groups := map[string]*groupState{}
 	for _, raw := range windows {
 		w, ok := raw.(*pyjson.Object)
-		if !ok {
+		if !ok || w == nil {
 			continue
 		}
-		exhausted := rejected
+		g := strings.TrimSpace(pyjson.Str(w.Value("group")))
+		st := groups[g]
+		if st == nil {
+			st = &groupState{}
+			groups[g] = st
+		}
+		winExhausted := false
 		if rem, ok := w.Value("remaining_percent").(float64); ok && rem <= 0 {
-			exhausted = true
+			winExhausted = true
 		}
 		if used, ok := w.Value("used_percent").(float64); ok && used >= 100 {
-			exhausted = true
+			winExhausted = true
 		}
-		if !exhausted {
-			continue
+		var resetAt time.Time
+		if rawReset := strings.TrimSpace(pyjson.Str(w.Value("resets_at"))); rawReset != "" {
+			if t, err := time.Parse(time.RFC3339Nano, rawReset); err == nil {
+				resetAt = t
+			}
 		}
-		if t, err := time.Parse(time.RFC3339, pyjson.Str(w.Value("resets_at"))); err == nil && t.After(until) {
-			until = t
+		if !resetAt.IsZero() && resetAt.After(st.latestReset) {
+			st.latestReset = resetAt
 		}
+		if winExhausted {
+			st.exhausted = true
+			if !resetAt.IsZero() && resetAt.After(st.latestExhaustedReset) {
+				st.latestExhaustedReset = resetAt
+			}
+		}
+	}
+	if len(groups) == 0 {
+		return
+	}
+	var until time.Time
+	accountExhausted := false
+	if len(groups) > 1 {
+		allExhausted := true
+		for _, st := range groups {
+			if !st.exhausted {
+				allExhausted = false
+				break
+			}
+			t := st.latestExhaustedReset
+			if !t.IsZero() && (until.IsZero() || t.Before(until)) {
+				until = t
+			}
+		}
+		accountExhausted = allExhausted
+	} else {
+		for _, st := range groups {
+			if st.exhausted || rejected {
+				accountExhausted = true
+				until = st.latestExhaustedReset
+				if until.IsZero() && rejected {
+					until = st.latestReset
+				}
+			}
+		}
+	}
+	if !accountExhausted {
+		NoteCooldown(key, time.Time{})
+		return
 	}
 	if !until.IsZero() && until.After(Now()) {
 		NoteCooldown(key, until)
 	}
 }
 
-// EnsureQuota reads the quota in the background when it is older than
-// QuotaTTL (one read per key at a time).
-func EnsureQuota(key, dir, proxy string, direct bool) {
-	quotaCache.Lock()
-	q, ok := quotaCache.m[key]
-	if (ok && Now().Sub(q.At) < QuotaTTL) || quotaCache.pending[key] {
-		quotaCache.Unlock()
-		return
-	}
-	quotaCache.pending[key] = true
-	quotaCache.Unlock()
-	go func() {
-		defer func() {
-			quotaCache.Lock()
-			delete(quotaCache.pending, key)
-			quotaCache.Unlock()
-		}()
-		RefreshQuota(key, dir, proxy, direct)
-	}()
-}
-
-// ForgetQuota drops the answer of key.
+// ForgetQuota drops the answer of key from memory and persistent cache.
 func ForgetQuota(key string) {
 	quotaCache.Lock()
+	loadPersistedQuotasLocked()
 	delete(quotaCache.m, key)
+	path, raw := snapshotPersistedQuotasLocked()
 	quotaCache.Unlock()
-}
-
-// HasQuota reports an account whose remaining quota ARK can read: an
-// Antigravity sign-in (an API key has no account quota).
-func HasQuota(a Account) bool {
-	return a.Harness == HarnessAntigravity && a.Subscription()
+	writePersistedQuotas(path, raw)
 }
 
 // RecordStreamQuota passively caches a rate-limit snapshot observed on a live
-// Claude/Codex session stream without making any extra probe request, and
-// immediately notes cooldowns when a window hits 0% remaining or rejected status.
+// Claude/Codex session stream without making any extra probe request, merging
+// multiple windows of the same provider (e.g., Claude five_hour + seven_day)
+// and immediately noting cooldowns when a window hits 0% remaining or rejected status.
 func RecordStreamQuota(key string, limits *pyjson.Object, source string) bool {
 	if key == "" || limits == nil {
 		return false
 	}
 	if source == "" {
-		source = "stream"
+		source = QuotaSourceStream
 	}
 	obsAt := Now()
 	if rawAt := pyjson.Str(limits.Value("at")); rawAt != "" {
@@ -213,47 +591,46 @@ func RecordStreamQuota(key string, limits *pyjson.Object, source string) bool {
 		}
 	}
 	copied := limits.Copy()
-	copied.Set("live_stream", source == "stream")
+	copied.Set("live_stream", source == QuotaSourceStream)
 	copied.Set("delivery", source)
 
 	quotaCache.Lock()
+	loadPersistedQuotasLocked()
 	prev, had := quotaCache.m[key]
 	if had && prev.Limits != nil && prev.At.After(obsAt) {
 		quotaCache.Unlock()
 		return false
 	}
-	quotaCache.m[key] = Quota{Limits: copied, At: obsAt, Source: source}
+	merged := copied
+	if had && prev.Limits != nil {
+		merged = providers.MergeRateLimits(prev.Limits, copied)
+		merged.Set("live_stream", source == QuotaSourceStream)
+		merged.Set("delivery", source)
+	}
+	quotaCache.m[key] = Quota{
+		Kind:       QuotaKindWindow,
+		Limits:     merged,
+		ProbeState: ProbeStateOK,
+		At:         obsAt,
+		Source:     source,
+	}
+	path, raw := snapshotPersistedQuotasLocked()
 	quotaCache.Unlock()
 
-	noteQuotaWindows(key, copied)
+	writePersistedQuotas(path, raw)
+	noteQuotaWindows(key, merged)
 	return true
 }
 
 // NewestQuotaLimits merges an existing disk/log rate_limits snapshot with any
-// fresher passively-observed live stream snapshot cached for key.
+// fresher passively-observed live stream or active probe snapshot cached for key.
 func NewestQuotaLimits(existing *pyjson.Object, key string) *pyjson.Object {
 	q, ok := CachedQuota(key)
 	if !ok || q.Limits == nil {
 		return existing
 	}
-	if existing == nil || pyjson.Str(q.Limits.Value("at")) >= pyjson.Str(existing.Value("at")) {
+	if existing == nil {
 		return q.Limits
 	}
-	return existing
-}
-
-// QuotaPublic is the JSON of a quota answer (nil when never read).
-func QuotaPublic(q Quota, ok bool) any {
-	if !ok {
-		return nil
-	}
-	var limits any
-	if q.Limits != nil {
-		limits = q.Limits
-	}
-	src := q.Source
-	if src == "" {
-		src = "poll"
-	}
-	return pyjson.NewObject("limits", limits, "error", q.Error, "at", q.At.UTC().Format(time.RFC3339), "source", src)
+	return providers.MergeRateLimits(existing, q.Limits)
 }

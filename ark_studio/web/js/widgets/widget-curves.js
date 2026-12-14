@@ -310,6 +310,7 @@ export function attachCurveHover({
 export function buildCurveCanvas({
   ctx,
   series,
+  legendSeries = null,
   totals,
   bucketsMeta = [],
   bucketMin = null,
@@ -326,7 +327,7 @@ export function buildCurveCanvas({
   agentBoardMenuItems = null,
 }) {
   const seriesVals = series.flatMap((s) => s.buckets || []);
-  const rawPeak = Math.max(0, ...(showTotalRef && series.length > 1 ? totals : []), ...seriesVals);
+  const rawPeak = Math.max(0, ...(showTotalRef && (series.length > 1 || (Array.isArray(legendSeries) && legendSeries.length > 1)) ? totals : []), ...seriesVals);
   const yScale = curveYAxisTicks(rawPeak, { tight: true });
   const scaleMax = yScale.scaleMax;
 
@@ -340,15 +341,16 @@ export function buildCurveCanvas({
 
   const applyHoverClasses = () => {
     if (!hostEl) return;
-    hostEl.classList.toggle("is-hovering", Boolean(hoveredId));
+    const hasPlotted = Boolean(hoveredId && seriesEls.has(hoveredId));
+    hostEl.classList.toggle("is-hovering", hasPlotted);
     for (const [sid, els] of seriesEls.entries()) {
-      const on = sid === hoveredId;
+      const on = hasPlotted && sid === hoveredId;
       for (const el of els) el.classList?.toggle?.("is-active", on);
-      const chipEl = chipEls.get(sid);
-      if (chipEl) {
-        chipEl.classList?.toggle?.("is-active", on);
-        if (touchCurve) chipEl.setAttribute("aria-pressed", String(on));
-      }
+    }
+    for (const [sid, chipEl] of chipEls.entries()) {
+      const on = hasPlotted && sid === hoveredId;
+      chipEl.classList?.toggle?.("is-active", on);
+      if (touchCurve) chipEl.setAttribute("aria-pressed", String(on));
     }
   };
 
@@ -384,7 +386,7 @@ export function buildCurveCanvas({
       for (const el of buildAxisGridElements({ w, hgt, pad, yScale, xTicks, showGrid })) {
         targetSvg.appendChild(el);
       }
-      if (showTotalRef && series.length > 1) {
+      if (showTotalRef && (series.length > 1 || (Array.isArray(legendSeries) && legendSeries.length > 1))) {
         const totalRef = buildCurvePath(totals, pathOpts);
         if (totalRef.line) {
           targetSvg.appendChild(svgEl("path", { class: "hw-curve-line total-ref", d: totalRef.line }));
@@ -472,17 +474,19 @@ export function buildCurveCanvas({
     });
   }
 
-  const legend = h("div", { class: "hw-chart-legend" }, series.map((s, idx) => {
+  const legendItems = Array.isArray(legendSeries) && legendSeries.length ? legendSeries : series;
+  const legend = h("div", { class: "hw-chart-legend" }, legendItems.map((s, idx) => {
     const color = sessionSeriesColor(s.color_index ?? idx);
+    const plotted = seriesEls.has(s.id);
     const chipProps = {
-      class: "hw-legend-chip",
+      class: `hw-legend-chip${plotted ? "" : " is-legend-only"}`,
       type: "button",
-      dataset: { sessionId: s.id, colorIndex: String(s.color_index ?? idx) },
+      dataset: { sessionId: s.id, colorIndex: String(s.color_index ?? idx), state: String(s.state || "idle").toLowerCase() },
       style: { "--series-color": color },
       title: `${s.project_name ? `[${s.project_name}] ` : ""}${s.title || s.id} · ${fmtTokens(s.tokens_1h)}`,
       onclick: (e) => {
         e?.stopPropagation?.();
-        if (touchCurve && pinnedId !== s.id) {
+        if (touchCurve && plotted && pinnedId !== s.id) {
           pinnedId = s.id;
           setHovered(s.id);
           return;
@@ -495,7 +499,7 @@ export function buildCurveCanvas({
     };
     if (touchCurve) {
       chipProps["aria-pressed"] = "false";
-    } else {
+    } else if (plotted) {
       chipProps.onmouseenter = () => setHovered(s.id);
       chipProps.onmouseleave = () => setHovered(null);
       chipProps.onfocus = () => setHovered(s.id);

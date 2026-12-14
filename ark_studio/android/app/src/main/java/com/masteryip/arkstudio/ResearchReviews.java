@@ -12,6 +12,7 @@ import android.widget.*;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.NeedsCards;
+import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.ui.*;
 
 import org.json.*;
@@ -161,7 +162,7 @@ final class ResearchReviews {
     private static void history(ResearchActivity a) {
         List<JSONObject> list = rows(a.data.optJSONArray("items"));
         list.addAll(rows(a.notices == null ? null : a.notices.optJSONArray("items")));
-        list.sort(Comparator.comparing(ResearchReviews::timestamp).reversed());
+        list.sort(Comparator.comparingLong((JSONObject o) -> SimpleFeedModel.parseTimestampMs(timestamp(o))).reversed());
         LinearLayout filter = a.strip();
         String[] kinds = {"", "review", "decision", "reply", "assigned"};
         int[] labels = {
@@ -212,10 +213,11 @@ final class ResearchReviews {
             });
             filter.addView(btn, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 2, 4, 2));
         }
-        list.removeIf(
-                u ->
-                        !matches(u, a.query)
-                                || (!a.historyKind.isEmpty() && !a.historyKind.equals(kind(u))));
+        List<JSONObject> filtered = new ArrayList<>();
+        for (JSONObject u : list) {
+            if (matches(u, a.query) && (a.historyKind.isEmpty() || a.historyKind.equals(kind(u)))) filtered.add(u);
+        }
+        list = filtered;
         a.clamp(list.size());
         for (int i = a.offset; i < Math.min(list.size(), a.offset + ResearchActivity.PAGE); i++) {
             JSONObject item = list.get(i);
@@ -241,8 +243,10 @@ final class ResearchReviews {
             if (!text(item, "who_label").isEmpty())
                 row.addView(Ui.small(a, text(item, "who_label")));
             if (!text(item, "body").isEmpty()) row.addView(Ui.body(a, text(item, "body")));
-            if (!text(item, "uid").isEmpty()) {
-                Ui.clickable(row, v -> a.unit(item));
+            String uid = text(item, "uid");
+            if (!uid.isEmpty()) {
+                long cid = "reply".equals(kind(item)) ? com.masteryip.arkstudio.model.SimpleCommentModel.extractCommentId(item, "") : -1L;
+                Ui.clickable(row, Async.startClick(a, cid > 0 ? NodeActivity.intentForComment(a, uid, cid) : NodeActivity.intent(a, uid)));
                 NodeMenu.attach(a, row, item);
             }
             a.content.addView(row);
@@ -251,6 +255,12 @@ final class ResearchReviews {
     }
 
     private static String timestamp(JSONObject item) {
+        if (!text(item, "outcome_at").isEmpty()) return text(item, "outcome_at");
+        if (!text(item, "action_at").isEmpty()) return text(item, "action_at");
+        if (!text(item, "kind").isEmpty()) {
+            return SimpleFeedModel.resolveHistoryNoticeTimestamp(
+                    text(item, "state"), text(item, "at"), text(item, "since"), text(item, "updated_at"));
+        }
         for (String key : new String[] {"at", "since", "updated_at"})
             if (!text(item, key).isEmpty()) return text(item, key);
         return "";

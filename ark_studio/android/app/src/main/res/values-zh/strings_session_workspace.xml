@@ -20,7 +20,6 @@
     <string name="session_provider">选择智能体服务</string>
     <string name="session_new">新建会话</string>
     <string name="session_approvals">权限与审批</string>
-    <string name="session_logs">进程日志</string>
     <string name="session_rename">重命名会话</string>
     <string name="session_fork">分支会话</string>
     <string name="session_relaunch">重新启动会话</string>
@@ -31,14 +30,12 @@
     <string name="session_down">下移</string>
     <string name="session_remove">移除消息</string>
     <string name="session_always">始终允许此规则</string>
-    <string name="session_next">下一页</string>
     <string name="session_attach_unit">按 ID 附加节点</string>
     <string name="session_attach_file">附加会话文件</string>
     <string name="session_attach_text">附加文本摘录</string>
     <string name="session_image">选择设备上的图片</string>
     <string name="session_image_limit">最多选择六张受支持的图片，每张最大 8 MiB。</string>
     <string name="session_attach_invalid">无法读取附件。</string>
-    <string name="session_info">会话详情</string>
     <string name="session_private">设为私有</string>
     <string name="session_share">共享给项目</string>
     <string name="session_delete_history">删除历史会话</string>

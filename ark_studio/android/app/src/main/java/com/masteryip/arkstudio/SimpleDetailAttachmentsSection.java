@@ -418,7 +418,7 @@ final class SimpleDetailAttachmentsSection {
                 }
             };
 
-            Ui.clickable(row, v -> openRunnable.run());
+            Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(openRunnable));
             MediaMenu.attach(host, row, info.absUrl, info.downloadCaption, info.resolvedKind,
                     info.mediaRef, true, openRunnable, null, projScope);
 

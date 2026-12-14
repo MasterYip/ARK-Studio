@@ -4,11 +4,7 @@
     <string name="picker_all_projects_sub">全量统计所有工程的待办、会话、GPU 与设备</string>
     <string name="picker_choose_for_map">选择工程查看地图</string>
     <string name="picker_choose_target">选择目标工程</string>
-    <string name="picker_mine">我创建的</string>
     <string name="picker_current">当前</string>
-    <string name="picker_creator">%s 创建</string>
-    <string name="picker_updater">%s 更新</string>
-    <string name="picker_reviews">%1$d 条新消息 · %2$d 项待审</string>
     <string name="picker_hidden">已隐藏</string>
     <string name="picker_archived">已归档</string>
     <string name="picker_options">%s 的选项</string>
@@ -21,7 +17,6 @@
     <string name="global_search">搜索工程</string>
     <string name="new_unit">新建节点</string>
     <string name="menu_export">导出工程</string>
-    <string name="menu_theme">切换主题</string>
     <string name="menu_language">English</string>
     <string name="distribution">分发</string>
     <string name="field_title">标题</string>
@@ -59,10 +54,6 @@
     <string name="inbox_remove">删除条目</string>
     <string name="inbox_sort">请求分拣</string>
     <string-array name="inbox_groups"><item>待处理</item><item>已归档</item><item>已拒绝</item></string-array>
-    <string name="graph_orbit">三维图 · 拖动旋转，双指缩放</string>
-    <string name="resource_count">%d 项资源</string>
-    <string name="resource_private">位置已隐藏</string>
-    <string name="resource_connections">设备连接</string>
     <string name="route_unknown">未识别的工作区链接 · %s</string>
     <string name="project_invitation">工程邀请</string>
     <string name="invite_state">邀请状态 · %s</string>

@@ -54,6 +54,7 @@ var (
 		"antigravity":                true,
 		"gemini":                     true,
 		"dsh":                        true,
+		"opencode":                   true,
 		"ark-server":                 true,
 		"gopls":                      true,
 		"rust-analyzer":              true,

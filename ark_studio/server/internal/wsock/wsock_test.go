@@ -6,11 +6,13 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -152,5 +154,86 @@ func TestRejectsUnmaskedAndPlainGET(t *testing.T) {
 	nc.Write([]byte{0x82, 0x01, 'x'}) // unmasked
 	if op, data := readServerFrame(t, r); op != opClose || binary.BigEndian.Uint16(data) != CloseProtocol {
 		t.Fatalf("unmasked: %d %v", op, data)
+	}
+}
+
+func TestReadTimeoutRenewedByPongAndExpiresOnSilence(t *testing.T) {
+	// 1. Pongs invoke SetPongHandler and renew ReadTimeout past the initial deadline.
+	var pongCount atomic.Int32
+	gotMsg := make(chan string, 1)
+	readErrCh := make(chan error, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := Accept(w, r)
+		if err != nil {
+			return
+		}
+		defer c.Close(CloseNormal, "") //nolint:errcheck
+		c.SetReadTimeout(120 * time.Millisecond)
+		c.SetPongHandler(func() {
+			pongCount.Add(1)
+			c.TouchReadDeadline()
+		})
+		op, data, err := c.ReadMessage()
+		if err != nil {
+			readErrCh <- err
+			return
+		}
+		if op == OpText {
+			gotMsg <- string(data)
+		}
+	}))
+	defer srv.Close()
+
+	nc, _ := dial(t, srv.URL)
+	for i := 0; i < 6; i++ {
+		time.Sleep(45 * time.Millisecond)
+		if _, err := nc.Write(clientFrame(true, opPong, nil)); err != nil {
+			t.Fatalf("write pong %d: %v", i, err)
+		}
+	}
+	if _, err := nc.Write(clientFrame(true, OpText, []byte("still-alive"))); err != nil {
+		t.Fatalf("write text: %v", err)
+	}
+	select {
+	case msg := <-gotMsg:
+		if msg != "still-alive" {
+			t.Fatalf("unexpected message %q", msg)
+		}
+	case err := <-readErrCh:
+		t.Fatalf("ReadMessage failed despite pongs: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for message")
+	}
+	if got := pongCount.Load(); got < 4 {
+		t.Fatalf("expected pong handler invoked >=4 times, got %d", got)
+	}
+
+	// 2. Silent peer hits ReadTimeout promptly.
+	timeoutErrCh := make(chan error, 1)
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := Accept(w, r)
+		if err != nil {
+			return
+		}
+		defer c.Close(CloseNormal, "") //nolint:errcheck
+		c.SetReadTimeout(100 * time.Millisecond)
+		_, _, err = c.ReadMessage()
+		timeoutErrCh <- err
+	}))
+	defer srv2.Close()
+
+	nc2, _ := dial(t, srv2.URL)
+	defer nc2.Close()
+	select {
+	case err := <-timeoutErrCh:
+		if err == nil {
+			t.Fatal("expected read timeout error from silent peer, got nil")
+		}
+		var netErr net.Error
+		if !errors.As(err, &netErr) || !netErr.Timeout() {
+			t.Fatalf("expected timeout net.Error, got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("silent peer did not hit ReadTimeout")
 	}
 }

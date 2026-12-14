@@ -5,8 +5,9 @@ package sessions
 // Model accounts (D-0064, internal/modelaccounts): the account a session
 // runs with (every harness with accounts: Codex, Claude Code, Gemini CLI,
 // OpenCode, Cursor, DSH).  The launch request names one
-// (body.model_account: an account id, "" = the project's default for the
-// platform, AccountServer = the server's own setup); the session keeps it
+// (body.model_account: an account id, "" = the member's personal default,
+// else the project's, AccountServer = the server's own setup, which a sign-in
+// harness maps to its account entry); the session keeps it
 // for every later turn (meta.model_account, model_account_label), so a
 // resumed or forked conversation finds its history in the same Codex home.
 // Each process start resolves the account again, so a revoked permission,
@@ -53,9 +54,51 @@ func isolatedActor(h *Hooks, actor string) bool {
 	return err == nil && strings.TrimSpace(account) != ""
 }
 
+// overrideProjectEnabled reports whether project settings allow this platform.
+func overrideProjectEnabled(override *pyjson.Object) bool {
+	if v, ok := override.Get("project_enabled"); ok && v != nil {
+		return pyjson.Truthy(v)
+	}
+	if v, ok := override.Get("enabled"); ok && v == false && pyjson.Str(override.Value("disabled_by")) == "project" {
+		return false
+	}
+	return true
+}
+
+// overridePersonalDisabled reports whether personal settings explicitly switched off this platform.
+func overridePersonalDisabled(override *pyjson.Object) bool {
+	if v, ok := override.Get("personal_disabled"); ok && v != nil {
+		return pyjson.Truthy(v)
+	}
+	if v, ok := override.Get("enabled"); ok && v == false && pyjson.Str(override.Value("disabled_by")) != "project" {
+		return true
+	}
+	return false
+}
+
 // startAccount resolves the account of a new session ("" id: none).
 func (m *Manager) startAccount(h *Hooks, actor, platform, requested string) (*modelaccounts.Launch, error) {
 	requested = strings.TrimSpace(requested)
+	override := objOr(AgentOverrides(h, actor).Value(platform))
+	if overridePersonalDisabled(override) {
+		return nil, serr("this agent is disabled in your personal settings", 403, "AGENT_DISABLED_PERSONAL")
+	}
+	if !overrideProjectEnabled(override) {
+		if !accountPlatform(platform) {
+			return nil, serr("this agent is disabled in project settings", 403, "AGENT_DISABLED_PROJECT")
+		}
+		if h == nil || h.ModelAccount == nil || requested == "" || requested == AccountServer {
+			return nil, serr("this agent is disabled in project settings; choose one of your personal model accounts to start a session", 403, "MODEL_ACCOUNT_PERSONAL_REQUIRED")
+		}
+		l, err := h.ModelAccount(actor, platform, requested, isolatedActor(h, actor))
+		if err != nil {
+			return nil, accountError(err)
+		}
+		if l == nil || l.Scope != modelaccounts.ScopePersonal {
+			return nil, serr("this agent is disabled in project settings; only your personal model accounts may be used", 403, "MODEL_ACCOUNT_PERSONAL_REQUIRED")
+		}
+		return l, nil
+	}
 	if !accountPlatform(platform) {
 		if requested != "" && requested != AccountServer {
 			return nil, serr("this agent has no model accounts", 400, "MODEL_ACCOUNT_PLATFORM")
@@ -76,7 +119,21 @@ func (m *Manager) startAccount(h *Hooks, actor, platform, requested string) (*mo
 		id = h.ModelAccountPick(actor, platform)
 	}
 	if id == "" || id == AccountServer {
-		return serverLaunch(h, platform), nil
+		// No personal or project default (D-0390): a sign-in harness does not
+		// fall back to the server's own sign-in; asking for it by name means
+		// its account entry.
+		if h.ModelAccountFallback != nil {
+			next, err := h.ModelAccountFallback(actor, platform, id == AccountServer)
+			if err != nil {
+				return nil, accountError(err)
+			}
+			id = next
+		} else {
+			id = ""
+		}
+		if id == "" {
+			return serverLaunch(h, platform), nil
+		}
 	}
 	l, err := h.ModelAccount(actor, platform, id, isolatedActor(h, actor))
 	if err != nil {
@@ -87,16 +144,34 @@ func (m *Manager) startAccount(h *Hooks, actor, platform, requested string) (*mo
 
 // spawnAccount resolves the session's account for a process start.
 func (m *Manager) spawnAccount(h *Hooks, s *Session, actor, platform string) (*modelaccounts.Launch, error) {
+	override := objOr(AgentOverrides(h, actor).Value(platform))
+	if overridePersonalDisabled(override) {
+		return nil, serr("this agent is disabled in your personal settings", 403, "AGENT_DISABLED_PERSONAL")
+	}
 	m.mu.Lock()
 	id := strOr(s.Meta.Value("model_account"))
 	m.mu.Unlock()
+	projectEnabled := overrideProjectEnabled(override)
+	if !projectEnabled && !accountPlatform(platform) {
+		return nil, serr("this agent is disabled in project settings", 403, "AGENT_DISABLED_PROJECT")
+	}
 	if id == "" {
+		if !projectEnabled {
+			return nil, serr("this agent is disabled in project settings; choose one of your personal model accounts to continue this session", 403, "MODEL_ACCOUNT_PERSONAL_REQUIRED")
+		}
 		return serverLaunch(h, platform), nil
 	}
 	if h == nil || h.ModelAccount == nil {
 		return nil, serr("model accounts are not available on this server", 409, "MODEL_ACCOUNT_UNAVAILABLE")
 	}
-	return h.ModelAccount(actor, platform, id, false) // isolation is checked once the Linux account is known
+	l, err := h.ModelAccount(actor, platform, id, false) // isolation is checked once the Linux account is known
+	if err != nil {
+		return nil, err
+	}
+	if !projectEnabled && (l == nil || l.Scope != modelaccounts.ScopePersonal) {
+		return nil, serr("this agent is disabled in project settings; only your personal model accounts may be used", 403, "MODEL_ACCOUNT_PERSONAL_REQUIRED")
+	}
+	return l, nil
 }
 
 // serverLaunch is what the server's own setup of platform adds (its
@@ -216,15 +291,50 @@ func (m *Manager) accountAgentFlag(h *Hooks, platform, agent string, l *modelacc
 }
 
 // accountOptionsPublic adds the launch dialog's account choice to a preset.
-func accountOptionsPublic(h *Hooks, actor, platform string, item *pyjson.Object) {
+func accountOptionsPublic(h *Hooks, actor, platform string, item *pyjson.Object) bool {
+	return accountOptionsPublicFor(h, actor, platform, item, true)
+}
+
+// accountOptionsPublicFor adds the launch dialog's account choice to a preset and
+// reports whether the actor has at least one ready personal model account for platform.
+func accountOptionsPublicFor(h *Hooks, actor, platform string, item *pyjson.Object, projectEnabled bool) bool {
 	if h == nil || h.ModelAccountOptions == nil || !accountPlatform(platform) {
-		return
+		return false
 	}
 	options, def := h.ModelAccountOptions(actor, platform)
 	if options == nil {
 		options = []any{}
 	}
-	item.Set("account_options", options).Set("default_account", def)
+	personalOpts := []any{}
+	firstReadyPersonal := ""
+	readyPersonal := map[string]bool{}
+	for _, raw := range options {
+		opt, ok := raw.(*pyjson.Object)
+		if !ok || pyjson.Str(opt.Value("scope")) != modelaccounts.ScopePersonal {
+			continue
+		}
+		personalOpts = append(personalOpts, opt)
+		if pyjson.Truthy(opt.Value("ready")) {
+			id := pyjson.Str(opt.Value("id"))
+			readyPersonal[id] = true
+			if firstReadyPersonal == "" {
+				firstReadyPersonal = id
+			}
+		}
+	}
+	serverAllowed := true
+	if !projectEnabled {
+		options = personalOpts
+		serverAllowed = false
+		if !readyPersonal[def] {
+			def = firstReadyPersonal
+		}
+	} else if h.ModelAccountFallback != nil {
+		next, err := h.ModelAccountFallback(actor, platform, false)
+		serverAllowed = err == nil && next == ""
+	}
+	item.Set("account_options", options).Set("default_account", def).Set("account_server_allowed", serverAllowed)
+	return firstReadyPersonal != ""
 }
 
 // ---------------------------------------------------------------- quota
@@ -256,6 +366,7 @@ func quotaExhaustedLocked(meta *pyjson.Object, status string) bool {
 type AccountUsage struct {
 	Sessions, RecentSessions         int // RecentSessions: active in the last 7 days
 	InputTokens, OutputTokens, Total int64
+	DailyTokens, MonthlyTokens       int64
 	LastUsed                         string
 	RateLimits                       *pyjson.Object
 	Problem                          *modelaccounts.Problem
@@ -318,7 +429,7 @@ func reportedUsage(s *Session) (*pyjson.Object, *pyjson.Object) {
 	text := strings.ReplaceAll(pyurl.DecodeReplace(raw), "\r\n", "\n")
 	for _, row := range pytext.SplitLines(text, false) {
 		hasLimits := strings.Contains(row, "rate_limit")
-		if !hasLimits && !strings.Contains(row, "usage") {
+		if !hasLimits && !strings.Contains(row, "usage") && !strings.Contains(row, "step_finish") && !strings.Contains(row, "stats") {
 			continue
 		}
 		entry, ok := parseObject(row)
@@ -331,19 +442,34 @@ func reportedUsage(s *Session) (*pyjson.Object, *pyjson.Object) {
 		}
 		if hasLimits {
 			if rl := providers.RateLimitsFromEvent(obj, strOr(entry.Value("t"))); rl != nil {
-				limits = rl
+				limits = providers.MergeRateLimits(limits, rl)
 			}
 		}
+		var n *pyjson.Object
 		switch strOr(obj.Value("type")) {
 		case "result":
 			if pyjson.Truthy(obj.Value("parent_tool_use_id")) {
 				continue
 			}
+			if stats, ok := obj.Value("stats").(*pyjson.Object); ok && stats != nil && !obj.Has("usage") {
+				n = geminiUsage(stats)
+			} else {
+				n = usageNumbers(obj)
+			}
 		case "turn.completed":
+			n = usageNumbers(obj)
+		case "step_finish":
+			if obj.Has("sessionID") {
+				if part, ok := obj.Value("part").(*pyjson.Object); ok {
+					n = opencodeUsage(part)
+				}
+			}
 		default:
 			continue
 		}
-		n := usageNumbers(obj)
+		if n == nil {
+			continue
+		}
 		for _, k := range n.Keys() {
 			prev, _ := total.Value(k).(int64)
 			v, _ := n.Value(k).(int64)
@@ -359,6 +485,9 @@ func reportedUsage(s *Session) (*pyjson.Object, *pyjson.Object) {
 // AccountUsage sums the reported token use per model account id.
 func (m *Manager) AccountUsage() map[string]*AccountUsage {
 	out := map[string]*AccountUsage{}
+	now := modelaccounts.Now().UTC()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	for _, s := range m.all() {
 		if s == nil {
 			continue
@@ -382,15 +511,16 @@ func (m *Manager) AccountUsage() map[string]*AccountUsage {
 			out[id] = u
 		}
 		u.Sessions++
-		if t, err := time.Parse(time.RFC3339Nano, last); err == nil && time.Since(t) < 7*24*time.Hour {
+		lastT, hasLast := parseTokenTime(last)
+		if hasLast && now.Sub(lastT) < 7*24*time.Hour {
 			u.RecentSessions++
 		}
 		if last >= u.LastUsed {
 			u.LastUsed, u.Problem = last, withAt(problem, last)
 		}
 		n, limits := reportedUsage(s)
-		if limits != nil && (u.RateLimits == nil || strOr(limits.Value("at")) >= strOr(u.RateLimits.Value("at"))) {
-			u.RateLimits = limits
+		if limits != nil {
+			u.RateLimits = providers.MergeRateLimits(u.RateLimits, limits)
 		}
 		in, _ := n.Value("input_tokens").(int64)
 		o, _ := n.Value("output_tokens").(int64)
@@ -419,6 +549,16 @@ func (m *Manager) AccountUsage() map[string]*AccountUsage {
 		u.InputTokens += in
 		u.OutputTokens += o
 		u.Total += t
+		if !hasLast || !lastT.Before(monthStart) {
+			if mb := m.SessionTokenBuckets(s.ID, monthStart, 32*24*time.Hour, 1); len(mb) == 1 {
+				u.MonthlyTokens += mb[0].Total
+			}
+		}
+		if !hasLast || !lastT.Before(dayStart) {
+			if db := m.SessionTokenBuckets(s.ID, dayStart, 24*time.Hour, 1); len(db) == 1 {
+				u.DailyTokens += db[0].Total
+			}
+		}
 	}
 	return out
 }

@@ -19,6 +19,7 @@ public class SettingsParityTest {
     private static final String[] WEB_TABS = {
         "common",
         "profile",
+        "personalAgents",
         "display",
         "graphs",
         "notifications",
@@ -40,7 +41,6 @@ public class SettingsParityTest {
         "providers",
         "gpu",
         "remoteAccess",
-        "tunnel",
         "app",
         "browser",
         "about"
@@ -51,6 +51,11 @@ public class SettingsParityTest {
         "profile",
         "account",
         "environment",
+        "personalAgents",
+        "sessionDefaults",
+        "localWorker",
+        "assistant",
+        "personalAgentRules",
         "display",
         "uiTheme",
         "homeFilter",
@@ -71,11 +76,9 @@ public class SettingsParityTest {
         "projectModelAccounts",
         "agentRules",
         "projectAssistant",
+        "autoApproval",
         "skills",
         "worktrees",
-        "assistant",
-        "personalAgents",
-        "personalAgentRules",
         "data",
         "sessionUploads",
         "blackbox",
@@ -84,12 +87,14 @@ public class SettingsParityTest {
         "trash",
         "members",
         "setupResources",
+        "personalResources",
         "admin",
         "inviteSignup",
         "projectStorage",
         "allProjects",
         "health",
         "serverEnv",
+        "serverTerminal",
         "globalAssistant",
         "providers",
         "gpu",
@@ -147,7 +152,7 @@ public class SettingsParityTest {
         assertEquals("mobile", WorkspaceSettingsActivity.tabOf("#/settings/access"));
         assertEquals("resources", WorkspaceSettingsActivity.tabOf("#/settings/setup"));
         assertEquals("common", WorkspaceSettingsActivity.tabOf("#/settings/overview"));
-        assertEquals("agents", WorkspaceSettingsActivity.tabOf("#/settings/personalAI"));
+        assertEquals("personalAgents", WorkspaceSettingsActivity.tabOf("#/settings/personalAI"));
         assertEquals("health", WorkspaceSettingsActivity.tabOf("#/settings/serverAssistant"));
         assertEquals("display", WorkspaceSettingsActivity.tabOf("#/settings/browserTheme"));
         assertEquals("display", WorkspaceSettingsActivity.tabOf("#/settings/appearance"));
@@ -164,11 +169,23 @@ public class SettingsParityTest {
     }
 
     @Test
-    public void mineViewSectionsSelectMineViewOnAgentsTab() {
-        for (String mine : new String[] {"assistant", "personalAI", "personalAgents", "personalAgentRules"}) {
-            assertEquals("agents", WorkspaceSettingsActivity.tabOf("#/settings/" + mine));
-            assertEquals("mine", WorkspaceSettingsActivity.viewOf("#/settings/" + mine));
+    public void personalAgentSectionsResolveToPersonalAgentsTabWithoutMineOverlap() {
+        for (String id :
+                new String[] {
+                    "personalAgents",
+                    "sessionDefaults",
+                    "assistant",
+                    "personalAI",
+                    "personalAgentRules"
+                }) {
+            assertEquals("personalAgents", WorkspaceSettingsActivity.tabOf("#/settings/" + id));
+            assertEquals("", WorkspaceSettingsActivity.viewOf("#/settings/" + id));
         }
+        assertEquals("browser", WorkspaceSettingsActivity.tabOf("#/settings/localWorker"));
+        assertEquals("remoteAccess", WorkspaceSettingsActivity.tabOf("#/settings/tunnel"));
+        assertEquals("health", WorkspaceSettingsActivity.tabOf("#/settings/serverTerminal"));
+        assertEquals("resources", WorkspaceSettingsActivity.tabOf("#/settings/personalResources"));
+        assertEquals("mine", WorkspaceSettingsActivity.viewOf("#/settings/personalResources"));
         assertEquals("", WorkspaceSettingsActivity.viewOf("#/settings/agents"));
         assertEquals("", WorkspaceSettingsActivity.viewOf("#/settings/agentRules"));
     }
@@ -185,21 +202,29 @@ public class SettingsParityTest {
             assertTrue("Navigation missing web tab: " + tab, navTabs.contains(tab));
         }
         assertEquals(0, SettingsNavigation.scopeIndexOf("profile"));
+        assertEquals(0, SettingsNavigation.scopeIndexOf("personalAgents"));
+        assertEquals(0, SettingsNavigation.scopeIndexOf("assistant"));
+        assertEquals(0, SettingsNavigation.scopeIndexOf("sessionDefaults"));
+        assertEquals(0, SettingsNavigation.scopeIndexOf("personalAgentRules"));
         assertEquals(0, SettingsNavigation.scopeIndexOf("input"));
-        assertEquals(0, SettingsNavigation.scopeIndexOf("plugins"));
         assertEquals(0, SettingsNavigation.scopeIndexOf("tokens"));
         assertEquals(0, SettingsNavigation.scopeIndexOf("homeFilter"));
         assertEquals(1, SettingsNavigation.scopeIndexOf("lines"));
         assertEquals(1, SettingsNavigation.scopeIndexOf("markers"));
         assertEquals(1, SettingsNavigation.scopeIndexOf("agents"));
+        assertEquals(1, SettingsNavigation.scopeIndexOf("autoApproval"));
+        assertEquals("agents", SettingsNavigation.primaryTabForNav("autoApproval"));
         assertEquals(1, SettingsNavigation.scopeIndexOf("resources"));
         assertEquals(2, SettingsNavigation.scopeIndexOf("admin"));
         assertEquals(2, SettingsNavigation.scopeIndexOf("storage"));
+        assertEquals(2, SettingsNavigation.scopeIndexOf("serverTerminal"));
         assertEquals(2, SettingsNavigation.scopeIndexOf("providers"));
         assertEquals(2, SettingsNavigation.scopeIndexOf("remoteAccess"));
         assertEquals(2, SettingsNavigation.scopeIndexOf("tunnel"));
         assertEquals(3, SettingsNavigation.scopeIndexOf("app"));
         assertEquals(3, SettingsNavigation.scopeIndexOf("browser"));
+        assertEquals(3, SettingsNavigation.scopeIndexOf("localWorker"));
+        assertEquals(3, SettingsNavigation.scopeIndexOf("plugins"));
         assertEquals(3, SettingsNavigation.scopeIndexOf("notifyPermission"));
         assertEquals(-1, SettingsNavigation.scopeIndexOf("common"));
         assertEquals(-1, SettingsNavigation.scopeIndexOf("about"));

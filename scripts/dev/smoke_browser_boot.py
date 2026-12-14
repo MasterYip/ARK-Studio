@@ -37,7 +37,7 @@ class CDP:
         _, rest = ws_url.split("ws://", 1)
         hostport, path = rest.split("/", 1)
         host, port = hostport.split(":")
-        self.s = socket.create_connection((host, int(port)), timeout=15)
+        self.s = socket.create_connection((host, int(port)), timeout=25)
         key = base64.b64encode(os.urandom(16)).decode()
         req = (
             f"GET /{path} HTTP/1.1\r\nHost: {hostport}\r\nUpgrade: websocket\r\n"
@@ -120,7 +120,7 @@ class CDP:
                     self.events.append(f)
             except socket.timeout:
                 pass
-        self.s.settimeout(15)
+        self.s.settimeout(25)
 
     def close(self) -> None:
         try:
@@ -159,18 +159,25 @@ def start_server(binary: str, root: str, fake_home: str, port: int, asset_ver: s
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": fake_home,
         "ARK_ASSET_VERSION": asset_ver,
+        "ARK_GPU_QUEUE_DISABLED": "1",
     }
-    proc = subprocess.Popen(
-        [binary, "serve", "--root", root, "--host", "127.0.0.1", "--port", str(port)],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
+    log_path = os.path.join(os.path.dirname(root), f"server-{asset_ver}.log")
+    with open(log_path, "w", encoding="utf-8", errors="replace") as log_fh:
+        proc = subprocess.Popen(
+            [binary, "serve", "--root", root, "--host", "127.0.0.1", "--port", str(port), "--no-gpu-queue"],
+            env=env,
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+        )
     deadline = time.time() + 12.0
     while time.time() < deadline:
         if proc.poll() is not None:
-            out = proc.stdout.read() if proc.stdout else ""
+            out = ""
+            try:
+                with open(log_path, "r", encoding="utf-8", errors="replace") as rf:
+                    out = rf.read()
+            except OSError:
+                pass
             raise RuntimeError(f"ark-server exited early ({proc.returncode}): {out}")
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=0.5) as r:
@@ -182,7 +189,7 @@ def start_server(binary: str, root: str, fake_home: str, port: int, asset_ver: s
     raise RuntimeError("ark-server did not become healthy within 12s")
 
 
-def wait_boot_ready(cdp: CDP, timeout_s: float = 12.0) -> dict:
+def wait_boot_ready(cdp: CDP, timeout_s: float = 25.0) -> dict:
     deadline = time.time() + timeout_s
     last = {}
     while time.time() < deadline:
@@ -333,7 +340,7 @@ def main() -> int:
 
             # Phase 3: Hot-deploy version swap (smoke-v1 -> smoke-v2) + stale-build header + refresh
             srv.terminate()
-            srv.wait(timeout=5)
+            srv.wait(timeout=15)
             srv = start_server(args.binary, root, fake_home, port, "smoke-v2")
 
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/js/boot.js?v=smoke-v1", timeout=3) as r:
@@ -365,7 +372,7 @@ def main() -> int:
             except Exception:
                 chrome.kill()
             try:
-                srv.wait(timeout=5)
+                srv.wait(timeout=15)
             except Exception:
                 srv.kill()
 

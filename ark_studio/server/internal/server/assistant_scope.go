@@ -27,7 +27,17 @@ func (c *reqCtx) assistantRole(projectID string) (string, error) {
 			return "", nil
 		}
 		if projectID == demoID {
-			perm = "write"
+			role, ok, err := c.app.Org.RoleFor(c.ctx, c.actor())
+			if err != nil {
+				return "", err
+			}
+			if !ok || role == "viewer" {
+				perm = "read"
+			} else if org.RoleRank[role] >= org.RoleRank["admin"] {
+				perm = "admin"
+			} else {
+				perm = "write"
+			}
 		} else {
 			var err error
 			if perm, err = c.app.Org.ProjectPermission(c.ctx, c.actor(), projectID); err != nil || perm == "" {
@@ -109,8 +119,14 @@ func (c *reqCtx) assistantScope(cur *project.Project) *chat.Scope {
 			return nil, refuse("Project not found or not accessible for this account.")
 		}
 		ref.Role = role
-		if !chat.RoleAllows(role, level) {
-			return nil, refuse("Your access to " + ref.Name + " is " + role + "; this change needs write access there.")
+		if level != "read" {
+			reqCap := assistantRequiredCap(level)
+			if !c.projectCapsFor(id).Has(reqCap) {
+				if role == "read" {
+					return nil, refuse("Your access to " + ref.Name + " is " + role + "; this change needs write access (" + reqCap + ") there.")
+				}
+				return nil, refuse(capabilityDeniedMessage(reqCap))
+			}
 		}
 		p := cur
 		if id != cur.ID() {
@@ -121,7 +137,20 @@ func (c *reqCtx) assistantScope(cur *project.Project) *chat.Scope {
 				return nil, refuse("Project not found or not accessible for this account.")
 			}
 		}
+		if level != "read" && p.Store.Archived() {
+			return nil, refuse("Project " + p.Name() + " is archived and read-only.")
+		}
 		return &chat.Target{Ref: ref, Store: p.Store, Who: c.who(p)}, nil
 	}
 	return &chat.Scope{Current: current, Projects: projects, Open: open}
+}
+
+// assistantRequiredCap maps a chat.Scope Open level to the T-0571 atomic capability.
+func assistantRequiredCap(level string) string {
+	switch level {
+	case org.CapEditGraph, org.CapEditFiles, org.CapRunAgents, org.CapUseGPU, org.CapManageProject, org.CapManageMembers:
+		return level
+	default:
+		return org.CapEditGraph
+	}
 }

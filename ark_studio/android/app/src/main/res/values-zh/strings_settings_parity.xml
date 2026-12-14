@@ -38,11 +38,9 @@
     <string name="setp_saved">已保存</string>
     <string name="setp_read_only">只读</string>
     <string name="setp_enabled">已启用</string>
-    <string name="setp_disabled">已停用</string>
     <string name="setp_add">添加</string>
     <string name="setp_edit">编辑</string>
     <string name="setp_remove">移除</string>
-    <string name="setp_move_up">上移</string>
     <string name="setp_copy">复制</string>
     <string name="setp_open_web">在网页模式中打开</string>
     <string name="setp_status_ok">就绪</string>
@@ -57,9 +55,22 @@
     <string name="setp_env_title">Linux 与终端账号</string>
     <string name="setp_env_lead">在服务器上运行主机 Agent 会话与终端时使用的 Linux 账号。</string>
     <string name="setp_env_linux_account">Linux 账号</string>
-    <string name="setp_env_test">测试账号</string>
     <string name="setp_env_not_selected">未选择</string>
-    <string name="setp_env_mobile_note">出于安全限制，主机 Linux 与终端账号绑定（/api/personal/settings）仅允许在电脑端会话中管理。</string>
+    <string name="setp_env_mobile_note">出于安全限制，关联或修改主机 Linux 终端账号（/api/personal/terminal-account）仅允许在电脑端会话中管理。</string>
+    <string name="setp_env_status_linked">已关联</string>
+    <string name="setp_env_status_pending">等待审批</string>
+    <string name="setp_env_status_none">未关联</string>
+    <string name="setp_env_placeholder">例如 alice</string>
+    <string name="setp_env_link">关联账号</string>
+    <string name="setp_env_unlink">取消关联</string>
+    <string name="setp_env_local_note">仅在开启账号登录的服务器上支持关联个人 Linux 账号。</string>
+    <string name="setp_env_unsupported">仅 Linux 服务器支持关联个人 Linux 账号。</string>
+    <string name="setp_env_pending_hint">该账号已被其他成员使用，正在等待组织管理员审批。</string>
+    <string name="setp_env_locked">登录失败次数过多，请 %1$d 分钟后再试。</string>
+    <string name="setp_env_terminal_disabled">此服务器已禁用主机终端。</string>
+    <string name="setp_env_password_hint">仅保存账号名，不保存密码；每次打开终端时由系统提示输入密码。</string>
+    <string name="setp_env_saved_pending">已保存，等待管理员审批。</string>
+    <string name="setp_env_unlinked">已取消关联 Linux 账号。</string>
 
     <!-- Display, UI Theme & Home Filter -->
     <string name="setp_display_title">显示与阅读</string>
@@ -95,7 +106,6 @@
     <string name="setp_sem_preview_ok">已通过</string>
     <string name="setp_sem_preview_warn">待决策</string>
     <string name="setp_sem_preview_error">出错</string>
-    <string name="setp_palette_hex_hint">十六进制色值（#rrggbb）</string>
     <string name="setp_palette_invalid_hex">请输入 6 位十六进制颜色，例如 #2563eb。</string>
     <string name="setp_home_filter_lead">设置主页图谱默认加载哪些节点。</string>
 
@@ -168,7 +178,6 @@
     <string name="setp_shortcuts_group_graph_nav">图谱导航</string>
     <string name="setp_shortcuts_group_graph_edit">图谱编辑</string>
     <string name="setp_shortcuts_group_mind">思维导图</string>
-    <string name="setp_shortcuts_group_needs">待办与评审</string>
     <string name="setp_shortcuts_note">如需录制自定义快捷键或标签快捷键，请在网页模式或电脑端外接键盘操作。</string>
     <string name="setp_exp_messages_hint">在主页和节点菜单中显示实验性的“向 Agent 发消息”面板。</string>
 
@@ -176,7 +185,6 @@
     <string name="setp_plugins_builtin">内置工作台视图</string>
     <string name="setp_plugins_builtin_badge">内置</string>
     <string name="setp_plugins_mine">自定义视图插件</string>
-    <string name="setp_plugins_opt_in">允许在此设备启用自定义视图插件</string>
     <string name="setp_plugins_web_note">自定义插件运行在沙箱浏览器 iframe 中并保存在本地浏览器。请切换到网页模式或在电脑端导入 .zip / .html / .js 插件包。</string>
     <string name="setp_plugins_loc_left">左侧栏</string>
     <string name="setp_plugins_loc_right">右侧栏</string>
@@ -201,7 +209,6 @@
     <string name="setp_tokens_open_inbox">打开收件箱</string>
     <string name="setp_tokens_create">创建令牌</string>
     <string name="setp_tokens_label">令牌备注</string>
-    <string name="setp_tokens_scope">权限范围</string>
     <string name="setp_tokens_revoke">吊销</string>
     <string name="setp_tokens_empty">暂无已创建的令牌。</string>
     <string name="setp_tokens_created_once">请立即复制保存此令牌，关闭后将不再显示。</string>
@@ -232,8 +239,22 @@
     <string name="setp_markers_admin_only">仅项目管理员可修改项目节点标记。</string>
 
     <!-- Agents -->
-    <string name="setp_agents_view_project">项目共享</string>
-    <string name="setp_agents_view_mine">仅对我生效</string>
+    <string name="setp_tab_personal_agents">我的编码智能体</string>
+    <string name="setp_tab_personal_agents_hint">个人编码智能体账号、内置助手与偏好规则，全局跨项目生效。</string>
+    <string name="setp_ma_effective_title">当前对你生效</string>
+    <string name="setp_ma_defaults_title">项目默认账号</string>
+    <string name="setp_ma_bound_title">已绑定的服务器账号</string>
+    <string name="setp_ma_owned_title">项目专属账号</string>
+    <string name="setp_ma_personal_title">我的编程智能体账号</string>
+    <string name="setp_ma_personal_note">出于密钥安全隔离，个人编程智能体账号（/api/personal/model-accounts）需在电脑端管理。</string>
+    <string name="setp_ma_bind_server">绑定服务器账号</string>
+    <string name="setp_ma_unlink">解绑</string>
+    <string name="setp_ma_no_default">无项目默认</string>
+    <string name="setp_ma_pool_server">服务器</string>
+    <string name="setp_ma_pool_project">项目</string>
+    <string name="setp_ma_pool_personal">个人</string>
+    <string name="setp_ma_active">%1$s（%2$s）</string>
+    <string name="setp_ma_overrides">%1$s（%2$s）覆盖 %3$s（%4$s）</string>
     <string name="setp_agents_env_vars">凭证环境变量名</string>
     <string name="setp_agents_rules_project">项目 Agent 规则</string>
     <string name="setp_agents_rules_personal">个人 Agent 规则</string>
@@ -251,6 +272,13 @@
     <string name="setp_agents_api_key">API 密钥</string>
     <string name="setp_agents_test">测试连接</string>
     <string name="setp_agents_clear_key">清除已保存密钥</string>
+    <string name="setp_agents_inherit_hint">继承（%1$s）：%2$s</string>
+    <string name="setp_agents_key_personal_saved">已保存个人密钥（%1$s）</string>
+    <string name="setp_agents_key_inherited">继承自%1$s（%2$s）</string>
+    <string name="setp_agents_key_inherited_no_hint">继承自%1$s</string>
+    <string name="setp_agents_source_project">项目</string>
+    <string name="setp_agents_source_global">全局</string>
+    <string name="setp_agents_source_default">默认</string>
     <string name="setp_worktrees_create">创建工作树</string>
     <string name="setp_worktrees_branch">新分支名称</string>
     <string name="setp_worktrees_base">基准分支 / 提交（可选）</string>
@@ -260,8 +288,6 @@
     <!-- Data, Trash & Members -->
     <string name="setp_data_export_title">项目导出与信息</string>
     <string name="setp_data_export_lead">导出完整项目归档，或分享选定的 Markdown 节点包。</string>
-    <string name="setp_data_export_sessions">包含已保存的 Agent 会话记录</string>
-    <string name="setp_data_import">导入到项目</string>
     <string name="setp_data_project_info">编辑项目名称与简介</string>
     <string name="setp_data_blackbox_title">快照备份（黑匣子）</string>
     <string name="setp_data_blackbox_lead">项目数据库的自动与手动恢复快照。</string>
@@ -273,7 +299,6 @@
     <string name="setp_trash_count">共 %1$d 个已删除节点</string>
     <string name="setp_members_invites_title">邀请链接与角色管理</string>
     <string name="setp_members_invites_mobile_note">创建邀请链接与调整组织成员权限（/api/org/projects/…）需在电脑端浏览器操作。</string>
-    <string name="setp_members_create_invite">创建邀请链接</string>
 
     <!-- Resources / Setup -->
     <string name="setp_res_open_graph">打开资源图谱</string>
@@ -295,8 +320,6 @@
     <string name="setp_res_path">路径或引用</string>
     <string name="setp_res_host_label">设备名称</string>
     <string name="setp_res_no_location">当前主机尚未设置路径</string>
-    <string name="setp_res_missing_paths">缺少 %1$d 条路径</string>
-    <string name="setp_res_complete">路径齐全</string>
 
     <!-- Admin -->
     <string name="setp_admin_users_title">组织成员与角色</string>
@@ -305,6 +328,12 @@
     <string name="setp_admin_invite_signup_note">控制受邀人是否可通过邀请链接自助注册新账号，由组织所有者在电脑端修改。</string>
     <string name="setp_storage_root_title">项目存储根目录</string>
     <string name="setp_storage_mobile_note">修改服务器本地文件系统项目根目录（/api/org/project-storage）需在电脑端操作。</string>
+    <string name="setp_storage_default">默认目录</string>
+    <string name="setp_storage_builtin">内置目录</string>
+    <string name="setp_storage_free">可用空间</string>
+    <string name="setp_storage_fallback">已配置目录不可用，已回退至内置目录。</string>
+    <string name="setp_storage_folders">项目目录列表</string>
+    <string name="setp_storage_projects_count">%1$d 个项目</string>
     <string name="setp_storage_all_projects">此服务器上的全部项目</string>
     <string name="setp_health_live">实时服务健康状态</string>
     <string name="setp_health_checks_title">依赖与工具检查</string>
@@ -341,7 +370,6 @@
     <string name="setp_browser_ssh_user">SSH 用户名</string>
     <string name="setp_browser_ssh_port">SSH 端口</string>
     <string name="setp_browser_local_port">本地端口</string>
-    <string name="setp_browser_mount_path">本地挂载目录</string>
     <string name="setp_browser_copy_ssh">复制 SSH 隧道命令</string>
     <string name="setp_about_desc">面向人类研究者与编码 Agent 的图谱优先科研与工程工作台。</string>
     <string name="setp_about_website">官方网站</string>
@@ -353,4 +381,6 @@
     <string name="setp_about_docs">使用文档</string>
     <string name="setp_about_issues">问题与反馈</string>
     <string name="setp_about_affiliations">支持与合作机构</string>
+    <string name="prefs_auto_approval">助手自动审批</string>
+    <string name="aa_reduce_similar">减少类似推送（自动审批）</string>
 </resources>

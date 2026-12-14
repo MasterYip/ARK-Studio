@@ -547,7 +547,7 @@ func (m *Manager) finish(s *Session, code *int) {
 	}
 	stderrCount := intOr(objOr(s.Meta.Value("counts")).Value("stderr"), 0)
 	platform := strings.ToLower(strOr(s.Meta.Value("platform")))
-	transcript := platform == "codex" || platform == "gemini" || platform == PlatformAntigravity || platform == "dsh"
+	transcript := platform == "codex" || platform == "gemini" || platform == PlatformAntigravity || platform == "dsh" || platform == "opencode"
 	// A Gemini, Antigravity, or DSH turn says why it failed (gemini.go,
 	// antigravity.go, dsh.go); that beats the exit code.
 	geminiFailed := ""

@@ -4,11 +4,7 @@
     <string name="picker_all_projects_sub">Full stats across every project</string>
     <string name="picker_choose_for_map">Choose project for Map</string>
     <string name="picker_choose_target">Choose target project</string>
-    <string name="picker_mine">Created by me</string>
     <string name="picker_current">Current</string>
-    <string name="picker_creator">Created by %s</string>
-    <string name="picker_updater">Updated by %s</string>
-    <string name="picker_reviews">%1$d new · %2$d to review</string>
     <string name="picker_hidden">Hidden</string>
     <string name="picker_archived">Archived</string>
     <string name="picker_options">Options for %s</string>
@@ -21,7 +17,6 @@
     <string name="global_search">Search project</string>
     <string name="new_unit">Create node</string>
     <string name="menu_export">Export project</string>
-    <string name="menu_theme">Switch theme</string>
     <string name="menu_language">中文</string>
     <string name="distribution">Distribution</string>
     <string name="field_title">Title</string>
@@ -59,10 +54,6 @@
     <string name="inbox_remove">Delete item</string>
     <string name="inbox_sort">Request triage</string>
     <string-array name="inbox_groups"><item>Open</item><item>Filed</item><item>Rejected</item></string-array>
-    <string name="graph_orbit">3D graph · drag to orbit, pinch to zoom</string>
-    <string name="resource_count">%d resources</string>
-    <string name="resource_private">Path withheld</string>
-    <string name="resource_connections">Connections</string>
     <string name="route_unknown">Unknown workspace link · %s</string>
     <string name="project_invitation">Project invitation</string>
     <string name="invite_state">Invitation · %s</string>

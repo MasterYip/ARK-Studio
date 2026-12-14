@@ -225,3 +225,63 @@ func TestRunAndStreamEmitAndPersistDeduplicatedUIActions(t *testing.T) {
 		t.Fatalf("expected 1 ui_action on Stream result, got %s", pyjson.Dumps(streamOut))
 	}
 }
+
+func TestUITargetsProjectInfoDisplayAndAssistantPaths(t *testing.T) {
+	// 1. projectInfo target exists, matches settings-tabs.js, and owns archive/delete project references.
+	info, ok := LookupUITarget("settings.project.info")
+	if !ok {
+		t.Fatalf("missing settings.project.info target")
+	}
+	if info.SettingsTab != "projectInfo" || info.SettingsScope != "project" || info.FullModeOnly {
+		t.Fatalf("settings.project.info metadata mismatch: %+v", info)
+	}
+	data, ok := LookupUITarget("settings.project.data")
+	if !ok {
+		t.Fatalf("missing settings.project.data target")
+	}
+	if strings.Contains(strings.ToLower(data.LabelEN+" "+data.SummaryEN), "archive") ||
+		strings.Contains(strings.ToLower(data.SummaryEN), "delete") {
+		t.Fatalf("settings.project.data should not retain stale archive/delete references: %+v", data)
+	}
+
+	env := &Env{Ctx: context.Background()}
+	for _, q := range []string{"project info", "projectInfo", "archive project", "delete project", "归档", "删除项目"} {
+		res, err := env.searchUITargets(pyjson.NewObject("query", q))
+		if err != nil {
+			t.Fatalf("searchUITargets(%q): %v", q, err)
+		}
+		list, _ := res.Value("targets").([]any)
+		if len(list) == 0 || pyjson.Str(list[0].(*pyjson.Object).Value("id")) != "settings.project.info" {
+			t.Fatalf("searchUITargets(%q) top match = %s, want settings.project.info", q, pyjson.Dumps(res))
+		}
+	}
+
+	// 2. Display replaces stale Appearance in EN labels and breadcrumbs across all targets.
+	for _, tgt := range UITargets {
+		if strings.Contains(tgt.LabelEN, "Appearance") || strings.Contains(tgt.BreadcrumbEN, "Appearance") {
+			t.Errorf("target %q retains stale Appearance reference: label=%q breadcrumb=%q", tgt.ID, tgt.LabelEN, tgt.BreadcrumbEN)
+		}
+	}
+	for _, id := range []string{"settings.personal.appearance", "settings.personal.ui_mode", "settings.personal.theme"} {
+		tgt, ok := LookupUITarget(id)
+		if !ok {
+			t.Fatalf("missing %s", id)
+		}
+		if !strings.Contains(tgt.BreadcrumbEN, "Settings › Personal › Display") {
+			t.Errorf("%s BreadcrumbEN = %q, want Settings › Personal › Display", id, tgt.BreadcrumbEN)
+		}
+	}
+	disp, _ := LookupUITarget("settings.personal.appearance")
+	if disp.LabelEN != "Display" {
+		t.Errorf("settings.personal.appearance LabelEN = %q, want Display", disp.LabelEN)
+	}
+
+	// 3. Personal Assistant lives under Personal scope (My coding agents).
+	asst, ok := LookupUITarget("settings.personal.assistant")
+	if !ok {
+		t.Fatalf("missing settings.personal.assistant")
+	}
+	if asst.SettingsScope != "personal" || !strings.Contains(asst.BreadcrumbEN, "Settings › Personal › My coding agents") {
+		t.Errorf("settings.personal.assistant = scope:%q breadcrumb:%q", asst.SettingsScope, asst.BreadcrumbEN)
+	}
+}

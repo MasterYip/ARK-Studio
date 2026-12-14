@@ -365,7 +365,7 @@ public final class ActionSheet {
             footer.addView(spacer, Ui.lp(0, 1, 1));
         }
         TextView cancelBtn = Ui.button(c, c.getString(android.R.string.cancel), false, false);
-        cancelBtn.setOnClickListener(v -> sheet.dismiss());
+        cancelBtn.setOnClickListener(Async.dismiss(sheet));
         footer.addView(cancelBtn, Ui.margins(c, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
 
         TextView okBtn = Ui.button(c, c.getString(android.R.string.ok), true, false);

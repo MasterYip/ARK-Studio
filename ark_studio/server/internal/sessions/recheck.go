@@ -76,6 +76,9 @@ func (m *Manager) lastAssistantText(id string) string {
 		if !ok || strOr(it.Value("type")) != "message" {
 			continue
 		}
+		if strOr(it.Value("role")) == "user" {
+			return ""
+		}
 		if strOr(it.Value("role")) == "assistant" {
 			if text := strOr(it.Value("text")); text != "" {
 				return text

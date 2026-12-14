@@ -282,8 +282,7 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
             action(
                     bar,
                     getString(R.string.graph_list),
-                    () ->
-                            startActivity(
+                    Async.start(this, 
                                     NodeBrowserActivity.intent(this, WebRoutes.MAP)
                                             .putExtra("graph_list", true)));
         topRule = Ui.divider(this);
@@ -443,7 +442,7 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
                             .setMessage(edge.source.uid + " → " + edge.target.uid + " · " + Labels.of(this, edge.kind))
                             .setNegativeButton(android.R.string.cancel, null)
                             .setPositiveButton(R.string.delete, (d, i) ->
-                                    call(() -> api.delete("/api/links/" + id), ignored -> reload())).show();
+                                    call(Async.delete(api, "/api/links/" + id), ignored -> reload())).show();
                     break;
                 }
                 return;
@@ -517,7 +516,7 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
         b.setMinWidth(Ui.dp(this, 44));
         b.setMinHeight(Ui.dp(this, 44));
         b.setSingleLine();
-        Ui.clickable(b, v -> fn.run());
+        Ui.clickable(b, Async.click(fn));
         row.addView(b, Ui.lp(Ui.WRAP, Ui.dp(this, 44)));
         return b;
     }
@@ -1028,8 +1027,7 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
 
     private void link(String source, String target) {
         call(
-                () ->
-                        api.get("/api/bootstrap")
+                () -> api.get("/api/bootstrap")
                                 .getJSONObject("vocabulary")
                                 .getJSONArray("relations"),
                 items -> {

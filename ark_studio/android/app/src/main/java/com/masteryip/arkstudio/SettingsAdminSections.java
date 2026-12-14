@@ -96,7 +96,7 @@ final class SettingsAdminSections {
                                 a.getString(R.string.prefs_members),
                                 false,
                                 false,
-                                () -> a.show("members"));
+                                SettingsUi.showTab(a, "members"));
                     } else {
                         SettingsUi.infoNote(
                                 a,
@@ -130,24 +130,28 @@ final class SettingsAdminSections {
                                     a.getString(R.string.setp_admin_invite_signup_note));
                     JSONObject invResp = bundle.optJSONObject("invite_settings");
                     if (invResp != null) {
-                        boolean allowed = invResp.optBoolean("allow_invite_signup", false);
+                        boolean allowed =
+                                SettingsContractHelpers.parseInviteSignupEnabled(invResp);
                         SettingsUi.checkRow(
                                 a,
                                 inviteCard,
                                 a.getString(R.string.setp_admin_invite_signup),
                                 null,
                                 allowed,
-                                !a.session.isReadOnly(),
-                                on ->
-                                        a.call(
-                                                () ->
-                                                        a.api.post(
-                                                                "/api/org/invite-settings",
-                                                                new JSONObject()
-                                                                        .put(
-                                                                                "allow_invite_signup",
-                                                                                on)),
-                                                ok -> a.reload()));
+                                !a.caps.isDeviceReadOnly(),
+                                on -> {
+                                    try {
+                                        SettingsUi.callApi(
+                                                a,
+                                                "POST",
+                                                "/api/org/invite-settings",
+                                                SettingsContractHelpers.buildInviteSignupBody(on),
+                                                0,
+                                                true);
+                                    } catch (Exception err) {
+                                        a.toast(err.getMessage());
+                                    }
+                                });
                     } else {
                         SettingsUi.desktopScopeNote(
                                 a,
@@ -190,9 +194,48 @@ final class SettingsAdminSections {
                     LinearLayout storageCard =
                             SettingsUi.sectionCard(
                                     a, a.getString(R.string.setp_storage_root_title), null);
-                    JSONObject storage = bundle.optJSONObject("storage");
-                    if (storage != null) {
-                        SettingsUi.factRow(a, storageCard, "Root", storage.optString("projects_root", storage.optString("root")));
+                    SettingsContractHelpers.StorageSummary summary =
+                            SettingsContractHelpers.parseStorage(bundle.optJSONObject("storage"));
+                    if (summary != null) {
+                        SettingsUi.factRow(
+                                a,
+                                storageCard,
+                                a.getString(R.string.setp_storage_default),
+                                summary.defaultPath);
+                        if (!summary.builtinPath.isEmpty()
+                                && !summary.builtinPath.equals(summary.defaultPath)) {
+                            SettingsUi.factRow(
+                                    a,
+                                    storageCard,
+                                    a.getString(R.string.setp_storage_builtin),
+                                    summary.builtinPath);
+                        }
+                        if (summary.freeBytes >= 0) {
+                            SettingsUi.factRow(
+                                    a,
+                                    storageCard,
+                                    a.getString(R.string.setp_storage_free),
+                                    SettingsUi.formatBytes(summary.freeBytes));
+                        }
+                        if (summary.fallback) {
+                            SettingsUi.infoNote(
+                                    a,
+                                    storageCard,
+                                    a.getString(R.string.setp_storage_fallback));
+                        }
+                        if (!summary.folders.isEmpty()) {
+                            storageCard.addView(
+                                    Ui.heading(a, a.getString(R.string.setp_storage_folders)));
+                            for (JSONObject folder : summary.folders) {
+                                String fPath = folder.optString("path");
+                                int count = folder.optInt("projects", 0);
+                                SettingsUi.factRow(
+                                        a,
+                                        storageCard,
+                                        fPath,
+                                        a.getString(R.string.setp_storage_projects_count, count));
+                            }
+                        }
                     } else {
                         SettingsUi.desktopScopeNote(
                                 a, storageCard, a.getString(R.string.setp_storage_mobile_note));
@@ -387,7 +430,7 @@ final class SettingsAdminSections {
                             a.getString(R.string.prefs_model_accounts),
                             false,
                             false,
-                            () -> a.openSetting("projectModelAccounts"));
+                            SettingsUi.openTab(a, "projectModelAccounts"));
                 },
                 err -> {
                     if (current == a.generation) a.showError(err);
@@ -460,8 +503,7 @@ final class SettingsAdminSections {
                             a.getString(R.string.setp_gpu_open_board),
                             true,
                             false,
-                            () ->
-                                    a.startActivity(
+                            Async.start(a, 
                                             ShellActivity.intent(a, ShellActivity.TAB_GPU)
                                                     .setFlags(0)));
                     SettingsUi.desktopScopeNote(a, card, a.getString(R.string.setp_gpu_host_note));

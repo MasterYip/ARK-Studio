@@ -114,7 +114,7 @@ func (c *reqCtx) desktopProjectsGet() error {
 		row := pyjson.NewObject("id", o.Value("id"), "name", o.Value("name"),
 			"description", o.Value("description"), "created", o.Value("created"), "updated", o.Value("updated"),
 			"permission", o.Value("permission"))
-		for _, key := range []string{"review_new", "review_total"} {
+		for _, key := range []string{"review_new", "review_total", "session_waiting", "session_error", "session_unread"} {
 			if v, ok := o.Get(key); ok {
 				row.Set(key, v)
 			}

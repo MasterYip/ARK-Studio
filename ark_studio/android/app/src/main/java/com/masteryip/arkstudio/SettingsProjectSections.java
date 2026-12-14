@@ -77,7 +77,7 @@ final class SettingsProjectSections {
     }
 
     void renderMarkersCard(JSONObject settings) {
-        boolean admin = !a.session.isReadOnly() && "admin".equals(a.session.projectAccess);
+        boolean admin = a.caps.canManageProject();
         JSONObject saved = settings == null ? null : settings.optJSONObject("markers");
         JSONArray groups = cloneMarkerGroups(saved);
 
@@ -231,22 +231,13 @@ final class SettingsProjectSections {
                     a.getString(R.string.prefs_save),
                     true,
                     false,
-                    () ->
-                            a.call(
-                                    () ->
-                                            a.api.patch(
-                                                    "/api/project/settings",
-                                                    new JSONObject()
-                                                            .put(
-                                                                    "markers",
-                                                                    new JSONObject()
-                                                                            .put(
-                                                                                    "groups",
-                                                                                    groups))),
-                                    ok -> {
-                                        a.toast(a.getString(R.string.setp_saved));
-                                        a.reload();
-                                    }));
+                    SettingsUi.apiRun(
+                            a,
+                            "PATCH",
+                            "/api/project/settings",
+                            SettingsUi.obj("markers", SettingsUi.obj("groups", groups)),
+                            R.string.setp_saved,
+                            true));
             body.addView(actions);
 
             SettingsUi.actionButton(
@@ -255,17 +246,13 @@ final class SettingsProjectSections {
                     a.getString(R.string.setp_reset_defaults),
                     false,
                     true,
-                    () ->
-                            a.call(
-                                    () ->
-                                            a.api.patch(
-                                                    "/api/project/settings",
-                                                    new JSONObject()
-                                                            .put("markers", JSONObject.NULL)),
-                                    ok -> {
-                                        a.toast(a.getString(R.string.setp_saved));
-                                        a.reload();
-                                    }));
+                    SettingsUi.apiRun(
+                            a,
+                            "PATCH",
+                            "/api/project/settings",
+                            SettingsUi.obj("markers", JSONObject.NULL),
+                            R.string.setp_saved,
+                            true));
         } else {
             SettingsUi.infoNote(a, body, a.getString(R.string.setp_markers_admin_only));
         }
@@ -504,14 +491,14 @@ final class SettingsProjectSections {
                             a.getString(R.string.menu_export),
                             true,
                             false,
-                            () -> a.startActivity(WorkspaceToolsActivity.intent(a, "#/export")));
+                            SettingsUi.startActivityRun(a, WorkspaceToolsActivity.intent(a, "#/export")));
                     SettingsUi.actionButton(
                             a,
                             expActions,
                             a.getString(R.string.setp_data_project_info),
                             false,
                             false,
-                            () -> a.openSetting("project"));
+                            SettingsUi.openTab(a, "project"));
                     exportCard.addView(expActions);
                     SettingsUi.selectRow(
                             a,
@@ -519,7 +506,7 @@ final class SettingsProjectSections {
                             a.getString(R.string.prefs_trash),
                             a.getString(R.string.web_trash_hint),
                             true,
-                            () -> a.show("trash"));
+                            SettingsUi.showTab(a, "trash"));
 
                     // 2. Session uploads consent
                     JSONObject settingsResp = bundle.optJSONObject("settings");
@@ -528,8 +515,7 @@ final class SettingsProjectSections {
                     JSONObject sessions =
                             settings == null ? null : settings.optJSONObject("sessions");
                     boolean accept = sessions != null && sessions.optBoolean("accept_uploads");
-                    boolean admin =
-                            !a.session.isReadOnly() && "admin".equals(a.session.projectAccess);
+                    boolean admin = a.caps.canManageProject();
                     LinearLayout uploadCard =
                             SettingsUi.sectionCard(a, a.getString(R.string.prefs_uploads), null);
                     SettingsUi.checkRow(
@@ -540,21 +526,13 @@ final class SettingsProjectSections {
                             accept,
                             admin,
                             next ->
-                                    a.call(
-                                            () ->
-                                                    a.api.patch(
-                                                            "/api/project/settings",
-                                                            new JSONObject()
-                                                                    .put(
-                                                                            "sessions",
-                                                                            new JSONObject()
-                                                                                    .put(
-                                                                                            "accept_uploads",
-                                                                                            next))),
-                                            ok -> {
-                                                a.toast(a.getString(R.string.setp_saved));
-                                                a.reload();
-                                            }));
+                                    SettingsUi.callApi(
+                                            a,
+                                            "PATCH",
+                                            "/api/project/settings",
+                                            SettingsUi.obj("sessions", SettingsUi.obj("accept_uploads", next)),
+                                            R.string.setp_saved,
+                                            true));
 
                     // 3. Blackbox snapshots
                     LinearLayout bbCard =
@@ -594,45 +572,34 @@ final class SettingsProjectSections {
                                     reason,
                                     meta,
                                     admin,
-                                    () ->
-                                            a.dialogs.confirm(
-                                                    R.string.setp_data_blackbox_restore,
-                                                    reason + " · " + snap.optString("created_at"),
-                                                    () ->
-                                                            a.call(
-                                                                    () ->
-                                                                            a.api.post(
-                                                                                    "/api/blackbox/"
-                                                                                            + ArkClient
-                                                                                                    .enc(
-                                                                                                            snap.optString(
-                                                                                                                    "id"))
-                                                                                            + "/restore",
-                                                                                    new JSONObject()),
-                                                                    ok -> a.reload())));
+                                    SettingsUi.confirmApi(
+                                            a,
+                                            R.string.setp_data_blackbox_restore,
+                                            reason + " · " + snap.optString("created_at"),
+                                            "POST",
+                                            "/api/blackbox/" + ArkClient.enc(snap.optString("id")) + "/restore",
+                                            null,
+                                            true));
                         }
-                        if (!a.session.isReadOnly()) {
+                        if (admin) {
                             SettingsUi.actionButton(
                                     a,
                                     bbCard,
                                     a.getString(R.string.setp_data_blackbox_create),
                                     false,
                                     false,
-                                    () ->
-                                            a.call(
-                                                    () ->
-                                                            a.api.post(
-                                                                    "/api/blackbox",
-                                                                    new JSONObject()
-                                                                            .put(
-                                                                                    "reason",
-                                                                                    "manual")),
-                                                    ok -> a.reload()));
+                                    SettingsUi.apiRun(
+                                            a,
+                                            "POST",
+                                            "/api/blackbox",
+                                            SettingsUi.obj("reason", "manual"),
+                                            0,
+                                            true));
                         }
                     }
 
                     // 4. Archive & Delete Danger Zone
-                    if (admin && !"ark-demo".equals(a.session.projectId)) {
+                    if (a.caps.canEditProjectLifecycle(a.session.projectId)) {
                         JSONObject boot = bundle.optJSONObject("bootstrap");
                         JSONObject summary = boot == null ? null : boot.optJSONObject("summary");
                         boolean archived = summary != null && summary.optBoolean("archived");
@@ -653,14 +620,14 @@ final class SettingsProjectSections {
                                 a.getString(archLabel),
                                 false,
                                 false,
-                                () -> a.show("archiveProject"));
+                                SettingsUi.showTab(a, "archiveProject"));
                         SettingsUi.actionButton(
                                 a,
                                 dActions,
                                 a.getString(R.string.prefs_delete_project),
                                 false,
                                 true,
-                                () -> a.show("deleteProject"));
+                                SettingsUi.showTab(a, "deleteProject"));
                         dangerCard.addView(dActions);
                     }
                 },
@@ -691,6 +658,8 @@ final class SettingsProjectSections {
         LinearLayout listHost = Ui.column(a);
         a.content.addView(listHost);
 
+        boolean canRestore = a.caps.canRestoreTrash();
+        boolean canPurge = a.caps.canPermanentDeleteTrash();
         Runnable paintList =
                 () -> {
                     listHost.removeAllViews();
@@ -710,43 +679,40 @@ final class SettingsProjectSections {
                         LinearLayout card = Ui.card(a);
                         card.addView(Ui.label(a, name, 14, Ui.text(a), true));
                         card.addView(Ui.small(a, detail));
-                        if (!a.session.isReadOnly()) {
+                        if (canRestore || canPurge) {
                             LinearLayout actions = Ui.row(a);
                             actions.setPadding(0, Ui.dp(a, 6), 0, 0);
-                            SettingsUi.actionButton(
-                                    a,
-                                    actions,
-                                    a.getString(R.string.prefs_restore),
-                                    false,
-                                    false,
-                                    () ->
-                                            a.call(
-                                                    () ->
-                                                            a.api.post(
-                                                                    "/api/units/"
-                                                                            + ArkClient.enc(uid)
-                                                                            + "/restore",
-                                                                    new JSONObject()),
-                                                    ok -> a.reload()));
-                            SettingsUi.actionButton(
-                                    a,
-                                    actions,
-                                    a.getString(R.string.prefs_purge),
-                                    false,
-                                    true,
-                                    () ->
-                                            a.dialogs.confirm(
-                                                    R.string.prefs_purge,
-                                                    name,
-                                                    () ->
-                                                            a.call(
-                                                                    () ->
-                                                                            a.api.delete(
-                                                                                    "/api/trash/"
-                                                                                            + ArkClient
-                                                                                                    .enc(
-                                                                                                            uid)),
-                                                                    ok -> a.reload())));
+                            if (canRestore) {
+                                SettingsUi.actionButton(
+                                        a,
+                                        actions,
+                                        a.getString(R.string.prefs_restore),
+                                        false,
+                                        false,
+                                        SettingsUi.apiRun(
+                                                a,
+                                                "POST",
+                                                "/api/units/" + ArkClient.enc(uid) + "/restore",
+                                                null,
+                                                0,
+                                                true));
+                            }
+                            if (canPurge) {
+                                SettingsUi.actionButton(
+                                        a,
+                                        actions,
+                                        a.getString(R.string.prefs_purge),
+                                        false,
+                                        true,
+                                        SettingsUi.confirmApi(
+                                                a,
+                                                R.string.prefs_purge,
+                                                name,
+                                                "DELETE",
+                                                "/api/trash/" + ArkClient.enc(uid),
+                                                null,
+                                                true));
+                            }
                             card.addView(actions);
                         }
                         listHost.addView(card);
@@ -770,17 +736,17 @@ final class SettingsProjectSections {
                 });
         paintList.run();
 
-        if (!a.session.isReadOnly()) {
+        if (canPurge) {
             a.button(
                     R.string.prefs_empty_trash,
-                    () ->
-                            a.dialogs.confirm(
-                                    R.string.prefs_empty_trash,
-                                    a.getString(R.string.prefs_permanent, all.size()),
-                                    () ->
-                                            a.call(
-                                                    () -> a.api.delete("/api/trash"),
-                                                    ok -> a.reload())));
+                    SettingsUi.confirmApi(
+                            a,
+                            R.string.prefs_empty_trash,
+                            a.getString(R.string.prefs_permanent, all.size()),
+                            "DELETE",
+                            "/api/trash",
+                            null,
+                            true));
         }
     }
 
@@ -900,8 +866,7 @@ final class SettingsProjectSections {
                 state -> {
                     a.button(
                             R.string.setp_res_open_graph,
-                            () ->
-                                    a.startActivity(
+                            Async.start(a, 
                                             WorkspaceToolsActivity.intent(
                                                     a, "#/execute/resources")));
                     renderProjectSetupLayer(state);
@@ -916,9 +881,9 @@ final class SettingsProjectSections {
         JSONObject info = layers == null ? null : layers.optJSONObject("project");
         String layerState = info == null ? "unset" : info.optString("state", "unset");
         boolean canConfirm =
-                !a.session.isReadOnly() && info != null && info.optBoolean("can_confirm");
+                !a.caps.isDeviceReadOnly() && info != null && info.optBoolean("can_confirm");
         boolean canEditMine =
-                !a.session.isReadOnly()
+                !a.caps.isDeviceReadOnly()
                         && layers != null
                         && layers.optJSONObject("user") != null
                         && layers.optJSONObject("user").optBoolean("can_edit");
@@ -951,26 +916,20 @@ final class SettingsProjectSections {
                     a.getString(R.string.setp_res_save_objective),
                     false,
                     false,
-                    () ->
-                            a.call(
-                                    () ->
-                                            a.api.post(
-                                                    "/api/skills/setup/draft",
-                                                    new JSONObject()
-                                                            .put("layer", "project")
-                                                            .put("merge", true)
-                                                            .put(
-                                                                    "profile",
-                                                                    new JSONObject()
-                                                                            .put(
-                                                                                    "objective",
-                                                                                    objField.getText()
-                                                                                            .toString()
-                                                                                            .trim()))),
-                                    ok -> {
-                                        a.toast(a.getString(R.string.setp_saved));
-                                        a.reload();
-                                    }));
+                    () -> {
+                        String objective = objField.getText().toString().trim();
+                        a.call(
+                                () -> a.api.post(
+                                        "/api/skills/setup/draft",
+                                        new JSONObject()
+                                                .put("layer", "project")
+                                                .put("merge", true)
+                                                .put("profile", new JSONObject().put("objective", objective))),
+                                ok -> {
+                                    a.toast(a.getString(R.string.setp_saved));
+                                    a.reload();
+                                });
+                    });
             SettingsUi.actionButton(
                     a,
                     actions,
@@ -988,13 +947,13 @@ final class SettingsProjectSections {
                         a.getString(R.string.setp_res_propose),
                         false,
                         false,
-                        () ->
-                                a.call(
-                                        () ->
-                                                a.api.post(
-                                                        "/api/skills/setup/propose",
-                                                        new JSONObject().put("layer", "project")),
-                                        ok -> a.reload()));
+                        SettingsUi.apiRun(
+                                a,
+                                "POST",
+                                "/api/skills/setup/propose",
+                                SettingsUi.obj("layer", "project"),
+                                0,
+                                true));
             }
             String digest = info.optString("digest");
             if (("proposed".equals(layerState)
@@ -1007,24 +966,18 @@ final class SettingsProjectSections {
                         a.getString(R.string.setp_res_confirm),
                         true,
                         false,
-                        () ->
-                                a.call(
-                                        () ->
-                                                a.api.post(
-                                                        "/api/skills/setup/confirm",
-                                                        new JSONObject()
-                                                                .put(
-                                                                        "layers",
-                                                                        new JSONArray()
-                                                                                .put(
-                                                                                        new JSONObject()
-                                                                                                .put(
-                                                                                                        "layer",
-                                                                                                        "project")
-                                                                                                .put(
-                                                                                                        "digest",
-                                                                                                        digest)))),
-                                        ok -> a.reload()));
+                        SettingsUi.apiRun(
+                                a,
+                                "POST",
+                                "/api/skills/setup/confirm",
+                                SettingsUi.obj(
+                                        "layers",
+                                        new JSONArray()
+                                                .put(
+                                                        SettingsUi.obj(
+                                                                "layer", "project", "digest", digest))),
+                                0,
+                                true));
             }
             if (confirmRow.getChildCount() > 0) card.addView(confirmRow);
         }
@@ -1054,7 +1007,7 @@ final class SettingsProjectSections {
         JSONObject info = layers == null ? null : layers.optJSONObject("user");
         if (info == null) return;
         String layerState = info.optString("state", "unset");
-        boolean canEdit = !a.session.isReadOnly() && info.optBoolean("can_edit");
+        boolean canEdit = !a.caps.isDeviceReadOnly() && info.optBoolean("can_edit");
         String owner = info.optString("owner");
 
         LinearLayout card =
@@ -1095,13 +1048,8 @@ final class SettingsProjectSections {
                     a.getString(R.string.setp_res_verify),
                     false,
                     false,
-                    () ->
-                            a.call(
-                                    () -> a.api.post("/api/skills/setup/verify", new JSONObject()),
-                                    ok -> {
-                                        a.toast(a.getString(R.string.setp_status_ok));
-                                        a.reload();
-                                    }));
+                    SettingsUi.apiRun(
+                            a, "POST", "/api/skills/setup/verify", null, R.string.setp_status_ok, true));
             if (("draft".equals(layerState) || "stale".equals(layerState)) && !resources.isEmpty()) {
                 SettingsUi.actionButton(
                         a,
@@ -1109,13 +1057,13 @@ final class SettingsProjectSections {
                         a.getString(R.string.setp_res_propose),
                         false,
                         false,
-                        () ->
-                                a.call(
-                                        () ->
-                                                a.api.post(
-                                                        "/api/skills/setup/propose",
-                                                        new JSONObject().put("layer", "user")),
-                                        ok -> a.reload()));
+                        SettingsUi.apiRun(
+                                a,
+                                "POST",
+                                "/api/skills/setup/propose",
+                                SettingsUi.obj("layer", "user"),
+                                0,
+                                true));
             }
             card.addView(actions);
             String digest = info.optString("digest");
@@ -1126,24 +1074,18 @@ final class SettingsProjectSections {
                         a.getString(R.string.setp_res_confirm),
                         true,
                         false,
-                        () ->
-                                a.call(
-                                        () ->
-                                                a.api.post(
-                                                        "/api/skills/setup/confirm",
-                                                        new JSONObject()
-                                                                .put(
-                                                                        "layers",
-                                                                        new JSONArray()
-                                                                                .put(
-                                                                                        new JSONObject()
-                                                                                                .put(
-                                                                                                        "layer",
-                                                                                                        "user")
-                                                                                                .put(
-                                                                                                        "digest",
-                                                                                                        digest)))),
-                                        ok -> a.reload()));
+                        SettingsUi.apiRun(
+                                a,
+                                "POST",
+                                "/api/skills/setup/confirm",
+                                SettingsUi.obj(
+                                        "layers",
+                                        new JSONArray()
+                                                .put(
+                                                        SettingsUi.obj(
+                                                                "layer", "user", "digest", digest))),
+                                0,
+                                true));
             }
         }
 
@@ -1216,21 +1158,14 @@ final class SettingsProjectSections {
                         a.getString(R.string.setp_remove),
                         false,
                         true,
-                        () ->
-                                a.dialogs.confirm(
-                                        R.string.setp_remove,
-                                        name,
-                                        () ->
-                                                a.call(
-                                                        () ->
-                                                                a.api.post(
-                                                                        "/api/skills/setup/remove",
-                                                                        new JSONObject()
-                                                                                .put(
-                                                                                        "id",
-                                                                                        r.optString(
-                                                                                                "id"))),
-                                                        ok -> a.reload())));
+                        SettingsUi.confirmApi(
+                                a,
+                                R.string.setp_remove,
+                                name,
+                                "POST",
+                                "/api/skills/setup/remove",
+                                SettingsUi.obj("id", r.optString("id")),
+                                true));
             }
         }
         if (actions.getChildCount() > 0) box.addView(actions);
@@ -1348,28 +1283,20 @@ final class SettingsProjectSections {
                                 idIn.setError(a.getString(R.string.setp_res_id));
                                 return;
                             }
+                            String kindVal = kindHolder[0];
+                            String nameVal = nameIn.getText().toString().trim();
+                            String purposeVal = purposeIn.getText().toString().trim();
+                            String pathVal = pathIn.getText().toString().trim();
                             dialog.dismiss();
                             a.call(
                                     () -> {
-                                        JSONObject res =
-                                                new JSONObject()
-                                                        .put("id", id)
-                                                        .put("kind", kindHolder[0])
-                                                        .put("name", nameIn.getText().toString().trim())
-                                                        .put(
-                                                                "purpose",
-                                                                purposeIn.getText()
-                                                                        .toString()
-                                                                        .trim());
-                                        String p = pathIn.getText().toString().trim();
-                                        if (!p.isEmpty()) res.put("path_or_ref", p);
+                                        JSONObject res = SettingsContractHelpers.buildSetupResourcePayload(
+                                                existing, id, kindVal, nameVal, purposeVal, pathVal);
                                         return a.api.post(
                                                 "/api/skills/setup/resource",
-                                                new JSONObject()
-                                                        .put("layer", layer)
-                                                        .put("resource", res));
+                                                new JSONObject().put("layer", layer).put("resource", res));
                                     },
-                                    ok -> a.reload());
+                                    SettingsUi.reloadDone(a));
                         });
     }
 
@@ -1403,22 +1330,17 @@ final class SettingsProjectSections {
                                 pathIn.setError(a.getString(R.string.setp_res_path));
                                 return;
                             }
+                            String hostLabel = labelIn.getText().toString().trim();
                             dialog.dismiss();
-                            a.call(
-                                    () -> {
-                                        JSONObject body =
-                                                new JSONObject()
-                                                        .put("resource", resourceKey)
-                                                        .put("path_or_ref", p)
-                                                        .put(
-                                                                "host_label",
-                                                                labelIn.getText().toString().trim());
-                                        if (hostId != null && !hostId.isEmpty()) {
-                                            body.put("host_id", hostId);
-                                        }
-                                        return a.api.post("/api/skills/setup/location", body);
-                                    },
-                                    ok -> a.reload());
+                            JSONObject body =
+                                    SettingsUi.obj(
+                                            "resource", resourceKey,
+                                            "path_or_ref", p,
+                                            "host_label", hostLabel);
+                            if (hostId != null && !hostId.isEmpty()) {
+                                try { body.put("host_id", hostId); } catch (Exception ignored) {}
+                            }
+                            SettingsUi.callApi(a, "POST", "/api/skills/setup/location", body, 0, true);
                         });
     }
 

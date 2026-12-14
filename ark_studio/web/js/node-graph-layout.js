@@ -4,10 +4,9 @@
 // node-editor style graphs (GraphView layout "node", the Resources graph),
 // and the timeline graph layout (GraphView layout "timeline", see below).
 //
-// Pure functions without DOM access so they can run in tests, scripts and a
-// Web Worker.  Coordinates are world units; nodes are centred rectangles
-// ({ id, x, y, w, h }); edges run from the source's output port (right edge)
-// to the target's input port (left edge).
+// Pure functions without DOM access (tests, scripts, Web Worker).
+// Coordinates are world units; nodes are centred rectangles ({ id, x, y, w, h });
+// edges run from source's right port to target's left port.
 //
 // Layout pipeline (Gansner/Sugiyama):
 //   1. split into connected components; isolated nodes are packed as a grid
@@ -545,17 +544,12 @@ const heapLess = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
  *   `lanes[].name`: the line path ("line"); `root`: the group's part_of root id ("group").
  */
 export function timelineLayout(nodes, edges, options = {}) {
-  const prefix = options.linePrefix || "branch";
-  const relations = options.relations || TIMELINE_RELATIONS;
-  const colGap = options.colGap ?? TIMELINE_COL_GAP;
-  const rowGap = options.rowGap ?? ROW_GAP;
-  const lanePad = options.lanePad ?? TIMELINE_LANE_PAD;
-  const laneBottom = options.laneBottom ?? TIMELINE_LANE_BOTTOM;
-  const closeMs = options.closeMs ?? TIMELINE_CLOSE_MS;
-  const maxStack = Math.max(1, options.maxStack ?? TIMELINE_MAX_STACK);
-  const n = nodes.length;
-  const empty = { positions: new Map(), lanes: [], columns: [], laneOf: new Map(), order: [] };
-  if (!n) return empty;
+  const prefix = options.linePrefix || "branch", relations = options.relations || TIMELINE_RELATIONS;
+  const colGap = options.colGap ?? TIMELINE_COL_GAP, rowGap = options.rowGap ?? ROW_GAP;
+  const lanePad = options.lanePad ?? TIMELINE_LANE_PAD, laneBottom = options.laneBottom ?? TIMELINE_LANE_BOTTOM;
+  const headerH = options.headerH ?? 36, closeMs = options.closeMs ?? TIMELINE_CLOSE_MS;
+  const maxStack = Math.max(1, options.maxStack ?? TIMELINE_MAX_STACK), n = nodes.length;
+  if (!n) return { positions: new Map(), lanes: [], columns: [], laneOf: new Map(), order: [] };
   const index = new Map(nodes.map((node, i) => [node.id, i]));
   const time = nodes.map(timelineTime);
   const dayOf = time.map((ms) => {
@@ -649,10 +643,11 @@ export function timelineLayout(nodes, edges, options = {}) {
     }
     for (const j of path) line[j] = found;
   }
-  const laneKey = new Array(n);
-  const loose = [];
+  const fold = typeof options.foldLines === "function" ? options.foldLines(line) : null;
+  const effLine = fold?.lines || line;
+  const laneKey = new Array(n), loose = [];
   for (let i = 0; i < n; i++) {
-    if (line[i]) laneKey[i] = `line:${line[i]}`;
+    if (effLine[i]) laneKey[i] = `line:${effLine[i]}`;
     else loose.push(i);
   }
   const groupRoot = new Map();
@@ -706,8 +701,7 @@ export function timelineLayout(nodes, edges, options = {}) {
 
   // ---- lane order: lines as a tree (each subtree by its first node), then
   // part_of groups by their first node, then the untagged lane.
-  const first = new Map();
-  const count = new Map();
+  const first = new Map(), count = new Map();
   for (const i of order) {
     if (!first.has(laneKey[i])) first.set(laneKey[i], rank[i]);
     count.set(laneKey[i], (count.get(laneKey[i]) || 0) + 1);
@@ -728,6 +722,7 @@ export function timelineLayout(nodes, edges, options = {}) {
   const laneOrder = [];
   const walk = (item) => {
     if (item.lane) laneOrder.push(item.lane);
+    else if (fold && item.path && item.children.size) laneOrder.push(`header:${item.path}`);
     for (const child of [...item.children.values()].sort((a, b) => a.first - b.first)) walk(child);
   };
   walk(trie);
@@ -754,23 +749,27 @@ export function timelineLayout(nodes, edges, options = {}) {
     laneRows.set(lane, Math.max(laneRows.get(lane) || 0, row[i] + 1));
     laneRowH.set(lane, Math.max(laneRowH.get(lane) || 0, nodes[i].h || NODE_H));
   }
-  const lanes = [];
-  const laneTop = new Map();
+  const lanes = [], laneTop = new Map(), seenLine = new Set();
   let y = 0;
   for (const key of laneOrder) {
-    const rows = laneRows.get(key), rowH = laneRowH.get(key);
-    const height = lanePad + rows * rowH + (rows - 1) * rowGap + laneBottom;
-    laneTop.set(key, y);
-    const name = key.startsWith("line:") ? key.slice(5) : "";
+    const isHdr = key.startsWith("header:"), isLine = key.startsWith("line:");
+    const rows = isHdr ? 0 : laneRows.get(key), rowH = isHdr ? 0 : laneRowH.get(key);
+    const height = isHdr ? headerH : lanePad + rows * rowH + (rows - 1) * rowGap + laneBottom;
+    if (!isHdr) laneTop.set(key, y);
+    const name = isHdr ? key.slice(7) : isLine ? key.slice(5) : "";
+    const parts = name ? name.split("/") : [], depth = Math.max(0, parts.length - 1);
+    const parentVisible = depth > 0 && seenLine.has(parts.slice(0, -1).join("/"));
+    if (name) seenLine.add(name);
+    const meta = isHdr ? { hasChildren: true, collapsed: false, foldedChildren: 0 } : name ? fold?.laneMeta?.get(name) : null;
     lanes.push({
-      key, kind: key === "loose" ? "loose" : key.startsWith("line:") ? "line" : "group", name,
+      key, kind: isHdr ? "line_header" : key === "loose" ? "loose" : isLine ? "line" : "group",
+      name, rootLine: parts[0] || "", shortName: parts.at(-1) || "", parentVisible,
       root: groupRoot.has(key) ? nodes[groupRoot.get(key)].id : null,
-      depth: name ? name.split("/").length - 1 : 0, y0: y, y1: y + height, count: count.get(key) || 0,
+      depth, y0: y, y1: y + height, count: isHdr ? (fold?.prefixNodeCount?.get(name) || 0) : (count.get(key) || 0), ...(meta || {}),
     });
     y += height;
   }
-  const positions = new Map();
-  const laneOf = new Map();
+  const positions = new Map(), laneOf = new Map();
   for (let i = 0; i < n; i++) {
     const lane = laneKey[i], rowH = laneRowH.get(lane);
     positions.set(nodes[i].id, {
@@ -779,7 +778,7 @@ export function timelineLayout(nodes, edges, options = {}) {
     });
     laneOf.set(nodes[i].id, lane);
   }
-  return { positions, lanes, columns, laneOf, order: order.map((i) => nodes[i].id) };
+  return { positions, lanes, columns, laneOf, order: order.map((i) => nodes[i].id), maxLineDepth: fold?.maxLineDepth || 0, collapsible: fold?.collapsible || [] };
 }
 
 /**

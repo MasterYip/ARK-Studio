@@ -5,15 +5,16 @@ import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
 import { upsertUsers, userBadge, userLabel } from "./users.js";
-import { confirmDialog } from "./components.js";
+import { confirmDialog, openModal } from "./components.js";
+import { capabilityBadges } from "./invites-model.js";
 
-// Organization administration: users, teams, project grants and Linux-account
-// mappings.  Every action calls the existing /api/org/* endpoints; the server
-// enforces the owner/admin role even if this panel is bypassed.
+// Organization administration: users, teams, and project access grants.
+// Every action calls the existing /api/org/* endpoints; the server enforces
+// the owner/admin role even if this panel is bypassed.
 export function renderAdminPanel(ctx) {
   const state = {
-    org: null, users: [], teams: [], linux: {}, isolation: null,
-    projects: [], selectedProject: "", detail: null, capability: null,
+    org: null, users: [], teams: [],
+    projects: [], selectedProject: "", detail: null,
   };
   const root = h("div", { class: "stack" });
   const status = h("span", { class: "settings-status" });
@@ -21,11 +22,64 @@ export function renderAdminPanel(ctx) {
   const usersHost = h("div", { class: "stack" });
   const teamsHost = h("div", { class: "stack" });
   const grantsHost = h("div", { class: "stack" });
-  const terminalHost = h("div", { class: "stack" });
   const projectSelect = h("select", { class: "select" });
 
   const row = (...children) => h("div", { class: "admin-item-row" }, ...children);
   const pill = (text, kind = "") => h("span", { class: `pill ${kind}`.trim() }, text);
+
+  function renderCapBadges(perm, caps) {
+    const list = capabilityBadges(perm, caps);
+    if (!list.length) return null;
+    return h("span", { class: "cap-badges" }, ...list.map(([key, params, kind]) => pill(t(key, params), kind)));
+  }
+
+  function promptPasswordDialog(username) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+      const input = h("input", {
+        class: "input", type: "password", autocomplete: "new-password",
+        placeholder: t("admin.reset_password_placeholder"),
+        "aria-label": `${t("admin.new_password_for")} ${username}`,
+      });
+      openModal({
+        title: t("admin.reset_password"),
+        body: h("div", { class: "field" },
+          h("label", null, `${t("admin.new_password_for")} ${username}`),
+          input),
+        actions: [
+          { label: t("action.cancel"), ghost: true, onClick: () => done(null) },
+          { label: t("admin.reset_password"), primary: true, onClick: () => {
+            const val = input.value;
+            if (!val) { input.focus(); return false; }
+            done(val);
+            return true;
+          } },
+        ],
+        onClose: () => done(null),
+        enterConfirm: true,
+      });
+    });
+  }
+
+  function openProjectMembers(detail) {
+    if (!detail?.id) return;
+    if (ctx.S.project?.id === detail.id) {
+      ctx.openSettingsAt?.("members");
+      return;
+    }
+    if (typeof ctx.switchProject === "function") {
+      ctx.switchProject({ id: detail.id, name: detail.name || "" }, {
+        afterOpen: () => ctx.openSettingsAt?.("members"),
+      });
+      return;
+    }
+    ctx.openSettingsAt?.("members");
+  }
 
   function fail(err) {
     clear(errorNote);
@@ -128,8 +182,8 @@ export function renderAdminPanel(ctx) {
           user.disabled ? t("admin.enable") : t("admin.disable")),
           local ? null : h("button", {
             class: "ghost-btn sm", type: "button",
-            onclick: () => {
-              const value = window.prompt(t("admin.new_password_for") + " " + user.username);
+            onclick: async () => {
+              const value = await promptPasswordDialog(user.username);
               if (value) run(() => api.resetOrgPassword(user.id, { new_password: value }));
             },
           }, icon("shield", "sm"), t("admin.reset_password")),
@@ -171,8 +225,9 @@ export function renderAdminPanel(ctx) {
             pill(`${members.length} ${t("admin.members")}`),
             h("button", {
               class: "ghost-btn sm danger", type: "button",
-              onclick: () => {
-                if (window.confirm(`${t("admin.delete")} ${team.name}?`)) {
+              onclick: async () => {
+                if (await confirmDialog(t("admin.delete_team_confirm", { name: team.name }),
+                  { title: t("admin.delete"), confirmLabel: t("admin.delete"), danger: true })) {
                   run(() => api.deleteOrgTeam(team.id));
                 }
               },
@@ -235,26 +290,43 @@ export function renderAdminPanel(ctx) {
     grantsHost.append(h("section", { class: "panel settings-panel" },
       h("div", { class: "panel-head" },
         h("h3", null, detail.name || detail.id),
-        pill(detail.permission || "")),
+        h("div", { class: "row tight" },
+          pill(detail.permission || ""),
+          h("button", {
+            class: "ghost-btn sm", type: "button", "data-open-project-members": "",
+            onclick: () => openProjectMembers(detail),
+          }, icon("settings", "sm"), t("admin.open_project_members")))),
+      h("div", { class: "settings-footnote", style: { marginBottom: "8px" } },
+        icon("shield", "sm"), h("span", null, t("admin.grants_caps_note"))),
       h("div", { class: "settings-sub" }, t("admin.direct_grants")),
       ...(detail.grants || []).map((grant) => row(
-        userBadge(grant.username, { size: "xs", showUsername: true }), pill(grant.permission, "ok"),
+        userBadge(grant.username, { size: "xs", showUsername: true }),
+        pill(grant.permission, "ok"),
+        renderCapBadges(grant.permission, grant.capabilities),
         h("span", { class: "spacer" }),
         h("button", {
           class: "ghost-btn sm", type: "button",
-          onclick: () => run(() => api.revokeProjectGrant(detail.id,
-            { user: grant.username })),
+          onclick: async () => {
+            if (!(await confirmDialog(t("members.grant.revoke_confirm", { name: userLabel(grant.username) }),
+              { title: t("admin.revoke"), confirmLabel: t("admin.revoke"), danger: true }))) return;
+            run(() => api.revokeProjectGrant(detail.id, { user: grant.username }));
+          },
         }, icon("trash", "sm"), t("admin.revoke")))),
       (detail.grants || []).length ? null : h("div", { class: "empty sm" },
         t("admin.none")),
       h("div", { class: "settings-sub" }, t("admin.team_grants")),
       ...(detail.team_grants || []).map((grant) => row(
-        h("span", null, grant.name), pill(grant.permission, "ok"),
+        h("span", null, grant.name),
+        pill(grant.permission, "ok"),
+        renderCapBadges(grant.permission, grant.capabilities),
         h("span", { class: "spacer" }),
         h("button", {
           class: "ghost-btn sm", type: "button",
-          onclick: () => run(() => api.revokeProjectGrant(detail.id,
-            { team: grant.team_id })),
+          onclick: async () => {
+            if (!(await confirmDialog(t("members.grant.revoke_confirm", { name: grant.name }),
+              { title: t("admin.revoke"), confirmLabel: t("admin.revoke"), danger: true }))) return;
+            run(() => api.revokeProjectGrant(detail.id, { team: grant.team_id }));
+          },
         }, icon("trash", "sm"), t("admin.revoke")))),
       (detail.team_grants || []).length ? null : h("div", { class: "empty sm" },
         t("admin.none")),
@@ -270,86 +342,16 @@ export function renderAdminPanel(ctx) {
       }, icon("plus", "sm"), t("admin.grant")))));
   }
 
-  // Terminals (terminal_settings.go): off until an admin turns them on;
-  // the Linux account for members without their own.
-  function renderTerminal(data) {
-    clear(terminalHost);
-    if (!data) return;
-    const toggle = h("input", {
-      type: "checkbox", checked: Boolean(data.enabled), "data-terminal-enabled": "",
-      onchange: () => run(() => api.saveTerminalSettings({ enabled: toggle.checked })),
-    });
-    const account = h("input", {
-      class: "input", type: "text", value: data.account || "", spellcheck: false, autocomplete: "off",
-      placeholder: t("admin.terminal.account_placeholder"), "aria-label": t("admin.terminal.account"),
-      style: { width: "220px" }, "data-terminal-account": "",
-    });
-    const accountRow = data.accounts_supported ? h("div", { class: "settings-row" },
-      h("div", { class: "settings-row-main" },
-        h("div", { class: "settings-row-title" }, t("admin.terminal.account")),
-        h("div", { class: "settings-row-desc" }, t("admin.terminal.account_hint"))),
-      h("div", { class: "settings-row-control" }, account, h("button", {
-        class: "ghost-btn sm", type: "button",
-        onclick: () => run(() => api.saveTerminalSettings({ account: account.value.trim() })),
-      }, t("admin.terminal.save")))) : null;
-    terminalHost.append(h("section", { class: "panel settings-panel", "data-admin-terminal": "" },
-      h("div", { class: "panel-head" }, h("h3", null, t("admin.terminal.title"))),
-      h("div", { class: "settings-list" },
-        h("label", { class: "settings-toggle-row" }, toggle,
-          h("div", { class: "settings-toggle-copy" },
-            h("span", { class: "settings-toggle-title" }, t("admin.terminal.enable")),
-            h("span", { class: "settings-toggle-desc" }, t("admin.terminal.enable_hint")))),
-        accountRow),
-      data.server_is_root ? h("div", { class: "settings-note warn" }, icon("alert", "sm"),
-        h("div", null, t("admin.terminal.root_warning"))) : null,
-      !data.server_is_root && data.server_can_sudo ? h("div", { class: "settings-note warn" }, icon("alert", "sm"),
-        h("div", null, t("admin.terminal.sudo_warning"))) : null,
-      ...terminalLinks(data.links || [])));
-  }
-
-  // Members' own Linux accounts (terminal_account.go): a name another
-  // member already uses waits here for an approval.
-  function terminalLinks(links) {
-    if (!links.length) return [];
-    const decide = (link, approve) => run(() => api.saveTerminalSettings({
-      link: { username: link.username, account: link.account, approve },
-    }));
-    return [
-      h("div", { class: "settings-sub" }, t("admin.terminal.links")),
-      h("p", { class: "settings-lead" }, t("admin.terminal.links_hint")),
-      ...links.map((link) => row(
-        h("b", null, userLabel(link.username)),
-        h("code", null, link.account),
-        link.status === "pending"
-          ? pill(t("admin.terminal.link_pending", { names: (link.claimed_by || []).map(userLabel).join(", ") }), "warn")
-          : pill(t("admin.terminal.link_linked"), "ok"),
-        h("span", { class: "spacer" }),
-        link.status === "pending" ? h("button", {
-          class: "ghost-btn sm", type: "button", "data-terminal-approve": link.username,
-          onclick: () => decide(link, true),
-        }, t("admin.terminal.link_approve")) : null,
-        h("button", {
-          class: "ghost-btn sm", type: "button", "data-terminal-remove": link.username,
-          onclick: () => decide(link, false),
-        }, t(link.status === "pending" ? "admin.terminal.link_reject" : "admin.terminal.link_remove")))),
-    ];
-  }
-
   async function loadAll() {
     status.textContent = t("admin.loading");
     try {
-      const [overview, usersData, teamsData, environment, terminal] = await Promise.all([
+      const [overview, usersData, teamsData] = await Promise.all([
         api.orgOverview(), api.orgUsers(), api.orgTeams(),
-        api.personalEnvironment().catch(() => null),
-        api.terminalSettings().catch(() => null),
       ]);
-      renderTerminal(terminal?.terminal || null);
       state.org = overview;
       state.users = usersData.users || [];
       upsertUsers(state.users);
-      state.linux = usersData.linux_accounts || {};
       state.teams = teamsData.teams || [];
-      state.capability = environment?.settings?.capability || null;
       state.projects = overview.all_projects || overview.projects || [];
       if (!state.selectedProject || !state.projects.some(
         (project) => project.id === state.selectedProject)) {
@@ -376,7 +378,7 @@ export function renderAdminPanel(ctx) {
       h("p", { class: "settings-lead" }, t("admin.hint")),
       h("div", { class: "settings-footnote" }, icon("shield", "sm"),
         h("span", null, t("admin.guard_hint")))),
-    errorNote, terminalHost, nav, usersHost, teamsHost, grantsHost);
+    errorNote, nav, usersHost, teamsHost, grantsHost);
   selectSection("users");
   loadAll();
   return root;

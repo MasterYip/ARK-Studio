@@ -275,7 +275,7 @@ export function foldChildSessions(visible = [], allSessions = visible, { query =
       session,
       relation: session.parent_id ? "subagent" : "fork",
     });
-    if (session.id === selectedId || text) autoExpanded.add(root.id);
+    if (session.id === selectedId || text || isActiveSession(session)) autoExpanded.add(root.id);
   }
 
   // Also include any children/forks of a visible root from `allSessions` when
@@ -291,7 +291,7 @@ export function foldChildSessions(visible = [], allSessions = visible, { query =
           session,
           relation: session.parent_id ? "subagent" : "fork",
         });
-        if (session.id === selectedId) autoExpanded.add(root.id);
+        if (session.id === selectedId || isActiveSession(session)) autoExpanded.add(root.id);
       }
     }
   }
@@ -674,31 +674,31 @@ export function toolKind(item = {}) {
   return "other";
 }
 
-export function toolGroupSummary(tools = []) {
-  const counts = { command: 0, edit: 0, search: 0, read: 0, other: 0 };
-  const files = new Set();
-  let running = 0;
-  let failed = 0;
-  let lastKind = "other";
+const BG_AGENT_RE = /^(task|agent|spawn_agent|subagent|dispatch_agent|invoke_subagent|run_workflow|invoke_agent|delegate_to_agent|codebase_investigator|generalist|cli_help|browser_agent|schedule)$/i;
+function isBgOrAgentTool(tool) {
+  const inp = toolInputObject(tool);
+  return Boolean(tool?.task?.background || tool?.task?.type === "agent" || tool?.meta?.isAsync
+    || inp.run_in_background || inp.IsDaemon || inp.is_daemon || inp.is_background
+    || BG_AGENT_RE.test(tool?.name || "")
+    || (String(tool?.name || "").toLowerCase() === "swarm" && String(inp.action ?? inp.Action ?? "").toLowerCase() === "add"));
+}
+
+export function toolGroupSummary(tools = [], { sessionEnded = false, turnActive = true } = {}) {
+  const counts = { command: 0, edit: 0, search: 0, read: 0, other: 0 }, files = new Set();
+  let running = 0, failed = 0, stopped = 0, lastKind = "other", runningTool = null;
   for (const tool of tools) {
     const kind = toolKind(tool);
-    counts[kind] += 1;
-    lastKind = kind;
+    counts[kind] += 1; lastKind = kind;
     if (kind === "edit") for (const path of toolPaths(tool)) files.add(path);
-    if (tool.status === "running") running += 1;
-    if (tool.status === "error") failed += 1;
+    const st = tool.status === "running" && (sessionEnded || (!turnActive && !isBgOrAgentTool(tool))) ? "stopped" : tool.status;
+    if (st === "running") { running += 1; runningTool = tool; }
+    else if (st === "stopped") stopped += 1;
+    else if (st === "error") failed += 1;
   }
-  const runningTool = [...tools].reverse().find((tool) => tool.status === "running") || null;
   return {
-    counts,
-    files: [...files],
-    edited: files.size || counts.edit,
-    running,
-    failed,
-    total: tools.length,
+    counts, files: [...files], edited: files.size || counts.edit, running, failed, stopped, total: tools.length,
     kind: runningTool ? toolKind(runningTool) : lastKind,
-    primary: counts.edit ? "edit" : counts.command ? "command" : counts.search ? "search"
-      : counts.read ? "read" : "other",
+    primary: counts.edit ? "edit" : counts.command ? "command" : counts.search ? "search" : counts.read ? "read" : "other",
   };
 }
 

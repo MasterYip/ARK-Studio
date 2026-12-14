@@ -316,9 +316,10 @@ func (m *Manager) ResolveAssistant(ctx context.Context, summary *pyjson.Object, 
 		personalSecrets = pyjson.NewObject()
 	}
 	personal.Delete("updated_at")
-	fields := []string{"base_url", "model", "reasoning_effort", "timeout"}
+	fields := []string{"base_url", "model", "reasoning_effort", "timeout", "permission_mode"}
 	values := map[string]any{"base_url": assistcfg.DefaultBaseURL, "model": assistcfg.DefaultModel,
-		"reasoning_effort": assistcfg.DefaultReasoningEffort, "timeout": assistcfg.DefaultTimeout}
+		"reasoning_effort": assistcfg.DefaultReasoningEffort, "timeout": assistcfg.DefaultTimeout,
+		"permission_mode": assistcfg.DefaultPermissionMode}
 	sources := pyjson.NewObject()
 	for _, key := range fields {
 		sources.Set(key, "default")
@@ -356,8 +357,10 @@ func (m *Manager) ResolveAssistant(ctx context.Context, summary *pyjson.Object, 
 		apiKey, keySource = pyjson.Str(global.Value("api_key")), "global"
 	}
 	sources.Set("api_key", keySource)
+	permMode := assistcfg.NormalizePermissionMode(anyAsStr(values["permission_mode"]))
 	out := pyjson.NewObject("base_url", values["base_url"], "model", values["model"],
-		"reasoning_effort", values["reasoning_effort"], "timeout", values["timeout"], "api_key", apiKey,
+		"reasoning_effort", values["reasoning_effort"], "timeout", values["timeout"],
+		"permission_mode", permMode, "api_key", apiKey,
 		"sources", sources, "api_key_env", keyName, "project_configured", projectAssistant.Len() > 0,
 		"personal_configured", personal.Len() > 0 || personalSecrets.Len() > 0)
 	configured := apiKey != ""
@@ -394,9 +397,10 @@ func ResolveProjectAssistant(summary *pyjson.Object, global *pyjson.Object) (*py
 	if global == nil {
 		global = pyjson.NewObject()
 	}
-	fields := []string{"base_url", "model", "reasoning_effort", "timeout"}
+	fields := []string{"base_url", "model", "reasoning_effort", "timeout", "permission_mode"}
 	values := map[string]any{"base_url": assistcfg.DefaultBaseURL, "model": assistcfg.DefaultModel,
-		"reasoning_effort": assistcfg.DefaultReasoningEffort, "timeout": assistcfg.DefaultTimeout}
+		"reasoning_effort": assistcfg.DefaultReasoningEffort, "timeout": assistcfg.DefaultTimeout,
+		"permission_mode": assistcfg.DefaultPermissionMode}
 	sources := pyjson.NewObject()
 	for _, key := range fields {
 		sources.Set(key, "default")
@@ -431,8 +435,10 @@ func ResolveProjectAssistant(summary *pyjson.Object, global *pyjson.Object) (*py
 		keySource = "project"
 	}
 	sources.Set("api_key", keySource)
+	permMode := assistcfg.NormalizePermissionMode(anyAsStr(values["permission_mode"]))
 	out := pyjson.NewObject("base_url", values["base_url"], "model", values["model"],
-		"reasoning_effort", values["reasoning_effort"], "timeout", values["timeout"], "api_key", apiKey,
+		"reasoning_effort", values["reasoning_effort"], "timeout", values["timeout"],
+		"permission_mode", permMode, "api_key", apiKey,
 		"sources", sources, "api_key_env", keyName, "project_configured", projectAssistant.Len() > 0,
 		"personal_configured", false, "configured", apiKey != "", "has_key", apiKey != "", "key_hint", KeyHint(apiKey),
 		"personal_config_required", false)

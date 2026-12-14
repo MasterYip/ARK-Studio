@@ -51,6 +51,8 @@ var gpuAdminGoOnly = []PortedRoute{
 	{"goonly:exact:/api/gpu/admin/servers", "GET,HEAD"},
 	{"goonly:exact:/api/gpu/servers/upsert", "POST"},
 	{"goonly:exact:/api/gpu/servers/toggle", "POST"},
+	{"goonly:regex:^/api/gpu/jobs/([^/]+)/retry$", "POST"},
+	{"goonly:regex:^/api/agent/v1/gpu/jobs/([^/]+)/retry$", "POST"},
 }
 
 func init() { GoOnlyRoutes = append(GoOnlyRoutes, gpuAdminGoOnly...) }

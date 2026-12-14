@@ -105,8 +105,8 @@ func (s *Store) ruleIDs(ctx context.Context, q sqlitedb.Querier, rule *pyjson.Ob
 	if err != nil {
 		return nil, err
 	}
-	rows, err := sqlitedb.Query(ctx, q, "SELECT u.id FROM units u WHERE "+where+" AND u.id<>? ORDER BY u.created_at ASC, u.id ASC LIMIT ?",
-		append(append([]any{}, args...), exclude, int64(maxTopicMembers))...)
+	rows, err := sqlitedb.Query(ctx, q, "SELECT u.id FROM units u WHERE "+where+" AND u.id<>? ORDER BY u.created_at ASC, u.id ASC",
+		append(append([]any{}, args...), exclude)...)
 	if err != nil {
 		return nil, err
 	}
@@ -281,18 +281,20 @@ func memberTree(ctx context.Context, q sqlitedb.Querier, resolved []memberRef) (
 	}
 	auto := map[int64]int64{}
 	if len(ids) > 0 {
-		all := sqlitedb.Args(ids)
-		for off := 0; off < len(ids); off += 400 {
-			batch := sqlitedb.Args(ids[off:min(off+400, len(ids))])
+		for off := 0; off < len(ids); off += topicSQLBatchSize {
+			batch := sqlitedb.Args(ids[off:min(off+topicSQLBatchSize, len(ids))])
 			rows, err := sqlitedb.Query(ctx, q, "SELECT source_id, target_id FROM unit_links WHERE relation='part_of'\n"+
-				"                            AND source_id IN ("+sqlitedb.Marks(len(batch))+") AND target_id IN ("+sqlitedb.Marks(len(all))+") ORDER BY id",
-				append(append([]any{}, batch...), all...)...)
+				"                            AND source_id IN ("+sqlitedb.Marks(len(batch))+") ORDER BY id", batch...)
 			if err != nil {
 				return nil, err
 			}
 			for _, r := range rows {
+				tid := r.Int("target_id")
+				if _, ok := order[tid]; !ok {
+					continue
+				}
 				if _, ok := auto[r.Int("source_id")]; !ok {
-					auto[r.Int("source_id")] = r.Int("target_id")
+					auto[r.Int("source_id")] = tid
 				}
 			}
 		}
@@ -364,13 +366,25 @@ func topicEdges(ctx context.Context, q sqlitedb.Querier, ids []int64, sg subgrap
 	for _, h := range sg.hidden {
 		hidden[h] = true
 	}
-	all := sqlitedb.Args(ids)
-	rows, err := sqlitedb.Query(ctx, q, `SELECT id, source_id AS source, target_id AS target, relation, note FROM unit_links
-                    WHERE source_id IN (`+sqlitedb.Marks(len(all))+`) AND target_id IN (`+sqlitedb.Marks(len(all))+`) ORDER BY id`,
-		append(append([]any{}, all...), all...)...)
-	if err != nil {
-		return nil, err
+	idSet := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		idSet[id] = true
 	}
+	var rows []sqlitedb.Row
+	for off := 0; off < len(ids); off += topicSQLBatchSize {
+		batch := sqlitedb.Args(ids[off:min(off+topicSQLBatchSize, len(ids))])
+		part, err := sqlitedb.Query(ctx, q, `SELECT id, source_id AS source, target_id AS target, relation, note FROM unit_links
+                    WHERE source_id IN (`+sqlitedb.Marks(len(batch))+`) ORDER BY id`, batch...)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range part {
+			if idSet[r.Int("target")] {
+				rows = append(rows, r)
+			}
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Int("id") < rows[j].Int("id") })
 	out := make([]*pyjson.Object, len(rows))
 	for i, r := range rows {
 		o := rowObject(r)
@@ -404,6 +418,22 @@ func rowObject(r sqlitedb.Row) *pyjson.Object {
 
 // RowObject is dict(row) for other packages.
 func RowObject(r sqlitedb.Row) *pyjson.Object { return rowObject(r) }
+
+// maxUpdatedAt returns the greatest updated_at among ids using 400-sized SQL batches.
+func maxUpdatedAt(ctx context.Context, q sqlitedb.Querier, ids []int64) (string, error) {
+	last := ""
+	for off := 0; off < len(ids); off += topicSQLBatchSize {
+		batch := sqlitedb.Args(ids[off:min(off+topicSQLBatchSize, len(ids))])
+		r, _, err := sqlitedb.QueryOne(ctx, q, "SELECT MAX(updated_at) m FROM units WHERE id IN ("+sqlitedb.Marks(len(batch))+")", batch...)
+		if err != nil {
+			return "", err
+		}
+		if m := r.Str("m"); m > last {
+			last = m
+		}
+	}
+	return last, nil
+}
 
 // Topic is Store.topic(ref, full=...).
 func (s *Store) Topic(ctx context.Context, ref string, full bool) (*pyjson.Object, error) {

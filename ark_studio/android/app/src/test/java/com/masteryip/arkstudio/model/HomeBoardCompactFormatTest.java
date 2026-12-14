@@ -175,5 +175,9 @@ public final class HomeBoardCompactFormatTest {
         HomePulseModel.TokenSeries filtered = HomeBoardCompactFormat.filterRunningTokenSeries(pulse.tokenSeries);
         assertTrue(filtered.sessions.isEmpty());
         assertFalse(filtered.hasTraffic());
+
+        // T-0588: full window TokenSeries passed to agentsKpi counts historical/non-running traffic too.
+        assertEquals("3.0k", HomeBoardCompactFormat.agentsKpi(pulse.agents, pulse.tokenSeries, true));
+        assertEquals("3.0k", HomeBoardCompactFormat.agentsKpi(pulse.agents, pulse.tokenSeries, false));
     }
 }

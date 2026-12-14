@@ -18,7 +18,7 @@ export function canEditProjectInfo(S) {
 }
 
 /** section.panel.settings-panel.settings-project for Project › Project Info. */
-export function projectInfoPanel(ctx) {
+export function projectInfoPanel(ctx, { onDirtyChange = null } = {}) {
   const project = ctx.S?.project || {};
   const editable = canEditProjectInfo(ctx.S);
   let savedName = String(project.name || "");
@@ -53,6 +53,7 @@ export function projectInfoPanel(ctx) {
     const dirty = nameInput.value.trim() !== savedName.trim() || descInput.value.trim() !== savedDesc.trim();
     saveBtn.disabled = !editable || !dirty;
     if (dirty && statusEl.textContent) statusEl.textContent = "";
+    onDirtyChange?.(editable && dirty);
   };
   nameInput.addEventListener("input", syncDirty);
   descInput.addEventListener("input", syncDirty);
@@ -71,6 +72,7 @@ export function projectInfoPanel(ctx) {
       const data = await api.updateProject({ name: nextName, description: nextDesc });
       savedName = nextName;
       savedDesc = nextDesc;
+      onDirtyChange?.(false);
       ctx.applyProject?.(data);
       ctx.renderTopbar?.();
       statusEl.textContent = t("toast.saved");

@@ -21,8 +21,10 @@ import (
 
 	chatapi "arkstudio/go/internal/api/chat"
 	"arkstudio/go/internal/auth"
+	"arkstudio/go/internal/chat"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
+	"arkstudio/go/internal/gpu"
 	"arkstudio/go/internal/modelaccounts"
 	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/platform/procx"
@@ -105,6 +107,8 @@ type App struct {
 	// cmd/ark-server registers Streams.Close with RegisterOnShutdown.
 	Streams      *stream.Hub
 	ChatRuns     *chatapi.RunRegistry // live Assistant streams for Stop & mid-turn Steer (T-0397)
+	Proposals    *chat.ProposalStore  // staged Tier 2 Assistant confirmation proposals (T-0582)
+	AutoApprove  *autoApproveService  // Assistant auto-approval policy, cooldown timers & undo (T-0598)
 	Sessions     *sessions.Manager
 	Providers    *providers.Catalog      // read-only agent CLI catalog
 	Worktrees    *worktrees.Manager      // agent worktrees (bound per request)
@@ -171,7 +175,7 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 	}
 	a := &App{Cfg: cfg, Root: manager.Root, Projects: manager, Assets: assets,
 		BindHost: "127.0.0.1", allowedHosts: map[string]bool{}, extraHosts: map[string]bool{},
-		sessionProjects: map[string]string{}, responses: newResponseCache(), Streams: stream.NewHub(), ChatRuns: chatapi.NewRunRegistry(), Terminals: workspace.NewManager(), Shells: workspace.NewShellManager(),
+		sessionProjects: map[string]string{}, responses: newResponseCache(), Streams: stream.NewHub(), ChatRuns: chatapi.NewRunRegistry(), Proposals: chat.NewProposalStore(), AutoApprove: newAutoApproveService(), Terminals: workspace.NewManager(), Shells: workspace.NewShellManager(),
 		failures: &failureLimiter{buckets: map[string][]float64{}},
 		Heavy:    procx.NewPool(cfg.HeavyLimit), Subprocess: procx.NewPool(cfg.SubprocessMax),
 		Admission: procx.NewPool(cfg.MaxInFlight), Presence: presence.New()}
@@ -220,6 +224,7 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 	// Assistant API inspection: run once after Org & TurnInspector are wired,
 	// then patrol periodically for any un-inspected recent finishes.
 	go a.Sessions.RecheckWaiting(14*24*time.Hour, time.Now())
+	a.Sessions.WarmTokenBucketsAsync(31 * 24 * time.Hour)
 	a.startTurnInspectPatrol()
 	a.loadProjectStorage(context.Background()) // routes_storage.go
 	ctx := context.Background()
@@ -227,11 +232,13 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 		project.ReplayIDs.Store(true)
 		project.SeedDatesFixed.Store(true)
 	}
+	demoID := ""
 	if !cfg.NoDemo && len(manager.ListProjects()) == 0 {
 		// ProjectManager(seed_demo=True): the first-run demo project.
 		if a.project, err = manager.Create(ctx, project.PredActorName, project.PredActorDescription, "demo", true, ""); err != nil {
 			return nil, err
 		}
+		demoID = a.project.ID()
 	}
 	summaries := manager.ListProjects()
 	if authMgr != nil {
@@ -268,6 +275,7 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 		if a.project, err = manager.Create(ctx, "My Research", "", "blank", false, ""); err != nil {
 			return nil, err
 		}
+		demoID = a.project.ID() // the first-run project is a new project too
 	} else if a.project != nil {
 		// created before the org bootstrap
 	} else if a.project, err = manager.Open(pyjson.Str(summaries[0].Value("path"))); err != nil {
@@ -285,6 +293,14 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 		return nil, fmt.Errorf("legacy chat owner: %w", err)
 	}
 	a.setupBlackbox(ctx)
+	a.ensureHostAccounts(ctx) // routes_modelaccounts_host.go
+	if demoID != "" {
+		owner := ""
+		if authMgr != nil {
+			owner = authMgr.Username
+		}
+		a.seedProjectAccounts(ctx, demoID, owner) // a new first-run project (D-0391)
+	}
 	// Agent sessions the previous server left running (relay.go).
 	if attached, ended := a.Sessions.Resume(); attached+ended > 0 {
 		fmt.Fprintf(os.Stderr, "agent sessions: %d re-attached, %d ended while the server was down\n", attached, ended)
@@ -309,11 +325,17 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 // the next server re-attaches them.
 func (a *App) Close() {
 	a.closeTunnel() // mobile_tunnel.go: cloudflared ends with the server
+	if s, ok := gpuServices.LoadAndDelete(a); ok {
+		s.(*gpu.Service).Close()
+	}
 	if a.Sessions != nil {
 		a.Sessions.Detach()
 	}
 	if a.ChatRuns != nil {
 		a.ChatRuns.Close()
+	}
+	if a.AutoApprove != nil {
+		a.AutoApprove.Close()
 	}
 	a.Terminals.Shutdown()
 	a.Shells.Shutdown()

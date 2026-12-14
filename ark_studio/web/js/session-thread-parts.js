@@ -36,7 +36,18 @@ export function textValue(value) {
 }
 
 export function toolStatusLabel(status) {
-  return t(status === "running" ? "tasks.status.running" : status === "error" ? "session.tool.failed" : "session.tool.ok");
+  if (status === "running") return t("tasks.status.running");
+  if (status === "stopped") return t("session.tool.stopped");
+  if (status === "error") return t("session.tool.failed");
+  return t("session.tool.ok");
+}
+
+function effectiveToolStatus(item, { sessionEnded = false, turnActive = true } = {}) {
+  const status = item?.status || "running";
+  if (status !== "running") return status;
+  if (sessionEnded) return "stopped";
+  if (!turnActive && !toolActivityKind(item)) return "stopped";
+  return status;
 }
 
 export function capFirst(text, lower = false) {
@@ -75,15 +86,16 @@ export function inlineRename(host, current, onSave, { label = "" } = {}) {
 // Text drawn for a tool output; longer output waits behind "Show all".
 export const OUTPUT_DRAW_CHARS = 4000;
 
-export function toolSummaryText(summary, items = []) {
+export function toolSummaryText(summary, items = [], { sessionEnded = false, turnActive = true } = {}) {
+  const opts = { sessionEnded, turnActive };
   const agents = items.filter((item) => toolActivityKind(item) === "subagent");
   if (agents.length && agents.length < items.length) {
     // A run with sub-agents and other tools: "2 sub-agents, 1 running · Ran 3 commands".
     const others = items.filter((item) => toolActivityKind(item) !== "subagent");
-    return `${toolSummaryText(toolGroupSummary(agents), agents)} · ${toolSummaryText(toolGroupSummary(others), others)}`;
+    return `${toolSummaryText(toolGroupSummary(agents, opts), agents, opts)} · ${toolSummaryText(toolGroupSummary(others, opts), others, opts)}`;
   }
   if (agents.length && agents.length === items.length) {
-    const running = agents.filter((item) => taskBadge(item)?.status === "running" || item.status === "running").length;
+    const running = sessionEnded ? 0 : agents.filter((item) => taskBadge(item)?.status === "running" || item.status === "running").length;
     if (agents.length === 1) {
       const input = agents[0].input && typeof agents[0].input === "object" ? agents[0].input : {};
       return t(running ? "tasks.thread.subagent_running" : "tasks.thread.subagent_done",
@@ -91,24 +103,44 @@ export function toolSummaryText(summary, items = []) {
     }
     return t(running ? "tasks.thread.subagents_running_n" : "tasks.thread.subagents_n", { n: agents.length, running });
   }
-  const background = items.filter((item) => toolActivityKind(item) === "background" && taskBadge(item)?.status === "running").length;
-  if (background && !summary.running) return t("tasks.thread.running_background", { n: background });
-  if (summary.running) {
+  const effectiveSummary = (sessionEnded || !turnActive) && summary?.running
+    ? (items.length ? toolGroupSummary(items, opts) : { ...summary, running: 0, stopped: (summary.stopped || 0) + summary.running })
+    : summary;
+  const background = sessionEnded ? 0 : items.filter((item) => toolActivityKind(item) === "background" && taskBadge(item)?.status === "running").length;
+  if (background && !effectiveSummary.running) return t("tasks.thread.running_background", { n: background });
+  if (effectiveSummary.running && !sessionEnded) {
     return t({
       command: "tasks.thread.running_command", edit: "tasks.thread.editing_files",
       search: "tasks.thread.searching", read: "tasks.thread.reading",
-    }[summary.kind] || "tasks.thread.running_tool");
+    }[effectiveSummary.kind] || "tasks.thread.running_tool");
   }
-  const { counts } = summary;
+  if (effectiveSummary.stopped > 0) {
+    if (effectiveSummary.stopped >= effectiveSummary.total) {
+      return t(effectiveSummary.counts.command === effectiveSummary.total
+        ? "tasks.thread.stopped_command" : "tasks.thread.stopped_tool");
+    }
+    if (items.length) {
+      const done = items.filter((item) => effectiveToolStatus(item, opts) !== "stopped");
+      const stoppedItems = items.filter((item) => effectiveToolStatus(item, opts) === "stopped");
+      const stoppedLabel = t(stoppedItems.every((item) => toolKind(item) === "command")
+        ? "tasks.thread.stopped_command" : "tasks.thread.stopped_tool");
+      if (!done.length) return stoppedLabel;
+      return `${toolSummaryText(toolGroupSummary(done, opts), done, opts)} · ${stoppedLabel}`;
+    }
+  }
+  const { counts } = effectiveSummary;
   const parts = [];
   if (counts.edit) {
-    const n = summary.edited;
+    const n = effectiveSummary.edited;
     parts.push(t(n === 1 ? "tasks.thread.edited_one" : "tasks.thread.edited_n", { n }));
   }
   if (counts.command) parts.push(t(counts.command === 1 ? "tasks.thread.ran_one" : "tasks.thread.ran_n", { n: counts.command }));
   if (counts.search) parts.push(t(counts.search === 1 ? "tasks.thread.searched_one" : "tasks.thread.searched_n", { n: counts.search }));
   if (counts.read) parts.push(t(counts.read === 1 ? "tasks.thread.read_one" : "tasks.thread.read_n", { n: counts.read }));
   if (counts.other) parts.push(t(counts.other === 1 ? "tasks.thread.used_one" : "tasks.thread.used_n", { n: counts.other }));
+  if (effectiveSummary.stopped > 0) {
+    parts.push(t(effectiveSummary.kind === "command" ? "tasks.thread.stopped_command" : "tasks.thread.stopped_tool"));
+  }
   return parts.map((part, index) => capFirst(part, index > 0)).join(", ");
 }
 
@@ -163,12 +195,13 @@ function outputBlock(item, onFull) {
 }
 
 // The task line of a sub-agent or background call: status, last progress.
-function taskLine(item, onOpenAgent) {
+function taskLine(item, onOpenAgent, { sessionEnded = false } = {}) {
   const badge = taskBadge(item);
   if (!badge) return null;
   const isAgent = badge.kind === "subagent";
   if (!isAgent && !badge.background) return null;
-  const status = badge.status || (item.status === "error" ? "failed" : "completed");
+  let status = badge.status || (item.status === "error" ? "failed" : item.status === "stopped" ? "stopped" : "completed");
+  if (sessionEnded && status === "running") status = "stopped";
   return h("div", { class: `sw-act-task ${status}`.trim() },
     h("i", { class: `sa-dot ${status}` }),
     h("span", { class: "sw-act-task-kind" }, t(isAgent ? "session.activity.kind_subagent" : "session.activity.background_task")),
@@ -204,8 +237,8 @@ function toolImages(item, onImage) {
   return wrap;
 }
 
-export function renderToolEntry(item, { onFull = null, onOpenAgent = null, onImage = null } = {}) {
-  const status = item.status || "running";
+export function renderToolEntry(item, { onFull = null, onOpenAgent = null, onImage = null, sessionEnded = false, turnActive = true } = {}) {
+  const status = effectiveToolStatus(item, { sessionEnded, turnActive });
   const kind = toolKind(item);
   const command = toolCommand(item);
   const paths = toolPaths(item);
@@ -226,7 +259,7 @@ export function renderToolEntry(item, { onFull = null, onOpenAgent = null, onIma
       h("span", { class: "spacer" }),
       status !== "ok" ? h("span", { class: `sw-act-status ${status}`.trim() }, toolStatusLabel(status)) : null,
       item.at && item.completed_at ? h("span", { class: "sw-msg-time" }, fmtDuration(item.at, item.completed_at)) : null),
-    taskLine(item, onOpenAgent),
+    taskLine(item, onOpenAgent, { sessionEnded }),
     detail,
     toolImages(item, onImage),
     hasOutput ? outputBlock(item, onFull)
@@ -239,17 +272,24 @@ export function renderToolEntry(item, { onFull = null, onOpenAgent = null, onIma
  * entries are built only when the row is opened.  `openSet` remembers open
  * rows by block key; `onToggle(open)` runs after a toggle.
  */
-export function renderToolGroup(block, { openSet, summary, onToggle = null, onFull = null, onOpenAgent = null, onImage = null, extraClass = "" } = {}) {
+export function renderToolGroup(block, {
+  openSet, summary, onToggle = null, onFull = null, onOpenAgent = null, onImage = null,
+  extraClass = "", sessionEnded = false, turnActive = true,
+} = {}) {
+  const opts = { sessionEnded, turnActive };
+  const effectiveSummary = summary && (!sessionEnded || !summary.running) && (turnActive || !summary.running)
+    ? summary
+    : toolGroupSummary(block.items, opts);
   const body = h("div", { class: "sw-act-body" });
   const fill = () => {
     if (body.childNodes.length) return;
-    for (const item of block.items) body.appendChild(renderToolEntry(item, { onFull, onOpenAgent, onImage }));
+    for (const item of block.items) body.appendChild(renderToolEntry(item, { onFull, onOpenAgent, onImage, sessionEnded, turnActive }));
   };
   const open = openSet.has(block.key);
   if (open) fill();
-  const taskRunning = block.items.some((item) => toolActivityKind(item) && taskBadge(item)?.status === "running");
-  const running = summary.running || taskRunning;
-  const kind = summary.running ? summary.kind : summary.primary;
+  const taskRunning = sessionEnded ? false : block.items.some((item) => toolActivityKind(item) && taskBadge(item)?.status === "running");
+  const running = Boolean(effectiveSummary.running || taskRunning);
+  const kind = effectiveSummary.running ? effectiveSummary.kind : effectiveSummary.primary;
   const onlyAgents = block.items.every((item) => toolActivityKind(item) === "subagent");
   const iconName = onlyAgents ? "sparkles" : TOOL_ICONS[kind] || "command";
   const agent = onlyAgents && block.items.length === 1 ? block.items[0] : null;
@@ -261,7 +301,7 @@ export function renderToolGroup(block, { openSet, summary, onToggle = null, onFu
     onOpenAgent(agent);
   };
   return h("details", {
-    class: `sw-act ${extraClass} ${running ? "running" : ""} ${summary.failed ? "failed" : ""}`.trim(),
+    class: `sw-act ${extraClass} ${running ? "running" : ""} ${effectiveSummary.failed ? "failed" : ""}`.trim(),
     open: open ? true : undefined,
     ontoggle: (event) => {
       if (event.target.open) { openSet.add(block.key); fill(); } else openSet.delete(block.key);
@@ -270,9 +310,9 @@ export function renderToolGroup(block, { openSet, summary, onToggle = null, onFu
   },
     h("summary", { class: "sw-act-head" },
       h("span", { class: "sw-act-icon" }, icon(iconName, "sm")),
-      h("span", { class: "sw-act-label" }, toolSummaryText(summary, block.items)),
+      h("span", { class: "sw-act-label" }, toolSummaryText(effectiveSummary, block.items, opts)),
       h("span", { class: "sw-act-preview" }, agentLine || toolPreview(others.length ? others : block.items)),
-      summary.failed ? h("span", { class: "sw-act-fail" }, t("tasks.thread.failed_n", { n: summary.failed })) : null,
+      effectiveSummary.failed ? h("span", { class: "sw-act-fail" }, t("tasks.thread.failed_n", { n: effectiveSummary.failed })) : null,
       agent && onOpenAgent ? h("span", {
         class: "sw-act-open-tab", role: "button", tabindex: "0", title: t("session.tabs.open_agent"),
         "aria-label": t("session.tabs.open_agent"), dataset: { openAgent: agent.id },

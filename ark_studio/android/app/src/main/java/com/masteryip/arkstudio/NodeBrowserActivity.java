@@ -118,14 +118,14 @@ public final class NodeBrowserActivity extends BaseActivity {
             if (exclude == null) addAction(getString(R.string.global_search), v -> WorkspaceMenu.open(this,"#/search"));
         }
         if (primary && WebRoutes.MAP.equals(route)) {
-            addAction(getString(R.string.graph_map), v -> finish());
+            addAction(getString(R.string.graph_map), Async.finish(this));
         }
         if (state != null) {
             offset = state.getInt("offset");
             query = state.getString("query", "");
         }
         if (focusUid != null) {
-            addAction(getString(R.string.graph_map), v -> startActivity(GraphActivity.local(this, focusUid)));
+            addAction(getString(R.string.graph_map), Async.startClick(this, GraphActivity.local(this, focusUid)));
             showLoading();
             return;
         }
@@ -194,7 +194,7 @@ public final class NodeBrowserActivity extends BaseActivity {
                     + "&types=" + ArkClient.enc(types) + "&q=" + ArkClient.enc(query) + metricQuery();
         }
         final int oldY = loadedOnce ? scroll.getScrollY() : 0;
-        Async.run(this, () -> api.get(path), data -> {
+        Async.run(this, Async.get(api, path), data -> {
             if (request != generation) return;
             JSONArray rows = data.optJSONArray(plan && topic != null ? "members" : "items");
             if (rows == null) rows = new JSONArray();

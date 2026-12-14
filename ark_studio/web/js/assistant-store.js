@@ -521,6 +521,32 @@ if (typeof window !== "undefined") {
  * Shared message renderer for BOTH full Assistant page and Assistant sidebar dock
  * so content, attachments, steer badges, rich text, and visual styling match 1:1.
  */
+export function updateAssistantProposal(updated) {
+  if (!updated || typeof updated !== "object") return false;
+  const pid = String(updated.proposal_id || updated.id || "").trim();
+  if (!pid) return false;
+  let changed = false;
+  for (const msg of state.messages) {
+    const list = msg?.meta?.action_proposals;
+    if (!Array.isArray(list)) continue;
+    const idx = list.findIndex((p) => p && String(p.proposal_id || p.id || "") === pid);
+    if (idx >= 0) {
+      const next = [...list];
+      next[idx] = { ...list[idx], ...updated };
+      msg.meta = { ...msg.meta, action_proposals: next };
+      changed = true;
+    }
+  }
+  for (let i = 0; i < state.liveEvents.length; i += 1) {
+    const ev = state.liveEvents[i];
+    if (ev?.type === "action_proposal" && String(ev.proposal?.proposal_id || ev.proposal?.id || "") === pid) {
+      state.liveEvents[i] = { ...ev, proposal: { ...ev.proposal, ...updated } };
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 export function renderAssistantMessage(message, { ctx, onLocateUi = null, compact = false } = {}) {
   if (message.role === "tool") {
     return h("div", { class: "assistant-msg tool" }, message.text || message.name || t("session.dock.tool"));
@@ -528,7 +554,11 @@ export function renderAssistantMessage(message, { ctx, onLocateUi = null, compac
   const assistant = message.role === "assistant";
   if (assistant) {
     return h("div", { class: `chat-msg assistant${compact ? " is-compact" : ""}` },
-      h("div", { class: "chat-prose" }, createAssistantResponse(message, { ctx, onLocateUi }).el),
+      h("div", { class: "chat-prose" }, createAssistantResponse(message, {
+        ctx,
+        onLocateUi,
+        onProposalUpdate: updateAssistantProposal,
+      }).el),
       h("div", { class: "chat-meta" },
         h("b", null, message.meta?.harness || t("chat.assistant")),
         message.at ? h("time", null, relativeTime(message.at)) : null));

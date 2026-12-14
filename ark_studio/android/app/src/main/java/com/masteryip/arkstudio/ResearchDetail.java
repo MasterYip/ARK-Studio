@@ -34,7 +34,7 @@ final class ResearchDetail {
         glyph.setPadding(pad, pad, pad, pad);
         titleBar.addView(glyph, Ui.margins(a, Ui.dp(a, 21), Ui.dp(a, 21), 0, 0, 5, 0));
         TextView name = Ui.label(a, title, 16, Ui.text(a), true);
-        if (!line) Ui.clickable(name, v -> a.startActivity(NodeActivity.intent(a, ref)));
+        if (!line) Ui.clickable(name, com.masteryip.arkstudio.ui.Async.startClick(a, NodeActivity.intent(a, ref)));
         titleBar.addView(name, Ui.lp(0, Ui.WRAP, 1));
         titleBar.addView(Ui.small(a, ref));
         List<JSONObject> linked = new ArrayList<>();
@@ -162,7 +162,7 @@ final class ResearchDetail {
                                         a.getString(R.string.map_open_details),
                                         0,
                                         0,
-                                        () -> a.startActivity(NodeActivity.intent(a, ref))));
+                                        com.masteryip.arkstudio.ui.Async.start(a, NodeActivity.intent(a, ref))));
                     }
                     sheet.add(
                             ActionSheet.Item.of(

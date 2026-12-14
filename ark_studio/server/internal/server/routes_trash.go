@@ -12,7 +12,8 @@ import "arkstudio/go/internal/org"
 //
 // Deleting a node (DELETE /api/units/{id}, POST /api/units/{id}/archive) puts
 // it in the bin; POST /api/units/{id}/restore takes it out again.  Permanent
-// deletes need write access, like the delete itself.
+// deletes (DELETE /api/trash and DELETE /api/trash/{ref}) require write access
+// with both edit_graph and edit_files capabilities (matching Web trash-model.js).
 
 const trashPath = "/api/trash"
 
@@ -38,13 +39,22 @@ func (c *reqCtx) trashGet() error {
 	return nil
 }
 
+// requireTrashPermanentDelete enforces both edit_graph and edit_files for
+// permanent deletion from the recycle bin (F-09).
+func (c *reqCtx) requireTrashPermanentDelete() error {
+	if err := c.requireCap(org.CapEditGraph); err != nil {
+		return err
+	}
+	return c.requireCap(org.CapEditFiles)
+}
+
 // trashEmpty is DELETE /api/trash.
 func (c *reqCtx) trashEmpty() error {
 	p, err := c.require("write")
 	if err != nil {
 		return err
 	}
-	if err := c.requireCap(org.CapEditFiles); err != nil {
+	if err := c.requireTrashPermanentDelete(); err != nil {
 		return err
 	}
 	out, err := p.Store.EmptyTrash(c.ctx, c.writer)
@@ -61,7 +71,7 @@ func (c *reqCtx) trashPurge(m []string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.requireCap(org.CapEditGraph); err != nil {
+	if err := c.requireTrashPermanentDelete(); err != nil {
 		return err
 	}
 	out, err := p.Store.PurgeUnit(c.ctx, m[1], c.writer)

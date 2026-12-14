@@ -89,7 +89,7 @@ public class AppSettingsActivity extends AppCompatActivity {
         back.setPadding(pad, pad, pad, pad);
         back.setContentDescription(getString(R.string.back));
         back.setTooltipText(getString(R.string.back));
-        Ui.clickable(back, v -> finish());
+        Ui.clickable(back, com.masteryip.arkstudio.ui.Async.finish(this));
         topBar.addView(back, Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
 
         TextView title = Ui.oneLine(Ui.label(this, getString(R.string.app_settings), 16.5f,
@@ -186,20 +186,21 @@ public class AppSettingsActivity extends AppCompatActivity {
         addNavRow(card,
                 getString(R.string.notify_settings),
                 getString(notifyOn ? R.string.notify_state_on : R.string.notify_state_off),
-                v -> startActivity(NotifySettingsActivity.intent(this)));
+                com.masteryip.arkstudio.ui.Async.startClick(this, NotifySettingsActivity.intent(this)));
 
         // 6. 关于与更新
         String pendingUpdate = com.masteryip.arkstudio.update.Updater.pendingVersionLabel(this);
+        Intent updateIntent = new Intent(this, com.masteryip.arkstudio.update.UpdateActivity.class);
         if (!pendingUpdate.isEmpty()) {
             addNavRowWithBadge(card,
                     getString(R.string.update_title),
                     getString(R.string.update_badge_new, pendingUpdate),
-                    v -> startActivity(new Intent(this, com.masteryip.arkstudio.update.UpdateActivity.class)));
+                    com.masteryip.arkstudio.ui.Async.startClick(this, updateIntent));
         } else {
             addNavRow(card,
                     getString(R.string.update_title),
                     getString(R.string.version_short, BuildConfig.VERSION_NAME),
-                    v -> startActivity(new Intent(this, com.masteryip.arkstudio.update.UpdateActivity.class)));
+                    com.masteryip.arkstudio.ui.Async.startClick(this, updateIntent));
         }
 
         content.addView(card, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -300,7 +301,7 @@ public class AppSettingsActivity extends AppCompatActivity {
         btn.setBackground(active
                 ? Ui.rounded(Ui.primaryBtn(this), 0, this, 999)
                 : null);
-        Ui.clickable(btn, v -> onTap.run());
+        Ui.clickable(btn, com.masteryip.arkstudio.ui.Async.click(onTap));
         return btn;
     }
 

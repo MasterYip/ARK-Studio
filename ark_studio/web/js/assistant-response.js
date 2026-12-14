@@ -6,6 +6,12 @@ import { t } from "./i18n.js";
 import { S } from "./state.js";
 import { crossRefLabel, toolProjectName, toolUnitRef } from "./assistant-scope-model.js";
 import { isValidUiAction, renderUiActionChips } from "./ui-locator.js";
+import {
+  isValidActionProposal,
+  normalizeActionProposal,
+  upsertActionProposal,
+  renderActionProposalCards,
+} from "./assistant-proposals.js";
 
 const TOOL_KEYS = {
   create_unit: "chat.tool_step.create_unit", update_unit: "chat.tool_step.update_unit",
@@ -19,6 +25,12 @@ const TOOL_KEYS = {
   search_ui_targets: "chat.tool.ui_search", locate_ui: "chat.tool.ui_locate",
   list_agent_sessions: "chat.tool.agent_sessions", get_agent_session_status: "chat.tool.agent_status",
   message_agent_session: "chat.tool.agent_message",
+  ark_api_list: "chat.tool.api_list", ark_api_call: "chat.tool.api_call",
+  get_unit_comments: "chat.tool.unit_comments", reply_comment: "chat.tool.reply_comment",
+  list_reviews: "chat.tool.list_reviews", get_review: "chat.tool.get_review",
+  get_claim_checks: "chat.tool.claim_checks", get_gpu_status: "chat.tool.gpu_status",
+  read_workspace_file: "chat.tool.read_workspace_file", search_workspace: "chat.tool.search_workspace",
+  get_my_board: "chat.tool.my_board", run_shell_command: "chat.tool.run_shell",
 };
 const toolLabel = (name) => TOOL_KEYS[name] ? t(TOOL_KEYS[name]) : name;
 
@@ -181,24 +193,49 @@ export function summarizeAssistantReasoning(text, maxLen = 110) {
   return clean.length > maxLen ? `${clean.slice(0, maxLen)}…` : clean;
 }
 
+function formatToolTargetBase(tool) {
+  if (!tool || typeof tool !== "object") return "";
+  const isAgentSess = tool.name === "message_agent_session" || tool.name === "get_agent_session_status";
+  if (isAgentSess) {
+    const sid = String(tool.result?.session_id || tool.result?.id || tool.args?.session_id || "");
+    const sTitle = String(tool.result?.session_title || tool.result?.title || "");
+    return (sTitle || sid).trim();
+  }
+  if (tool.name === "ark_api_call") {
+    const method = String(tool.args?.method || "").trim().toUpperCase();
+    const apiPath = String(tool.args?.path || "").trim();
+    return [method, apiPath].filter(Boolean).join(" ").trim();
+  }
+  if (tool.name === "run_shell_command") {
+    const cmd = String(tool.args?.command || "").trim();
+    const short = cmd.length > 72 ? `${cmd.slice(0, 72)}…` : cmd;
+    return tool.args?.pty && short ? `[PTY] ${short}` : short;
+  }
+  if (tool.name === "ark_api_list") {
+    return String(tool.args?.domain || tool.args?.query || "").trim();
+  }
+  if (tool.name === "get_review") {
+    return String(tool.args?.id || "").trim();
+  }
+  if (tool.name === "get_gpu_status") {
+    return String(tool.args?.view || "").trim();
+  }
+  return String(
+    tool.args?.ref
+    || tool.args?.query
+    || tool.args?.path
+    || tool.args?.target_id
+    || tool.args?.title
+    || (tool.args?.source && tool.args?.target ? `${tool.args.source} → ${tool.args.target}` : "")
+    || tool.args?.type
+    || "",
+  ).trim();
+}
+
 /** Builds a concise human-readable target label for one Assistant tool call. */
 export function describeAssistantToolTarget(tool, projects = [], currentProjectId = "") {
   if (!tool || typeof tool !== "object") return "";
-  const isAgentSess = tool.name === "message_agent_session" || tool.name === "get_agent_session_status";
-  const sid = isAgentSess ? String(tool.result?.session_id || tool.result?.id || tool.args?.session_id || "") : "";
-  const sTitle = isAgentSess ? String(tool.result?.session_title || tool.result?.title || "") : "";
-  const base = isAgentSess
-    ? (sTitle || sid)
-    : String(
-      tool.args?.ref
-      || tool.args?.query
-      || tool.args?.path
-      || tool.args?.target_id
-      || tool.args?.title
-      || (tool.args?.source && tool.args?.target ? `${tool.args.source} → ${tool.args.target}` : "")
-      || tool.args?.type
-      || "",
-    ).trim();
+  const base = formatToolTargetBase(tool);
   const where = toolProjectName(tool, projects, currentProjectId);
   if (base && where) return `${where} · ${base}`;
   return base || where || "";
@@ -294,17 +331,23 @@ export function createAssistantResponse(message, {
   onPaint = () => {},
   ctx = null,
   onLocateUi = null,
+  onProposalUpdate = null,
+  proposalRequestFn = null,
+  refreshBootstrap = null,
 } = {}) {
   let current = message
     ? { ...message, meta: { ...(message.meta || {}) } }
     : { role: "assistant", content: "", meta: {} };
   let streaming = live, phase = "thinking", statusText = "", error = current.meta?.error || "";
-  let manualReasoning = false, queued = false, lastContent = null, lastReasoning = null, lastActionsSig = "";
+  let manualReasoning = false, queued = false, lastContent = null, lastReasoning = null, lastActionsSig = "", lastProposalsSig = "";
   let liveTimer = null;
   const parsedStart = Number(startedAt);
   const startMs = Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : (live ? Date.now() : 0);
-  const tools = new Map((message.tools || []).map((tool, i) => [String(i), tool]));
-  let uiActions = Array.isArray(message.meta?.ui_actions) ? message.meta.ui_actions.filter(isValidUiAction) : [];
+  const tools = new Map((message?.tools || []).map((tool, i) => [String(i), tool]));
+  let uiActions = Array.isArray(message?.meta?.ui_actions) ? message.meta.ui_actions.filter(isValidUiAction) : [];
+  let actionProposals = Array.isArray(message?.meta?.action_proposals)
+    ? message.meta.action_proposals.map((p) => normalizeActionProposal(p)).filter(Boolean)
+    : [];
 
   const status = h("div", { class: "assistant-progress", role: "status", hidden: live });
 
@@ -338,6 +381,7 @@ export function createAssistantResponse(message, {
 
   const answer = h("div", { class: "assistant-answer" });
   const actionsSlot = h("div", { class: "chat-ui-actions-slot", hidden: true });
+  const proposalsSlot = h("div", { class: "chat-action-proposals-slot", hidden: true });
   const failure = h("div", { class: "chat-error", role: "alert" });
 
   // Session-style bottom live status footer (.sw-live-row)
@@ -353,7 +397,7 @@ export function createAssistantResponse(message, {
     "aria-label": t("action.copy"), onclick: () => copyText(current.content || ""),
   }, icon("copy", "sm"));
   const el = h("div", { class: "assistant-response" },
-    status, reasoning, toolDetails, answer, actionsSlot, failure, liveRow, copy);
+    status, reasoning, toolDetails, answer, actionsSlot, proposalsSlot, failure, liveRow, copy);
 
   function stopLiveTimer() {
     if (liveTimer) {
@@ -441,11 +485,7 @@ export function createAssistantResponse(message, {
       const isAgentSess = tool.name === "message_agent_session" || tool.name === "get_agent_session_status";
       const sid = isAgentSess ? String(tool.result?.session_id || tool.result?.id || tool.args?.session_id || "") : "";
       const sTitle = isAgentSess ? String(tool.result?.session_title || tool.result?.title || "") : "";
-      const target = isAgentSess
-        ? (sTitle || sid)
-        : (tool.args?.ref || tool.args?.query || tool.args?.path || tool.args?.target_id || tool.args?.title
-          || (tool.args?.source && tool.args?.target ? `${tool.args.source} → ${tool.args.target}` : "")
-          || "");
+      const target = formatToolTargetBase(tool);
       const where = toolProjectName(tool, S.projects, S.project?.id);
       const ref = toolUnitRef(tool.result);
       const deliveryStatus = tool.name === "message_agent_session" && !running && tool.ok !== false
@@ -490,6 +530,28 @@ export function createAssistantResponse(message, {
       if (chips) actionsSlot.replaceChildren(chips);
       else actionsSlot.replaceChildren();
     }
+
+    const proposalSigOf = (list) => list.map((p) => `${p.proposal_id}:${p.status}:${p.result_status}:${p.result_summary}`).join("|");
+    const proposalsSig = proposalSigOf(actionProposals);
+    if (proposalsSig !== lastProposalsSig) {
+      lastProposalsSig = proposalsSig;
+      const cards = renderActionProposalCards(actionProposals, ctx, {
+        ...(proposalRequestFn ? { requestFn: proposalRequestFn } : {}),
+        ...(refreshBootstrap ? { refreshBootstrap } : {}),
+        onProposalChange: (updated) => {
+          actionProposals = upsertActionProposal(actionProposals, updated);
+          current.meta ||= {};
+          current.meta.action_proposals = actionProposals;
+          lastProposalsSig = proposalSigOf(actionProposals);
+          onProposalUpdate?.(updated);
+          onPaint();
+        },
+      });
+      proposalsSlot.hidden = !cards;
+      if (cards) proposalsSlot.replaceChildren(cards);
+      else proposalsSlot.replaceChildren();
+    }
+
     failure.hidden = !error;
     if (error) {
       failure.replaceChildren(icon("alert", "sm"), h("span", { class: "chat-error-text" }, error));
@@ -548,6 +610,10 @@ export function createAssistantResponse(message, {
           current.meta ||= {};
           current.meta.ui_actions = uiActions;
         }
+      } else if (event.type === "action_proposal" && isValidActionProposal(event.proposal)) {
+        actionProposals = upsertActionProposal(actionProposals, event.proposal);
+        current.meta ||= {};
+        current.meta.action_proposals = actionProposals;
       }
       schedule();
     },
@@ -556,9 +622,17 @@ export function createAssistantResponse(message, {
       streaming = false;
       stopLiveTimer();
       tools.clear();
-      (final.tools || []).forEach((tool, i) => tools.set(String(i), tool));
-      if (Array.isArray(final.meta?.ui_actions) && final.meta.ui_actions.length) {
+      (final?.tools || []).forEach((tool, i) => tools.set(String(i), tool));
+      if (Array.isArray(final?.meta?.ui_actions) && final.meta.ui_actions.length) {
         uiActions = final.meta.ui_actions.filter(isValidUiAction);
+      }
+      if (Array.isArray(final?.meta?.action_proposals) && final.meta.action_proposals.length) {
+        let merged = actionProposals;
+        for (const prop of final.meta.action_proposals) {
+          merged = upsertActionProposal(merged, prop);
+        }
+        actionProposals = merged;
+        current.meta.action_proposals = actionProposals;
       }
       paint();
     },

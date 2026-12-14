@@ -149,7 +149,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         scopeProjectId = session == null ? "" : session.projectId;
         scopeProjectName = session == null ? "" : session.projectName;
         updateScopeSubtitle();
-        addIconAction(R.drawable.ic_web_refresh, getString(R.string.refresh), v -> refreshNow());
+        addIconAction(R.drawable.ic_web_refresh, getString(R.string.refresh), Async.click(this::refreshNow));
         applyZhihuChrome();
         scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> maybeAppendMoreOnScroll());
         lastMutationVersion = SimpleFeedDetailActivity.mutationVersion;
@@ -476,6 +476,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         List<HistoryEntry> out = new ArrayList<>();
         parseUnitHistory(pid, pname, unitsResp, out);
         parseNeedsHistory(pid, pname, noticesResp, out);
+        AutoApprovalUi.fetchProjectRecordsSync(scoped, session, pid, forceFresh);
         return out;
     }
 
@@ -506,7 +507,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
             String kind = "decision".equalsIgnoreCase(type) ? FILTER_DECISION : FILTER_REVIEW;
             String outcome = extractNeedsOutcome(u.optJSONArray("tags"));
             String title = u.optString("title", "").trim();
-            String at = firstNonEmpty(u.optString("updated_at"), u.optString("created_at"));
+            String at = firstNonEmpty(u.optString("outcome_at"), u.optString("updated_at"), u.optString("created_at"));
             String body = firstNonEmpty(
                     u.optString("review_note"),
                     u.optString("excerpt_plain"),
@@ -553,11 +554,8 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
                     item.optString("who_name"),
                     item.optString("who"));
             String state = item.optString("state", "").trim().toLowerCase(Locale.ROOT);
-            String at = SimpleFeedModel.resolveHistoryNoticeTimestamp(
-                    state,
-                    item.optString("at"),
-                    item.optString("since"),
-                    item.optString("updated_at"));
+            String at = firstNonEmpty(item.optString("action_at"), SimpleFeedModel.resolveHistoryNoticeTimestamp(
+                    state, item.optString("at"), item.optString("since"), item.optString("updated_at")));
             out.add(new HistoryEntry(pid, pname, kind, state, uid, title, type, "", body, who, at, item));
         }
     }
@@ -604,7 +602,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
             footer = Ui.label(this,
                     getString(R.string.simple_history_load_more, renderedCount, activeFiltered.size()),
                     12.5f, ZhihuReviewCardView.zhihuBlue(this), true);
-            Ui.clickable(footer, v -> appendNextPage());
+            Ui.clickable(footer, Async.click(this::appendNextPage));
         } else if (loadingMoreProjects) {
             footer = Ui.label(this,
                     getString(R.string.simple_history_loading_more_projects),
@@ -644,7 +642,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         pill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(this), 0, this, 999));
         pill.setPadding(Ui.dp(this, 12), Ui.dp(this, 5.5f), Ui.dp(this, 12), Ui.dp(this, 5.5f));
         pill.setContentDescription(getString(R.string.simple_scope_switch_desc));
-        Ui.clickable(pill, v -> openScopePicker());
+        Ui.clickable(pill, Async.click(this::openScopePicker));
         row.addView(pill, Ui.lp(Ui.WRAP, Ui.WRAP));
         return row;
     }
@@ -763,8 +761,10 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
             card.addView(bodyTv, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
         }
 
+        AutoApprovalUi.mountHistoryStrip(this, card, entry.projectId, entry.uid, entry.outcome, this::reload);
         if (!entry.uid.isEmpty()) {
-            Ui.clickable(card, v -> openDetail(entry));
+            Runnable openEntry = () -> openDetail(entry);
+            Ui.clickable(card, Async.click(openEntry));
             com.masteryip.arkstudio.ui.ActionSheet.bindLongPress(card, () -> {
                 JSONObject raw = entry.rawJson != null ? entry.rawJson : new JSONObject();
                 try {
@@ -778,11 +778,9 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
                 String entryPname = !entry.projectName.isEmpty() ? entry.projectName
                         : (session == null ? "" : session.projectName);
                 if (entry.uid.toUpperCase(java.util.Locale.ROOT).startsWith("RG-")) {
-                    NodeMenu.showForReviewGroup(this, entryPid, entryPname, raw,
-                            () -> openDetail(entry), this::reload);
+                    NodeMenu.showForReviewGroup(this, entryPid, entryPname, raw, openEntry, this::reload);
                 } else {
-                    NodeMenu.showForProject(this, entryPid, entryPname, raw, true,
-                            () -> openDetail(entry), null, this::reload);
+                    NodeMenu.showForProject(this, entryPid, entryPname, raw, true, openEntry, null, this::reload);
                 }
             });
         }

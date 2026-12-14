@@ -134,30 +134,38 @@ test("getting-started card: done state, then gone 3 days after the last step", (
 test("checklist items tick from existing data", () => {
   const empty = checklistItems({ stats: { total: 1, by_type: { note: 1 } } });
   assert.deepEqual(empty.map((i) => [i.id, i.done]), [
+    ["guide_tour", false], ["project_setup", false],
     ["idea_team", false], ["review_first", false], ["tutorial", false],
     ["assistant", false], ["session", false], ["mobile", false],
   ]);
   const busy = checklistItems({
     stats: { by_type: { question: 1, task: 2 }, by_status: { active: 1, done: 1 } },
     connection: { state: "connected" },
-    milestones: { tutorial: true, assistant: true, mobile: true },
+    milestones: { guide_tour: true, project_setup: true, tutorial: true, assistant: true, mobile: true },
     sessionsCount: 1,
   });
   assert.deepEqual(busy.map((i) => [i.id, i.done]), [
+    ["guide_tour", true], ["project_setup", true],
     ["idea_team", true], ["review_first", true], ["tutorial", true],
     ["assistant", true], ["session", true], ["mobile", true],
   ]);
+  // guidanceCompleted ticks guide_tour even without manual milestone.
+  assert.equal(checklistItems({ guidanceCompleted: true })[0].done, true);
+  // setupConfirmed ticks project_setup even without manual milestone.
+  assert.equal(checklistItems({ setupConfirmed: true })[1].done, true);
   // Idea alone without connected agent or plan does not complete idea_team yet.
-  assert.equal(checklistItems({ stats: { by_type: { idea: 1 } }, connection: { state: "signed_in" } })[0].done, false);
+  assert.equal(checklistItems({ stats: { by_type: { idea: 1 } }, connection: { state: "signed_in" } })[2].done, false);
   // Idea + connected agent completes idea_team.
-  assert.equal(checklistItems({ stats: { by_type: { idea: 1 } }, connection: { state: "connected" } })[0].done, true);
+  assert.equal(checklistItems({ stats: { by_type: { idea: 1 } }, connection: { state: "connected" } })[2].done, true);
   // Either approving a plan (active task) OR accepting any result (done) completes review_first.
-  assert.equal(checklistItems({ stats: { by_type: { task: 1 }, by_status: { active: 1 } } })[1].done, true);
-  assert.equal(checklistItems({ stats: { by_status: { done: 1 } } })[1].done, true);
+  assert.equal(checklistItems({ stats: { by_type: { task: 1 }, by_status: { active: 1 } } })[3].done, true);
+  assert.equal(checklistItems({ stats: { by_status: { done: 1 } } })[3].done, true);
   // Assistant ready ticks assistant even without manual milestone.
-  assert.equal(checklistItems({ assistantReady: true })[3].done, true);
+  assert.equal(checklistItems({ assistantReady: true })[5].done, true);
+  // Session count > 0 ticks session even without manual milestone.
+  assert.equal(checklistItems({ sessionsCount: 2 })[6].done, true);
   // Mobile paired ticks mobile even without manual milestone.
-  assert.equal(checklistItems({ mobilePaired: true })[5].done, true);
+  assert.equal(checklistItems({ mobilePaired: true })[7].done, true);
 });
 
 test("tutorial chapters in seq order", () => {

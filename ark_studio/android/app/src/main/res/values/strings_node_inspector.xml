@@ -33,7 +33,6 @@
     <string name="ni_add_topic">Add to topic</string>
     <string name="ni_new_topic">Create topic with this node</string>
     <string name="ni_source">Source</string>
-    <string name="ni_assigned">Assigned to %1$s</string>
     <string name="ni_topic_title">Topic title</string>
     <string name="ni_topic_search">Search topics</string>
     <string name="ni_save_draft">Save your changes to this node before restoring a version or applying a change.</string>
@@ -57,7 +56,6 @@
     <string name="ni_outgoing">Outgoing</string>
     <string name="ni_incoming">Incoming</string>
     <string name="ni_no_links">None</string>
-    <string name="ni_open_external">Open externally</string>
     <string name="ni_comment_reply">Reply</string>
     <string name="ni_comment_reply_to">Reply to %1$s</string>
     <string name="ni_comment_resolve">Resolve</string>

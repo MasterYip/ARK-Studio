@@ -328,7 +328,7 @@ export function homeCenterPanel(ctx, opts = {}) {
       })
       : createHistoryPanelController({
         projectScoped: true, getCurrentProjectId: () => pid,
-        onOpenUnit: (u) => u?.uid && ctx.openUnit?.(u.uid),
+        onOpenUnit: (u) => u?.uid && ctx.openUnit?.(u.uid, null, u.focusCommentId != null ? { focusCommentId: u.focusCommentId } : undefined),
       });
     panel.appendChild(ctrl.element);
     ctrl.ensureLoaded();

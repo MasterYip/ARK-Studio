@@ -381,15 +381,27 @@ public final class HomePulseModel {
     }
 
     public static final class TokenSeries {
-        public final int windowMin, bucketMin;
+        public final int windowMin, bucketMin, sessionCount, runningCount;
         public final long[] buckets;
         public final List<TokenSessionSeries> sessions;
 
         public TokenSeries(int windowMin, int bucketMin, long[] buckets, List<TokenSessionSeries> sessions) {
+            this(windowMin, bucketMin, buckets, sessions, -1, -1);
+        }
+
+        public TokenSeries(
+                int windowMin, int bucketMin, long[] buckets, List<TokenSessionSeries> sessions,
+                int sessionCount, int runningCount) {
             this.windowMin = windowMin > 0 ? windowMin : 60;
             this.bucketMin = bucketMin > 0 ? bucketMin : 5;
             this.buckets = buckets == null ? new long[0] : buckets.clone();
             this.sessions = Collections.unmodifiableList(new ArrayList<>(sessions));
+            int runCalc = 0;
+            for (TokenSessionSeries s : this.sessions) {
+                if (s != null && HomeBoardCompactFormat.isRunningAgentState(s.state)) runCalc++;
+            }
+            this.sessionCount = Math.max(this.sessions.size(), sessionCount);
+            this.runningCount = runningCount >= 0 ? runningCount : runCalc;
         }
 
         public static TokenSeries parse(JSONObject ts) {
@@ -402,10 +414,12 @@ public final class HomePulseModel {
                 if (o != null) sessions.add(TokenSessionSeries.parse(o, i));
             }
             return new TokenSeries(
-                    ts.optInt("window_min", 60),
+                    ts.optInt("window_min", ts.optInt("window_minutes", 60)),
                     ts.optInt("bucket_min", 5),
                     totalBuckets,
-                    sessions);
+                    sessions,
+                    ts.has("session_count") ? ts.optInt("session_count", sessions.size()) : -1,
+                    ts.has("running_count") ? ts.optInt("running_count", -1) : -1);
         }
 
         public long totalInWindow() {
@@ -841,6 +855,10 @@ public final class HomePulseModel {
         return parse(overview.optJSONObject("runtime_pulse"));
     }
 
+    public HomePulseModel withTokenSeries(TokenSeries ts) {
+        return new HomePulseModel(health, healthReason, generatedAt, needs, agents, ts == null ? tokenSeries : ts, gpu, devices);
+    }
+
     /**
      * Aggregates full runtime statistics across ALL projects from {@code /api/me/board} (plus
      * the active project's {@code /api/project/overview} if fresher or absent from board):
@@ -855,20 +873,29 @@ public final class HomePulseModel {
         HomePulseModel currentOverviewPulse = fromOverview(currentProjectOverview);
         String curId = currentProjectId == null ? "" : currentProjectId.trim();
         boolean includedCurrent = false;
+        JSONObject topTsObj = boardJson == null ? null : boardJson.optJSONObject("token_series");
+        TokenSeries topTs = topTsObj != null ? TokenSeries.parse(topTsObj) : null;
 
         JSONArray projects = boardJson == null ? null : boardJson.optJSONArray("projects");
         for (int i = 0; projects != null && i < projects.length(); i++) {
             JSONObject p = projects.optJSONObject(i);
             if (p == null) continue;
             String pid = str(p, "id");
+            JSONObject pulseObj = p.optJSONObject("pulse");
             if (!curId.isEmpty() && curId.equals(pid)) {
                 includedCurrent = true;
                 if (currentOverviewPulse != null) {
-                    pulses.add(reconcileProjectNeedsFromBoard(currentOverviewPulse, p));
+                    HomePulseModel base = currentOverviewPulse;
+                    if (topTs == null && pulseObj != null) {
+                        HomePulseModel bp = parse(pulseObj);
+                        if (bp != null && bp.tokenSeries.windowMin != base.tokenSeries.windowMin) {
+                            base = base.withTokenSeries(bp.tokenSeries);
+                        }
+                    }
+                    pulses.add(reconcileProjectNeedsFromBoard(base, p));
                     continue;
                 }
             }
-            JSONObject pulseObj = p.optJSONObject("pulse");
             if (pulseObj != null) {
                 HomePulseModel parsed = parse(pulseObj);
                 if (parsed != null) {
@@ -879,12 +906,17 @@ public final class HomePulseModel {
             HomePulseModel synthesized = synthesizeFromBoardProject(p);
             if (synthesized != null) pulses.add(synthesized);
         }
-        if (!includedCurrent && currentOverviewPulse != null) {
-            pulses.add(currentOverviewPulse);
+        if (!includedCurrent && currentOverviewPulse != null) pulses.add(currentOverviewPulse);
+        if (pulses.isEmpty()) {
+            if (topTs != null && topTs.hasTraffic()) {
+                return new HomePulseModel(Health.IDLE, "", str(boardJson, "generated_at"),
+                        NeedsBreakdown.parse(null), AgentsSummary.parse(null), topTs,
+                        GpuSummary.parse(null), DevicesSummary.parse(null));
+            }
+            return null;
         }
-        if (pulses.isEmpty()) return null;
-        if (pulses.size() == 1) return pulses.get(0);
-        return mergePulses(pulses);
+        HomePulseModel merged = pulses.size() == 1 ? pulses.get(0) : mergePulses(pulses);
+        return topTs != null ? merged.withTokenSeries(topTs) : merged;
     }
 
     /**
@@ -1130,32 +1162,33 @@ public final class HomePulseModel {
         AgentsSummary mergedAgents = new AgentsSummary(
                 sumRunning, sumWaiting, sumErrored, sumStalled, sumTotal, mergedAgentsList);
 
-        // 4. TokenSeries (sum buckets element-by-element & deduplicate session curves)
-        int windowMin = 60, bucketMin = 5, maxBuckets = 0;
+        // 4. TokenSeries: align strictly to the dominant windowMin to prevent cross-window aliasing.
+        int windowMin = 60, bucketMin = 5, maxBuckets = 0, sumSessCount = 0, sumRunCount = 0;
         for (HomePulseModel m : pulses) {
-            if (m.tokenSeries.buckets.length > maxBuckets) {
-                maxBuckets = m.tokenSeries.buckets.length;
-                windowMin = m.tokenSeries.windowMin;
-                bucketMin = m.tokenSeries.bucketMin;
+            TokenSeries ts = m.tokenSeries;
+            if (ts.buckets.length > 0 && (maxBuckets == 0 || ts.windowMin > windowMin
+                    || (ts.windowMin == windowMin && ts.buckets.length > maxBuckets))) {
+                maxBuckets = ts.buckets.length;
+                windowMin = ts.windowMin;
+                bucketMin = ts.bucketMin;
             }
         }
         long[] mergedBuckets = new long[maxBuckets];
         java.util.LinkedHashMap<String, TokenSessionSeries> seriesById = new java.util.LinkedHashMap<>();
         for (HomePulseModel m : pulses) {
             TokenSeries ts = m.tokenSeries;
+            if (ts.buckets.length > 0 && ts.windowMin != windowMin) continue;
+            sumSessCount += ts.sessionCount;
+            sumRunCount += ts.runningCount;
             int offset = maxBuckets - ts.buckets.length;
-            for (int i = 0; i < ts.buckets.length; i++) {
-                mergedBuckets[offset + i] += ts.buckets[i];
-            }
+            for (int i = 0; i < ts.buckets.length; i++) mergedBuckets[offset + i] += ts.buckets[i];
             for (TokenSessionSeries s : ts.sessions) {
                 String key = s.id.isEmpty() ? s.title : s.id;
-                if (!seriesById.containsKey(key)) {
-                    seriesById.put(key, s);
-                }
+                if (!seriesById.containsKey(key)) seriesById.put(key, s);
             }
         }
         List<TokenSessionSeries> sortedSeries = new ArrayList<>(seriesById.values());
-        sortedSeries.sort((a, b) -> Long.compare(b.tokens1h, a.tokens1h));
+        sortedSeries.sort(TokenCurveScale::compareWindowSessions);
         List<TokenSessionSeries> mergedSeries = new ArrayList<>(sortedSeries.size());
         for (int i = 0; i < sortedSeries.size(); i++) {
             TokenSessionSeries s = sortedSeries.get(i);
@@ -1165,7 +1198,9 @@ public final class HomePulseModel {
                     s.id, s.title, s.state, s.stalled, s.childSessions,
                     assignedColor, s.totalTokens, s.tokens1h, s.buckets));
         }
-        TokenSeries mergedTokenSeries = new TokenSeries(windowMin, bucketMin, mergedBuckets, mergedSeries);
+        TokenSeries mergedTokenSeries = new TokenSeries(
+                windowMin, bucketMin, mergedBuckets, mergedSeries,
+                Math.max(sumSessCount, mergedSeries.size()), sumRunCount);
 
         // 5. GpuSummary (deduplicate physical servers & slots by name/index, deduplicate jobs)
         boolean gpuConfigured = false, gpuEnabled = false, gpuQueueEnabled = false;
@@ -1303,15 +1338,9 @@ public final class HomePulseModel {
                     mergedOwnUtil = Math.min(100.0, mergedUtil);
                     mergedOwnMem = Math.min(100.0, mergedMem);
                 }
-                byIndex.put(s.index, new GpuSlot(
-                        s.index,
-                        Math.max(mergedUtil, mergedOwnUtil),
-                        mergedOwnUtil,
-                        Math.max(mergedMem, mergedOwnMem),
-                        mergedOwnMem,
-                        Math.max(prev.memUsedMb, s.memUsedMb),
-                        Math.max(prev.memTotalMb, s.memTotalMb),
-                        prev.ownMemMb + s.ownMemMb,
+                byIndex.put(s.index, new GpuSlot(s.index, Math.max(mergedUtil, mergedOwnUtil), mergedOwnUtil,
+                        Math.max(mergedMem, mergedOwnMem), mergedOwnMem, Math.max(prev.memUsedMb, s.memUsedMb),
+                        Math.max(prev.memTotalMb, s.memTotalMb), prev.ownMemMb + s.ownMemMb,
                         ours, free, new ArrayList<>(tasks)));
             }
         }
@@ -1330,8 +1359,7 @@ public final class HomePulseModel {
         int denom = Math.max(1, slots.size());
         double avgUtil = slots.isEmpty() ? Math.max(a.avgUtilPct, b.avgUtilPct) : utilSum / denom;
         double avgMem = slots.isEmpty() ? Math.max(a.avgMemPct, b.avgMemPct) : memSum / denom;
-        double mergedOwnUtil;
-        double mergedOwnMem;
+        double mergedOwnUtil, mergedOwnMem;
         int mergedOurs;
         if (slots.isEmpty()) {
             mergedOurs = Math.min(total, a.oursGpus + b.oursGpus);
@@ -1343,30 +1371,18 @@ public final class HomePulseModel {
                 mergedOwnMem = avgMem * ratio;
             }
         } else {
-            // Preserve server-level own share from a project that omitted per-slot details.
-            double extraOwnUtil = (a.slots.isEmpty() ? a.ownUtilPct : 0.0)
-                    + (b.slots.isEmpty() ? b.ownUtilPct : 0.0);
-            double extraOwnMem = (a.slots.isEmpty() ? a.ownMemPct : 0.0)
-                    + (b.slots.isEmpty() ? b.ownMemPct : 0.0);
-            int extraOurs = (a.slots.isEmpty() ? a.oursGpus : 0)
-                    + (b.slots.isEmpty() ? b.oursGpus : 0);
+            double extraOwnUtil = (a.slots.isEmpty() ? a.ownUtilPct : 0.0) + (b.slots.isEmpty() ? b.ownUtilPct : 0.0);
+            double extraOwnMem = (a.slots.isEmpty() ? a.ownMemPct : 0.0) + (b.slots.isEmpty() ? b.ownMemPct : 0.0);
+            int extraOurs = (a.slots.isEmpty() ? a.oursGpus : 0) + (b.slots.isEmpty() ? b.oursGpus : 0);
             mergedOurs = Math.min(total, oursCount + extraOurs);
             mergedOwnUtil = Math.min(100.0, ownUtilSum / denom + extraOwnUtil);
             mergedOwnMem = Math.min(100.0, ownMemSum / denom + extraOwnMem);
         }
         mergedOwnUtil = Math.min(Math.max(avgUtil, mergedOwnUtil), mergedOwnUtil);
         mergedOwnMem = Math.min(Math.max(avgMem, mergedOwnMem), mergedOwnMem);
-        return new GpuServer(
-                a.name,
-                a.occupiedByUs || b.occupiedByUs || mergedOurs > 0,
-                mergedOurs,
-                slots.isEmpty() ? Math.min(a.freeGpus, b.freeGpus) : freeCount,
-                total,
-                Math.max(avgUtil, mergedOwnUtil),
-                mergedOwnUtil,
-                Math.max(avgMem, mergedOwnMem),
-                mergedOwnMem,
-                slots);
+        return new GpuServer(a.name, a.occupiedByUs || b.occupiedByUs || mergedOurs > 0, mergedOurs,
+                slots.isEmpty() ? Math.min(a.freeGpus, b.freeGpus) : freeCount, total,
+                Math.max(avgUtil, mergedOwnUtil), mergedOwnUtil, Math.max(avgMem, mergedOwnMem), mergedOwnMem, slots);
     }
 
     private static DeviceItem mergeDeviceItem(DeviceItem a, DeviceItem b) {
@@ -1409,32 +1425,16 @@ public final class HomePulseModel {
 
     /** Compact JSON subset safe for {@code HomePreview} encrypted cache. */
     public JSONObject toCompactCacheJson() throws JSONException {
-        JSONObject ag = new JSONObject()
-                .put("running", agents.running)
-                .put("waiting", agents.waiting)
-                .put("errored", agents.errored)
-                .put("stalled", agents.stalled)
-                .put("total", agents.total);
-        JSONObject gp = new JSONObject()
-                .put("configured", gpu.configured)
-                .put("running", gpu.running)
-                .put("queued", gpu.queued)
-                .put("failed", gpu.failed);
+        JSONObject ag = new JSONObject().put("running", agents.running).put("waiting", agents.waiting)
+                .put("errored", agents.errored).put("stalled", agents.stalled).put("total", agents.total);
+        JSONObject gp = new JSONObject().put("configured", gpu.configured).put("running", gpu.running)
+                .put("queued", gpu.queued).put("failed", gpu.failed);
         if (gpu.freeGpus != null) gp.put("free_gpus", gpu.freeGpus);
         if (gpu.totalGpus != null) gp.put("total_gpus", gpu.totalGpus);
-        JSONObject dv = new JSONObject()
-                .put("online", devices.online)
-                .put("stale", devices.stale)
-                .put("offline", devices.offline)
-                .put("workers", devices.workers)
-                .put("total", devices.total);
-        return new JSONObject()
-                .put("health", health.id)
-                .put("health_reason", healthReason)
-                .put("needs_breakdown", needs.toJson())
-                .put("agents", ag)
-                .put("gpu", gp)
-                .put("devices", dv);
+        JSONObject dv = new JSONObject().put("online", devices.online).put("stale", devices.stale)
+                .put("offline", devices.offline).put("workers", devices.workers).put("total", devices.total);
+        return new JSONObject().put("health", health.id).put("health_reason", healthReason)
+                .put("needs_breakdown", needs.toJson()).put("agents", ag).put("gpu", gp).put("devices", dv);
     }
 
     // ------------------------------------------------------------- helpers

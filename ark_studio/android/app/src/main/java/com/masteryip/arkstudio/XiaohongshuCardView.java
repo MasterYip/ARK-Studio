@@ -122,6 +122,7 @@ final class XiaohongshuCardView {
             footer.addView(metaView, Ui.margins(a, Ui.WRAP, Ui.WRAP, item.commentCount > 0 ? 5 : 4, 0, 0, 0));
         }
         body.addView(footer, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 7, 0, 0));
+        AutoApprovalUi.attachCompactFeedCard(a, card, body, item, onClick);
 
         card.addView(body, Ui.lp(Ui.MATCH, Ui.WRAP));
         Ui.clickable(card, v -> {

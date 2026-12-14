@@ -14,7 +14,7 @@ import (
 	"arkstudio/go/internal/sqlitedb"
 )
 
-const maxTopicMembers = 400
+const topicSQLBatchSize = 400
 
 // GetUnit is Store.get_unit(ref) with activity.
 func (s *Store) GetUnit(ctx context.Context, ref string) (*pyjson.Object, error) {
@@ -238,13 +238,16 @@ func (s *Store) Graph(ctx context.Context, f Filters, withContext bool, limit in
 func (s *Store) graph(ctx context.Context, q sqlitedb.Querier, f Filters, withContext bool, limit int64, slim bool) (*pyjson.Object, error) {
 	var out *pyjson.Object
 	err := func() error {
-		f.Limit, f.Offset = limit, 0
+		f.Limit, f.Offset, f.NoLimit = limit, 0, true
+		if limit > 0 && f.Sort != "created" && f.Sort != "updated" && f.Sort != "" {
+			f.Sort = "updated"
+		}
 		base, err := s.listUnits(ctx, q, f, false)
 		if err != nil {
 			return err
 		}
 		nodes := base.Value("items").([]*pyjson.Object)
-		var selected []any
+		var selected []int64
 		seen := map[int64]bool{}
 		for _, n := range nodes {
 			id := n.Value("id").(int64)
@@ -255,12 +258,13 @@ func (s *Store) graph(ctx context.Context, q sqlitedb.Querier, f Filters, withCo
 		}
 		var extra []*pyjson.Object
 		if withContext && len(selected) > 0 {
-			marks := sqlitedb.Marks(len(selected))
+			selectedJSON := string(pyjson.Dumps(selected))
 			rows, err := sqlitedb.Query(ctx, q, `SELECT DISTINCT u.* FROM units u
-                    WHERE u.archived=0 AND u.id NOT IN (`+marks+`)
-                    AND (u.id IN (SELECT target_id FROM unit_links WHERE source_id IN (`+marks+`))
-                      OR u.id IN (SELECT source_id FROM unit_links WHERE target_id IN (`+marks+`)))
-                    LIMIT 120`, append(append(append([]any{}, selected...), selected...), selected...)...)
+                    WHERE u.archived=0 AND u.id NOT IN (SELECT value FROM json_each(?))
+                    AND (u.id IN (SELECT target_id FROM unit_links WHERE source_id IN (SELECT value FROM json_each(?)))
+                      OR u.id IN (SELECT source_id FROM unit_links WHERE target_id IN (SELECT value FROM json_each(?))))
+                    ORDER BY u.updated_at DESC, u.id DESC
+                    LIMIT 120`, selectedJSON, selectedJSON, selectedJSON)
 			if err != nil {
 				return err
 			}
@@ -272,7 +276,7 @@ func (s *Store) graph(ctx context.Context, q sqlitedb.Querier, f Filters, withCo
 			}
 			nodes = append(append([]*pyjson.Object{}, nodes...), extra...)
 		}
-		var all []any
+		var all []int64
 		allSet := map[int64]bool{}
 		for _, n := range nodes {
 			id := n.Value("id").(int64)
@@ -284,11 +288,12 @@ func (s *Store) graph(ctx context.Context, q sqlitedb.Querier, f Filters, withCo
 		edges := []any{}
 		degree := map[int64]int64{}
 		if len(all) > 0 {
-			marks := sqlitedb.Marks(len(all))
+			allJSON := string(pyjson.Dumps(all))
 			rows, err := sqlitedb.Query(ctx, q, `SELECT l.*, s.uid suid, t.uid tuid
                     FROM unit_links l JOIN units s ON s.id=l.source_id JOIN units t ON t.id=l.target_id
-                    WHERE l.source_id IN (`+marks+`) AND l.target_id IN (`+marks+`)
-                    ORDER BY l.id`, append(append([]any{}, all...), all...)...)
+                    WHERE l.source_id IN (SELECT value FROM json_each(?))
+                      AND l.target_id IN (SELECT value FROM json_each(?))
+                    ORDER BY l.id`, allJSON, allJSON)
 			if err != nil {
 				return err
 			}

@@ -8,6 +8,7 @@ import path from "node:path";
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const APP_CSS = fs.readFileSync(path.join(ROOT, "ark_studio/web/css/app.css"), "utf8");
 const SETTINGS_JS = fs.readFileSync(path.join(ROOT, "ark_studio/web/js/views/settings.js"), "utf8");
+const SETTINGS_LAYOUT_JS = fs.readFileSync(path.join(ROOT, "ark_studio/web/js/views/settings-layout-model.js"), "utf8");
 
 function extractContainerBlocks(css, header) {
   const blocks = [];
@@ -71,6 +72,8 @@ test("Settings container queries adapt narrow 3-column workbench panes", () => {
 });
 
 test("Settings fitShell checks container width and observes page resize", () => {
-  assert.match(SETTINGS_JS, /MIN_PANES_WIDTH\s*=\s*640/);
-  assert.match(SETTINGS_JS, /new ResizeObserver\(scheduleFitShell\)/);
+  assert.match(SETTINGS_LAYOUT_JS, /SETTINGS_MIN_PANES_WIDTH\s*=\s*640/);
+  assert.match(SETTINGS_LAYOUT_JS, /pageResizeObserver\s*=\s*new RO\(/);
+  assert.match(SETTINGS_LAYOUT_JS, /pageResizeObserver\.observe\(page\)/);
+  assert.match(SETTINGS_JS, /mountSettingsShellLayout\(/);
 });

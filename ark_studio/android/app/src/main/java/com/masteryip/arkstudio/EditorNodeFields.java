@@ -52,7 +52,7 @@ final class EditorNodeFields {
         };
         group.addView(owner); paint.run();
         owner.setOnClickListener(v -> {
-            a.call(() -> a.api.get("/api/project/assignees"), data -> {
+            a.call(com.masteryip.arkstudio.ui.Async.get(a.api, "/api/project/assignees"), data -> {
                 List<String> ids = new ArrayList<>(), labels = new ArrayList<>();
                 ids.add(""); labels.add(a.getString(R.string.oe_unassigned));
                 for (JSONObject member : ResearchModel.rows(data.optJSONArray("users"))) {
@@ -82,7 +82,7 @@ final class EditorNodeFields {
         for (JSONObject agent : agents) {
             String uid = agent.optString("uid");
             Button button = Ui.button(a, agent.optString("title", uid), false, false);
-            button.setOnClickListener(v -> a.startActivity(EditorActivity.unit(a, uid)));
+            button.setOnClickListener(com.masteryip.arkstudio.ui.Async.startClick(a, EditorActivity.unit(a, uid)));
             group.addView(button);
         }
     }

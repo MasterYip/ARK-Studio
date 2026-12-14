@@ -76,7 +76,7 @@ public class WorkspaceFilesActivity extends BaseActivity {
 
     @Override protected void reload() {
         String url = preview ? endpoint("file", "/read", path) : endpoint("tree", "", path);
-        Async.run(this, () -> api.get(url), result -> {
+        Async.run(this, Async.get(api, url), result -> {
             doneRefreshing();
             content.removeAllViews();
             if (preview) {

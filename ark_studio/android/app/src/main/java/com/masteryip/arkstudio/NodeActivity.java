@@ -79,9 +79,7 @@ import java.util.Set;
 
 /** Node (unit) viewer aligned with desktop Web inspector read-view layout. */
 public class NodeActivity extends BaseActivity {
-    static final String EXTRA_UID = "uid";
-    /** A heading slug or "{#id}" of the body to scroll to (review anchors). */
-    static final String EXTRA_ANCHOR = "anchor";
+    static final String EXTRA_UID = "uid", EXTRA_ANCHOR = "anchor", EXTRA_TARGET_COMMENT_ID = "target_comment_id";
     protected String uid;
     protected JSONObject unit;
     private static final int PICK_RELATION = 1001;
@@ -111,17 +109,16 @@ public class NodeActivity extends BaseActivity {
     private View drawerScrim;
     private LinearLayout drawerSheet;
     private LinearLayout drawerHeaderTabs;
-    private LinearLayout drawerBody;
-    private LinearLayout drawerFooter;
+    ScrollView drawerScroll; LinearLayout drawerBody; private LinearLayout drawerFooter;
+    long pendingTargetCommentId = -1L, highlightedCommentId = -1L;
     private boolean drawerOpen;
     private boolean drawerFullExpanded;
     private int drawerTab = DRAWER_TAB_COMMENTS;
     private float drawerDragStartRawY;
     private int drawerDragStartHeight;
-    private final Set<Long> expandedReplyThreads = new HashSet<>();
-    private final Set<Long> expandedLongComments = new HashSet<>();
-    private boolean showResolvedComments;
-    private SimpleCommentModel.SortMode commentSortMode = SimpleCommentModel.SortMode.DEFAULT;
+    final Set<Long> expandedReplyThreads = new HashSet<>(), expandedLongComments = new HashSet<>();
+    boolean showResolvedComments;
+    SimpleCommentModel.SortMode commentSortMode = SimpleCommentModel.SortMode.DEFAULT;
 
     // Zhihu-style bottom-docked reply & comment composer with multi-image attachments
     private final List<Uri> pendingComposerImages = new ArrayList<>();
@@ -132,13 +129,9 @@ public class NodeActivity extends BaseActivity {
     private Runnable composerStateUpdater;
     private boolean composerSending;
 
-    public static Intent intent(Context c, String uid) {
-        return new Intent(c, NodeActivity.class).putExtra(EXTRA_UID, uid);
-    }
-
-    public static Intent intent(Context c, String uid, String anchor) {
-        return intent(c, uid).putExtra(EXTRA_ANCHOR, anchor == null ? "" : anchor);
-    }
+    public static Intent intent(Context c, String uid) { return new Intent(c, NodeActivity.class).putExtra(EXTRA_UID, uid); }
+    public static Intent intent(Context c, String uid, String anchor) { return intent(c, uid).putExtra(EXTRA_ANCHOR, anchor == null ? "" : anchor); }
+    public static Intent intentForComment(Context c, String uid, long cid) { return cid > 0 ? intent(c, uid).putExtra(EXTRA_TARGET_COMMENT_ID, cid) : intent(c, uid); }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -148,6 +141,7 @@ public class NodeActivity extends BaseActivity {
         uid = getIntent().getStringExtra(EXTRA_UID);
         String anchor = getIntent().getStringExtra(EXTRA_ANCHOR);
         pendingAnchor = anchor == null ? "" : anchor;
+        pendingTargetCommentId = getIntent().getLongExtra(EXTRA_TARGET_COMMENT_ID, -1L);
         if (savedInstanceState != null) pendingComment = savedInstanceState.getString("comment", "");
         if (savedInstanceState != null) attachmentCaption = savedInstanceState.getString("attachment_caption", "");
         restoredDraft = (NodeTextEditor.Draft) getLastCustomNonConfigurationInstance();
@@ -158,8 +152,7 @@ public class NodeActivity extends BaseActivity {
         installStickyBar();
         updateStickyBar();
         ActionSheet.bindLongPress(titleView, () -> { if (unit != null) NodeMenu.show(this, titleView, unit, false); });
-        addIconAction(R.drawable.ic_web_edit, getString(R.string.web_editor),
-                v -> startActivity(EditorActivity.unit(this, uid)));
+        addIconAction(R.drawable.ic_web_edit, getString(R.string.web_editor), Async.startClick(this, EditorActivity.unit(this, uid)));
         addIconAction(R.drawable.ic_web_more, getString(R.string.ni_actions),
                 v -> { if (unit != null) NodeMenu.show(this, v, unit, false); });
         showLoading();
@@ -208,7 +201,7 @@ public class NodeActivity extends BaseActivity {
     @Override
     protected void reload() {
         int generation = ++loadGeneration;
-        Async.run(this, () -> api.get("/api/units/" + ArkClient.enc(uid)),
+        Async.run(this, Async.get(api, "/api/units/" + ArkClient.enc(uid)),
                 result -> {
                     if (generation != loadGeneration) return;
                     unit = result.optJSONObject("unit");
@@ -229,8 +222,8 @@ public class NodeActivity extends BaseActivity {
                     if (drawerOpen) {
                         paintDrawerContents();
                     }
-                    scroll.post(this::updateScrollJumpState);
-                    revealAnchor();
+                    scroll.post(this::updateScrollJumpState); revealAnchor();
+                    if (pendingTargetCommentId > 0) { long cid = pendingTargetCommentId; pendingTargetCommentId = -1L; SimpleDetailCommentsSection.revealTargetCommentInNode(this, cid); }
                     if (restoredDraft != null && !session.isReadOnly()) {
                         editor = new NodeTextEditor(this, restoredDraft);
                         restoredDraft = null;
@@ -590,7 +583,7 @@ public class NodeActivity extends BaseActivity {
         drawerScrim.setBackgroundColor(0x66000000);
         drawerScrim.setVisibility(View.GONE);
         drawerScrim.setAlpha(0f);
-        drawerScrim.setOnClickListener(v -> closeDrawer());
+        drawerScrim.setOnClickListener(Async.click(this::closeDrawer));
         stage.addView(drawerScrim, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
 
         drawerSheet = Ui.column(this);
@@ -620,11 +613,11 @@ public class NodeActivity extends BaseActivity {
         drawerSheet.addView(dragHead, Ui.lp(Ui.MATCH, Ui.WRAP));
         drawerSheet.addView(Ui.divider(this));
 
-        ScrollView sheetScroll = new ScrollView(this);
-        sheetScroll.setFillViewport(true);
+        drawerScroll = new ScrollView(this);
+        drawerScroll.setFillViewport(true);
         drawerBody = Ui.column(this);
-        sheetScroll.addView(drawerBody, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
-        drawerSheet.addView(sheetScroll, Ui.lp(Ui.MATCH, 0, 1f));
+        drawerScroll.addView(drawerBody, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+        drawerSheet.addView(drawerScroll, Ui.lp(Ui.MATCH, 0, 1f));
 
         drawerFooter = Ui.column(this);
         drawerSheet.addView(drawerFooter, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -698,7 +691,7 @@ public class NodeActivity extends BaseActivity {
         anim.start();
     }
 
-    private void openDrawer(int tab) {
+    void openDrawer(int tab) {
         if (drawerSheet == null || drawerScrim == null || unit == null) return;
         drawerTab = tab;
         drawerOpen = true;
@@ -835,7 +828,7 @@ public class NodeActivity extends BaseActivity {
                 active ? ZhihuReviewCardView.zhihuTitle(this) : ZhihuReviewCardView.zhihuMuted(this),
                 active));
         tv.setPadding(Ui.dp(this, 2), Ui.dp(this, 4), Ui.dp(this, 2), Ui.dp(this, 4));
-        Ui.clickable(tv, v -> onTap.run());
+        Ui.clickable(tv, Async.click(onTap));
         return tv;
     }
 
@@ -874,7 +867,7 @@ public class NodeActivity extends BaseActivity {
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(Ui.dp(this, 10), Ui.dp(this, 3.5f), Ui.dp(this, 10), Ui.dp(this, 3.5f));
         btn.setBackground(active ? Ui.rounded(ZhihuReviewCardView.zhihuSurface(this), 0, this, 999) : null);
-        Ui.clickable(btn, v -> onTap.run());
+        Ui.clickable(btn, Async.click(onTap));
         return btn;
     }
 
@@ -949,8 +942,11 @@ public class NodeActivity extends BaseActivity {
     }
 
     private View buildDrawerCommentRow(SimpleCommentModel.CommentNode node, boolean isNested, long rootThreadId) {
-        LinearLayout row = Ui.row(this);
-        row.setGravity(Gravity.TOP);
+        LinearLayout row = Ui.row(this); row.setGravity(Gravity.TOP);
+        if (node.id > 0) row.setTag(SimpleDetailCommentsSection.COMMENT_ROW_TAG_PREFIX + node.id);
+        if (highlightedCommentId > 0 && highlightedCommentId == node.id) {
+            SimpleDetailCommentsSection.applyFocusHighlight(this, row, node.id);
+        }
 
         String author = node.authorName.isEmpty()
                 ? getString(node.isAgent ? R.string.ni_comment_agent : R.string.oe_unassigned)
@@ -997,7 +993,7 @@ public class NodeActivity extends BaseActivity {
                 folded.setMaxLines(8);
                 folded.setEllipsize(TextUtils.TruncateAt.END);
                 folded.setLineSpacing(Ui.dp(this, 3), 1f);
-                if (openReply != null) Ui.clickable(folded, v -> openReply.run());
+                if (openReply != null) Ui.clickable(folded, Async.click(openReply));
                 ActionSheet.bindLongPress(folded, openActionSheet);
                 col.addView(folded, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 2));
 
@@ -1044,7 +1040,7 @@ public class NodeActivity extends BaseActivity {
             TextView replyBtn = Ui.mediumLabel(this, getString(R.string.simple_comment_reply),
                     12f, ZhihuReviewCardView.zhihuMuted(this));
             replyBtn.setPadding(Ui.dp(this, 2), Ui.dp(this, 3), Ui.dp(this, 12), Ui.dp(this, 3));
-            Ui.clickable(replyBtn, v -> openReply.run());
+            Ui.clickable(replyBtn, Async.click(openReply));
             commentActions.addView(replyBtn);
 
             if (!isNested && !node.isAgent) {
@@ -1059,7 +1055,7 @@ public class NodeActivity extends BaseActivity {
         col.addView(commentActions, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 0));
 
         row.addView(col, Ui.lp(0, Ui.WRAP, 1));
-        if (openReply != null) Ui.clickable(row, v -> openReply.run());
+        if (openReply != null) Ui.clickable(row, Async.click(openReply));
         ActionSheet.bindLongPress(row, openActionSheet);
         return row;
     }
@@ -1073,7 +1069,7 @@ public class NodeActivity extends BaseActivity {
                     && ((Spanned) cs).getSpans(0, cs.length(), ClickableSpan.class).length > 0;
             if (!hasClickableLinks) {
                 tv.setMovementMethod(null);
-                if (onTap != null) Ui.clickable(tv, v -> onTap.run());
+                if (onTap != null) Ui.clickable(tv, Async.click(onTap));
             }
             ActionSheet.bindLongPress(tv, onLongPress);
         } else if (view instanceof ViewGroup) {
@@ -1494,7 +1490,7 @@ public class NodeActivity extends BaseActivity {
                     ? () -> NodeAttachments.remove(this, "/api/media/" + info.id, info.displayTitle)
                     : null;
 
-            Ui.clickable(row, v -> openRunnable.run());
+            Ui.clickable(row, Async.click(openRunnable));
             MediaMenu.attach(this, row, info.absUrl, info.downloadCaption, info.resolvedKind,
                     info.mediaRef, true, openRunnable, removeRunnable);
 
@@ -1831,7 +1827,7 @@ public class NodeActivity extends BaseActivity {
             tile.addView(thumb, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
             Async.run(this, () -> decodeComposerThumbnail(uri, tilePx * 2), bmp -> {
                 if (bmp != null) thumb.setImageBitmap(bmp);
-            }, err -> {});
+            }, Async.ignoreErr());
 
             TextView removeBtn = Ui.label(this, "×", 12f, Color.WHITE, true);
             removeBtn.setGravity(Gravity.CENTER);
@@ -2156,7 +2152,7 @@ public class NodeActivity extends BaseActivity {
         String ref = href.matches("media:[0-9]{1,18}") ? href : MediaDownload.extractMediaRef(url);
         View host = target.getParent() instanceof View ? (View) target.getParent() : target;
         MediaMenu.attach(a, host, url, caption, "image", ref, true,
-                () -> a.startActivity(MediaActivity.intent(a, url, caption, "image")), null);
+                Async.start(a, MediaActivity.intent(a, url, caption, "image")), null);
     }
 
     static void body(BaseActivity a, LinearLayout content, JSONObject unit) {
@@ -2166,7 +2162,7 @@ public class NodeActivity extends BaseActivity {
         if (Markdown.needsWebRender(body) && !uid.isEmpty()) {
             Ui.IconButton readerBtn = Ui.iconButton(a, R.drawable.ic_web_external,
                     a.getString(R.string.rich_body), a.getString(R.string.rich_body_detail), false, false);
-            readerBtn.setOnClickListener(v -> a.startActivity(DocumentActivity.intent(a, uid)));
+            readerBtn.setOnClickListener(Async.startClick(a, DocumentActivity.intent(a, uid)));
             openReader = readerBtn;
         }
         content.addView(sectionHeader(a, a.getString(R.string.body), openReader));
@@ -2275,7 +2271,7 @@ public class NodeActivity extends BaseActivity {
                     ? () -> NodeAttachments.remove(a, "/api/media/" + id, caption.isEmpty() ? url : caption)
                     : null;
 
-            Ui.clickable(row, v -> openRunnable.run());
+            Ui.clickable(row, Async.click(openRunnable));
             MediaMenu.attach(a, row, url, displayTitle, resolvedKind, mediaRef, true, openRunnable, removeRunnable);
 
             ImageView downloadBtn = compactActionIcon(a, R.drawable.ic_web_download, Ui.muted(a),
@@ -2377,7 +2373,7 @@ public class NodeActivity extends BaseActivity {
                         Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 2, 0));
             }
 
-            Ui.clickable(row, v -> a.startActivity("task".equals(targetType)
+            Ui.clickable(row, Async.startClick(a, "task".equals(targetType)
                     ? TaskActivity.intent(a, targetUid) : NodeActivity.intent(a, targetUid)));
             NodeMenu.attach(a, row, other);
 

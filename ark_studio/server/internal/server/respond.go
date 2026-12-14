@@ -36,6 +36,15 @@ const (
 		"img-src data: blob:; media-src data: blob:; font-src data:; " +
 		"connect-src 'none'; frame-src 'none'; worker-src 'none'; " +
 		"form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+	// ShowcaseCSP is the same-origin frame policy for web/onboarding-showcase/index.html
+	// (T-0613): embeds the local interactive onboarding showcase with no external network,
+	// no forms, no nested frames, and same-origin framing only.
+	ShowcaseCSP = "default-src 'self'; " +
+		"script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data: blob:; " +
+		"connect-src 'self' blob:; frame-src 'none'; worker-src 'none'; " +
+		"form-action 'none'; base-uri 'self'; object-src 'none'; " +
+		"frame-ancestors 'self'"
 	jsonType = api.JSONType
 	// ServerHeader replaces "ARKStudio/2.0 Python/3.x" (not compared).
 	ServerHeader = "ARKStudio/2.0 Go"

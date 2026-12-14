@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { foldChildSessions, hasNextTurnChanges, sessionParentKey } from "../../ark_studio/web/js/session-model.js";
 import { composerAccountChoices, policyAccountLabel } from "../../ark_studio/web/js/model-accounts-model.js";
-import { recentSessions } from "../../ark_studio/web/js/session-sidebar-model.js";
+import { formatSessionOptionLabel, recentSessions } from "../../ark_studio/web/js/session-sidebar-model.js";
 
 test("composerAccountChoices defaults to Settings policy and lists server + accounts", () => {
   const t = (key, vars = {}) => {
@@ -33,7 +33,7 @@ test("composerAccountChoices defaults to Settings policy and lists server + acco
   assert.deepEqual(composerAccountChoices({ account_options: [] }, t), []);
 });
 
-test("foldChildSessions hides subagent and fork sessions under parent root dropdown", () => {
+test("foldChildSessions folds stopped children while auto-expanding families with active children (T-0609)", () => {
   const sessions = [
     { id: "main_1", status: "running", last_activity_at: "2026-12-02T01:00:00Z" },
     { id: "sub_1", parent_id: "main_1", status: "running", last_activity_at: "2026-12-02T01:02:00Z" },
@@ -41,13 +41,16 @@ test("foldChildSessions hides subagent and fork sessions under parent root dropd
     { id: "nested_fork", forked_from: "fork_1", status: "stopped", last_activity_at: "2026-12-02T01:01:30Z" },
     { id: "orphan_sub", parent_id: "deleted_parent", status: "stopped", last_activity_at: "2026-12-02T00:50:00Z" },
     { id: "main_2", status: "stopped", last_activity_at: "2026-12-02T00:40:00Z" },
+    { id: "stopped_sub", parent_id: "main_2", status: "stopped", last_activity_at: "2026-12-02T00:41:00Z" },
   ];
   assert.equal(sessionParentKey(sessions[1]), "main_1");
   assert.equal(sessionParentKey(sessions[2]), "main_1");
 
   const folded = foldChildSessions(sessions, sessions, { selectedId: "main_1" });
   assert.deepEqual(folded.roots.map((s) => s.id), ["main_1", "orphan_sub", "main_2"]);
-  assert.equal(folded.autoExpanded.size, 0);
+  // main_1 has running child sub_1 -> auto-expanded; main_2 only has stopped_sub -> stays folded!
+  assert.equal(folded.autoExpanded.has("main_1"), true);
+  assert.equal(folded.autoExpanded.has("main_2"), false);
   const kids = folded.childrenByRoot.get("main_1");
   assert.equal(kids.length, 3);
   assert.equal(kids[0].session.id, "sub_1");
@@ -55,14 +58,14 @@ test("foldChildSessions hides subagent and fork sessions under parent root dropd
   assert.ok(kids.some((k) => k.session.id === "fork_1" && k.relation === "fork"));
   assert.ok(kids.some((k) => k.session.id === "nested_fork" && k.relation === "fork"));
 
-  // Selecting a child auto-expands its root family.
-  const selectedChild = foldChildSessions(sessions, sessions, { selectedId: "fork_1" });
-  assert.equal(selectedChild.autoExpanded.has("main_1"), true);
+  // Selecting a stopped child auto-expands its root family.
+  const selectedChild = foldChildSessions(sessions, sessions, { selectedId: "stopped_sub" });
+  assert.equal(selectedChild.autoExpanded.has("main_2"), true);
 
   // Searching matching a child auto-expands its root and keeps the root present.
-  const searched = foldChildSessions([sessions[2]], sessions, { query: "fork_1" });
-  assert.deepEqual(searched.roots.map((s) => s.id), ["main_1"]);
-  assert.equal(searched.autoExpanded.has("main_1"), true);
+  const searched = foldChildSessions([sessions[6]], sessions, { query: "stopped_sub" });
+  assert.deepEqual(searched.roots.map((s) => s.id), ["main_2"]);
+  assert.equal(searched.autoExpanded.has("main_2"), true);
 
   // Explicit subagents filter stays flat.
   const subOnly = foldChildSessions([sessions[1], sessions[4]], sessions, { filter: "subagents" });
@@ -70,15 +73,17 @@ test("foldChildSessions hides subagent and fork sessions under parent root dropd
   assert.equal(subOnly.childrenByRoot.size, 0);
 });
 
-test("recentSessions keeps sidebar switcher focused on main sessions unless a child is open", () => {
+test("recentSessions shows active running children under their parent while hiding stopped children unless open (T-0609)", () => {
   const sessions = [
     { id: "m1", status: "running", last_activity_at: "2026-12-02T01:00:00Z" },
     { id: "c1", parent_id: "m1", status: "running", last_activity_at: "2026-12-02T01:05:00Z" },
     { id: "f1", forked_from: "m1", status: "stopped", last_activity_at: "2026-12-02T01:04:00Z" },
     { id: "m2", status: "stopped", last_activity_at: "2026-12-02T00:55:00Z" },
   ];
-  assert.deepEqual(recentSessions(sessions, 30, "m1").map((s) => s.id), ["m1", "m2"]);
-  assert.deepEqual(recentSessions(sessions, 30, "f1").map((s) => s.id), ["m1", "m2", "f1"]);
+  assert.deepEqual(recentSessions(sessions, 30, "m1").map((s) => s.id), ["m1", "c1", "m2"]);
+  assert.deepEqual(recentSessions(sessions, 30, "f1").map((s) => s.id), ["m1", "c1", "m2", "f1"]);
+  assert.equal(formatSessionOptionLabel(sessions[0], "Main", { activeMark: "● " }), "● Main");
+  assert.equal(formatSessionOptionLabel(sessions[1], "Child", { activeMark: "● " }), "↳ ● Child");
 });
 
 test("hasNextTurnChanges detects provider, account, model, effort and access overrides", () => {

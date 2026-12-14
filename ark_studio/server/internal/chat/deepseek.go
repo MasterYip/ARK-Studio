@@ -570,6 +570,9 @@ func (e *Env) systemPrompt() (string, error) {
 			"When asked to patrol, check in on, or message running agents (including across other accessible projects): call list_agent_sessions first (pass project or all_projects=true for cross-project discovery). Rule: a session is only 'stopped' when manually stopped or closed by a human (manually_stopped=true) — NEVER patrol, check in on, or wake manually stopped/closed sessions; sessions whose turn ended cleanly without manual stop are in standby/done state (standby=true). Inspect get_agent_session_status when needed to avoid interrupting active work or healthy done standby sessions unnecessarily; call message_agent_session only for sessions that actually need a check-in or instruction (leave wake_stopped=false unless the user explicitly asks to resume standby sessions); finish with a clear per-session status summary.",
 		)
 	}
+	if e.API != nil {
+		lines = append(lines, e.apiSystemPromptLines()...)
+	}
 	return strings.Join(lines, "\n"), nil
 }
 
@@ -682,6 +685,8 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 	used := []any{}
 	uiActions := []any{}
 	seenUI := map[string]bool{}
+	actionProposals := []any{}
+	seenProposals := map[string]bool{}
 	reasoning, answer, refresh := "", "", false
 	lastSig, lastResultsSig, repeatCount := "", "", 0
 	visionRetried := false
@@ -750,6 +755,9 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 			if len(uiActions) > 0 {
 				out.Set("ui_actions", uiActions)
 			}
+			if len(actionProposals) > 0 {
+				out.Set("action_proposals", actionProposals)
+			}
 			return out, nil
 		}
 		sig := toolCallsSignature(toolCalls)
@@ -792,6 +800,7 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 			refresh = refresh || didWrite
 			used = append(used, pyjson.NewObject("name", nameV, "args", args, "ok", !result.Has("error"), "result", result))
 			collectUIAction(nameV, result, seenUI, &uiActions)
+			collectActionProposal(nameV, result, seenProposals, &actionProposals)
 			id := call.(*pyjson.Object).Value("id")
 			if !pyjson.Truthy(id) {
 				id = nameV
@@ -812,6 +821,9 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 					"harness", status.Value("label"), "reasoning", reasoning)
 				if len(uiActions) > 0 {
 					out.Set("ui_actions", uiActions)
+				}
+				if len(actionProposals) > 0 {
+					out.Set("action_proposals", actionProposals)
 				}
 				return out, nil
 			}
@@ -905,6 +917,8 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 	used := []any{}
 	uiActions := []any{}
 	seenUI := map[string]bool{}
+	actionProposals := []any{}
+	seenProposals := map[string]bool{}
 	reasoning, answer, refresh := "", "", false
 	tools := e.streamTools()
 	lastSig, lastResultsSig, repeatCount := "", "", 0
@@ -914,6 +928,9 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			"refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label"))
 		if len(uiActions) > 0 {
 			out.Set("ui_actions", uiActions)
+		}
+		if len(actionProposals) > 0 {
+			out.Set("action_proposals", actionProposals)
 		}
 		return out
 	}
@@ -1124,6 +1141,9 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			if len(uiActions) > 0 {
 				out.Set("ui_actions", uiActions)
 			}
+			if len(actionProposals) > 0 {
+				out.Set("action_proposals", actionProposals)
+			}
 			return out, nil
 		}
 		sig := toolCallsSignature(toolCalls)
@@ -1189,6 +1209,9 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			if action := collectUIAction(name, result, seenUI, &uiActions); action != nil {
 				emit(pyjson.NewObject("type", "ui_action", "action", action))
 			}
+			if prop := collectActionProposal(name, result, seenProposals, &actionProposals); prop != nil {
+				emit(pyjson.NewObject("type", "action_proposal", "proposal", prop))
+			}
 			roundResults.Write(pyjson.Dumps(result))
 			roundResults.WriteByte('\n')
 			messages = append(messages, toolMessage(toolID, result))
@@ -1204,6 +1227,9 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 				if len(uiActions) > 0 {
 					out.Set("ui_actions", uiActions)
 				}
+				if len(actionProposals) > 0 {
+					out.Set("action_proposals", actionProposals)
+				}
 				return out, nil
 			}
 		} else {
@@ -1216,46 +1242,4 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			applySteers(steers)
 		}
 	}
-}
-
-// collectUIAction extracts and deduplicates a whitelisted ui_action emitted by locate_ui.
-func collectUIAction(nameV any, result *pyjson.Object, seen map[string]bool, out *[]any) *pyjson.Object {
-	name, _ := nameV.(string)
-	if name != "locate_ui" || result == nil || result.Has("error") {
-		return nil
-	}
-	action, ok := result.Value("ui_action").(*pyjson.Object)
-	if !ok || action == nil {
-		return nil
-	}
-	targetID := pytext.Strip(orEmpty(action.Value("target_id")))
-	if targetID == "" || seen[targetID] {
-		return nil
-	}
-	seen[targetID] = true
-	*out = append(*out, action)
-	return action
-}
-
-// hashKey is a dict key for a decoded JSON value (0 == 0.0 == False).
-func hashKey(v any) string {
-	switch x := v.(type) {
-	case bool:
-		if x {
-			return "n:1"
-		}
-		return "n:0"
-	case int64:
-		return "n:" + strconv.FormatInt(x, 10)
-	case float64:
-		if x == float64(int64(x)) {
-			return "n:" + strconv.FormatInt(int64(x), 10)
-		}
-		return "f:" + strconv.FormatFloat(x, 'g', -1, 64)
-	case string:
-		return "s:" + x
-	case nil:
-		return "none"
-	}
-	return "x:" + string(pyjson.Dumps(v))
 }

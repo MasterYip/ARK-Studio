@@ -11,7 +11,6 @@
     <string name="gpu_ended_jobs">Finished jobs</string>
     <string name="board_task_actions">Actions for %1$s</string>
     <string name="board_dispatch_session">Run with an agent</string>
-    <string name="board_actions">Task actions</string>
     <string name="board_review_note">Review note with a link to the work</string>
     <string name="gpu_refresh_failed">Refresh failed. Showing the last check. Tap to retry. %1$s</string>
     <string name="gpu_no_gpus">No GPUs reported on this server.</string>

@@ -292,3 +292,69 @@ func finishWithin(f sessions.Finish, now time.Time, d time.Duration) bool {
 	at := store.ParseTime(f.At)
 	return !at.IsZero() && now.Sub(at) <= d
 }
+
+// sessionUnreadCounts holds per-project unread finished session counts
+// (waiting for reply, errored, and optionally cleanly done when done_unread is on).
+type sessionUnreadCounts struct {
+	waiting, errors, done, total int
+}
+
+// sessionUnreadFinishesByProject loads this user's unread session finishes
+// across all projects in a single org query and session scan, filtered by
+// prefs (by default done_unread is false, so only waiting and error count).
+func (c *reqCtx) sessionUnreadFinishesByProject(user string) map[string][]sessions.Finish {
+	if user == "" || c.app.Org == nil || c.app.Sessions == nil {
+		return nil
+	}
+	seen, prefs, err := c.app.Org.SessionSeen(c.ctx, user)
+	if err != nil {
+		return nil
+	}
+	visible := filterFinishesByPrefs(unseenFinishes(c.app.Sessions.Finishes(), "", user, c.app.Auth() != nil, seen), prefs)
+	if len(visible) == 0 {
+		return nil
+	}
+	out := map[string][]sessions.Finish{}
+	for _, f := range visible {
+		if f.ProjectID != "" {
+			out[f.ProjectID] = append(out[f.ProjectID], f)
+		}
+	}
+	return out
+}
+
+// countSessionUnread buckets a project's unread session finishes, omitting
+// regex-fallback waiting notices already covered by open Needs-you cards.
+func countSessionUnread(list []sessions.Finish, cards []store.NeedsCard) sessionUnreadCounts {
+	var sc sessionUnreadCounts
+	for _, f := range list {
+		if f.Outcome == "waiting" && waitingCoveredByCards(f, cards) {
+			continue
+		}
+		switch f.Outcome {
+		case "waiting":
+			sc.waiting++
+		case "error":
+			sc.errors++
+		default:
+			sc.done++
+		}
+		sc.total++
+	}
+	return sc
+}
+
+// sessionUnreadByProject returns per-project unread session counts for user.
+func (c *reqCtx) sessionUnreadByProject(user string) map[string]sessionUnreadCounts {
+	byProj := c.sessionUnreadFinishesByProject(user)
+	if len(byProj) == 0 {
+		return nil
+	}
+	out := make(map[string]sessionUnreadCounts, len(byProj))
+	for pid, list := range byProj {
+		if sc := countSessionUnread(list, nil); sc.total > 0 {
+			out[pid] = sc
+		}
+	}
+	return out
+}

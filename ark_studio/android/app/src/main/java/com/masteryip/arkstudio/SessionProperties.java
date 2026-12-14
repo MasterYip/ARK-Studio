@@ -94,7 +94,7 @@ final class SessionProperties {
         int version = generation;
         TextView progress = Ui.small(a,a.getString(R.string.loading));
         body.addView(progress);
-        Async.run(a, () -> a.api.get(url), data -> {
+        Async.run(a, Async.get(a.api, url), data -> {
             if (!dialog.isShowing() || version != generation) return;
             body.removeView(progress);
             display.accept(data);
@@ -146,9 +146,9 @@ final class SessionProperties {
         if (task.isEmpty()) line(a.getString(R.string.sp_no_task));
         else {
             Button link=Ui.button(a,task,false,false);
-            link.setOnClickListener(v -> a.startActivity(NodeActivity.intent(a,task)));
+            link.setOnClickListener(Async.startClick(a, NodeActivity.intent(a,task)));
             body.addView(link);
-            Async.run(a,() -> a.api.get("/api/units/"+ArkClient.enc(task)),data -> {
+            Async.run(a,Async.get(a.api, "/api/units/"+ArkClient.enc(task)),data -> {
                 JSONObject record=data.optJSONObject("unit");
                 if (record!=null && link.isAttachedToWindow()) link.setText(task+" · "+Labels.of(a,record.optString("status"))+"\n"+record.optString("title"));
             },error -> { });
@@ -191,7 +191,7 @@ final class SessionProperties {
         fact(R.string.run_parent,run,"parent_id");fact(R.string.run_kind,run,"relation");
         permissions(supported);
         String side=SessionJobs.text(run,"side_chat_of");
-        if(!side.isEmpty()) action(a.getString(R.string.run_parent)+" · "+side,() -> a.startActivity(RunActivity.intent(a,side,side)),false);
+        if(!side.isEmpty()) action(a.getString(R.string.run_parent)+" · "+side,Async.start(a, RunActivity.intent(a,side,side)),false);
         JSONObject worktree = run.optJSONObject("worktree");
         if(worktree!=null) {
             heading(R.string.run_worktree);
@@ -479,7 +479,7 @@ final class SessionProperties {
                     if (other == null || !("artifact".equals(other.optString("type")) || "resource".equals(other.optString("type")))) continue;
                     String uid = other.optString("uid");
                     if (!uid.isEmpty() && seen.add(uid))
-                        action(uid + " · " + other.optString("title"), () -> a.startActivity(NodeActivity.intent(a,uid)),false);
+                        action(uid + " · " + other.optString("title"), Async.start(a, NodeActivity.intent(a,uid)),false);
                 }
             }
             if (seen.isEmpty()) line(a.getString(R.string.run_no_items));

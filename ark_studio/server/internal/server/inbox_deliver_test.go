@@ -315,11 +315,17 @@ func TestInboxSessionPermissions(t *testing.T) {
 
 // A manual accept with "new" starts a session for the unit.
 func TestInboxAcceptStartsNewSession(t *testing.T) {
+	modelAccountsTestEnv(t)
 	app, projectID := inboxTestApp(t)
 	ctx := context.Background()
 	ownerID, _ := app.Org.UserIDFor(ctx, "owner")
 	_ = inboxFakeSession(t, app, projectID, "owner", "Existing") // sets the fake provider
 	owner := sessionCookie(app, "owner")
+	// A new session needs an account: personal -> project, never the server (D-0390).
+	if r := gpuCall(t, app, "POST", personalModelAccountsPath, map[string]any{"label": "Mine", "harness": "claude",
+		"method": "api_key", "api_key": "sk-ant-owner-0123456789", "set_default": true}, owner); r.code != 200 {
+		t.Fatalf("personal account: %d %s", r.code, r.raw)
+	}
 	secret, _ := newInboxToken(t, app, "owner", nil)
 	id := pushItem(t, app, secret, map[string]any{"title": "Start fresh"}).body["id"].(string)
 	before := app.Sessions.Count()

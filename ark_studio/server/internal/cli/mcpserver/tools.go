@@ -130,6 +130,9 @@ func Tools() []ToolDef {
 				"gpu_count":          intProp("Number of GPUs (0 for remote CPU job)."),
 				"min_free_memory_mb": intProp("Minimum free VRAM per GPU in MB."),
 				"server":             strProp("Optional target server name."),
+				"idempotency_key":    strProp("Optional deduplication key (max 128 chars) so retries return the existing job without spawning duplicates."),
+				"job_id":             strProp("Optional explicit client job ID matching ^gpu_[A-Za-z0-9_-]{8,64}$ for idempotent submission."),
+				"dedupe_active_name": boolProp("If true, reject with 409 when an active (queued/starting/running) job with the same name already exists in this project."),
 			}),
 		},
 		{

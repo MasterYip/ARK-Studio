@@ -101,7 +101,7 @@ final class SessionControls {
                 if ("message".equals(item.optString("type")) && !"user".equals(item.optString("role")) && !item.optString("text").isEmpty()) replies.add(item.optString("text"));
             if (replies.isEmpty()) a.toast(a.getString(R.string.session_empty)); else a.copyText(android.text.TextUtils.join("\n\n", replies));
         });
-        menu(sheet, R.string.web_files, 0, () -> a.startActivity(WorkspaceFilesActivity.forRun(a, id)));
+        menu(sheet, R.string.web_files, 0, com.masteryip.arkstudio.ui.Async.start(a, WorkspaceFilesActivity.forRun(a, id)));
         menu(sheet, R.string.session_switch, 1, () -> dialogs.sessions(null));
         menu(sheet, R.string.session_history, 1, dialogs::history);
         menu(sheet, R.string.session_agent, 1, () -> agents(transcript));
@@ -142,10 +142,7 @@ final class SessionControls {
                                     SessionDialogs.title(run),
                                     () ->
                                             a.call(
-                                                    () ->
-                                                            a.api.post(
-                                                                    path + "/relaunch",
-                                                                    new JSONObject()),
+                                                    com.masteryip.arkstudio.ui.Async.post(a.api, path + "/relaunch", null),
                                                     ok -> {
                                                         JSONObject next =
                                                                 ok.optJSONObject("session");
@@ -165,10 +162,7 @@ final class SessionControls {
                                         SessionDialogs.title(run),
                                         () ->
                                                 a.call(
-                                                        () ->
-                                                                a.api.post(
-                                                                        path + "/archive",
-                                                                        new JSONObject()),
+                                                        com.masteryip.arkstudio.ui.Async.post(a.api, path + "/archive", null),
                                                         ok -> a.finish())));
         }
         dialogs.managementMenu(sheet, run, a::reload, a::finish);
@@ -189,7 +183,7 @@ final class SessionControls {
                             () -> a.selectAgent(entry.itemId)));
         }
         a.call(
-                () -> a.api.get("/api/agent-sessions"),
+                com.masteryip.arkstudio.ui.Async.get(a.api, "/api/agent-sessions"),
                 data -> {
                     for (JSONObject child : SessionThread.objects(data.optJSONArray("sessions"))) {
                         if (id.equals(child.optString("parent_id"))) {
@@ -291,7 +285,7 @@ final class SessionControls {
                                 dialogs.confirm(
                                         R.string.session_remove,
                                         text,
-                                        () -> a.call(() -> a.api.delete(url), changed))));
+                                        () -> a.call(com.masteryip.arkstudio.ui.Async.delete(a.api, url), changed))));
         return rows;
     }
 

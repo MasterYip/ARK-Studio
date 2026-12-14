@@ -38,7 +38,7 @@ final class TopicWorkspace {
         button.setBackground(
                 Ui.rounded(selected ? Ui.accentSoft(c) : Ui.cardColor(c), Ui.border(c), c, 6));
         button.setTextColor(selected ? Ui.color(c, R.color.ark_link) : Ui.text(c));
-        button.setOnClickListener(v -> click.run());
+        button.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(click));
         return button;
     }
 
@@ -241,7 +241,7 @@ final class TopicWorkspace {
                 CheckBox mark = new CheckBox(a);
                 mark.setContentDescription(a.getString(R.string.rs_select_line, row.key));
                 mark.setChecked(picked.contains(row.key));
-                mark.setOnClickListener(v -> toggle.run());
+                mark.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(toggle));
                 entry.addView(mark);
             }
             host.addView(entry);

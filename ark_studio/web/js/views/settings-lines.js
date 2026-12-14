@@ -32,11 +32,21 @@ const isAdmin = (ctx) => canCap(ctx.S.session, "manage_project");
 
 // ------------------------------------------------------------------ lines
 
-export function linesPanel(ctx) {
+export function linesPanel(ctx, { onDirtyChange = null } = {}) {
   const current = () => ctx.S.project?.settings?.branches?.prefix || "branch";
   const admin = isAdmin(ctx);
   const input = h("input", { class: "input", value: current(), maxlength: "24", style: { width: "160px" },
     disabled: admin ? undefined : true, "aria-label": t("lines.prefix") });
+  const preview = h("code", { class: "muted", "data-lines-prefix-preview": "" });
+  const syncDirty = () => {
+    onDirtyChange?.(admin && input.value.trim() !== current());
+  };
+  const updatePreview = () => {
+    preview.textContent = `${input.value.trim() || "branch"}:<${t("lines.name")}>`;
+    syncDirty();
+  };
+  input.addEventListener("input", updatePreview);
+  updatePreview();
   const status = h("span", { class: "muted" });
   const save = h("button", {
     class: "btn sm primary", type: "button", disabled: admin ? undefined : true,
@@ -46,6 +56,7 @@ export function linesPanel(ctx) {
       try {
         const data = await api.updateSettings({ branches: value === "branch" ? null : { prefix: value } });
         if (data?.settings && ctx.S.project) ctx.S.project = { ...ctx.S.project, settings: data.settings };
+        onDirtyChange?.(false);
         status.textContent = t("lines.prefix_saved", { prefix: value });
         ctx.S.branches = null;
       } catch (err) { toast(err.message, "err"); }
@@ -65,7 +76,7 @@ export function linesPanel(ctx) {
           h("label", { class: "settings-row-title settings-label" }, t("lines.prefix")),
           h("div", { class: "settings-row-desc" }, admin ? t("lines.prefix_hint") : t("lines.prefix_admin"))),
         h("div", { class: "settings-row-control" },
-          input, h("code", { class: "muted" }, `${input.value || "branch"}:<${t("lines.name")}>`), save, status))),
+          input, preview, save, status))),
     h("div", { class: "settings-sub" }, t("lines.list_title")),
     linesList(ctx),
     h("div", { class: "settings-sub" }, t("lines.suggest_title")),

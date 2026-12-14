@@ -299,6 +299,14 @@ test("createAssistantResponse isolates message state so two mounted views never 
     this.setExport("isValidUiAction", () => false);
     this.setExport("renderUiActionChips", () => null);
   }, { context });
+  const proposalsMod = new vm.SyntheticModule([
+    "isValidActionProposal", "normalizeActionProposal", "upsertActionProposal", "renderActionProposalCards",
+  ], function () {
+    this.setExport("isValidActionProposal", () => false);
+    this.setExport("normalizeActionProposal", () => null);
+    this.setExport("upsertActionProposal", (list) => list);
+    this.setExport("renderActionProposalCards", () => null);
+  }, { context });
 
   const mod = new vm.SourceTextModule(fs.readFileSync(path.join(WEB, "js/assistant-response.js"), "utf8"), { context });
   const mods = {
@@ -308,6 +316,7 @@ test("createAssistantResponse isolates message state so two mounted views never 
     "./state.js": stateMod,
     "./assistant-scope-model.js": scopeMod,
     "./ui-locator.js": uiLocMod,
+    "./assistant-proposals.js": proposalsMod,
   };
   await mod.link((spec) => mods[spec]);
   await mod.evaluate();

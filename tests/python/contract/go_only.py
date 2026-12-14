@@ -1072,7 +1072,7 @@ PROJECT_ACTIVITY_MEMBERS = ("my_activity", "my_last_active_at")
 PROJECT_PEOPLE_MEMBERS = ("creator", "created_by_me", "last_actor")
 # New Needs you cards for the project picker badges
 # (ark_studio/server/internal/server/project_reviews.go; test project_reviews_test.go).
-PROJECT_REVIEW_MEMBERS = ("review_new", "review_total")
+PROJECT_REVIEW_MEMBERS = ("review_new", "review_total", "session_waiting", "session_error", "session_unread")
 PROJECT_STORAGE_MEMBERS = ("db_bytes", "attachments_bytes", "size_bytes")
 
 

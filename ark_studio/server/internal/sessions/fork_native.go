@@ -8,6 +8,7 @@ package sessions
 //
 //	Claude Code: claude -p --resume <id> --fork-session …
 //	Codex:       codex exec fork <id> <prompt>   (a prompt is required)
+//	OpenCode:    opencode run --session <id> --fork <prompt>
 //
 // Other providers, or a parent without a native session id, get the seeded
 // fork (forkContext: a summary of the parent and the path to its log).
@@ -33,6 +34,12 @@ func forkArgv(argv []string, platform, nativeID, prompt string) ([]string, bool)
 			at = indexOf(argv, prompt)
 		}
 		return insertAt(argv, at, "fork", nativeID), true
+	case "opencode":
+		at := indexOf(argv, "run")
+		if at < 0 || hasFlag(argv, "--session", "-s", "--continue", "-c", "--fork") {
+			return nil, false
+		}
+		return insertAt(argv, at+1, "--session", nativeID, "--fork"), true
 	}
 	return nil, false
 }
@@ -45,5 +52,5 @@ func (m *Manager) canForkNatively(parent *Session, platform string) (string, boo
 	if native == "" || platform != strOr(parent.Meta.Value("platform")) {
 		return "", false
 	}
-	return native, platform == "claude" || platform == "codex"
+	return native, platform == "claude" || platform == "codex" || platform == "opencode"
 }

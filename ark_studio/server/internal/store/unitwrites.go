@@ -894,6 +894,9 @@ func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string
 		}
 		fields := sortedUnique(changed)
 		detail := pyjson.NewObject("uid", row.Get("uid"), "title", title, "fields", fields)
+		if containsString(changed, "tags") {
+			recordTagDiff(detail, oldTags, tags)
+		}
 		if containsString(changed, "status") {
 			detail.Set("status", pyjson.NewObject("from", row.Get("status"), "to", status))
 		}

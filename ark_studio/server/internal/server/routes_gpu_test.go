@@ -423,11 +423,13 @@ func TestGPULocalModeDefaultAutoVisibleAndAdminCRUD(t *testing.T) {
 	if admin, err := c.gpuAdmin(); err != nil || admin {
 		t.Fatalf("member should not be gpuAdmin: %v %v", admin, err)
 	}
-	// Verify GoOnlyRoutes includes the new admin GPU routes.
+	// Verify GoOnlyRoutes includes the new admin and retry GPU routes.
 	wantRoutes := map[string]bool{
-		"goonly:exact:/api/gpu/admin/servers":  false,
-		"goonly:exact:/api/gpu/servers/upsert": false,
-		"goonly:exact:/api/gpu/servers/toggle": false,
+		"goonly:exact:/api/gpu/admin/servers":                  false,
+		"goonly:exact:/api/gpu/servers/upsert":                 false,
+		"goonly:exact:/api/gpu/servers/toggle":                 false,
+		"goonly:regex:^/api/gpu/jobs/([^/]+)/retry$":           false,
+		"goonly:regex:^/api/agent/v1/gpu/jobs/([^/]+)/retry$":  false,
 	}
 	for _, gr := range GoOnlyRoutes {
 		if _, ok := wantRoutes[gr.ID]; ok {

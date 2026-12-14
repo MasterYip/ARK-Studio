@@ -22,9 +22,10 @@
 // offers besides the ones listed by its relay (models.go).
 //
 // Who may use an account: every member or the listed ones, in every project
-// or the listed ones (org admins decide; Allowed).  Org admins can name a
-// server-wide default account per harness, and a project its own default
-// (an account, or AccountServer for the server's own setup), which wins.
+// or the listed ones (org admins decide; Allowed).  The server's own sign-in
+// of each sign-in harness is an account entry too (Host, host.go).  A
+// session without an account starts with its member's personal default,
+// else the project's default; there is no server-wide default.
 //
 // The list lives in the organization database (org_options, key
 // OptionKey) as JSON; changes go to the audit log.
@@ -126,6 +127,10 @@ type Account struct {
 	Projects     []string `json:"projects,omitempty"`
 	CreatedAt    string   `json:"created_at,omitempty"`
 	CreatedBy    string   `json:"created_by,omitempty"`
+	// Host: the server's own sign-in of the harness (its CLI's default
+	// folder, ConfigDir; host.go).  Launched like the server's own setup.
+	Host   bool    `json:"host,omitempty"`
+	Budget *Budget `json:"budget,omitempty"`
 }
 
 // Subscription reports an account that signs in (its own folder).
@@ -136,8 +141,9 @@ type Data struct {
 	Accounts []Account `json:"accounts"`
 	// Defaults: project id -> harness -> account id.
 	Defaults map[string]map[string]string `json:"defaults,omitempty"`
-	// ServerDefaults: harness -> account id used when neither the launch
-	// nor the project names one ("" / missing = the server's own setup).
+	// ServerDefaults: legacy server-wide defaults (harness -> account id).
+	// Not used to resolve a default any more (D-0390); EnsureHostAccounts
+	// drops them.
 	ServerDefaults map[string]string `json:"server_defaults,omitempty"`
 	// PersonalDefaults: owner user id -> harness -> personal account id.
 	PersonalDefaults map[string]map[string]string `json:"personal_defaults,omitempty"`
@@ -153,6 +159,15 @@ type Data struct {
 	// SwitchDefault is the server-wide default.
 	Switching     map[string]SwitchPolicy `json:"switching,omitempty"`
 	SwitchDefault SwitchPolicy            `json:"switch_default,omitempty"`
+	// HostSeeded: the harnesses whose host entry was created once
+	// (EnsureHostAccounts does not bring back a deleted one).
+	HostSeeded []string `json:"host_seeded,omitempty"`
+	// ProjectAccounts: project id -> the server accounts added to the
+	// project when it was created or later in its settings (project_seed.go).
+	ProjectAccounts map[string][]string `json:"project_accounts,omitempty"`
+	// ProjectAccountsConfigured records projects with an explicit allowlist
+	// (distinguishing 0 bound server accounts from legacy unconfigured projects).
+	ProjectAccountsConfigured map[string]bool `json:"project_accounts_configured,omitempty"`
 }
 
 // AccountServer as a default: the server's own setup (no account), also
@@ -175,14 +190,10 @@ func (d Data) Default(projectID, harness string) string {
 	return d.Defaults[projectID][harness]
 }
 
-// DefaultFor is the account a new session in projectID starts with when
-// the launch names none: the project's default, else the server-wide one
-// ("" or AccountServer = the server's own setup).
+// DefaultFor is the project's default a new session in projectID starts
+// with when the launch names none (no server-wide fallback).
 func (d Data) DefaultFor(projectID, harness string) string {
-	if id := d.Default(projectID, harness); id != "" {
-		return id
-	}
-	return d.ServerDefaults[harness]
+	return d.Default(projectID, harness)
 }
 
 // Forget removes every default that names id.
@@ -210,6 +221,7 @@ func (d *Data) Forget(id string) {
 		d.Switching[h] = p
 	}
 	d.forgetPersonal(id)
+	d.forgetProjectAccount(id)
 }
 
 func without(list []string, id string) []string {
@@ -398,9 +410,10 @@ func Normalize(a Account) (Account, error) {
 	if a.Method != MethodSubscription {
 		a.ConfigDir = ""
 	}
-	a.Members = cleanList(a.Members, memberRe)
-	a.Projects = cleanList(a.Projects, memberRe)
-	a.Models = CleanModels(a.Models)
+	a.Members, a.Projects, a.Models = cleanList(a.Members, memberRe), cleanList(a.Projects, memberRe), CleanModels(a.Models)
+	if a.Budget, err = NormalizeBudget(a.Budget); err != nil {
+		return a, err
+	}
 	return a, nil
 }
 
@@ -491,6 +504,9 @@ func CheckProxy(raw string, allowDirect bool) (string, error) {
 
 // EffectiveProxy is the proxy of an account's sessions ("" = none).
 func EffectiveProxy(d Data, a Account) string {
+	if a.Host && a.Proxy == "" {
+		return "" // the server's environment, as its own setup
+	}
 	switch a.Proxy {
 	case ProxyDirect:
 		return ""
@@ -611,8 +627,12 @@ func RemoveDir(root, id string) error {
 }
 
 // SignOut removes the sign-in files of a subscription account; the folder
-// stays.
+// stays.  Host entries are refused here as well so the server's own CLI
+// folder is never wiped by accident.
 func SignOut(root string, a Account) error {
+	if a.Host {
+		return ErrHostSignIn(a)
+	}
 	dir := AccountDir(root, a)
 	if dir == "" || !a.Subscription() {
 		return nil
@@ -659,6 +679,9 @@ type Login struct {
 
 // Ready reports an account a session can start with.
 func (l Login) Ready(a Account) bool {
+	if a.Host {
+		return l.SignedIn() || l.KeySet
+	}
 	if a.Subscription() {
 		return l.SignedIn()
 	}
@@ -667,6 +690,9 @@ func (l Login) Ready(a Account) bool {
 
 // LoginOf reads the account's state.  getenv is os.Getenv (tests replace it).
 func LoginOf(root string, a Account, getenv func(string) string) Login {
+	if a.Host {
+		return hostLogin(a, getenv)
+	}
 	if !a.Subscription() {
 		keySet := strings.TrimSpace(a.APIKeySealed) != "" || (a.KeyEnv != "" && strings.TrimSpace(getenv(a.KeyEnv)) != "")
 		return Login{KeyEnv: a.KeyEnv, KeySet: keySet, BaseURL: a.BaseURL}
@@ -769,9 +795,9 @@ func (a Account) Public() *pyjson.Object {
 		"scope", a.EffectiveScope(), "owner_user_id", a.OwnerUserID, "project_id", a.ProjectID,
 		"has_api_key", a.APIKeySealed != "", "api_key_hint", a.APIKeyHint,
 		"key_env", a.KeyEnv, "base_url", a.BaseURL, "key_kind", a.KeyKind, "config_dir", a.ConfigDir,
-		"imported", a.ConfigDir != "", "proxy", a.Proxy, "models", anyList(a.Models),
+		"imported", a.ConfigDir != "", "host", a.Host, "proxy", a.Proxy, "models", anyList(a.Models),
 		"all_members", a.AllMembers, "members", members, "all_projects", a.AllProjects, "projects", projects,
-		"created_at", a.CreatedAt, "created_by", a.CreatedBy)
+		"budget", a.Budget.Public(), "created_at", a.CreatedAt, "created_by", a.CreatedBy)
 }
 
 func anyList(in []string) []any {
@@ -786,6 +812,9 @@ func anyList(in []string) []any {
 func (a Account) Option(l Login, isolated bool) *pyjson.Object {
 	ready, reason := l.Ready(a), ""
 	switch {
+	case a.Host && !ready:
+		reason = "signed_out"
+	case a.Host:
 	case a.Subscription() && isolated:
 		ready, reason = false, "isolated"
 	case !ready && a.Subscription():
@@ -795,16 +824,15 @@ func (a Account) Option(l Login, isolated bool) *pyjson.Object {
 	}
 	out := pyjson.NewObject("id", a.ID, "label", a.Label, "harness", a.Harness, "method", a.Method,
 		"scope", a.EffectiveScope(), "owner_user_id", a.OwnerUserID, "project_id", a.ProjectID,
-		"has_api_key", a.APIKeySealed != "", "api_key_hint", a.APIKeyHint,
+		"has_api_key", a.APIKeySealed != "", "api_key_hint", a.APIKeyHint, "host", a.Host,
 		"ready", ready, "reason", reason, "kind", Kind(a, l), "base_url", l.BaseURLOf(a), "provider", l.Provider)
 	if a.Subscription() && !l.APIKey() {
 		out.Set("email", l.Email).Set("plan", l.Plan)
 	}
-	// The models this account offers (models.go): its relay's list when
-	// one was read ("replace": the dialog shows only these), and the
-	// extra ones named for it.
+	// Account models (models.go) and redacted quota summary / cooldown.
 	ml, _ := CachedModels(a)
 	out.Set("models", ModelsPublic(a, ml))
+	attachOptionQuota(out, a)
 	return out
 }
 
@@ -878,6 +906,10 @@ func LaunchFor(root string, a Account, proxy string, isolated bool, getenv func(
 }
 
 func launchFor(root string, a Account, isolated bool, getenv func(string) string) (*Launch, error) {
+	if a.Host {
+		// Under a member's own Linux account this is their own CLI setup.
+		return hostLaunch(a), nil
+	}
 	l := &Launch{ID: a.ID, Label: a.Label, Harness: a.Harness, Method: a.Method, Scope: a.EffectiveScope(), Subscription: a.Subscription()}
 	if a.Harness == HarnessAntigravity { // its folder is an argument (antigravity.go)
 		if a.Subscription() && isolated {

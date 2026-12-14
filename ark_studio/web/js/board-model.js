@@ -209,7 +209,7 @@ const DEVICE_STATE_PRIORITY = { online: 3, stale: 2, offline: 1, unknown: 0 };
  *  - deduplicates shared GPU servers (merging per-GPU slot ownership & tasks)
  *  - deduplicates connected devices by id/label while summing running_jobs
  */
-export function aggregateRuntimePulse(projects = []) {
+export function aggregateRuntimePulse(projects = [], { tokenSeries: topLevelTS = null } = {}) {
   const list = (Array.isArray(projects) ? projects : []).filter((p) => p && typeof p === "object");
   let health = "idle";
   let healthReason = "idle";
@@ -244,6 +244,35 @@ export function aggregateRuntimePulse(projects = []) {
   const gpuSeriesMap = new Map();
 
   const deviceMap = new Map(), deviceAliases = {};
+  const hasTopTS = Boolean(topLevelTS && typeof topLevelTS === "object" && (Array.isArray(topLevelTS.buckets) || Array.isArray(topLevelTS.sessions)));
+  const ingestTS = (ts, pid = "", pname = "") => {
+    if (!ts || typeof ts !== "object") return;
+    if (ts.window_label) tokWindowLabel = ts.window_label;
+    if (ts.window_min || ts.window_minutes) tokWindowMin = Number(ts.window_min ?? ts.window_minutes) || tokWindowMin;
+    if (ts.bucket_min) tokBucketMin = Number(ts.bucket_min) || tokBucketMin;
+    const pBuckets = Array.isArray(ts.buckets) ? ts.buckets : [];
+    if (pBuckets.length > tokBucketLen) tokBucketLen = pBuckets.length;
+    pBuckets.forEach((b, idx) => {
+      const bKey = b?.at || `idx:${idx}`;
+      const acc = tokBucketMap.get(bKey) || { at: b?.at || "", idx, input: 0, output: 0, cache_read: 0, total: 0, events: 0 };
+      acc.input += Number(b?.input) || 0;
+      acc.output += Number(b?.output) || 0;
+      acc.cache_read += Number(b?.cache_read) || 0;
+      acc.total += Number(b?.total) || 0;
+      acc.events += Number(b?.events) || 0;
+      tokBucketMap.set(bKey, acc);
+    });
+    for (const s of Array.isArray(ts.sessions) ? ts.sessions : []) {
+      if (!s?.id) continue;
+      const bVals = Array.isArray(s.buckets) ? s.buckets.map((v) => Math.max(0, Number(v) || 0)) : [];
+      if (bVals.length > tokBucketLen) tokBucketLen = bVals.length;
+      const tokWin = s.tokens_1h != null ? Math.max(0, Number(s.tokens_1h) || 0) : bVals.reduce((a, v) => a + v, 0);
+      const next = { ...s, project_id: s.project_id || pid, project_name: s.project_name || pname, buckets: bVals, tokens_1h: tokWin, total_tokens: Number(s.total_tokens) || tokWin };
+      const prev = tokSessionMap.get(s.id);
+      if (!prev || next.tokens_1h > prev.tokens_1h || (next.tokens_1h === prev.tokens_1h && next.state === "running" && prev.state !== "running")) tokSessionMap.set(s.id, next);
+    }
+  };
+  if (hasTopTS) ingestTS(topLevelTS);
 
   for (const proj of list) {
     const p = proj.pulse;
@@ -282,39 +311,7 @@ export function aggregateRuntimePulse(projects = []) {
       }
     }
 
-    const ts = p.token_series || {};
-    if (ts.window_label) tokWindowLabel = ts.window_label;
-    if (ts.window_min) tokWindowMin = Number(ts.window_min) || tokWindowMin;
-    if (ts.bucket_min) tokBucketMin = Number(ts.bucket_min) || tokBucketMin;
-    const pBuckets = Array.isArray(ts.buckets) ? ts.buckets : [];
-    if (pBuckets.length > tokBucketLen) tokBucketLen = pBuckets.length;
-    pBuckets.forEach((b, idx) => {
-      const bKey = b?.at || `idx:${idx}`;
-      const acc = tokBucketMap.get(bKey) || { at: b?.at || "", idx, input: 0, output: 0, cache_read: 0, total: 0, events: 0 };
-      acc.input += Number(b?.input) || 0;
-      acc.output += Number(b?.output) || 0;
-      acc.cache_read += Number(b?.cache_read) || 0;
-      acc.total += Number(b?.total) || 0;
-      acc.events += Number(b?.events) || 0;
-      tokBucketMap.set(bKey, acc);
-    });
-    for (const s of Array.isArray(ts.sessions) ? ts.sessions : []) {
-      if (!s?.id) continue;
-      const bVals = Array.isArray(s.buckets) ? s.buckets.map((v) => Math.max(0, Number(v) || 0)) : [];
-      if (bVals.length > tokBucketLen) tokBucketLen = bVals.length;
-      const next = {
-        ...s,
-        project_id: s.project_id || pid,
-        project_name: s.project_name || pname,
-        buckets: bVals,
-        tokens_1h: Number(s.tokens_1h) || bVals.reduce((a, v) => a + v, 0),
-        total_tokens: Number(s.total_tokens) || Number(s.tokens_1h) || 0,
-      };
-      const prev = tokSessionMap.get(s.id);
-      if (!prev || next.tokens_1h > prev.tokens_1h || (next.state === "running" && prev.state !== "running")) {
-        tokSessionMap.set(s.id, next);
-      }
-    }
+    if (!hasTopTS) ingestTS(p.token_series, pid, pname);
 
     const gp = p.gpu || {};
     if (gp.configured) gpuConfigured = true;
@@ -466,7 +463,8 @@ export function aggregateRuntimePulse(projects = []) {
   const tokSessions = [...tokSessionMap.values()].sort((a, b) => {
     const ra = String(a.state || "").toLowerCase() === "running" ? 1 : 0;
     const rb = String(b.state || "").toLowerCase() === "running" ? 1 : 0;
-    return (rb - ra) || ((Number(b.tokens_1h) || 0) - (Number(a.tokens_1h) || 0))
+    return ((Number(b.tokens_1h) || 0) - (Number(a.tokens_1h) || 0))
+      || (rb - ra)
       || ((Number(b.total_tokens) || 0) - (Number(a.total_tokens) || 0))
       || String(a.id).localeCompare(String(b.id));
   });

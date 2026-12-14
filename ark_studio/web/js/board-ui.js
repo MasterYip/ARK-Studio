@@ -42,6 +42,8 @@ import { openConversation } from "./agent-messages.js";
 import { openSetupReview } from "./views/setup-resources.js";
 import { getCurveWindow, PULSE_WINDOW_CHANGED, runtimeCommandPanel } from "./home-widgets.js";
 import { healthMeta, normalizeCurveWindow } from "./home-widgets-model.js";
+import { applyTokenSeriesToPulse, fetchTokenSeriesWindow } from "./token-series-store.js";
+import { preserveLineFoldScroll } from "./line-fold-scroll.js";
 import {
   GLOBAL_BOARD_MODES, MESSAGE_KINDS, UNIFIED_GROUP_MODES, actorName, aggregateOverview, aggregateRuntimePulse, allBoardMessages, boardProjects,
   dropMessage, filterEntriesByProjects, filterKind, filterUnreadMessages, filterUnreadProjects, groupByKind, groupByLine,
@@ -678,10 +680,11 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
   let folded;
   try { folded = new Set(JSON.parse(localStorage.getItem(foldKey) || "[]")); } catch { folded = new Set(); }
   const saveFolds = () => { try { localStorage.setItem(foldKey, JSON.stringify([...folded])); } catch { /* storage unavailable */ } };
-  const setFolded = (keys, on) => {
+  const setFolded = (keys, on, anchorEl = null, foldId = "") => {
     for (const k of keys) if (on) folded.add(k); else folded.delete(k);
     saveFolds();
-    paint();
+    const sel = foldId ? `[data-fold-key="${CSS.escape(foldId)}"]` : "";
+    preserveLineFoldScroll({ anchorEl, anchorSelector: sel, containerEl: root, focusSelector: sel ? `${sel} .needs-branch-fold, ${sel} .mb-project-fold` : "", rerender: paint });
   };
   const onOpenProject = (pid, hash = "#/home", opts = {}) => {
     const proj = (data?.projects || []).find((p) => p.id === pid);
@@ -1126,7 +1129,10 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
     const fallbackPid = singleProjObj?.id || scopedEntries[0]?.project?.id || ctx?.S?.project?.id || "";
     const aggOv = aggregateOverview(scopedProjects);
     const pulsedProjects = scopedProjects.filter((p) => p?.pulse);
-    const aggPulse = pulsedProjects.length ? aggregateRuntimePulse(pulsedProjects) : null;
+    const topTokenSeries = !isFiltered ? (data?.token_series || null) : null;
+    const aggPulse = (pulsedProjects.length || topTokenSeries)
+      ? aggregateRuntimePulse(pulsedProjects, { tokenSeries: topTokenSeries })
+      : null;
     const scopeKey = isFiltered ? selectedProjects.join(",") || "none" : "all"; // i18n-ignore: internal cache key
 
     const sessionProjMap = new Map();
@@ -1186,7 +1192,17 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
       onOpenDevices: () => { if (fallbackPid) onOpenProject(fallbackPid, "#/execute/resources"); }, onOpenDeviceSettings: () => (ctx.openSettingsAt ? ctx.openSettingsAt("mobile") : (fallbackPid && onOpenProject(fallbackPid, "#/execute/resources"))),
       onOpenReview: focusUnifiedNeeds,
       onOpenMap: () => { if (fallbackPid) onOpenProject(fallbackPid, "#/map"); },
-      onRefreshPulse: ({ window: win } = {}) => reload(true, win),
+      onTokenSeriesUpdated: (ts) => { if (!isFiltered && data && ts) data.token_series = ts; },
+      onRefreshPulse: async ({ window: win, fresh = false } = {}) => {
+        if (win && !fresh) {
+          const fast = await fetchTokenSeriesWindow(`unified:${scopeKey}`, win);
+          if (fast.supported && fast.tokenSeries) {
+            if (!isFiltered && data) data.token_series = fast.tokenSeries;
+            return { tokenSeries: fast.tokenSeries };
+          }
+        }
+        return reload(Boolean(fresh), win);
+      },
     } : null;
 
     // 1. Top Home-equivalent row (.ov-top): pinned flush to the top of the page.
@@ -1484,11 +1500,11 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
       foldMeta.push({ key: fk, depth });
       const isFolded = folded.has(fk);
       const allNodeEntries = treeItems(node).map((w) => w.entry);
-      const headEl = h("div", { class: `needs-branch-head${isLoose ? " loose" : ""}`, dataset: { branch: node.key || "" } },
+      const headEl = h("div", { class: `needs-branch-head${isLoose ? " loose" : ""}`, dataset: { branch: node.key || "", foldKey: fk } },
         h("button", {
           class: "needs-branch-fold", type: "button", "aria-expanded": String(!isFolded),
           "aria-label": isLoose ? t("mb.no_line") : node.label,
-          onclick: () => setFolded([fk], !isFolded),
+          onclick: (ev) => setFolded([fk], !isFolded, ev.currentTarget?.closest?.(".needs-branch-head"), fk),
         }, icon(isFolded ? "chevronRight" : "chevron", "sm")),
         icon("git", "sm"),
         h("span", { class: "needs-branch-name", title: isLoose ? t("mb.no_line") : lineLabel(node.name || node.key) },
@@ -1555,11 +1571,11 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
           if (tree.loose) foldMeta.push({ key: `ug:lt:${pg.project}:_`, depth: 1 });
         }
         const projReviewable = (pg.pCtx.S.needsYou || []).filter((item) => item.status === "review" && item.kind !== "review_group" && item.type !== "decision");
-        const projHead = h("div", { class: "needs-branch-head mb-unified-project-head", dataset: { project: pg.project } },
+        const projHead = h("div", { class: "needs-branch-head mb-unified-project-head", dataset: { project: pg.project, foldKey: pfk } },
           h("button", {
             class: "needs-branch-fold", type: "button", "aria-expanded": String(!projFolded),
             "aria-label": pg.projectName,
-            onclick: () => setFolded([pfk], !projFolded),
+            onclick: (ev) => setFolded([pfk], !projFolded, ev.currentTarget?.closest?.(".needs-branch-head"), pfk),
           }, icon(projFolded ? "chevronRight" : "chevron", "sm")),
           h("span", { class: `hw-dot ${hm.tone}` }),
           h("button", {
@@ -1608,10 +1624,10 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
           class: `hc-kind kind-${g.kind}${isFolded ? " folded" : ""}`,
           dataset: { kind: g.kind },
         },
-          h("div", { class: "hc-kind-head mb-unified-kind-head" },
+          h("div", { class: "hc-kind-head mb-unified-kind-head", dataset: { foldKey: fk } },
             h("button", {
               class: "mb-project-fold", type: "button", "aria-expanded": String(!isFolded),
-              onclick: () => setFolded([fk], !isFolded),
+              onclick: (ev) => setFolded([fk], !isFolded, ev.currentTarget?.closest?.(".hc-kind-head"), fk),
             }, icon(isFolded ? "chevronRight" : "chevron", "sm")),
             icon(KIND_ICON[g.kind], "sm"),
             h("span", null, t(`mb.kind.${g.kind}`)),
@@ -1640,7 +1656,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
           else folded.delete(key);
         }
         saveFolds();
-        paint();
+        preserveLineFoldScroll({ containerEl: root, rerender: paint });
       };
       right.appendChild(h("div", { class: "needs-fold-bar mb-fold-bar", role: "group", "aria-label": t("needs.fold.label") },
         h("button", { class: "btn sm ghost", type: "button", "data-fold": "unfold", title: t("topic.unfold_all"), onclick: () => setFolded(allKeys, false) },
@@ -1872,7 +1888,14 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
               openInProject(ctx, project.id, target ? `#/research/review?kind=${enc(target)}` : "#/research/review", project.name);
             },
             onOpenMap: () => openInProject(ctx, project.id, "#/map", project.name),
-            onRefreshPulse: ({ window: win } = {}) => reload(true, win),
+            onTokenSeriesUpdated: (ts) => { if (project?.pulse && ts) project.pulse = applyTokenSeriesToPulse(project.pulse, ts); },
+            onRefreshPulse: async ({ window: win, fresh = false } = {}) => {
+              if (win && !fresh) {
+                const fast = await fetchTokenSeriesWindow(project.id, win);
+                if (fast.supported && fast.tokenSeries) return { tokenSeries: fast.tokenSeries };
+              }
+              return reload(Boolean(fresh), win);
+            },
           })));
         }
         if (messages.length) section.appendChild(projectSlot(ctx, project, { onlyUnread }));
@@ -2010,7 +2033,8 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
       window.removeEventListener?.(PULSE_WINDOW_CHANGED, onPulseWindowChanged);
       return;
     }
-    reload(true, event?.detail?.window || getCurveWindow());
+    if (event?.detail?.handledInPlace) return;
+    reload(false, event?.detail?.window || getCurveWindow());
   };
   window.addEventListener?.(PULSE_WINDOW_CHANGED, onPulseWindowChanged);
 

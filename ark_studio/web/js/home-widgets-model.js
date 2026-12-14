@@ -556,7 +556,7 @@ export function formatBucketTimeRange(bucket = null, {
   if (!Number.isFinite(endMs) || endMs <= startMs) {
     endMs = startMs + spanMs;
   }
-  const multiDay = win === "7d" || win === "30d" || stepMin >= 120;
+  const multiDay = win === "3d" || win === "7d" || win === "30d" || stepMin >= 120;
   if (!multiDay) {
     return `${fmtTimeHM(startMs, utc)}–${fmtTimeHM(endMs, utc)}`;
   }
@@ -642,68 +642,60 @@ export const GPU_FILTER_KEY = "ark.home.gpuFilter";
 export const DEVICES_HIDE_OFFLINE_KEY = "ark.home.devicesHideOffline";
 export const DEVICE_ALIASES_KEY = "ark.deviceAliases";
 
-export const CURVE_WINDOWS = ["1h", "6h", "24h", "7d", "30d"];
+export const CURVE_WINDOWS = ["1h", "6h", "24h", "3d", "7d", "30d"];
 export const CURVE_WINDOW_META = {
   "1h": {
     id: "1h", minutes: 60, bucketMin: 1, bucketCount: 60,
     ticks: ["-1h", "-30m", "now"],
     ticks5: [
-      { pos: 0, label: "-1h" },
-      { pos: 0.25, label: "-45m" },
-      { pos: 0.5, label: "-30m" },
-      { pos: 0.75, label: "-15m" },
-      { pos: 1, label: "now" },
+      { pos: 0, label: "-1h" }, { pos: 0.25, label: "-45m" }, { pos: 0.5, label: "-30m" },
+      { pos: 0.75, label: "-15m" }, { pos: 1, label: "now" },
     ],
   },
   "6h": {
     id: "6h", minutes: 360, bucketMin: 5, bucketCount: 72,
     ticks: ["-6h", "-3h", "now"],
     ticks5: [
-      { pos: 0, label: "-6h" },
-      { pos: 0.25, label: "-4.5h" },
-      { pos: 0.5, label: "-3h" },
-      { pos: 0.75, label: "-1.5h" },
-      { pos: 1, label: "now" },
+      { pos: 0, label: "-6h" }, { pos: 0.25, label: "-4.5h" }, { pos: 0.5, label: "-3h" },
+      { pos: 0.75, label: "-1.5h" }, { pos: 1, label: "now" },
     ],
   },
   "24h": {
     id: "24h", minutes: 1440, bucketMin: 15, bucketCount: 96,
     ticks: ["-24h", "-12h", "now"],
     ticks5: [
-      { pos: 0, label: "-24h" },
-      { pos: 0.25, label: "-18h" },
-      { pos: 0.5, label: "-12h" },
-      { pos: 0.75, label: "-6h" },
-      { pos: 1, label: "now" },
+      { pos: 0, label: "-24h" }, { pos: 0.25, label: "-18h" }, { pos: 0.5, label: "-12h" },
+      { pos: 0.75, label: "-6h" }, { pos: 1, label: "now" },
+    ],
+  },
+  "3d": {
+    id: "3d", minutes: 4320, bucketMin: 60, bucketCount: 72,
+    ticks: ["-3d", "-1.5d", "now"],
+    ticks5: [
+      { pos: 0, label: "-3d" }, { pos: 1 / 3, label: "-2d" }, { pos: 2 / 3, label: "-1d" }, { pos: 1, label: "now" },
     ],
   },
   "7d": {
     id: "7d", minutes: 10080, bucketMin: 120, bucketCount: 84,
     ticks: ["-7d", "-3.5d", "now"],
     ticks5: [
-      { pos: 0, label: "-7d" },
-      { pos: 2 / 7, label: "-5d" },
-      { pos: 0.5, label: "-3.5d" },
-      { pos: 5 / 7, label: "-2d" },
-      { pos: 1, label: "now" },
+      { pos: 0, label: "-7d" }, { pos: 2 / 7, label: "-5d" }, { pos: 0.5, label: "-3.5d" },
+      { pos: 5 / 7, label: "-2d" }, { pos: 1, label: "now" },
     ],
   },
   "30d": {
     id: "30d", minutes: 43200, bucketMin: 360, bucketCount: 120,
     ticks: ["-30d", "-15d", "now"],
     ticks5: [
-      { pos: 0, label: "-30d" },
-      { pos: 8 / 30, label: "-22d" },
-      { pos: 0.5, label: "-15d" },
-      { pos: 22 / 30, label: "-8d" },
-      { pos: 1, label: "now" },
+      { pos: 0, label: "-30d" }, { pos: 8 / 30, label: "-22d" }, { pos: 0.5, label: "-15d" },
+      { pos: 22 / 30, label: "-8d" }, { pos: 1, label: "now" },
     ],
   },
 };
 
 export const SWIMLANE_CELL_TARGETS = {
-  desktop: { "1h": 20, "6h": 24, "24h": 24, "7d": 21, "30d": 24 },
-  compact: { "1h": 15, "6h": 18, "24h": 16, "7d": 14, "30d": 15 },
+  desktop: { "1h": 20, "6h": 24, "24h": 24, "3d": 24, "7d": 21, "30d": 24 },
+  compact: { "1h": 15, "6h": 18, "24h": 16, "3d": 18, "7d": 14, "30d": 15 },
 };
 
 export function swimlaneTargetCells(windowId = "1h", { compact = false } = {}) {
@@ -835,6 +827,7 @@ export function windowLabelFromMinutes(min) {
   const m = Number(min) || 60;
   if (m >= 43200) return "30d";
   if (m >= 10080) return "7d";
+  if (m >= 4320) return "3d";
   if (m >= 1440) return "24h";
   if (m >= 360) return "6h";
   return "1h";
@@ -1108,7 +1101,7 @@ export function groupTokenSeries(sessions = [], groupBy = "provider", { fallback
     const running = g.sessions.filter((s) => String(s.state || "").toLowerCase() === "running").length;
     return { ...g, totals, sumTokens, peak, running };
   });
-  return groups.sort((a, b) => (b.running - a.running) || (b.sumTokens - a.sumTokens) || a.label.localeCompare(b.label));
+  return groups.sort((a, b) => (b.sumTokens - a.sumTokens) || (b.running - a.running) || a.label.localeCompare(b.label));
 }
 
 export const MOBILE_DECK_TABS = ["agents", "gpu", "devices"];

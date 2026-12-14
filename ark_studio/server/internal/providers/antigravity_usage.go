@@ -116,13 +116,17 @@ func AntigravityUsage(out []byte, at time.Time) *pyjson.Object {
 		return nil
 	}
 	windows := []any{}
-	exhausted := false
+	totalGroups := 0
+	exhaustedGroups := 0
 	for _, g := range doc.Command.Data.Groups {
 		group := agyGroupName(g.Name)
+		groupHasBucket := false
+		groupExhausted := false
 		for _, b := range g.Buckets {
 			if b.RemainingFraction == nil {
 				continue
 			}
+			groupHasBucket = true
 			rem := math.Max(0, math.Min(1, *b.RemainingFraction))
 			w := pyjson.NewObject("name", strings.TrimSpace(group+" "+b.Window), "group", group, "bucket", cleanText(b.ID, 40),
 				"used_percent", math.Round((1-rem)*1000)/10, "remaining_percent", math.Round(rem*1000)/10)
@@ -133,17 +137,25 @@ func AntigravityUsage(out []byte, at time.Time) *pyjson.Object {
 				w.Set("resets_at", t.UTC().Format(time.RFC3339))
 			}
 			if rem <= 0 {
-				exhausted = true
+				groupExhausted = true
 			}
 			windows = append(windows, w)
+		}
+		if groupHasBucket {
+			totalGroups++
+			if groupExhausted {
+				exhaustedGroups++
+			}
 		}
 	}
 	if len(windows) == 0 {
 		return nil
 	}
 	status := "allowed"
-	if exhausted {
+	if totalGroups > 0 && exhaustedGroups == totalGroups {
 		status = "rejected"
+	} else if exhaustedGroups > 0 {
+		status = "allowed_warning"
 	}
 	return pyjson.NewObject("source", "antigravity", "at", at.UTC().Format(time.RFC3339), "status", status, "windows", windows)
 }

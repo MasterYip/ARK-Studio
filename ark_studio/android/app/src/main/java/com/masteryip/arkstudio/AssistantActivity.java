@@ -308,7 +308,7 @@ public final class AssistantActivity extends BaseActivity {
         view.setImageDrawable(new SessionIcons(this, shape, Ui.muted(this), size));
         view.setScaleType(ImageView.ScaleType.CENTER);
         view.setContentDescription(label);
-        Ui.clickable(view, v -> click.run());
+        Ui.clickable(view, Async.click(click));
         return view;
     }
 
@@ -348,7 +348,7 @@ public final class AssistantActivity extends BaseActivity {
                         .withEnabled(thread != null && !thread.busy))
                 .add(ActionSheet.Item.of("status", getString(R.string.assistant_status), 0, 1, this::status))
                 .add(ActionSheet.Item.of("settings", getString(R.string.assistant_settings), 0, 1,
-                        () -> startActivity(WorkspaceSettingsActivity.intent(this, "#/settings/assistant"))));
+                        Async.start(this, WorkspaceSettingsActivity.intent(this, "#/settings/assistant"))));
         if (!session.isReadOnly()) {
             boolean hasHistory = thread != null && thread.messages.length() > 0;
             sheet.add(ActionSheet.Item.danger("clear", getString(R.string.assistant_clear_history), 0, 2, this::clear)
@@ -430,7 +430,7 @@ public final class AssistantActivity extends BaseActivity {
         btn.setScaleType(ImageView.ScaleType.CENTER);
         btn.setContentDescription(label);
         btn.setBackground(Ui.rounded(Ui.color(this, R.color.ark_secondary_bg), Ui.border(this), this, 30));
-        Ui.clickable(btn, v -> onClick.run());
+        Ui.clickable(btn, Async.click(onClick));
         return btn;
     }
 
@@ -737,7 +737,7 @@ public final class AssistantActivity extends BaseActivity {
 
     private Button button(LinearLayout row, int label, Runnable action) {
         Button button = Ui.button(this, getString(label), false, false);
-        button.setOnClickListener(v -> action.run());
+        button.setOnClickListener(Async.click(action));
         row.addView(button);
         return button;
     }

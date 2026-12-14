@@ -81,7 +81,7 @@ final class ScheduleSettings {
 
     private Button button(LinearLayout host, String title, Runnable click) {
         Button b = Ui.button(a, title, false, false);
-        b.setOnClickListener(v -> click.run());
+        b.setOnClickListener(Async.click(click));
         host.addView(b);
         return b;
     }
@@ -196,7 +196,7 @@ final class ScheduleSettings {
     }
 
     private void node(LinearLayout host, String uid) {
-        button(host, uid, () -> a.startActivity(NodeActivity.intent(a,uid)));
+        button(host, uid, Async.start(a, NodeActivity.intent(a,uid)));
     }
 
     private void transcript(String title, JSONArray rows) {

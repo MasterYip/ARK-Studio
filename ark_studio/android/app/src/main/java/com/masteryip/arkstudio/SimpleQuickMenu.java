@@ -142,7 +142,7 @@ final class SimpleQuickMenu {
                         if (projects.size() > 3) projectsExpanded[0] = false;
                         renderProjectListRef[0].run();
                         if (renderAssigneesRef[0] != null) renderAssigneesRef[0].run();
-                    }, err -> {});
+                    }, com.masteryip.arkstudio.ui.Async.ignoreErr());
         }
 
         // -------------------------------- 2b. 负责人筛选（可折叠，按已选工程实时联动计数）
@@ -407,7 +407,7 @@ final class SimpleQuickMenu {
                 if (hasSummary && onToggleExpand != null) onToggleExpand.run();
             };
 
-            cb.setOnClickListener(v -> applyChange.run());
+            cb.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(applyChange));
             Ui.clickable(row, v -> {
                 cb.setChecked(!cb.isChecked());
                 applyChange.run();
@@ -473,7 +473,7 @@ final class SimpleQuickMenu {
                 if (onToggleExpand != null) onToggleExpand.run();
             };
 
-            cb.setOnClickListener(v -> applyChange.run());
+            cb.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(applyChange));
             Ui.clickable(row, v -> {
                 cb.setChecked(!cb.isChecked());
                 applyChange.run();
@@ -500,7 +500,7 @@ final class SimpleQuickMenu {
         TextView cueTv = Ui.oneLine(Ui.mediumLabel(a, cue, 12f, ZhihuReviewCardView.zhihuBlue(a)));
         row.addView(cueTv, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
 
-        Ui.clickable(row, v -> onTap.run());
+        Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(onTap));
         return row;
     }
 

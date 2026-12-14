@@ -898,7 +898,7 @@ func (e *Env) SaveLayer(raw *obj, v *Viewer, layer, actor string, propose bool, 
 			if key == "" {
 				key = fmt.Sprintf("r%d", merged.Len()+1)
 			}
-			merged.Set(key, m)
+			merged.Set(key, mergeResourcePreserving(mapOf(merged.Value(key)), m))
 		}
 	}
 	for _, rid := range list(raw.Value("delete")) {

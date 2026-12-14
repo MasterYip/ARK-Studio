@@ -34,8 +34,8 @@ test("the personal panel saves only an account name", () => {
   assert.match(web("sw.js"), /"\.\/js\/views\/terminal-account-panel\.js"/);
 });
 
-test("Settings › Admin lists linked accounts with approve and remove", () => {
-  const src = web("js/admin-panel.js");
+test("Settings › Admin › Server status lists linked accounts with approve and remove", () => {
+  const src = web("js/views/server-settings.js");
   assert.match(src, /data\.links/);
   assert.match(src, /data-terminal-approve/);
   assert.match(src, /data-terminal-remove/);

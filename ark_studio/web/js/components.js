@@ -50,50 +50,17 @@ function isDesktopToastViewport() {
 // toast; `duration` (ms) overrides the per-severity default (err 6.5s, warn 4.8s, others 3.5s).
 export function toast(message, kind = "", { action = null, duration } = {}) {
   const text = String(message ?? "");
-  if (!text.trim()) return;
-  // A paired phone's skipped desktop-only call: the section says so itself.
-  if (text.includes(t("mobile.desktop_only"))) return;
+  if (!text.trim() || text.includes(t("mobile.desktop_only"))) return;
   const normalizedKind = normalizeNotificationKind(kind);
-  pushNotification({
-    message: text,
-    kind: normalizedKind,
-    actionLabel: action?.label || "",
-  });
+  pushNotification({ message: text, kind: normalizedKind, actionLabel: action?.label || "" });
   const root = TOASTS();
-  if (!root) return;
-  // When the desktop notification center drawer is open, it already updates live.
-  if (isDesktopToastViewport() && isDrawerOpen()) return;
-
-  const effectiveDuration = Number.isFinite(duration) && duration > 0
-    ? duration
-    : defaultToastDuration(normalizedKind);
-
+  if (!root || (isDesktopToastViewport() && isDrawerOpen())) return;
+  const effectiveDuration = Number.isFinite(duration) && duration > 0 ? duration : defaultToastDuration(normalizedKind);
   const visible = [...root.querySelectorAll(":scope > .toast:not(.toast-download)")];
-  while (visible.length >= MAX_VISIBLE_TOASTS) {
-    visible.shift()?.remove();
-  }
-
-  let remaining = effectiveDuration;
-  let startedAt = 0;
-  let fadeTimer = 0;
-  let removeTimer = 0;
-  let copyResetTimer = 0;
-  let closed = false;
-
-  const clearTimers = () => {
-    clearTimeout(fadeTimer);
-    clearTimeout(removeTimer);
-    fadeTimer = 0;
-    removeTimer = 0;
-  };
-
-  const cleanup = () => {
-    clearTimers();
-    clearTimeout(copyResetTimer);
-    copyResetTimer = 0;
-    el.remove();
-  };
-
+  while (visible.length >= MAX_VISIBLE_TOASTS) visible.shift()?.remove();
+  let remaining = effectiveDuration, startedAt = 0, fadeTimer = 0, removeTimer = 0, copyResetTimer = 0, closed = false;
+  const clearTimers = () => { clearTimeout(fadeTimer); clearTimeout(removeTimer); fadeTimer = 0; removeTimer = 0; };
+  const cleanup = () => { clearTimers(); clearTimeout(copyResetTimer); copyResetTimer = 0; el.remove(); };
   const dismissNow = () => {
     if (closed) return;
     closed = true;
@@ -101,62 +68,42 @@ export function toast(message, kind = "", { action = null, duration } = {}) {
     el.classList.add("leaving");
     setTimeout(cleanup, 180);
   };
-
   const startTimers = () => {
     if (closed) return;
     clearTimers();
     startedAt = Date.now();
     const ms = Math.max(300, remaining);
-    fadeTimer = setTimeout(() => {
-      el.classList.add("leaving");
-    }, Math.max(120, ms - 260));
-    removeTimer = setTimeout(() => {
-      closed = true;
-      cleanup();
-    }, ms);
+    fadeTimer = setTimeout(() => el.classList.add("leaving"), Math.max(120, ms - 260));
+    removeTimer = setTimeout(() => { closed = true; cleanup(); }, ms);
   };
-
   const pauseTimers = () => {
     if (closed || !removeTimer) return;
-    const elapsed = Date.now() - startedAt;
-    remaining = Math.max(900, remaining - elapsed);
+    remaining = Math.max(900, remaining - (Date.now() - startedAt));
     clearTimers();
     el.classList.remove("leaving");
   };
-
   const copyBtn = normalizedKind === "err" ? h("button", {
-    class: "toast-ctrl-btn toast-copy",
-    type: "button",
-    title: t("notif.copy"),
-    "aria-label": t("notif.copy"),
+    class: "toast-ctrl-btn toast-copy", type: "button", title: t("notif.copy"), "aria-label": t("notif.copy"),
     onclick: async (event) => {
       event.stopPropagation();
-      const ok = await copyText(text);
-      if (!ok) return;
-      copyBtn.classList.add("copied");
-      copyBtn.title = t("notif.copied");
-      copyBtn.setAttribute("aria-label", t("notif.copied"));
-      clear(copyBtn);
-      copyBtn.appendChild(icon("check", "sm"));
-      clearTimeout(copyResetTimer);
-      copyResetTimer = setTimeout(() => {
-        copyBtn.classList.remove("copied");
-        copyBtn.title = t("notif.copy");
-        copyBtn.setAttribute("aria-label", t("notif.copy"));
+      if (!(await copyText(text))) return;
+      const setCopyState = (copied) => {
+        const label = t(copied ? "notif.copied" : "notif.copy");
+        copyBtn.classList.toggle("copied", copied);
+        copyBtn.title = label;
+        copyBtn.setAttribute("aria-label", label);
         clear(copyBtn);
-        copyBtn.appendChild(icon("copy", "sm"));
-      }, 1500);
+        copyBtn.appendChild(icon(copied ? "check" : "copy", "sm"));
+      };
+      setCopyState(true);
+      clearTimeout(copyResetTimer);
+      copyResetTimer = setTimeout(() => setCopyState(false), 1500);
     },
   }, icon("copy", "sm")) : null;
-
   const closeBtn = h("button", {
-    class: "toast-ctrl-btn toast-close",
-    type: "button",
-    title: t("notif.dismiss"),
-    "aria-label": t("notif.dismiss"),
+    class: "toast-ctrl-btn toast-close", type: "button", title: t("notif.dismiss"), "aria-label": t("notif.dismiss"),
     onclick: (event) => { event.stopPropagation(); dismissNow(); },
   }, icon("x", "sm"));
-
   const el = h("div", {
     class: `toast ${normalizedKind} ${action ? "has-action" : ""}`.trim(),
     role: normalizedKind === "err" ? "alert" : "status",
@@ -164,18 +111,13 @@ export function toast(message, kind = "", { action = null, duration } = {}) {
     h("span", { class: "toast-icon", "aria-hidden": "true" }, icon(toastSeverityIcon(normalizedKind), "sm")),
     h("span", { class: "toast-msg" }, text),
     action ? h("button", {
-      class: "toast-action",
-      type: "button",
-      onclick: () => { dismissNow(); action.onClick?.(); },
+      class: "toast-action", type: "button", onclick: () => { dismissNow(); action.onClick?.(); },
     }, action.label) : null,
-    h("span", { class: "toast-controls" }, copyBtn, closeBtn),
-  );
-
+    h("span", { class: "toast-controls" }, copyBtn, closeBtn));
   el.addEventListener("mouseenter", pauseTimers);
   el.addEventListener("mouseleave", startTimers);
   el.addEventListener("focusin", pauseTimers);
   el.addEventListener("focusout", startTimers);
-
   root.appendChild(el);
   startTimers();
 }
@@ -369,6 +311,22 @@ export async function openProjectModal(ctx, mode = "all") {
 // under "More types".
 const COMMON_TYPES = ["idea", "question", "claim", "evidence", "task", "note"];
 
+const CREATE_SESSION_TYPES = new Set(["idea", "question", "task"]);
+
+export function canStartSessionFromCreate({ type, project, readOnly, hasLauncher } = {}) {
+  return CREATE_SESSION_TYPES.has(type) && !project?.demo && project?.id !== "ark-demo" && !readOnly && Boolean(hasLauncher);
+}
+
+export function ideaSessionPrefill(unit, { title = "", body = "" } = {}) {
+  const cleanTitle = String(unit?.title || title || "").trim();
+  const cleanBody = String(body || "").trim();
+  return {
+    task: unit?.uid || "",
+    title: cleanTitle,
+    prompt: cleanBody ? `${cleanTitle}\n\n${cleanBody}` : cleanTitle,
+  };
+}
+
 // "New claim" / "新建论断": buttons and dialog titles name what they create.
 export function newTypeLabel(type) {
   const label = typeLabel(type);
@@ -418,40 +376,74 @@ export function openCreateUnit(ctx, defaults = {}) {
     h("div", { class: "field" }, h("label", null, quick ? t("create.quick_body_label") : t("inspector.body")), body),
     extra,
     more);
+  const canStartFor = (currentType) => canStartSessionFromCreate({
+    type: currentType, project: ctx.S?.project, readOnly: ctx.readOnly,
+    hasLauncher: typeof ctx.openSessionLaunch === "function",
+  });
+  let submitting = false;
+  const submitCreate = async ({ startSession = false } = {}) => {
+    if (submitting) return false;
+    const text = title.value.trim();
+    if (!text) { ctx.toast(t("error.required"), "err"); return false; }
+    const tagList = tags.value.split(",").map((x) => x.trim()).filter(Boolean);
+    submitting = true;
+    try {
+      const data = await api.createUnit({
+        title: text, type: typeSel.value, status: statusSel.value, importance: impSel.value,
+        body: body.value, tags: tagList, start_at: start.value || null, end_at: end.value || null,
+      });
+      modal.close();
+      ctx.toast(t("toast.created", { uid: data.unit.uid }), "ok");
+      await ctx.refresh();
+      if (startSession && typeof ctx.openSessionLaunch === "function") {
+        ctx.openSessionLaunch(ideaSessionPrefill(data.unit, { title: text, body: body.value.trim() }));
+      } else {
+        ctx.openUnit(data.unit.uid);
+      }
+    } catch (err) { ctx.toast(err.message, "err"); return false; } finally { submitting = false; }
+  };
+  const initialCanStart = canStartFor(type);
+  const createAction = { label: t("action.create"), primary: !initialCanStart, onClick: () => submitCreate({ startSession: false }) };
+  const startAction = {
+    label: [icon("play", "sm"), t("create.create_and_start_session")], primary: initialCanStart,
+    onClick: () => submitCreate({ startSession: true }),
+  };
   const modal = openModal({
     title: newTypeLabel(type),
     body: form,
     wide: false,
-    actions: [
-      { label: t("action.cancel"), ghost: true },
-      {
-        label: t("action.create"), primary: true,
-        onClick: async () => {
-          const text = title.value.trim();
-          if (!text) { ctx.toast(t("error.required"), "err"); return false; }
-          const tagList = tags.value.split(",").map((x) => x.trim()).filter(Boolean);
-          try {
-            const data = await api.createUnit({
-              title: text, type: typeSel.value, status: statusSel.value, importance: impSel.value,
-              body: body.value, tags: tagList, start_at: start.value || null, end_at: end.value || null,
-            });
-            modal.close();
-            ctx.toast(t("toast.created", { uid: data.unit.uid }), "ok");
-            await ctx.refresh();
-            ctx.openUnit(data.unit.uid);
-          } catch (err) { ctx.toast(err.message, "err"); return false; }
-        },
-      },
-    ],
+    actions: [{ label: t("action.cancel"), ghost: true }, createAction, startAction],
   });
-  const heading = modal.modal.querySelector(".modal-head h3");
-  typeSel.addEventListener("change", () => { if (heading) heading.textContent = newTypeLabel(typeSel.value); });
-  const titleIme = trackImeComposition(title); // Enter creates (IME guarded).
-  title.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !isImeComposing(event, titleIme)) {
-      event.preventDefault();
-      modal.actions.find((action) => action.primary)?._btn?.click();
+  const syncStartButton = () => {
+    const canStart = canStartFor(typeSel.value);
+    startAction.primary = canStart;
+    createAction.primary = !canStart;
+    if (startAction._btn) {
+      startAction._btn.hidden = !canStart;
+      startAction._btn.classList.toggle("primary", canStart);
     }
+    createAction._btn?.classList.toggle("primary", !canStart);
+  };
+  startAction._btn?.setAttribute("data-create-start-session", "1");
+  syncStartButton();
+  const heading = modal.modal.querySelector(".modal-head h3");
+  typeSel.addEventListener("change", () => {
+    if (heading) heading.textContent = newTypeLabel(typeSel.value);
+    syncStartButton();
+  });
+  const titleIme = trackImeComposition(title); // Enter creates; Ctrl/Cmd+Enter creates & starts session (IME guarded).
+  const bodyIme = trackImeComposition(body);
+  title.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || isImeComposing(event, titleIme)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    ((event.ctrlKey || event.metaKey) && canStartFor(typeSel.value) ? startAction : createAction)._btn?.click();
+  });
+  body.addEventListener("keydown", (event) => {
+    if (!(event.ctrlKey || event.metaKey) || event.key !== "Enter" || isImeComposing(event, bodyIme)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    (canStartFor(typeSel.value) ? startAction : createAction)._btn?.click();
   });
   setTimeout(() => title.focus(), 40);
 }

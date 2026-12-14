@@ -153,13 +153,6 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         super.show();
     }
 
-    void refreshFromScope() {
-        lastRenderSignature = "";
-        if (loaded && (lastRuns != null || lastBoard != null)) {
-            render(lastRuns, lastBoard, false);
-        }
-    }
-
     @Override
     void loading() {
         SimpleFeedCache.init(a);
@@ -240,7 +233,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                 // Use warm cached board immediately to know priority projects without blocking on /api/me/board
                 SimpleFeedCache.Snapshot warmSnap = SimpleFeedCache.peekFast(snapSession);
                 JSONObject seedBoard = warmSnap != null && warmSnap.board != null ? warmSnap.board : lastBoard;
-                JSONObject projectsRes = awaitOptional(projectsFut);
+                JSONObject projectsRes = SimpleMapPage.awaitOptional(projectsFut, null);
                 // Only emit incremental partial updates on true cold start (no sessions visible yet);
                 // when warm sessions are already displayed, never replace them with a partial subset!
                 JSONArray warmSessionsArr = lastRuns == null ? null : lastRuns.optJSONArray("sessions");
@@ -254,27 +247,27 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                     });
                 };
                 runs = fetchAllProjectSessionsStreaming(bounded, snapSession, projectsRes, seedBoard, partialCb);
-                board = awaitOptional(boardFut);
+                board = SimpleMapPage.awaitOptional(boardFut, null);
                 if (board == null) {
                     SimpleFeedCache.Snapshot cachedSnap = SimpleFeedCache.peek(snapSession);
                     board = cachedSnap != null ? cachedSnap.board : lastBoard;
                 }
                 appendBoardSessions(runs, board);
-                JSONObject convs = awaitOptional(convsFut);
+                JSONObject convs = SimpleMapPage.awaitOptional(convsFut, null);
                 if (convs != null) {
                     runs.put("conversations", convs.optJSONArray("conversations"));
                 }
                 SimpleFeedCache.saveAllRuns(snapSession, runs);
             } else {
                 Future<JSONObject> sessionsFut = SimpleFeedCache.submit(() -> bounded.get("/api/agent-sessions"));
-                runs = awaitRequired(sessionsFut);
-                JSONObject convs = awaitOptional(convsFut);
+                runs = SimpleMapPage.awaitRequired(sessionsFut);
+                JSONObject convs = SimpleMapPage.awaitOptional(convsFut, null);
                 if (convs != null) {
                     runs.put("conversations", convs.optJSONArray("conversations"));
                 }
                 SimpleFeedCache.saveRuns(snapSession, runs);
 
-                board = awaitOptional(boardFut);
+                board = SimpleMapPage.awaitOptional(boardFut, null);
                 if (board == null) {
                     SimpleFeedCache.Snapshot cachedSnap = SimpleFeedCache.peek(snapSession);
                     board = cachedSnap != null ? cachedSnap.board : lastBoard;
@@ -479,34 +472,6 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         try { runs.put("sessions", existingArr); } catch (Exception ignored) {}
     }
 
-    private static JSONObject awaitRequired(Future<JSONObject> fut) throws Exception {
-        try {
-            return fut.get(20, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (java.util.concurrent.TimeoutException e) {
-            fut.cancel(true);
-            throw new ApiException(0, ApiException.NETWORK, "Request timed out", 0, e);
-        } catch (ExecutionException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof Exception) throw (Exception) cause;
-            throw e;
-        }
-    }
-
-    private static JSONObject awaitOptional(Future<JSONObject> fut) throws Exception {
-        try {
-            return fut.get(15, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (java.util.concurrent.TimeoutException e) {
-            fut.cancel(true);
-            return null;
-        } catch (ExecutionException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof ApiException && ((ApiException) cause).isSignedOut()) {
-                throw (ApiException) cause;
-            }
-            return null;
-        }
-    }
-
     private void render(JSONObject runs, JSONObject board, boolean markRendered) {
         SimpleFeedModel.MessageQueues parsed = SimpleFeedModel.parseMessageQueues(board);
         SimpleFeedModel.MessageQueues queues = parsed != null ? parsed : SimpleFeedModel.MessageQueues.EMPTY;
@@ -690,7 +655,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                 R.drawable.ic_web_bulb,
                 a.getString(R.string.simple_msg_assistant),
                 BadgeStore.get().assistant(),
-                () -> a.startActivity(new Intent(a, AssistantActivity.class))),
+                com.masteryip.arkstudio.ui.Async.start(a, new Intent(a, AssistantActivity.class))),
                 Ui.lp(0, Ui.WRAP, 1f));
 
         return bar;
@@ -704,40 +669,13 @@ final class SimpleMessagesPage extends ShellActivity.Page {
 
     private View buildAssistantShortcutTile(
             int iconRes, String label, UnreadBadges.AssistantBadge badge, Runnable onClick) {
-        LinearLayout tile = Ui.column(a);
-        tile.setGravity(Gravity.CENTER_HORIZONTAL);
-        tile.setBackground(Ui.rounded(Color.TRANSPARENT, 0, a, 10));
-        tile.setPadding(Ui.dp(a, 6), Ui.dp(a, 6), Ui.dp(a, 6), Ui.dp(a, 6));
-
-        FrameLayout iconWrap = new FrameLayout(a);
-        iconWrap.setClipChildren(false);
-        iconWrap.setClipToPadding(false);
-
-        ImageView icon = new ImageView(a);
-        icon.setImageResource(iconRes);
-        icon.setColorFilter(ZhihuReviewCardView.zhihuTitle(a));
-        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        iconWrap.addView(icon, new FrameLayout.LayoutParams(
-                Ui.dp(a, 26), Ui.dp(a, 26), Gravity.CENTER));
-
         View dot = new View(a);
         FrameLayout.LayoutParams dLp = new FrameLayout.LayoutParams(
                 Ui.dp(a, 10), Ui.dp(a, 10), Gravity.TOP | Gravity.END);
         dLp.setMargins(0, Ui.dp(a, 1), Ui.dp(a, 8), 0);
-        iconWrap.addView(dot, dLp);
         assistantShortcutDot = dot;
         applyAssistantDotView(dot, badge);
-
-        tile.addView(iconWrap, Ui.lp(Ui.dp(a, 48), Ui.dp(a, 34)));
-
-        TextView text = Ui.oneLine(Ui.mediumLabel(a, label, 12.5f, ZhihuReviewCardView.zhihuTitle(a)));
-        text.setGravity(Gravity.CENTER);
-        tile.addView(text, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 5, 0, 0));
-
-        Ui.clickable(tile, v -> {
-            if (onClick != null) onClick.run();
-        });
-        return tile;
+        return buildShortcutTileBase(iconRes, label, dot, dLp, onClick);
     }
 
     private void applyAssistantDotView(View dot, UnreadBadges.AssistantBadge badge) {
@@ -890,6 +828,29 @@ final class SimpleMessagesPage extends ShellActivity.Page {
     }
 
     private View buildShortcutTile(int iconRes, String label, int badgeCount, Runnable onClick) {
+        View badgeView = null;
+        FrameLayout.LayoutParams bLp = null;
+        if (badgeCount > 0) {
+            TextView badge = Ui.label(a, UnreadBadges.cap(badgeCount), 10f, Ui.semOnUnread(a), true);
+            badge.setGravity(Gravity.CENTER);
+            badge.setSingleLine(true);
+            badge.setMinWidth(Ui.dp(a, 17));
+            badge.setMinHeight(Ui.dp(a, 17));
+            badge.setPadding(Ui.dp(a, 4.5f), 0, Ui.dp(a, 4.5f), 0);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Ui.semUnreadSolid(a));
+            bg.setCornerRadius(Ui.dp(a, 999));
+            bg.setStroke(Ui.dp(a, 1.5f), ZhihuReviewCardView.zhihuSurface(a));
+            badge.setBackground(bg);
+            bLp = new FrameLayout.LayoutParams(Ui.WRAP, Ui.dp(a, 17), Gravity.TOP | Gravity.END);
+            bLp.setMargins(0, 0, Ui.dp(a, 2), 0);
+            badgeView = badge;
+        }
+        return buildShortcutTileBase(iconRes, label, badgeView, bLp, onClick);
+    }
+
+    private View buildShortcutTileBase(
+            int iconRes, String label, View overlay, FrameLayout.LayoutParams overlayLp, Runnable onClick) {
         LinearLayout tile = Ui.column(a);
         tile.setGravity(Gravity.CENTER_HORIZONTAL);
         tile.setBackground(Ui.rounded(Color.TRANSPARENT, 0, a, 10));
@@ -903,36 +864,14 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         icon.setImageResource(iconRes);
         icon.setColorFilter(ZhihuReviewCardView.zhihuTitle(a));
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        iconWrap.addView(icon, new FrameLayout.LayoutParams(
-                Ui.dp(a, 26), Ui.dp(a, 26), Gravity.CENTER));
-
-        if (badgeCount > 0) {
-            TextView badge = Ui.label(a, UnreadBadges.cap(badgeCount), 10f, Ui.semOnUnread(a), true);
-            badge.setGravity(Gravity.CENTER);
-            badge.setSingleLine(true);
-            badge.setMinWidth(Ui.dp(a, 17));
-            badge.setMinHeight(Ui.dp(a, 17));
-            badge.setPadding(Ui.dp(a, 4.5f), 0, Ui.dp(a, 4.5f), 0);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Ui.semUnreadSolid(a));
-            bg.setCornerRadius(Ui.dp(a, 999));
-            bg.setStroke(Ui.dp(a, 1.5f), ZhihuReviewCardView.zhihuSurface(a));
-            badge.setBackground(bg);
-            FrameLayout.LayoutParams bLp = new FrameLayout.LayoutParams(
-                    Ui.WRAP, Ui.dp(a, 17), Gravity.TOP | Gravity.END);
-            bLp.setMargins(0, 0, Ui.dp(a, 2), 0);
-            iconWrap.addView(badge, bLp);
-        }
-
+        iconWrap.addView(icon, new FrameLayout.LayoutParams(Ui.dp(a, 26), Ui.dp(a, 26), Gravity.CENTER));
+        if (overlay != null) iconWrap.addView(overlay, overlayLp);
         tile.addView(iconWrap, Ui.lp(Ui.dp(a, 48), Ui.dp(a, 34)));
 
         TextView text = Ui.oneLine(Ui.mediumLabel(a, label, 12.5f, ZhihuReviewCardView.zhihuTitle(a)));
         text.setGravity(Gravity.CENTER);
         tile.addView(text, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 5, 0, 0));
-
-        Ui.clickable(tile, v -> {
-            if (onClick != null) onClick.run();
-        });
+        Ui.clickable(tile, v -> { if (onClick != null) onClick.run(); });
         return tile;
     }
 
@@ -1116,51 +1055,38 @@ final class SimpleMessagesPage extends ShellActivity.Page {
     // --------------------------------------------------------- Sessions List Header & Rows
 
     private View buildSessionsHeader(int active, int total) {
-        LinearLayout header = Ui.row(a);
-        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout header = Ui.column(a);
         header.setPadding(Ui.dp(a, 14), Ui.dp(a, 10), Ui.dp(a, 14), Ui.dp(a, 8));
 
+        LinearLayout topRow = Ui.row(a);
         boolean allProjects = UiModeStore.isAllProjectsScope(a, a.session);
         String scopeLabel = allProjects
                 ? a.getString(R.string.picker_all_projects) + " ▾"
                 : ((a.session.projectName == null || a.session.projectName.isEmpty()
                         ? a.session.projectId : "#" + a.session.projectName) + " ▾");
-        TextView scopePill = Ui.oneLine(Ui.mediumLabel(a, scopeLabel, 12f,
-                ZhihuReviewCardView.zhihuBlue(a)));
-        scopePill.setMaxWidth(Ui.dp(a, 132));
+        TextView scopePill = Ui.oneLine(Ui.mediumLabel(a, scopeLabel, 12f, ZhihuReviewCardView.zhihuBlue(a)));
+        scopePill.setMaxWidth(Ui.dp(a, 148));
         scopePill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 999));
         scopePill.setPadding(Ui.dp(a, 9), Ui.dp(a, 4.5f), Ui.dp(a, 9), Ui.dp(a, 4.5f));
         Ui.clickable(scopePill, v -> a.openProjectSwitcher());
-        header.addView(scopePill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
-
-        TextView title = Ui.oneLine(Ui.mediumLabel(a, formatSessionsHeader(active, total), 12.5f,
-                ZhihuReviewCardView.zhihuMuted(a)));
-        header.addView(title, Ui.lp(0, Ui.WRAP, 1f));
+        topRow.addView(scopePill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
+        topRow.addView(new View(a), Ui.lp(0, 1, 1f));
 
         SessionDialogs dialogs = new SessionDialogs(a);
         if (!a.session.isReadOnly()) {
-            Runnable onLaunch = allProjects
-                    ? () -> a.pickProjectThen(R.string.picker_choose_target, dialogs::launch)
-                    : dialogs::launch;
-            header.addView(headerPill(
-                    "+ " + a.getString(R.string.session_new),
-                    ZhihuReviewCardView.zhihuBlue(a),
-                    ZhihuReviewCardView.zhihuBlueSoft(a),
-                    true,
-                    onLaunch),
+            topRow.addView(headerPill("+ " + a.getString(R.string.session_new_short),
+                    ZhihuReviewCardView.zhihuBlue(a), ZhihuReviewCardView.zhihuBlueSoft(a), true,
+                    allProjects ? () -> a.pickProjectThen(R.string.picker_choose_target, dialogs::launch) : dialogs::launch),
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
         }
-        Runnable onHistory = allProjects
-                ? () -> a.pickProjectThen(R.string.picker_choose_target, dialogs::history)
-                : dialogs::history;
-        header.addView(headerPill(
-                a.getString(R.string.session_history),
-                ZhihuReviewCardView.zhihuMuted(a),
-                ZhihuReviewCardView.zhihuPillBg(a),
-                false,
-                onHistory),
+        topRow.addView(headerPill(a.getString(R.string.session_history_short),
+                ZhihuReviewCardView.zhihuMuted(a), ZhihuReviewCardView.zhihuPillBg(a), false,
+                allProjects ? () -> a.pickProjectThen(R.string.picker_choose_target, dialogs::history) : dialogs::history),
                 Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+        header.addView(topRow, Ui.lp(Ui.MATCH, Ui.WRAP));
 
+        TextView title = Ui.oneLine(Ui.mediumLabel(a, formatSessionsHeader(active, total), 12f, ZhihuReviewCardView.zhihuMuted(a)));
+        header.addView(title, Ui.margins(a, Ui.MATCH, Ui.WRAP, 2, 6, 0, 0));
         return header;
     }
 
@@ -1306,8 +1232,8 @@ final class SimpleMessagesPage extends ShellActivity.Page {
 
         Runnable openRun = crossProject
                 ? () -> SimpleFeedPage.openSessionDirectly(a, sessProjId, sessProjName, sessionId, title)
-                : () -> a.startActivity(RunActivity.intent(a, sessionId, title));
-        Ui.clickable(row, v -> openRun.run());
+                : com.masteryip.arkstudio.ui.Async.start(a, RunActivity.intent(a, sessionId, title));
+        Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(openRun));
         ActionSheet.bindLongPress(row, () -> {
             if (crossProject) {
                 try {
@@ -1367,36 +1293,6 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         lp.setMarginStart(Ui.dp(a, startDp));
         line.setLayoutParams(lp);
         return line;
-    }
-
-    private static String platformInitial(JSONObject s, String fallbackTitle) {
-        String p = s.optString("platform_label", s.optString("platform", "")).trim();
-        if (p.isEmpty()) p = fallbackTitle == null ? "" : fallbackTitle.trim();
-        if (p.isEmpty()) return "A";
-        return p.substring(0, 1).toUpperCase(Locale.ROOT);
-    }
-
-    private static String buildSessionMeta(JSONObject s) {
-        StringBuilder meta = new StringBuilder();
-        String platform = s.optString("platform_label", s.optString("platform", ""));
-        if (!platform.isEmpty() && !"null".equals(platform)) meta.append(platform);
-        String model = s.optString("model", "");
-        if (!model.isEmpty() && !"null".equals(model)) {
-            if (meta.length() > 0) meta.append(" · ");
-            meta.append(model);
-        }
-        String task;
-        JSONObject taskObj = s.optJSONObject("task_ref");
-        if (taskObj != null) {
-            task = taskObj.optString("uid", taskObj.optString("title", ""));
-        } else {
-            task = s.optString("task_ref", "");
-        }
-        if (!task.isEmpty() && !"null".equals(task)) {
-            if (meta.length() > 0) meta.append(" · ");
-            meta.append(task);
-        }
-        return meta.toString();
     }
 
     private String formatBannerTitle(int bannerRes, int fallbackLabelRes, String itemTitle) {

@@ -163,8 +163,11 @@ export function whoLine(item = {}, t = (key) => key) {
   if (kind === KIND_API) {
     const parts = [];
     const keyEnv = str(item.key_env) || str(login.key_env);
+    const keyHint = str(item.api_key_hint) || str(item.key_hint);
     if (str(item.method) === "api_key" && keyEnv) {
       parts.push(login.key_set === false ? t("model_accounts.who.key_unset", { name: keyEnv }) : keyEnv);
+    } else if (keyHint) {
+      parts.push(keyHint);
     } else {
       const stored = { claude: "model_accounts.who.stored_key_claude", gemini: "model_accounts.who.stored_key_gemini", opencode: "model_accounts.who.stored_key_opencode" };
       parts.push(t(stored[str(item.harness)] || "model_accounts.who.stored_key"));
@@ -180,8 +183,9 @@ export function whoLine(item = {}, t = (key) => key) {
   const state = str(login.state);
   if (state === "signed_in") {
     const who = [str(login.email), str(login.plan), str(login.organization), str(item.harness) === "opencode" ? str(login.provider) : ""].filter(Boolean);
-    return who.length ? who.join(" · ") : t("model_accounts.login.signed_in");
+    return who.length ? who.join(" · ") : (str(item.who) || t("model_accounts.login.signed_in"));
   }
+  if (!state && item.signed_in) return str(item.who) || t("model_accounts.login.signed_in");
   return loginSummary(login, { t, method: str(item.method) });
 }
 
@@ -199,9 +203,11 @@ export function accountProblem(item = {}, t = (key) => key) {
   return { code: str(problem.code), text, detail: str(problem.message), source: str(problem.source) };
 }
 
-/** The Run dialog's label of an account option: "Team — ChatGPT · a@b.c". */
+/** The Run dialog's label of an account option: "Team — ChatGPT · a@b.c [Personal]". */
 export function accountOptionLabel(option = {}, t = (key) => key) {
   const label = str(option.label) || str(option.id);
+  const scope = SCOPES.includes(str(option.scope)) ? str(option.scope) : "";
+  const tag = (base) => (scope ? `${base} [${t(`model_accounts.scope_short.${scope}`)}]` : base);
   if (option.ready) {
     const kind = accountKind(option);
     const harness = str(option.harness);
@@ -213,42 +219,78 @@ export function accountOptionLabel(option = {}, t = (key) => key) {
     const short = shortKey ? t(shortKey) : "";
     const detail = kind === KIND_API
       ? [short, hostOf(option.base_url) || str(option.provider)]
-      : [short, str(option.email)];
+      : [short, str(option.email) || (harness === "opencode" ? str(option.provider) : "")];
+    const coolAt = str(option.cooldown_until) ? Date.parse(option.cooldown_until) : NaN;
+    const sumLabel = str(option.quota_summary && option.quota_summary.short_label);
+    const badge = Number.isFinite(coolAt) && coolAt > Date.now() ? t("model_accounts.quota.badge_cooldown")
+      : (sumLabel.endsWith("%") ? t("model_accounts.quota.badge_left", { pct: sumLabel }) : sumLabel);
+    if (badge) detail.push(badge);
     const text = detail.filter(Boolean).join(" · ");
-    return text ? `${label} — ${text}` : label;
+    return tag(text ? `${label} — ${text}` : label);
   }
   const reason = str(option.reason) || "signed_out";
-  return t(`model_accounts.option.${reason}`, { label });
+  return tag(t(`model_accounts.option.${reason}`, { label }));
+}
+
+/**
+ * The agents whose server sign-in (~/.codex, ~/.claude, ...) is a normal
+ * account entry (modelaccounts.HostHarness): they have no "server's own
+ * setup" row, the entry stands for it.
+ */
+export const HOST_HARNESSES = ["codex", "claude", "gemini", "antigravity", "opencode"];
+
+/** Whether new sessions of harness may run on the server's own setup without an account. */
+export const serverSetupRow = (harness) => !HOST_HARNESSES.includes(str(harness));
+
+/** The order account scopes are listed in. */
+export const SCOPES = ["server", "project", "personal"];
+
+const scopeOf = (item = {}) => (SCOPES.includes(str(item.scope)) ? str(item.scope) : "server");
+
+/**
+ * The accounts of one harness by scope, in SCOPES order, empty scopes left
+ * out: [{ scope, accounts }].  Within a scope the server's sign-in entry
+ * comes first.
+ */
+export function scopeGroups(accounts = []) {
+  const list = Array.isArray(accounts) ? accounts.filter(Boolean) : [];
+  return SCOPES.map((scope) => ({
+    scope,
+    accounts: list.filter((item) => scopeOf(item) === scope)
+      .sort((a, b) => Number(Boolean(b.host)) - Number(Boolean(a.host))),
+  })).filter((group) => group.accounts.length);
 }
 
 /**
  * The accounts of each harness for the provider cards: the server's own
- * setup (first row) and the accounts, with which one new sessions use when
- * neither the launch nor the project names one.
+ * setup (agents that only take a key) and the accounts.  There is no
+ * server-wide default (T-0586): sessions use the person's personal default,
+ * else the project's; `hostId` is the server's sign-in entry, if any.
  */
 export function harnessGroups(data = {}) {
   const harnesses = Array.isArray(data && data.harnesses) && data.harnesses.length ? data.harnesses : HARNESSES;
   const setups = Array.isArray(data && data.default_setup) ? data.default_setup : [];
   const accounts = Array.isArray(data && data.accounts) ? data.accounts : [];
-  const defaults = (data && data.server_defaults) || {};
   return harnesses.map((harness) => {
     const list = accounts.filter((item) => item && item.harness === harness);
-    const wanted = str(defaults[harness]);
-    const defaultId = list.some((item) => item.id === wanted) ? wanted : "";
-    return { harness, setup: setups.find((item) => item && item.harness === harness) || { harness }, accounts: list, defaultId };
+    const host = list.find((item) => item.host);
+    return { harness, setup: setups.find((item) => item && item.harness === harness) || { harness }, accounts: list,
+      defaultId: "", hostId: host ? host.id : "", serverRow: serverSetupRow(harness) };
   });
 }
-
 /** The status of an account row: { ready, key } (key: an i18n key). */
 export function accountStatus(item = {}) {
   const login = (item && item.login) || {};
   if (item && item.problem && str(item.problem.code)) {
     return { ready: false, key: `model_accounts.problem.${item.problem.code}`, problem: true };
   }
-  const ready = loginReady(login);
+  const hasLogin = login.ready !== undefined || Boolean(str(login.state));
+  const ready = hasLogin ? loginReady(login)
+    : (Boolean(item && item.signed_in)
+      || (str(item && item.method) === "api_key" && Boolean(item.has_api_key || str(item.api_key_hint) || str(item.key_hint))));
   if (ready) return { ready, key: "model_accounts.ready" };
   const state = str(login.state);
-  if (state === "key_missing") return { ready, key: "model_accounts.status.key_missing" };
+  if (state === "key_missing" || (!hasLogin && str(item && item.method) === "api_key")) return { ready, key: "model_accounts.status.key_missing" };
   if (state === "expired") return { ready, key: "model_accounts.login.expired" };
   if (state === "unreadable") return { ready, key: "model_accounts.login.unreadable" };
   return { ready, key: "model_accounts.login.signed_out" };
@@ -262,14 +304,15 @@ export function accountStatus(item = {}) {
 export function accountChoices(preset = {}, t = (key) => key) {
   const list = Array.isArray(preset && preset.account_options) ? preset.account_options : [];
   if (!list.length) return [];
+  // Agents whose server sign-in is an account entry offer no "server" choice (T-0586).
+  const serverAllowed = serverSetupAllowed(preset);
   return [
-    { value: ACCOUNT_SERVER, label: t("model_accounts.option.server"), disabled: false },
+    ...(serverAllowed ? [{ value: ACCOUNT_SERVER, disabled: false, label: t("model_accounts.option.server") }] : []),
     ...list.filter((item) => item && item.id).map((item) => ({
       value: item.id, label: accountOptionLabel(item, t), disabled: !item.ready,
     })),
   ];
 }
-
 /**
  * Compact label for the Settings policy default account of `preset` ("" when
  * dynamic or unknown).
@@ -306,12 +349,24 @@ export function composerAccountChoices(preset = {}, t = (key) => key) {
 export function initialAccount(preset = {}, { prefill = "", remembered = "" } = {}) {
   const list = Array.isArray(preset && preset.account_options) ? preset.account_options : [];
   if (!list.length) return "";
-  const usable = (id) => id === ACCOUNT_SERVER || list.some((item) => item.id === id && item.ready);
+  const serverAllowed = serverSetupAllowed(preset);
+  const usable = (id) => (id === ACCOUNT_SERVER ? serverAllowed : list.some((item) => item.id === id && item.ready));
   for (const candidate of [prefill, remembered, preset.default_account]) {
     const id = str(candidate);
     if (id && usable(id)) return id;
   }
-  return ACCOUNT_SERVER;
+  if (serverAllowed) return ACCOUNT_SERVER;
+  const first = list.find((item) => item && item.id && item.ready);
+  return first ? first.id : (list.find((item) => item && item.id)?.id || "");
+}
+
+/**
+ * Whether the person may start on the server's own sign-in of the preset's
+ * agent without naming an account (presets' account_server_allowed; missing
+ * = yes).  False for the agents whose server sign-in is an account entry.
+ */
+export function serverSetupAllowed(preset = {}) {
+  return !(preset && preset.account_server_allowed === false);
 }
 
 /**
@@ -419,29 +474,41 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 export function accountRequest(form = {}) {
   const label = str(form.label);
   if (!label) return { error: "model_accounts.form.label_required" };
+  const sealed = str(form.secretMode) === "sealed";
   const body = { label };
   if (form.harness !== undefined) body.harness = str(form.harness);
   // "folder": a registered folder that is already set up (a sign-in or a
   // stored key); the server keeps it as a subscription folder.
-  const folder = str(form.method) === "folder";
+  const folder = !sealed && str(form.method) === "folder";
   if (form.method !== undefined) body.method = folder ? "subscription" : str(form.method);
   if (folder && !str(form.configDir)) return { error: "model_accounts.form.config_dir_required" };
   const method = folder ? "subscription" : str(form.method || form.currentMethod);
   if (method === "api_key") {
-    const keyEnv = str(form.keyEnv);
-    if (!ENV_NAME.test(keyEnv)) return { error: "model_accounts.form.key_env_invalid" };
-    body.key_env = keyEnv;
+    if (sealed) {
+      const apiKey = str(form.apiKey);
+      if (!form.editing && !apiKey) return { error: "personal_model_accounts.key_required" };
+      if (apiKey) body.api_key = apiKey;
+    } else {
+      const keyEnv = str(form.keyEnv);
+      if (!ENV_NAME.test(keyEnv)) return { error: "model_accounts.form.key_env_invalid" };
+      body.key_env = keyEnv;
+    }
     if (form.baseUrl !== undefined) body.base_url = str(form.baseUrl);
     if (body.base_url && !/^https?:\/\/[^\s/]+/i.test(body.base_url)) return { error: "model_accounts.form.base_url_invalid" };
     if (str(form.keyKind)) body.key_kind = str(form.keyKind);
   }
   if (form.models !== undefined) body.models = parseModels(form.models);
+  if (form.budget !== undefined) body.budget = form.budget;
   const proxy = str(form.proxy);
   if (proxy && proxy.toLowerCase() !== "direct" && !/^(https?|socks5h?):\/\/[^\s/@]+\/?$/i.test(proxy)) {
     return { error: "model_accounts.form.proxy_invalid" };
   }
   if (form.proxy !== undefined) body.proxy = proxy;
-  if (method === "subscription" && str(form.configDir)) body.config_dir = str(form.configDir);
+  if (!sealed && method === "subscription" && str(form.configDir)) body.config_dir = str(form.configDir);
+  if (sealed) {
+    if (form.setDefault !== undefined) body.set_default = Boolean(form.setDefault);
+    return { body };
+  }
   body.all_members = Boolean(form.allMembers);
   body.members = body.all_members ? [] : parseList(form.members);
   body.all_projects = Boolean(form.allProjects);
@@ -626,4 +693,106 @@ export function providerDetails(provider = {}, group = null, { t = (key) => key,
     out.push({ section: "providers.details.accounts", rows, raw: true, recent });
   }
   return out;
+}
+
+// ------------------------------------------------------------ making accounts personal (T-0586)
+
+/** The users an owner can be chosen from, by display name. */
+export function ownerChoices(data = {}) {
+  const users = Array.isArray(data && data.users) ? data.users : [];
+  return users.filter((u) => u && u.id)
+    .map((u) => ({ value: u.id, label: u.name && u.name !== u.username ? `${u.name} (${u.username})` : (u.username || u.id) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+// ------------------------------------------------------------ 3-pool helpers (T-0590)
+
+/** How many projects currently use this server account as their default. */
+export function defaultInCount(account = {}) {
+  if (!account || typeof account !== "object") return 0;
+  const count = Number(account.default_in_count);
+  return Number.isFinite(count) && count > 0 ? Math.floor(count) : (Array.isArray(account.default_in) ? account.default_in.length : 0);
+}
+
+/** Group accounts by harness in canonical order (dropping empty harnesses unless includeEmpty). */
+export function groupAccountsByHarness(accounts = [], harnesses = HARNESSES, { includeEmpty = false } = {}) {
+  const list = Array.isArray(accounts) ? accounts.filter(Boolean) : [];
+  const order = Array.isArray(harnesses) && harnesses.length ? harnesses.slice() : HARNESSES.slice();
+  for (const item of list) { const h = str(item.harness); if (h && !order.includes(h)) order.push(h); }
+  return order.map((harness) => ({ harness, accounts: list.filter((item) => str(item.harness) === harness) }))
+    .filter((group) => includeEmpty || group.accounts.length > 0);
+}
+
+/** Normalize effective_resolution (map keyed by harness OR array) into ordered entries. */
+export function effectiveResolutionEntries(resolution, harnesses = HARNESSES, { projectDefaults = null, projectChoices = null } = {}) {
+  if (!resolution || typeof resolution !== "object") return [];
+  const byHarness = new Map();
+  const order = Array.isArray(harnesses) && harnesses.length ? harnesses.slice() : HARNESSES.slice();
+  const byId = new Map((Array.isArray(projectChoices) ? projectChoices : []).filter((x) => x && x.id).map((x) => [str(x.id), x]));
+  const record = (harness, raw) => {
+    const h = str(harness);
+    if (!h || !raw || typeof raw !== "object") return;
+    if (!order.includes(h)) order.push(h);
+    const over = (raw.overrides && typeof raw.overrides === "object" ? raw.overrides : null)
+      || (raw.project_default && typeof raw.project_default === "object" ? raw.project_default : null);
+    const label = str(raw.label) || str(raw.account_label) || str(raw.name);
+    const accountId = str(raw.account_id) || str(raw.id);
+    const scope = str(raw.scope) || str(raw.source) || str(raw.pool);
+    const reason = str(raw.reason);
+    const serverEnv = !accountId && !label && reason === "server_env" && scope === "server";
+    let overridesLabel = str(raw.overrides_label) || str(raw.overridden_label) || str(raw.project_default_label) || str(over && over.label);
+    let overridesScope = str(raw.overrides_scope) || str(raw.overridden_scope) || str(over && over.scope) || (overridesLabel ? "project" : "");
+    if (!overridesLabel && scope === "personal" && projectDefaults && str(projectDefaults[h]) && str(projectDefaults[h]) !== accountId) {
+      const pid = str(projectDefaults[h]);
+      const pAcc = byId.get(pid);
+      overridesLabel = pid === ACCOUNT_SERVER ? ACCOUNT_SERVER : (str(pAcc && pAcc.label) || pid);
+      overridesScope = pid === ACCOUNT_SERVER ? "server" : (str(pAcc && pAcc.scope) || "project");
+    }
+    byHarness.set(h, { harness: h, accountId, label, scope, overridesLabel, overridesScope, reason, serverEnv, configured: Boolean(accountId || label || serverEnv) });
+  };
+  if (Array.isArray(resolution)) for (const item of resolution) record(item && item.harness, item);
+  else for (const [h, item] of Object.entries(resolution)) record(h, item);
+  return order.map((h) => byHarness.get(h)).filter(Boolean);
+}
+
+/** Human-readable effective account line for one harness entry. */
+export function effectiveResolutionText(entry = {}, t = (key) => key) {
+  const scopeText = (scope) => { const k = `model_accounts.pool.${str(scope)}`; const v = t(k); return v === k ? str(scope) : v; };
+  if (!entry || !entry.configured) return t("model_accounts.effective.none");
+  const name = entry.serverEnv ? t("model_accounts.option.server") : (str(entry.label) || str(entry.accountId));
+  const pool = scopeText(entry.scope || "project");
+  const rawOver = str(entry.overridesLabel);
+  const overName = rawOver === ACCOUNT_SERVER ? t("model_accounts.option.server") : rawOver;
+  const overPool = scopeText(entry.overridesScope || "project");
+  if (overName && (overName !== name || overPool !== pool)) {
+    return t("model_accounts.effective.overrides", { label: name, pool, other: overName, other_pool: overPool });
+  }
+  return t("model_accounts.effective.active", { label: name, pool });
+}
+
+/** Eligible accounts for a project's harness default (bound server + project-owned; never personal). */
+export function projectDefaultChoices(data = {}, harness = "") {
+  const h = str(harness);
+  const seen = new Set();
+  const out = [];
+  const push = (item, fallbackScope) => {
+    if (!item || !str(item.id) || (h && str(item.harness) !== h)) return;
+    const scope = str(item.scope) || fallbackScope;
+    if (scope === "personal" || seen.has(item.id)) return;
+    seen.add(item.id);
+    out.push({ ...item, scope });
+  };
+  const bound = Array.isArray(data.bound_server_accounts) ? data.bound_server_accounts : (Array.isArray(data.project_accounts) ? data.project_accounts : []);
+  for (const item of (Array.isArray(data.project_owned_accounts) ? data.project_owned_accounts : [])) push(item, "project");
+  for (const item of bound) push(item, "server");
+  for (const item of (Array.isArray(data.choices) ? data.choices : [])) push(item, "server");
+  return out;
+}
+
+/** Server accounts eligible for binding that are not yet bound to this project. */
+export function unboundServerAccounts(data = {}) {
+  const bound = Array.isArray(data.bound_server_accounts) ? data.bound_server_accounts : (Array.isArray(data.project_accounts) ? data.project_accounts : []);
+  const boundIds = new Set(bound.map((item) => item && item.id).filter(Boolean));
+  const pool = Array.isArray(data.available_server_accounts) ? data.available_server_accounts : (data.choices || []).filter((item) => item && item.scope === "server");
+  return pool.filter((item) => item && item.id && !item.bound && !boundIds.has(item.id));
 }

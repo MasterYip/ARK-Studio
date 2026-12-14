@@ -12,21 +12,31 @@ import { announceUnitSaved, syncUnitLocally, UNIT_RESTORE_CHECK_EVENT } from "./
 const loadDiffView = () => import("./history-diff-view.js");
 
 const HISTORY_VIEWS = ["diff", "preview"];
+export const NODE_HISTORY_CHANGED_EVENT = "ark:node-history-changed";
 let appContext = null;
 export function setHistoryContext(ctx) { appContext = ctx; }
+
+function announceHistoryChanged(uid, project, data = null) {
+  window.dispatchEvent(new CustomEvent(NODE_HISTORY_CHANGED_EVENT, { detail: { uid, project, data } }));
+}
 
 export function historyMenuItem(unit, ctx = null) {
   return { label: t("history.title"), icon: "clock", onClick: () => openNodeHistory(unit, ctx) };
 }
 
-export function openNodeHistory(unit, ctx = null) {
+export function openNodeHistory(unit, ctx = null, options = null) {
   ctx ||= appContext;
   const uid = unit.uid || unit.id, project = ctx?.S?.project?.id || S.project?.id;
   const writable = canAssign(ctx?.S || S);
-  let state = null, offset = 0, from = "", to = "", view = "diff", busy = false, sequence = 0;
+  let state = null, offset = 0, from = options?.from || "", to = options?.to || "",
+    view = HISTORY_VIEWS.includes(options?.view) ? options.view : "diff", busy = false, sequence = 0;
   const enabled = h("input", { type: "checkbox", disabled: true, onchange: async () => {
     enabled.disabled = true;
-    try { await api.setNodeHistory(uid, enabled.checked, project); await load(); }
+    try {
+      const updated = await api.setNodeHistory(uid, enabled.checked, project);
+      announceHistoryChanged(uid, project, updated);
+      await load();
+    }
     catch (error) { enabled.checked = Boolean(state?.enabled); toast(error.message, "err"); }
     finally { enabled.disabled = !writable || !state?.available; }
   } });
@@ -153,7 +163,8 @@ export function openNodeHistory(unit, ctx = null) {
     disableMutationControls();
     let error = null;
     try {
-      await api.saveNodeVersion(uid, state.current_hash, project);
+      const updated = await api.saveNodeVersion(uid, state.current_hash, project);
+      announceHistoryChanged(uid, project, updated);
       toast(t("history.version_saved"), "ok");
       offset = 0; to = "";
     } catch (failure) { error = failure; }
@@ -174,6 +185,7 @@ export function openNodeHistory(unit, ctx = null) {
         syncUnitLocally(ctx || { S }, data.unit);
         announceUnitSaved(data.unit, "history");
       }
+      announceHistoryChanged(uid, project);
       toast(t("history.applied"), "ok");
       offset = 0; from = selection.from; to = "";
     } catch (failure) { error = failure; }
@@ -193,6 +205,7 @@ export function openNodeHistory(unit, ctx = null) {
         syncUnitLocally(ctx || { S }, data.unit);
         announceUnitSaved(data.unit, "history");
       }
+      announceHistoryChanged(uid, project);
       toast(t("history.restored"), "ok");
       offset = 0; from = to = "";
       busy = false;

@@ -65,7 +65,7 @@ final class SessionOptions {
         presetsFetching = true;
         Async.run(
                 a,
-                () -> a.api.get("/api/agent-sessions/presets"),
+                Async.get(a.api, "/api/agent-sessions/presets"),
                 result -> {
                     presetsFetching = false;
                     cachedPresets = SessionThread.objects(result.optJSONArray("presets"));
@@ -159,7 +159,7 @@ final class SessionOptions {
         }
         if (accessOnly) {
             a.call(
-                    () -> a.api.get("/api/agent-sessions/presets"),
+                    Async.get(a.api, "/api/agent-sessions/presets"),
                     result -> {
                         cachedPresets = SessionThread.objects(result.optJSONArray("presets"));
                         openAccessPicker(run, findPreset(cachedPresets, value(run, "platform")), null);
@@ -181,7 +181,7 @@ final class SessionOptions {
         presetsFetching = true;
         Async.run(
                 a,
-                () -> a.api.get("/api/agent-sessions/presets"),
+                Async.get(a.api, "/api/agent-sessions/presets"),
                 result -> {
                     presetsFetching = false;
                     cachedPresets = SessionThread.objects(result.optJSONArray("presets"));
@@ -255,7 +255,7 @@ final class SessionOptions {
 
         TextView closeBtn = Ui.label(a, "×", 20f, Ui.muted(a), false);
         closeBtn.setGravity(Gravity.CENTER);
-        Ui.clickable(closeBtn, v -> dialog.dismiss());
+        Ui.clickable(closeBtn, Async.dismiss(dialog));
         header.addView(closeBtn, Ui.lp(Ui.dp(a, 32), Ui.dp(a, 32)));
         sheet.addView(header, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 12));
 
@@ -426,7 +426,7 @@ final class SessionOptions {
         if (enabled) {
             TextView chev = Ui.label(a, "›", 17f, Ui.faint(a), false);
             row.addView(chev, Ui.lp(Ui.WRAP, Ui.WRAP));
-            Ui.clickable(row, v -> onClick.run());
+            Ui.clickable(row, Async.click(onClick));
         } else {
             row.setAlpha(0.62f);
         }

@@ -188,6 +188,7 @@ final class SimpleFeedCache {
     static void init(Context ctx) {
         if (ctx != null) {
             appContext = ctx.getApplicationContext();
+            PulseWindowStore.init(appContext);
         }
     }
 
@@ -397,19 +398,6 @@ final class SimpleFeedCache {
         if (s == null) return null;
         String uk = userKeyOf(s);
         if (uk.isEmpty() || !uk.equals(userScopeKey)) return null;
-        return cachedAllRuns;
-    }
-
-    static synchronized JSONObject peekAllRuns(AccountSession s) {
-        String uk = userKeyOf(s);
-        if (uk.isEmpty()) return null;
-        ensureUserScopeLocked(uk, false, false);
-        if (!diskAllRunsHydrated && appContext != null) {
-            diskAllRunsHydrated = true;
-            if (cachedAllRuns == null) {
-                cachedAllRuns = readJson(userFile(uk, "all_runs.json"));
-            }
-        }
         return cachedAllRuns;
     }
 
@@ -667,11 +655,12 @@ final class SimpleFeedCache {
         final String uk = userKeyOf(session);
         final String pk = projectKeyOf(session);
         final ArkClient bounded = api.copyWithTimeouts(8000, 25000);
-        Future<JSONObject> boardFut = POOL.submit(() -> bounded.get(forceFresh ? "/api/me/board?fresh=1" : "/api/me/board"));
+        final String pulseScope = PulseWindowStore.currentScope(appContext);
+        Future<JSONObject> boardFut = POOL.submit(() -> bounded.get(PulseWindowStore.boardPath(forceFresh, pulseScope)));
         Future<JSONObject> bootFut = POOL.submit(() -> bounded.get("/api/bootstrap"));
         Future<JSONObject> meFut = includeMe ? POOL.submit(() -> bounded.get("/api/me")) : null;
         Future<JSONObject> ovFut = includeOverview
-                ? POOL.submit(() -> bounded.get("/api/project/overview?graph_limit=32")) : null;
+                ? POOL.submit(() -> bounded.get(PulseWindowStore.overviewPath(32, pulseScope))) : null;
 
         ApiException authError = null;
         ApiException firstError = null;
@@ -815,10 +804,10 @@ final class SimpleFeedCache {
             } catch (Throwable ignored) {}
         });
 
-        // 2. Project overview (/api/project/overview?graph_limit=32)
+        // 2. Project overview (/api/project/overview?graph_limit=32&pulse_window=...)
         BG_POOL.execute(() -> {
             try {
-                JSONObject overview = bounded.get("/api/project/overview?graph_limit=32");
+                JSONObject overview = bounded.get(PulseWindowStore.overviewPath(32, PulseWindowStore.currentScope(appContext)));
                 if (overview == null) return;
                 synchronized (SimpleFeedCache.class) {
                     if (projectScopeKey.isEmpty() || pk.equals(projectScopeKey)) {

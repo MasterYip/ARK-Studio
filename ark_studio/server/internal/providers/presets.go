@@ -351,7 +351,7 @@ func DefaultPresets() ([]*pyjson.Object, error) {
 		{"dsh", "DeepSeek Harness", "Headless DSH process with its --json event stream; each message resumes the same session.", "ARK_TASK_DSH_COMMAND", "dsh headless -", "stdin"},
 		{"claude", "Claude Code", "Claude Code in a long-lived session: every message goes to the running process.", "ARK_TASK_CLAUDE_COMMAND", `claude -p "{prompt}"`, "arg"},
 		{"codex", "Codex CLI", "Codex exec with its JSON event stream; each message continues the same thread.", "ARK_TASK_CODEX_COMMAND", `codex exec --json --skip-git-repo-check "{prompt}"`, "arg"},
-		{"opencode", "OpenCode", "OpenCode non-interactive run mode.", "ARK_TASK_OPENCODE_COMMAND", `opencode run "{prompt}"`, "arg"},
+		{"opencode", "OpenCode", "OpenCode non-interactive run mode with its --format json event stream.", "ARK_TASK_OPENCODE_COMMAND", `opencode run --format json "{prompt}"`, "arg"},
 		{"cursor", "Cursor Agent", "Cursor Agent CLI print mode.", "ARK_TASK_CURSOR_COMMAND", `cursor-agent -p "{prompt}"`, "arg"},
 		{"gemini", "Gemini CLI", "Gemini CLI headless mode with its stream-json events; each message resumes the same conversation.", "ARK_TASK_GEMINI_COMMAND", `gemini -p "{prompt}"`, "arg"},
 		{AntigravityID, "Antigravity CLI", "Antigravity CLI (agy) headless mode with its stream-json events; each message continues the same conversation.", "ARK_TASK_ANTIGRAVITY_COMMAND", `agy -p "{prompt}"`, "arg"},

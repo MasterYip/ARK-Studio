@@ -169,16 +169,6 @@ public class BoardWidgetProvider extends AppWidgetProvider {
         notifyAllLists(mgr, ids);
     }
 
-    /** Triggers a background refresh if at least one widget is placed on the home screen. */
-    public static void requestRefresh(Context context) {
-        if (context == null) return;
-        Context app = context.getApplicationContext();
-        AppWidgetManager mgr = AppWidgetManager.getInstance(app);
-        int[] ids = activeWidgetIds(app, mgr);
-        if (ids.length == 0) return;
-        refreshAsync(app, mgr, ids, null);
-    }
-
     /**
      * Immediately updates the unread badge count on all placed widgets from live in-app
      * {@link BadgeStore} updates without waiting for a network round-trip.

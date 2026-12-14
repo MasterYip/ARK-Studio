@@ -1,0 +1,166 @@
+<!--
+  Copyright (c) 2026 Raymon Yip (MasterYip).
+  SPDX-License-Identifier: AGPL-3.0-only
+-->
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ARK Studio Onboarding Showcase</title>
+  <script>
+    (function () {
+      var p = new URLSearchParams(location.search);
+      var lang = String(p.get("lang") || "zh").toLowerCase().startsWith("zh") ? "zh-CN" : "en";
+      var theme = String(p.get("theme") || "light").toLowerCase() === "dark" ? "dark" : "light";
+      var slide = String(p.get("slide") || "sync");
+      document.documentElement.lang = lang;
+      document.documentElement.setAttribute("data-theme", theme);
+      document.documentElement.style.colorScheme = theme;
+      window.__arkInitialSlide = slide;
+    })();
+  </script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./assets/vendor/three/three.module.min.js"
+      }
+    }
+  </script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html { color-scheme: light; }
+    html[data-theme="dark"] { color-scheme: dark; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent !important;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .showcase-root {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent !important;
+    }
+    .stage-slot {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      pointer-events: none;
+      transform: translate3d(200%, 0, 0);
+      background: transparent !important;
+    }
+    .stage-slot.is-active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: none;
+    }
+    .hero-3d-stage,
+    .agents-visual,
+    .promo-2d-stage,
+    .promo-2d-canvas-wrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      border: 0 !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      background: transparent !important;
+    }
+    .hero-3d-canvas,
+    .agents-3d-canvas,
+    .promo-2d-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: transparent !important;
+    }
+    /* Strip macOS chrome bar so slide 3 floats seamlessly without any outer frame */
+    .promo-board-bar {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div class="showcase-root" id="showcase-root">
+    <div class="stage-slot" data-slide="sync">
+      <div id="hero-3d-stage" class="hero-3d-stage"></div>
+    </div>
+    <div class="stage-slot" data-slide="team">
+      <div id="agents-3d-stage" class="agents-visual"></div>
+    </div>
+    <div class="stage-slot" data-slide="graph">
+      <div id="mind-2d-stage" class="promo-2d-stage"></div>
+    </div>
+    <div class="stage-slot" data-slide="resources">
+      <div id="resources-2d-stage" class="promo-2d-stage"></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var slots = Array.prototype.slice.call(document.querySelectorAll(".stage-slot"));
+      function applyState(state) {
+        if (!state || typeof state !== "object") return;
+        if (state.lang) {
+          var nextLang = String(state.lang).toLowerCase().startsWith("zh") ? "zh-CN" : "en";
+          if (document.documentElement.lang !== nextLang) document.documentElement.lang = nextLang;
+        }
+        if (state.theme) {
+          var nextTheme = String(state.theme).toLowerCase() === "dark" ? "dark" : "light";
+          if (document.documentElement.getAttribute("data-theme") !== nextTheme) {
+            document.documentElement.setAttribute("data-theme", nextTheme);
+          }
+          if (document.documentElement.style.colorScheme !== nextTheme) {
+            document.documentElement.style.colorScheme = nextTheme;
+          }
+        }
+        if (state.slide) {
+          var target = String(state.slide);
+          var prevActive = "";
+          var matched = false;
+          for (var i = 0; i < slots.length; i++) {
+            if (slots[i].classList.contains("is-active")) prevActive = slots[i].getAttribute("data-slide") || "";
+            if (slots[i].getAttribute("data-slide") === target) matched = true;
+          }
+          var resolved = matched ? target : (slots[0] ? slots[0].getAttribute("data-slide") : "");
+          if (resolved !== prevActive) {
+            for (var j = 0; j < slots.length; j++) {
+              slots[j].classList.toggle("is-active", slots[j].getAttribute("data-slide") === resolved);
+            }
+            window.dispatchEvent(new Event("resize"));
+            window.dispatchEvent(new Event("ark-showcase-slide"));
+          }
+        }
+      }
+      applyState({ slide: window.__arkInitialSlide || "sync" });
+      window.__arkApplyShowcaseState = applyState;
+      window.addEventListener("message", function (ev) {
+        if (ev.origin && ev.origin !== location.origin) return;
+        var data = ev.data;
+        if (!data || data.type !== "ark-showcase-state") return;
+        applyState(data);
+      });
+      try {
+        if (window.parent && window.parent !== window) {
+          var parentOrigin = location.origin && location.origin !== "null" ? location.origin : "*";
+          window.parent.postMessage({ type: "ark-showcase-ready" }, parentOrigin);
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <script type="module" src="./assets/js/hero-3d-stage.js"></script>
+  <script type="module" src="./assets/js/promo-shot-player.js"></script>
+  <script type="module" src="./assets/js/promo-pillars-2d.js"></script>
+</body>
+</html>

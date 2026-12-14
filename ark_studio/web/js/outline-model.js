@@ -12,6 +12,15 @@ const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 const ATX_RE = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 const SETEXT_RE = /^ {0,3}(=+|-+)[ \t]*$/;
 const LIST_RE = /^\s*(?:[-*+]|\d+[.)])\s/;
+const EXPLICIT_ANCHOR_RE = /\s*\{#([A-Za-z0-9\p{L}][\w\p{L}\p{N}.-]*)\}\s*$/u;
+
+/** Strip an optional trailing `{#slug}` heading anchor marker, returning `{ text, slug }`. */
+export function stripHeadingAnchor(raw) {
+  const value = String(raw || "");
+  const match = EXPLICIT_ANCHOR_RE.exec(value);
+  if (!match) return { text: value, slug: "" };
+  return { text: value.slice(0, match.index), slug: match[1] };
+}
 
 // Inline Markdown reduced to its text (links, emphasis, code, images).
 export function plainHeading(text) {
@@ -51,13 +60,19 @@ export function markdownHeadings(text) {
     if (open) { fence = open[1]; para = null; continue; }
     const atx = ATX_RE.exec(line);
     if (atx) {
-      out.push({ level: atx[1].length, text: plainHeading(atx[2] || ""), line: i + 1, kind: "heading" });
+      const { text: rawHeading, slug } = stripHeadingAnchor(atx[2] || "");
+      const item = { level: atx[1].length, text: plainHeading(rawHeading), line: i + 1, kind: "heading" };
+      if (slug) item.slug = slug;
+      out.push(item);
       para = null;
       continue;
     }
     const setext = SETEXT_RE.exec(line);
     if (setext && para) {
-      out.push({ level: setext[1][0] === "=" ? 1 : 2, text: plainHeading(para.text), line: para.start, kind: "heading" });
+      const { text: rawHeading, slug } = stripHeadingAnchor(para.text);
+      const item = { level: setext[1][0] === "=" ? 1 : 2, text: plainHeading(rawHeading), line: para.start, kind: "heading" };
+      if (slug) item.slug = slug;
+      out.push(item);
       para = null;
       continue;
     }
@@ -136,14 +151,14 @@ const CODE_OUTLINES = {
 
 /** The outline of a document: Markdown headings or code symbols ([] when unsupported). */
 export function outlineFor(text, { viewer = "", language = "" } = {}) {
-  if (viewer === "markdown" || language === "markdown") return markdownHeadings(text);
+  if (viewer === "markdown" || viewer === "node" || language === "markdown") return markdownHeadings(text);
   const parse = CODE_OUTLINES[language];
   if (!parse) return [];
   return parse(String(text || "").split(/\r?\n/));
 }
 
 export function supportsOutline({ viewer = "", language = "" } = {}) {
-  return viewer === "markdown" || language === "markdown" || Boolean(CODE_OUTLINES[language]);
+  return viewer === "markdown" || viewer === "node" || language === "markdown" || Boolean(CODE_OUTLINES[language]);
 }
 
 /** Stable ids: level, text and the occurrence of that pair (survive edits elsewhere). */

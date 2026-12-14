@@ -19,6 +19,7 @@ package server
 //   POST /api/server/model-accounts/{id}/signout     remove its sign-in
 //   POST /api/server/model-accounts/{id}/login       {mode: device|browser, cols, rows} -> a login terminal
 //   POST /api/server/model-accounts/{id}/models      ask the account's relay for its models again
+//   POST /api/server/model-accounts/{id}/personal    {owner}: make it owner's personal account (T-0586)
 //   POST /api/server/model-accounts/login/{tid}/ticket|kill
 //   GET  /api/server/model-accounts/login/{tid}/ws?ticket=&offset=   the login terminal's WebSocket
 //   GET  /api/project/model-accounts                 the accounts I may use here and the project's defaults
@@ -60,7 +61,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"time"
 
@@ -82,7 +82,7 @@ const (
 )
 
 var (
-	reModelAccount       = pyRe(`^/api/server/model-accounts/(ma_[0-9a-f]{6,20})(?:/(delete|signout|login|models|quota))?$`, false)
+	reModelAccount       = pyRe(`^/api/server/model-accounts/(ma_[0-9a-f]{6,20})(?:/(delete|signout|login|models|quota|personal))?$`, false)
 	reModelAccountLogin  = pyRe(`^/api/server/model-accounts/login/(sh_[0-9a-f]{16})/(ticket|kill)$`, false)
 	reModelAccountSocket = pyRe(`^/api/server/model-accounts/login/(sh_[0-9a-f]{16})/ws$`, false)
 )
@@ -90,7 +90,7 @@ var (
 var modelAccountsGoOnly = []PortedRoute{
 	{"goonly:exact:" + modelAccountsPath, "GET,HEAD,POST"},
 	{"goonly:exact:" + modelAccountsSettingsPath, "POST"},
-	{`goonly:regex:^/api/server/model-accounts/(ma_[0-9a-f]{6,20})(?:/(delete|signout|login|models|quota))?$`, "POST"},
+	{`goonly:regex:^/api/server/model-accounts/(ma_[0-9a-f]{6,20})(?:/(delete|signout|login|models|quota|personal))?$`, "POST"},
 	{`goonly:regex:^/api/server/model-accounts/login/(sh_[0-9a-f]{16})/(ticket|kill)$`, "POST"},
 	{`goonly:regex:^/api/server/model-accounts/login/(sh_[0-9a-f]{16})/ws$`, "GET"},
 	{"goonly:exact:" + projectModelAccountsPath, "GET,HEAD,POST"},
@@ -242,17 +242,32 @@ func (c *reqCtx) defaultSetups(d modelaccounts.Data, usage map[string]*sessions.
 		} else if u := usage[sessions.ServerUsageKey(harness)]; u != nil {
 			rl = u.RateLimits
 		}
-		if rl = modelaccounts.NewestQuotaLimits(rl, modelaccounts.QuotaKey(harness, "")); rl != nil { item.Set("rate_limits", rl) }
-		if harness == modelaccounts.HarnessAntigravity && login.SignedIn() {
-			proxy, direct := serverProxy(d, harness)
-			q := quotaOf(harness, "", "", proxy, direct)
-			item.Set("quota", q)
-			if qo, ok := q.(*pyjson.Object); ok && qo.Value("limits") != nil {
-				item.Set("rate_limits", qo.Value("limits"))
+		if rl = modelaccounts.NewestQuotaLimits(rl, modelaccounts.QuotaKey(harness, "")); rl != nil {
+			item.Set("rate_limits", rl)
+		}
+		hostAcct := modelaccounts.Account{
+			Harness: harness, Method: modelaccounts.MethodSubscription, Host: true,
+			Proxy: modelaccounts.ServerProxy(d, harness),
+		}
+		hostCaps := modelaccounts.QuotaCapabilities(hostAcct)
+		item.Set("quota_capabilities", hostCaps.Public())
+		if hostCaps.CanRefresh && login.SignedIn() {
+			modelaccounts.EnsureAccountQuota(d, hostAcct, "", modelAccountEnv)
+			if q, ok := modelaccounts.CachedQuota(modelaccounts.QuotaKey(harness, "")); ok {
+				cool := modelaccounts.CooldownUntil(modelaccounts.QuotaKey(harness, ""))
+				if qo := modelaccounts.QuotaPublicFor(hostAcct, q, true, nil, cool); qo != nil {
+					item.Set("quota", qo).Set("quota_summary", qo.Value("summary"))
+					if qo.Value("limits") != nil {
+						item.Set("rate_limits", qo.Value("limits"))
+					}
+				}
 			}
 		}
 		item.Set("proxy", modelaccounts.ServerProxy(d, harness)).Set("cooldown_until", cooldownPublic(harness, "")).
 			Set("usage", usagePublic(usage[sessions.ServerUsageKey(harness)]))
+		if a, ok := d.HostAccountOf(harness); ok {
+			item.Set("host_account", a.ID).Set("host_scope", a.EffectiveScope())
+		}
 		if p := byID[harness]; p != nil {
 			auth := objectOf(p.Value("auth"))
 			item.Set("label", p.Value("label")).Set("installed", p.Value("installed")).
@@ -295,26 +310,22 @@ func (c *reqCtx) modelAccountsPayload() (*pyjson.Object, error) {
 				defaults = append(defaults, pid)
 			}
 		}
-		accounts = append(accounts, a.Public().Set("login", login.Public(a)).Set("usage", usagePublic(usage[a.ID])).
-			Set("rate_limits", accountRateLimits(root, a, usage[a.ID])).Set("default_in", defaults).
-			Set("kind", modelaccounts.Kind(a, login)).Set("server_default", d.ServerDefaults[a.Harness] == a.ID).
+		quotaVal, rateLimits, capsObj, summaryVal := accountQuotaPayload(d, a, root, usage[a.ID], login, modelAccountEnv)
+		accounts = append(accounts, a.Public().Set("login", login.Public(a)).Set("signed_in", login.Ready(a)).
+			Set("who", accountWho(a, login)).Set("key_hint", a.APIKeyHint).
+			Set("usage", usagePublic(usage[a.ID])).
+			Set("rate_limits", rateLimits).
+			Set("quota", quotaVal).
+			Set("quota_capabilities", capsObj).
+			Set("quota_summary", summaryVal).
+			Set("default_in", defaults).Set("default_in_count", int64(len(defaults))).
+			Set("kind", modelaccounts.Kind(a, login)).
 			Set("effective_proxy", modelaccounts.EffectiveProxy(d, a)).
 			Set("models_info", modelaccounts.ModelsPublic(a, ml)).Set("problem", problem.Public()).
 			Set("cooldown_until", cooldownPublic(a.Harness, a.ID)))
-		if modelaccounts.HasQuota(a) && login.Ready(a) {
-			proxy := modelaccounts.EffectiveProxy(d, a)
-			q := quotaOf(a.Harness, a.ID, modelaccounts.AccountDir(root, a), proxy, a.Proxy == modelaccounts.ProxyDirect)
-			item := objectOf(accounts[len(accounts)-1])
-			item.Set("quota", q)
-			if qo, ok := q.(*pyjson.Object); ok && qo.Value("limits") != nil {
-				item.Set("rate_limits", qo.Value("limits"))
-			}
-		}
 	}
-	serverDefaults := pyjson.NewObject()
 	harnesses, info := []any{}, []any{}
 	for _, h := range modelaccounts.Harnesses {
-		serverDefaults.Set(h, d.ServerDefaults[h])
 		harnesses = append(harnesses, h)
 		info = append(info, modelaccounts.SpecPublic(h))
 	}
@@ -345,9 +356,9 @@ func (c *reqCtx) modelAccountsPayload() (*pyjson.Object, error) {
 	}
 	return pyjson.NewObject("accounts", accounts, "default_setup", c.defaultSetups(d, usage), "members", members,
 		"projects", projects, "harnesses", harnesses, "harness_info", info, "mode", mode, "platform", runtime.GOOS,
-		"proxy", d.Proxy, "home", pyos.Home(), "server_defaults", serverDefaults,
+		"proxy", d.Proxy, "home", pyos.Home(),
 		"max_accounts", int64(modelaccounts.MaxAccounts), "switching", switchingPublic(d),
-		"project", c.accountsProject(d)), nil
+		"project", c.accountsProject(d), "users", c.usersPublic()), nil
 }
 
 func (c *reqCtx) modelAccountsGet() error {
@@ -407,6 +418,9 @@ func accountFromBody(a modelaccounts.Account, body *pyjson.Object) modelaccounts
 	}
 	if v, ok := body.Get("models"); ok {
 		a.Models = stringsFrom(v)
+	}
+	if b, present := parseBudgetFromBody(body); present {
+		a.Budget = b
 	}
 	return a
 }
@@ -521,6 +535,9 @@ func (c *reqCtx) modelAccountPost(m []string) error {
 		}); err != nil {
 			return modelAccountErr(err)
 		}
+		if changed.BaseURL != a.BaseURL || changed.KeyEnv != a.KeyEnv || changed.KeyKind != a.KeyKind || changed.APIKeyHint != a.APIKeyHint {
+			modelaccounts.ForgetQuota(modelaccounts.QuotaKey(a.Harness, a.ID))
+		}
 		return c.okModelAccount(id)
 	case "delete":
 		if _, err := store.Update(c.ctx, c.actor(), auditModelAccountRemove, accountDetail(a), func(d *modelaccounts.Data) error {
@@ -552,7 +569,13 @@ func (c *reqCtx) modelAccountPost(m []string) error {
 		}
 		c.ok(out.Set("removed", id))
 		return nil
-	case "signout":
+	case "signout", "login":
+		if a.Host {
+			return modelAccountErr(modelaccounts.ErrHostSignIn(a))
+		}
+		if action == "login" {
+			return c.modelAccountLogin(a, body)
+		}
 		c.closeLoginShells(id)
 		if err := modelaccounts.SignOut(root, a); err != nil {
 			return apiErr(500, "Could not remove the sign-in: "+err.Error(), "")
@@ -560,17 +583,16 @@ func (c *reqCtx) modelAccountPost(m []string) error {
 		modelaccounts.NoteProblem(id, nil)
 		c.app.auditModelAccount(c.ctx, auditModelAccountSignout, c.actor(), "", accountDetail(a))
 		return c.okModelAccount(id)
-	case "login":
-		return c.modelAccountLogin(a, body)
+	case "personal":
+		return c.modelAccountToPersonal(a, body)
 	case "models":
 		modelaccounts.RefreshModels(d, a, modelAccountEnv)
 		return c.okModelAccount(id)
 	case "quota":
-		if !modelaccounts.HasQuota(a) {
-			return apiErr(400, "ARK can read the remaining quota of Antigravity sign-ins only.", "MODEL_ACCOUNT_QUOTA")
+		if !modelaccounts.QuotaCapabilities(a).CanRefresh {
+			return apiErr(400, "Quota refresh is not supported for this account.", "MODEL_ACCOUNT_QUOTA")
 		}
-		modelaccounts.RefreshQuota(modelaccounts.QuotaKey(a.Harness, a.ID), modelaccounts.AccountDir(root, a),
-			modelaccounts.EffectiveProxy(d, a), a.Proxy == modelaccounts.ProxyDirect)
+		modelaccounts.RefreshAccountQuota(d, a, root, modelAccountEnv)
 		return c.okModelAccount(id)
 	}
 	return apiErr(404, "Unknown model account action.", "")
@@ -599,17 +621,9 @@ func (c *reqCtx) modelAccountsSettingsPost() error {
 			return modelAccountErr(err)
 		}
 	}
-	if raw, ok := body.Get("defaults"); ok {
-		wanted, ok := raw.(*pyjson.Object)
-		if !ok {
-			return apiErr(400, "defaults must be an object of harness to account id.", "")
-		}
-		if _, err := c.app.modelAccountStore().Update(c.ctx, c.actor(), auditModelAccountDefault,
-			pyjson.NewObject("server", true, "defaults", wanted), func(d *modelaccounts.Data) error {
-				return setServerDefaults(d, wanted)
-			}); err != nil {
-			return modelAccountErr(err)
-		}
+	if _, ok := body.Get("defaults"); ok {
+		return apiErr(400, "There is no server-wide default account any more: set a project default, or each member their personal default.",
+			"MODEL_ACCOUNT_SERVER_DEFAULT")
 	}
 	for _, item := range []struct {
 		key   string
@@ -627,6 +641,11 @@ func (c *reqCtx) modelAccountsSettingsPost() error {
 		if _, err := c.app.modelAccountStore().Update(c.ctx, c.actor(), auditModelAccountSettings,
 			pyjson.NewObject(item.key, wanted), func(d *modelaccounts.Data) error { return apply(d, wanted) }); err != nil {
 			return modelAccountErr(err)
+		}
+	}
+	if raw, ok := body.Get("host_accounts"); ok {
+		if err := c.applyHostAccounts(raw); err != nil {
+			return err
 		}
 	}
 	if raw, ok := body.Get("refresh_quota"); ok {
@@ -666,32 +685,6 @@ func (c *reqCtx) accountsProject(d modelaccounts.Data) any {
 		}
 	}
 	return pyjson.NewObject("id", p.ID(), "name", name, "defaults", defaults)
-}
-
-// setServerDefaults applies {harness: id | "" | "server"} to the
-// server-wide defaults ("" and "server": the server's own setup).
-func setServerDefaults(d *modelaccounts.Data, wanted *pyjson.Object) error {
-	for _, h := range wanted.Keys() {
-		if !modelaccounts.Supports(h) {
-			return &modelaccounts.Error{Message: "This agent has no model accounts.", Status: 400, Code: "MODEL_ACCOUNT_HARNESS"}
-		}
-		id := strings.TrimSpace(pyjson.Str(orEmpty(wanted.Value(h))))
-		if id == "" || id == modelaccounts.AccountServer {
-			delete(d.ServerDefaults, h)
-			continue
-		}
-		if a, ok := d.Find(id); !ok || a.Harness != h || a.EffectiveScope() == modelaccounts.ScopePersonal {
-			return &modelaccounts.Error{Message: "That account cannot be the default.", Status: 400, Code: "MODEL_ACCOUNT_DEFAULT"}
-		}
-		if d.ServerDefaults == nil {
-			d.ServerDefaults = map[string]string{}
-		}
-		d.ServerDefaults[h] = id
-	}
-	if len(d.ServerDefaults) == 0 {
-		d.ServerDefaults = nil
-	}
-	return nil
 }
 
 // ---------------------------------------------------------------- login terminal
@@ -906,9 +899,13 @@ func (c *reqCtx) modelAccountLaunch(actor, platform, id string, isolated bool) (
 		return nil, &modelaccounts.Error{Message: a.Label + " is an account for " + a.Harness + ", not " + platform + ".",
 			Status: 400, Code: "MODEL_ACCOUNT_PLATFORM"}
 	}
-	if !modelaccounts.AllowedFor(a, c.personalOwnerID(actor), actor, c.projectIDForAccounts(), c.app.orgAdmin(c.ctx, actor), c.app.Auth() == nil) {
+	if !d.AllowedFor(a, c.personalOwnerID(actor), actor, c.projectIDForAccounts(), c.app.orgAdmin(c.ctx, actor), c.app.Auth() == nil) {
 		return nil, &modelaccounts.Error{Message: "You may not use the model account " + a.Label + " in this project.",
 			Status: 403, Code: "MODEL_ACCOUNT_FORBIDDEN"}
+	}
+	if !c.projectHarnessEnabled(platform) && a.EffectiveScope() != modelaccounts.ScopePersonal {
+		return nil, &modelaccounts.Error{Message: "This agent is disabled in project settings; only your personal model accounts may be used.",
+			Status: 403, Code: "MODEL_ACCOUNT_PERSONAL_REQUIRED"}
 	}
 	// Personal accounts may only use their sealed key.  A legacy row that still
 	// names a server environment variable must never reach ResolveAPIKey /
@@ -939,10 +936,54 @@ func (c *reqCtx) modelAccountOptions(actor, platform string) ([]any, string) {
 	if got, err := c.app.sessionLinuxFor(c.ctx, actor); err == nil && got.Account != "" {
 		isolated = true
 	}
+	projectEnabled := c.projectHarnessEnabled(platform)
 	root := modelaccounts.Root()
+	usable := c.usableAccounts(d, actor, c.projectIDForAccounts(), platform)
+	var usage map[string]*sessions.AccountUsage
+	for _, a := range usable {
+		if a.Budget != nil && a.Budget.LimitTokens > 0 {
+			if c.app.Sessions != nil {
+				usage = c.app.Sessions.AccountUsage()
+			}
+			break
+		}
+	}
 	out := []any{}
-	for _, a := range c.usableAccounts(d, actor, c.projectIDForAccounts(), platform) {
-		out = append(out, a.Option(modelaccounts.LoginOf(root, a, modelAccountEnv), isolated))
+	firstReadyPersonal := ""
+	readyPersonal := map[string]bool{}
+	for _, a := range usable {
+		isPersonal := a.EffectiveScope() == modelaccounts.ScopePersonal
+		if !projectEnabled && !isPersonal {
+			continue
+		}
+		var login modelaccounts.Login
+		if isPersonal {
+			login = personalAccountLogin(root, a)
+		} else {
+			login = modelaccounts.LoginOf(root, a, modelAccountEnv)
+		}
+		opt := a.Option(login, isolated)
+		if a.Budget != nil && a.Budget.LimitTokens > 0 {
+			var daily, monthly, total int64
+			if u := usage[a.ID]; u != nil {
+				daily, monthly, total = u.DailyTokens, u.MonthlyTokens, u.Total
+			}
+			modelaccounts.AttachOptionBudget(opt, a, daily, monthly, total)
+		}
+		out = append(out, opt)
+		if isPersonal && pyjson.Truthy(opt.Value("ready")) {
+			readyPersonal[a.ID] = true
+			if firstReadyPersonal == "" {
+				firstReadyPersonal = a.ID
+			}
+		}
+	}
+	if !projectEnabled {
+		def := d.PersonalDefault(c.personalOwnerID(actor), platform)
+		if !readyPersonal[def] {
+			def = firstReadyPersonal
+		}
+		return out, def
 	}
 	return out, c.modelAccountDefault(actor, platform)
 }
@@ -955,57 +996,6 @@ func (c *reqCtx) modelAccountUsed(actor, sessionID, accountID, platform string) 
 
 // ---------------------------------------------------------------- project
 
-func (c *reqCtx) projectModelAccountsPayload() (*pyjson.Object, error) {
-	p, err := c.require("read")
-	if err != nil {
-		return nil, err
-	}
-	d, err := c.app.modelAccountStore().Load(c.ctx)
-	if err != nil {
-		return nil, err
-	}
-	canEdit := c.refuseArchivedWrite(p, "write") == nil && c.projectCapsFor(p.ID()).ManageProject
-	isolated := false
-	if got, err := c.app.sessionLinuxFor(c.ctx, c.actor()); err == nil && got.Account != "" {
-		isolated = true
-	}
-	root := modelaccounts.Root()
-	accounts := []any{}
-	for _, a := range c.usableAccounts(d, c.actor(), p.ID(), "") {
-		accounts = append(accounts, a.Option(modelaccounts.LoginOf(root, a, modelAccountEnv), isolated))
-	}
-	// Defaults a project manager may choose from: the accounts open to the
-	// project, whoever uses them.
-	choices := []any{}
-	if canEdit {
-		for _, a := range d.Accounts {
-			if modelaccounts.Allowed(a, "", p.ID(), true, false) {
-				choices = append(choices, pyjson.NewObject("id", a.ID, "label", a.Label, "harness", a.Harness, "method", a.Method))
-			}
-		}
-	}
-	defaults := pyjson.NewObject()
-	keys := []string{}
-	for h := range d.Defaults[p.ID()] {
-		keys = append(keys, h)
-	}
-	sort.Strings(keys)
-	for _, h := range keys {
-		defaults.Set(h, d.Defaults[p.ID()][h])
-	}
-	// The server-wide default a project without its own follows.
-	serverDefaults := pyjson.NewObject()
-	for _, h := range modelaccounts.Harnesses {
-		label := ""
-		if a, ok := d.Find(d.ServerDefaults[h]); ok {
-			label = a.Label
-		}
-		serverDefaults.Set(h, pyjson.NewObject("id", d.ServerDefaults[h], "label", label))
-	}
-	return pyjson.NewObject("accounts", accounts, "choices", choices, "defaults", defaults,
-		"server_defaults", serverDefaults, "can_edit", canEdit, "isolated", isolated), nil
-}
-
 func (c *reqCtx) projectModelAccountsGet() error {
 	out, err := c.projectModelAccountsPayload()
 	if err != nil {
@@ -1016,8 +1006,8 @@ func (c *reqCtx) projectModelAccountsGet() error {
 }
 
 func (c *reqCtx) projectModelAccountsPost() error {
-	if c.token != nil || c.agentToken() != "" || c.taskReadSession() != nil {
-		return apiErr(403, "Agent and task tokens cannot change the project's model accounts.", "AGENT_TOKEN_FORBIDDEN")
+	if err := c.rejectProjectAccountTokens(); err != nil {
+		return err
 	}
 	p, err := c.requireManage()
 	if err != nil {
@@ -1028,12 +1018,28 @@ func (c *reqCtx) projectModelAccountsPost() error {
 		body = pyjson.NewObject()
 	}
 	wanted, ok := body.Value("defaults").(*pyjson.Object)
-	if !ok {
+	rawAccounts, hasAccounts := body.Get("accounts")
+	if !hasAccounts {
+		rawAccounts, hasAccounts = body.Get("project_accounts")
+	}
+	if !ok && (body.Value("defaults") != nil || !hasAccounts) {
 		return apiErr(400, "defaults must be an object of harness to account id.", "")
 	}
+	if wanted == nil {
+		wanted = pyjson.NewObject()
+	}
 	pid := p.ID()
+	detail := pyjson.NewObject("project", pid, "defaults", wanted)
+	if hasAccounts {
+		detail.Set("accounts", rawAccounts)
+	}
 	if _, err := c.app.modelAccountStore().Update(c.ctx, c.actor(), auditModelAccountDefault,
-		pyjson.NewObject("project", pid, "defaults", wanted), func(d *modelaccounts.Data) error {
+		detail, func(d *modelaccounts.Data) error {
+			if hasAccounts { // the server accounts added to the project (D-0391)
+				if err := c.applyProjectAccounts(d, pid, rawAccounts); err != nil {
+					return err
+				}
+			}
 			if d.Defaults == nil {
 				d.Defaults = map[string]map[string]string{}
 			}
@@ -1051,11 +1057,16 @@ func (c *reqCtx) projectModelAccountsPost() error {
 					continue
 				}
 				if id == modelaccounts.AccountServer {
-					byHarness[h] = id
-					continue
+					// A sign-in harness: its host entry (D-0390).
+					if a, ok := d.HostAccountOf(h); ok && modelaccounts.HostHarness(h) {
+						id = a.ID
+					} else {
+						byHarness[h] = id
+						continue
+					}
 				}
 				a, ok := d.Find(id)
-				if !ok || a.Harness != h || !modelaccounts.Allowed(a, "", pid, true, false) {
+				if !ok || a.Harness != h || !d.AllowedFor(a, "", "", pid, true, false) {
 					return &modelaccounts.Error{Message: "That account cannot be this project's default.", Status: 400, Code: "MODEL_ACCOUNT_DEFAULT"}
 				}
 				byHarness[h] = id

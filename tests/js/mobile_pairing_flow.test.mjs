@@ -24,7 +24,7 @@ async function loadPureModule(rel) {
   return mod.namespace;
 }
 
-test("(a) mobilePanel & profile.js never jump to Admin › Cloudflare tunnel", async () => {
+test("(a) Personal › Mobile tunnel section is read-only with Admin quick jump; profile.js opens Mobile", async () => {
   const [settingsSrc, profileSrc] = await Promise.all([
     readWeb("js/views/settings.js"),
     readWeb("js/profile.js"),
@@ -36,8 +36,10 @@ test("(a) mobilePanel & profile.js never jump to Admin › Cloudflare tunnel", a
   assert.ok(mobileStart > 0 && tunnelSectionStart > mobileStart, "located mobilePanel block");
   const mobileBlock = settingsSrc.slice(mobileStart, tunnelSectionStart);
 
-  assert.doesNotMatch(mobileBlock, /selectTab\(\s*["']tunnel["']\s*\)/, "mobilePanel never jumps to tunnel tab");
-  assert.doesNotMatch(mobileBlock, /data-mobile-open-tunnel/, "mobilePanel has no button jumping to tunnel settings");
+  // T-0594 (F-05): Personal › Mobile never directly mutates server-wide Cloudflare Tunnel;
+  // it shows read-only status summary + Admin quick jump to Admin › Remote access › Cloudflare tunnel.
+  assert.doesNotMatch(mobileBlock, /api\.setMobileTunnel\(/, "mobilePanel must not mutate server-wide tunnel directly");
+  assert.match(mobileBlock, /data-mobile-open-tunnel/, "mobilePanel provides Admin quick jump button");
 
   // Extract goToMobile from profile.js
   const goStart = profileSrc.indexOf("async function goToMobile(");
@@ -49,15 +51,17 @@ test("(a) mobilePanel & profile.js never jump to Admin › Cloudflare tunnel", a
   assert.match(goBody, /openSettingsTab\(\s*ctx,\s*["']mobile["'],\s*["']personal["']\s*\)/, "goToMobile opens Personal › Mobile");
 });
 
-test("(b) Simple mode hides tunnel tab and never renders an empty Admin scope", () => {
-  assert.equal(SIMPLE_SETTINGS_TAB_IDS.has("tunnel"), false);
+test("(b) Simple mode hides Admin scope; Full mode consolidates tunnel under Admin › Remote access", () => {
+  assert.equal(SIMPLE_SETTINGS_TAB_IDS.has("remoteAccess"), false);
   assert.equal(SIMPLE_SETTINGS_TAB_IDS.has("mobile"), true);
-  assert.equal(isTabVisibleInMode("tunnel", true), false);
-  assert.equal(isTabVisibleInMode("tunnel", false), true);
+  assert.equal(isTabVisibleInMode("remoteAccess", true), false);
+  assert.equal(isTabVisibleInMode("remoteAccess", false), true);
 
-  // Full mode keeps tunnel under admin scope for advanced named-tunnel management.
-  const tunnelTab = SETTINGS_TABS.find((tab) => tab.id === "tunnel");
-  assert.equal(tunnelTab?.scope, "admin");
+  // Full mode consolidates Cloudflare Tunnel inside Admin › Remote access.
+  const raTab = SETTINGS_TABS.find((tab) => tab.id === "remoteAccess");
+  assert.equal(raTab?.scope, "admin");
+  assert.ok(raTab?.sections.includes("tunnel"), "remoteAccess tab includes tunnel section");
+  assert.equal(SETTINGS_TABS.find((tab) => tab.id === "tunnel"), undefined, "duplicate standalone tunnel tab removed");
 
   // Simple mode has zero admin tabs, so visibleScopes must omit admin even in local mode.
   const simpleAdminTabs = SETTINGS_TABS.filter((tab) => tab.scope === "admin" && isTabVisibleInMode(tab.id, true));
@@ -67,10 +71,11 @@ test("(b) Simple mode hides tunnel tab and never renders an empty Admin scope", 
   assert.deepEqual(visibleScopes({ hasProject: true, orgAdmin: true, simpleMode: false, local: true }), ["personal", "project", "admin", "device"]);
 });
 
-test("(c) mobilePanel implements the 4-step self-contained flow, inline confirmation, and leak-free polling", async () => {
-  const [settingsSrc, tunnelPanelSrc, model] = await Promise.all([
+test("(c) mobilePanel implements read-only tunnel summary, install/QR/confirm steps, and leak-free polling", async () => {
+  const [settingsSrc, tunnelPanelSrc, remoteAccessSrc, model] = await Promise.all([
     readWeb("js/views/settings.js"),
     readWeb("js/views/mobile-tunnel-panel.js"),
+    readWeb("js/views/remote-access-panel.js"),
     loadPureModule("js/mobile-tunnel-model.js"),
   ]);
 
@@ -78,7 +83,7 @@ test("(c) mobilePanel implements the 4-step self-contained flow, inline confirma
   const tunnelSectionStart = settingsSrc.indexOf("const tunnelElsewhere =", mobileStart);
   const mobileBlock = settingsSrc.slice(mobileStart, tunnelSectionStart);
 
-  // 1. No isOrgAdmin gate around api.mobileTunnel() in loadMobile
+  // 1. No isOrgAdmin gate around api.mobileTunnel() in loadMobile (read-only status)
   const loadStart = mobileBlock.indexOf("async function loadMobile()");
   const loadEnd = mobileBlock.indexOf("\n  }\n", loadStart);
   const loadBody = mobileBlock.slice(loadStart, loadEnd);
@@ -86,11 +91,10 @@ test("(c) mobilePanel implements the 4-step self-contained flow, inline confirma
   assert.doesNotMatch(loadBody, /isOrgAdmin/, "loadMobile does not gate api.mobileTunnel on isOrgAdmin");
   assert.match(loadBody, /api\.pendingClaims\(\)/, "loadMobile loads pending pairing claims");
 
-  // 2. Step 1 inline tunnel enable + retry + progress + auto reload -> maybeAutoPair
+  // 2. Step 1 read-only tunnel summary + Admin quick jump + auto reload when tunnel becomes running
   assert.match(mobileBlock, /"data-mobile-step":\s*"tunnel"/);
-  assert.match(mobileBlock, /"data-mobile-enable-tunnel":\s*"1"/);
-  assert.match(mobileBlock, /api\.setMobileTunnel\(/);
-  assert.match(mobileBlock, /restart:\s*true/, "retry sends restart: true when tunnel was already enabled");
+  assert.match(mobileBlock, /"data-mobile-open-tunnel":\s*"1"/);
+  assert.doesNotMatch(mobileBlock, /api\.setMobileTunnel\(/, "Personal › Mobile does not mutate server tunnel");
   assert.match(mobileBlock, /nextTunnel\?\.state === "running"/, "detects tunnel reaching running state");
   assert.match(mobileBlock, /api\.connectionInfo\(\)/, "reloads connection info once tunnel is running");
   assert.match(mobileBlock, /maybeAutoPair\(\)/, "triggers auto QR generation when ready");
@@ -127,14 +131,16 @@ test("(c) mobilePanel implements the 4-step self-contained flow, inline confirma
   assert.match(confirmBody, /api\.pairings\(\)/, "approving immediately refreshes paired devices list");
   assert.match(confirmBody, /renderMobilePairs\(\)/, "approving re-renders paired devices list");
 
-  // 6. Polling stops when leaving mobile tab or unmounting, and tunnelPanel does not duplicate polling
+  // 6. Polling stops when leaving mobile/remoteAccess tabs or unmounting
   assert.match(mobileBlock, /function isMobileTabActive\(\)[\s\S]*?page\.isConnected[\s\S]*?activeTab === tabOfSection\("mobile"\)/);
   assert.match(mobileBlock, /function stopMobilePolling\(\)/);
   assert.match(settingsSrc, /if \(activeTab === tabOfSection\("mobile"\)\)[\s\S]*?else\s*\{\s*stopMobilePolling\(\);/);
-  assert.match(settingsSrc, /isActive:\s*\(\)\s*=>\s*activeTab === tabOfSection\("tunnel"\)/);
-  assert.match(settingsSrc, /else tunnelPanel\.stop\(\);/);
+  assert.match(settingsSrc, /isActive:\s*\(\)\s*=>\s*page\.isConnected && activeTab === tabOfSection\("tunnel"\)/);
+  assert.match(settingsSrc, /remoteAccessCtrl\?\.stop\(\);/);
+  assert.match(settingsSrc, /tunnelPanel\.stop\(\);/);
   assert.match(tunnelPanelSrc, /if \(!el\.isConnected \|\| !isActive\(\)\) return;/);
-  assert.match(tunnelPanelSrc, /return \{ el, refresh, stop \};/);
+  assert.match(remoteAccessSrc, /if \(!el\.isConnected \|\| !isActive\(\)\) return;/);
+  assert.match(remoteAccessSrc, /return \{ el, refresh, stop \};/);
 
   // 7. Pure model confirms Step 1 skip on running / remote / LAN
   const lan = { mode: "lan", loopback_only: false, public_url: null, pairing_auto: true };

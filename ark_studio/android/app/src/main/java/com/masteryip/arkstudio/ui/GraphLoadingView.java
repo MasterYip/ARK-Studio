@@ -27,15 +27,19 @@ import com.masteryip.arkstudio.R;
  * Renders a subtle pulsing graph constellation silhouette behind a floating pill card
  * so the transition into the live canvas never flashes an unstyled box or blank sheet.
  */
-public final class GraphLoadingView extends FrameLayout {
+public final class GraphLoadingView extends FrameLayout implements Runnable, View.OnClickListener {
     private final SkeletonBackdrop backdrop;
     private final TextView titleView;
     private final TextView hintView;
+    private final TextView retryView;
+    private Runnable retryAction;
+    private int stage;
     private boolean dismissed;
 
     public GraphLoadingView(Context c, CharSequence title, CharSequence hint) {
         super(c);
-        setBackgroundColor(Ui.bg(c));
+        setBackgroundColor(Ui.isDark(c) ? 0xFF0F141C : 0xFFF6F7F9);
+        setElevation(Ui.dp(c, 4));
         setClickable(true);
 
         backdrop = new SkeletonBackdrop(c);
@@ -63,12 +67,60 @@ public final class GraphLoadingView extends FrameLayout {
         hintView.setVisibility(hint != null && hint.length() > 0 ? VISIBLE : GONE);
         copy.addView(hintView, Ui.margins(c, Ui.WRAP, Ui.WRAP, 0, 2, 0, 0));
 
+        retryView = Ui.mediumLabel(c, c.getString(R.string.graph_loading_slow_hint),
+                11.5f, Ui.accent(c));
+        retryView.setSingleLine(true);
+        retryView.setBackground(Ui.rounded(Ui.accentSoft(c), 0, c, 999));
+        retryView.setPadding(Ui.dp(c, 10), Ui.dp(c, 4), Ui.dp(c, 10), Ui.dp(c, 4));
+        retryView.setVisibility(GONE);
+        Ui.clickable(retryView, this);
+        copy.addView(retryView, Ui.margins(c, Ui.WRAP, Ui.WRAP, 0, 6, 0, 0));
+
         pill.addView(copy, Ui.lp(Ui.WRAP, Ui.WRAP));
 
         LayoutParams cardLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER);
         int margin = Ui.dp(c, 24);
         cardLp.setMargins(margin, margin, margin, margin);
         addView(pill, cardLp);
+        scheduleStage();
+    }
+
+    public GraphLoadingView withRetry(Runnable action) {
+        this.retryAction = action;
+        return this;
+    }
+
+    private void scheduleStage() {
+        removeCallbacks(this);
+        stage = 0;
+        postDelayed(this, 1200L);
+    }
+
+    @Override
+    public void run() {
+        if (dismissed || getVisibility() != VISIBLE) return;
+        if (stage == 0) {
+            stage = 1;
+            hintView.setText(R.string.graph_loading_stage_canvas);
+            hintView.setVisibility(VISIBLE);
+            postDelayed(this, 1800L);
+        } else if (retryAction != null) {
+            retryView.setVisibility(VISIBLE);
+        } else {
+            hintView.setText(R.string.graph_loading_slow_hint);
+            hintView.setVisibility(VISIBLE);
+        }
+    }
+
+    @Override
+    public void onClick(View v) {
+        if (retryAction != null) {
+            retryView.setVisibility(GONE);
+            hintView.setText(R.string.graph_loading_stage_canvas);
+            hintView.setVisibility(VISIBLE);
+            retryAction.run();
+            scheduleStage();
+        }
     }
 
     public void setStatus(CharSequence title, CharSequence hint) {
@@ -85,6 +137,7 @@ public final class GraphLoadingView extends FrameLayout {
     public void dismiss(Runnable onGone) {
         if (dismissed) return;
         dismissed = true;
+        removeCallbacks(this);
         backdrop.stop();
         animate().alpha(0f).setDuration(120).withEndAction(() -> {
             setVisibility(GONE);
@@ -94,6 +147,7 @@ public final class GraphLoadingView extends FrameLayout {
 
     @Override
     protected void onDetachedFromWindow() {
+        removeCallbacks(this);
         backdrop.stop();
         super.onDetachedFromWindow();
     }

@@ -404,7 +404,7 @@ final class GlobalBoardView {
                             ? () -> SimpleFeedPage.openSessionDirectly(a, entry.id, entry.name, it.id, it.title)
                             : () -> a.openProjectDestination(entry.id, entry.name,
                                     RunActivity.intent(a, it.id, it.title));
-                    Ui.clickable(row, v -> openRun.run());
+                    Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(openRun));
                     try {
                         JSONObject stub = new JSONObject()
                                 .put("id", it.id)
@@ -442,7 +442,7 @@ final class GlobalBoardView {
                             : ShellActivity.intent(a, ShellActivity.TAB_GPU);
                     a.openProjectDestination(entry.id, entry.name, dest);
                 };
-                Ui.clickable(row, v -> openJob.run());
+                Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(openJob));
                 ActionSheet.bindLongPress(row, () -> {
                     ActionSheet.Builder sheet = ActionSheet.with(a)
                             .pill(entry.name, Ui.accent(a), Ui.accentSoft(a), false)

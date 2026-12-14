@@ -376,3 +376,67 @@ test("summary merges drop archived marks the server no longer sends", () => {
   assert.deepEqual(m.withArchivedFlag(list, "p", false), [{ id: "p" }, { id: "q" }]);
   assert.deepEqual(m.withArchivedFlag(list, "q", true), [{ id: "p", archived: true }, { id: "q", archived: true }]);
 });
+
+test("reviewBadge, withReviewBadge, withSessionUnread and refreshedProjectRows track session unread counts (T-0637)", async () => {
+  assert.deepEqual(
+    m.reviewBadge({ review_new: 3, review_total: 5, session_waiting: 1, session_error: 1, session_unread: 2 }),
+    { fresh: 3, total: 5, sessionWaiting: 1, sessionError: 1, sessionUnread: 2 },
+  );
+  assert.deepEqual(
+    m.reviewBadge({ review_new: 1, review_total: 2 }),
+    { fresh: 1, total: 2, sessionWaiting: 0, sessionError: 0, sessionUnread: 0 },
+  );
+
+  // withReviewBadge updates session breakdown when server sends it and preserves it when omitted.
+  const base = [
+    P("a", { review_new: 3, review_total: 5, session_waiting: 1, session_error: 1, session_unread: 2 }),
+    P("b", { review_new: 0, review_total: 0, session_waiting: 0, session_error: 0, session_unread: 0 }),
+  ];
+  const afterNeedsSeen = m.withReviewBadge(base, "a", {
+    review_new: 2, review_total: 5, session_waiting: 1, session_error: 1, session_unread: 2,
+  });
+  assert.deepEqual(m.reviewBadge(afterNeedsSeen[0]), { fresh: 2, total: 5, sessionWaiting: 1, sessionError: 1, sessionUnread: 2 });
+  const afterLegacySeen = m.withReviewBadge(base, "a", { review_new: 2, review_total: 5 });
+  assert.equal(afterLegacySeen[0].session_unread, 2, "legacy response without session_* preserves known session counts");
+
+  // withSessionUnread applies delta while preserving non-session review counts (1 fresh, 3 total).
+  const oneSeen = m.withSessionUnread(base, "a", { waiting: 1, errors: 0, done: 0 });
+  assert.deepEqual(m.reviewBadge(oneSeen[0]), { fresh: 2, total: 4, sessionWaiting: 1, sessionError: 0, sessionUnread: 1 });
+  assert.equal(oneSeen[1], base[1]);
+
+  // Marking the last waiting session seen drops session unread to 0, leaving non-session reviews (1 fresh / 3 total).
+  const allSeen = m.withSessionUnread(oneSeen, "a", { waiting: 0, errors: 0, done: 0 });
+  assert.deepEqual(m.reviewBadge(allSeen[0]), { fresh: 1, total: 3, sessionWaiting: 0, sessionError: 0, sessionUnread: 0 });
+
+  // No-op when counts are unchanged returns the same array reference.
+  assert.equal(m.withSessionUnread(allSeen, "a", { waiting: 0, errors: 0, done: 0 }), allSeen);
+
+  // Project with 0 review units: new waiting session raises badge 0 -> 1, then mark-seen drops back to 0.
+  const zeroRaised = m.withSessionUnread(base, "b", { waiting: 1, errors: 0, done: 0 });
+  assert.deepEqual(m.reviewBadge(zeroRaised[1]), { fresh: 1, total: 1, sessionWaiting: 1, sessionError: 0, sessionUnread: 1 });
+  const zeroCleared = m.withSessionUnread(zeroRaised, "b", { waiting: 0, errors: 0, done: 0 });
+  assert.deepEqual(m.reviewBadge(zeroCleared[1]), { fresh: 0, total: 0, sessionWaiting: 0, sessionError: 0, sessionUnread: 0 });
+
+  // refreshedProjectRows detects session breakdown changes even when total stays identical.
+  const swapOutcome = m.withSessionUnread(zeroRaised, "b", { waiting: 0, errors: 1, done: 0 });
+  assert.ok(m.refreshedProjectRows(zeroRaised, swapOutcome), "waiting -> error breakdown change triggers redraw");
+  assert.equal(m.refreshedProjectRows(zeroRaised, zeroRaised.map((p) => ({ ...p }))), null);
+
+  // withKnownActivity preserves session_* fields across bootstrap merges.
+  const prevWithActivity = [P("a", { my_activity: 2, review_new: 2, review_total: 2, session_waiting: 1, session_error: 1, session_unread: 2 })];
+  const merged = m.withKnownActivity([P("a")], prevWithActivity);
+  assert.deepEqual(m.reviewBadge(merged[0]), { fresh: 2, total: 2, sessionWaiting: 1, sessionError: 1, sessionUnread: 2 });
+
+  // Wiring check: app.js syncs SESSION_NOTICES -> withSessionUnread, and i18n keys exist in both locales.
+  const app = await readFile(new URL("app.js", web), "utf8");
+  assert.match(app, /withSessionUnread\(S\.projects,\s*detail\.project,/);
+  for (const key of [
+    "project.picker.review_session_waiting",
+    "project.picker.review_session_error",
+    "project.picker.review_session_both",
+    "project.picker.review_title_with_detail",
+  ]) {
+    assert.ok(zh(key, { n: 1, waiting: 1, errors: 1, base: "b", detail: "d" }).length > 0);
+    assert.ok(en(key, { n: 1, waiting: 1, errors: 1, base: "b", detail: "d" }).length > 0);
+  }
+});

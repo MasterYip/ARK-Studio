@@ -3,6 +3,8 @@
 package sessions
 
 import (
+	"strings"
+
 	"arkstudio/go/internal/compat/pyos"
 	"arkstudio/go/internal/providers"
 )
@@ -56,4 +58,20 @@ func codexJSONArgv(argv []string) []string {
 		}
 	}
 	return insertAt(append([]string(nil), argv...), at+1, "--json")
+}
+
+// opencodeJSONArgv makes `opencode run` print its NDJSON event stream on
+// stdout, which the transcript maps to messages, reasoning, tools and usage.
+// Without it OpenCode writes human progress and tool output to stderr.
+func opencodeJSONArgv(argv []string) []string {
+	at := indexOf(argv, "run")
+	if at < 0 {
+		return argv
+	}
+	for _, a := range argv {
+		if a == "--format" || strings.HasPrefix(a, "--format=") {
+			return argv
+		}
+	}
+	return insertAt(append([]string(nil), argv...), at+1, "--format", "json")
 }

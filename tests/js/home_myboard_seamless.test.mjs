@@ -209,12 +209,14 @@ test("HOME_WIDGET_REGISTRY, variant persistence, normalizePulse, buildCurvePath 
   assert.equal(tightTicks.scaleMax, 70_000_000);
   assert.deepEqual(tightTicks.ticks.map((tk) => tk.label), ["0", "35M", "70M"]);
 
-  assert.deepEqual(CURVE_WINDOWS, ["1h", "6h", "24h", "7d", "30d"]);
+  assert.deepEqual(CURVE_WINDOWS, ["1h", "6h", "24h", "3d", "7d", "30d"]);
   assert.equal(normalizeCurveWindow("15m"), "1h");
   assert.equal(normalizeCurveWindow(15), "1h");
   assert.equal(normalizeCurveWindow("1h"), "1h");
   assert.equal(normalizeCurveWindow("6h"), "6h");
   assert.equal(normalizeCurveWindow("24h"), "24h");
+  assert.equal(normalizeCurveWindow("3d"), "3d");
+  assert.equal(normalizeCurveWindow(4320), "3d");
   assert.equal(normalizeCurveWindow("7d"), "7d");
   assert.equal(normalizeCurveWindow(10080), "7d");
   assert.equal(normalizeCurveWindow("30d"), "30d");
@@ -224,6 +226,7 @@ test("HOME_WIDGET_REGISTRY, variant persistence, normalizePulse, buildCurvePath 
   assert.deepEqual(curveXAxisTicks("1h").map((x) => x.label), ["-1h", "-30m", "now"]);
   assert.deepEqual(curveXAxisTicks("6h").map((x) => x.label), ["-6h", "-3h", "now"]);
   assert.deepEqual(curveXAxisTicks("24h", { nowLabel: "现在" }).map((x) => x.label), ["-24h", "-12h", "现在"]);
+  assert.deepEqual(curveXAxisTicks("3d").map((x) => x.label), ["-3d", "-1.5d", "now"]);
   assert.deepEqual(curveXAxisTicks("7d").map((x) => x.label), ["-7d", "-3.5d", "now"]);
   assert.deepEqual(curveXAxisTicks("30d", "zh").map((x) => x.label), ["-30d", "-15d", "现在"]);
 
@@ -234,6 +237,8 @@ test("HOME_WIDGET_REGISTRY, variant persistence, normalizePulse, buildCurvePath 
   assert.equal(mem.get("ark.home.curveWindow"), "30d");
   assert.equal(EN["home.widget.curve_window.15m"], undefined);
   assert.equal(ZH["home.widget.curve_window.15m"], undefined);
+  assert.equal(EN["home.widget.curve_window.3d"], "3 days");
+  assert.equal(ZH["home.widget.curve_window.3d"], "3 天");
   assert.equal(EN["home.widget.curve_window.7d"], "7 days");
   assert.equal(ZH["home.widget.curve_window.7d"], "7 天");
   assert.equal(EN["home.widget.curve_window.30d"], "30 days");
@@ -354,12 +359,13 @@ test("T-0335 loadCurveSmooth / saveCurveSmooth persistence & i18n keys", () => {
 test("T-0332 high-res CURVE_WINDOW_META, 5-tick desktop X-axis, dot decluttering, hover math, and swimlane downsampling", () => {
   assert.deepEqual(
     Object.fromEntries(CURVE_WINDOWS.map((w) => [w, [CURVE_WINDOW_META[w].bucketMin, CURVE_WINDOW_META[w].bucketCount]])),
-    { "1h": [1, 60], "6h": [5, 72], "24h": [15, 96], "7d": [120, 84], "30d": [360, 120] },
+    { "1h": [1, 60], "6h": [5, 72], "24h": [15, 96], "3d": [60, 72], "7d": [120, 84], "30d": [360, 120] },
   );
-  // Desktop 5-tick vs compact 3-tick X-axis.
+  // Desktop 5-tick (4-tick 24h spacing for 3d) vs compact 3-tick X-axis.
   assert.deepEqual(curveXAxisTicks("1h", { compact: false }).map((x) => x.label), ["-1h", "-45m", "-30m", "-15m", "now"]);
   assert.deepEqual(curveXAxisTicks("6h", { compact: false }).map((x) => x.label), ["-6h", "-4.5h", "-3h", "-1.5h", "now"]);
   assert.deepEqual(curveXAxisTicks("24h", { compact: false, nowLabel: "现在" }).map((x) => x.label), ["-24h", "-18h", "-12h", "-6h", "现在"]);
+  assert.deepEqual(curveXAxisTicks("3d", { compact: false, nowLabel: "现在" }).map((x) => x.label), ["-3d", "-2d", "-1d", "现在"]);
   assert.equal(curveXAxisTicks("7d", { compact: false }).length, 5);
   assert.equal(curveXAxisTicks("30d", { compact: false }).length, 5);
   assert.equal(curveXAxisTicks("1h", { compact: true }).length, 3);
@@ -386,8 +392,8 @@ test("T-0332 high-res CURVE_WINDOW_META, 5-tick desktop X-axis, dot decluttering
   assert.equal(formatBucketTimeRange({ at: "2026-12-04T20:00:00Z" }, { windowLabel: "30d", bucketMin: 360, utc: true }), "12/04 20:00–12/05 02:00");
 
   // Swimlane downsampling exact divisors for all windows (desktop & compact) + sum conservation.
-  const expectedDesktop = { "1h": 20, "6h": 24, "24h": 24, "7d": 21, "30d": 24 };
-  const expectedCompact = { "1h": 15, "6h": 18, "24h": 16, "7d": 14, "30d": 15 };
+  const expectedDesktop = { "1h": 20, "6h": 24, "24h": 24, "3d": 24, "7d": 21, "30d": 24 };
+  const expectedCompact = { "1h": 15, "6h": 18, "24h": 16, "3d": 18, "7d": 14, "30d": 15 };
   for (const w of CURVE_WINDOWS) {
     const meta = CURVE_WINDOW_META[w];
     const raw = Array.from({ length: meta.bucketCount }, (_, i) => i + 1);

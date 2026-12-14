@@ -157,8 +157,12 @@ func (h *Handlers) PluginChat(c api.Ctx, body *pyjson.Object, actor string) erro
 		return api.Err(429, "Too many AI requests from this plugin; try again in a minute.", "RATE_LIMITED")
 	}
 	c.DetachFromRequestLimits()
+	agentTok := ""
+	if h.LocalMode && h.AgentToken != nil {
+		agentTok = h.AgentToken()
+	}
 	env := &chat.Env{Ctx: c.RequestContext(), Store: p.Store, ProjectID: p.ID(), ProjectName: p.Name(), ProjectPath: p.Path, Config: config,
-		AgentToken: h.AgentToken(), Who: c.Who(p)}
+		AgentToken: agentTok, MultiUser: !h.LocalMode, Who: c.Who(p)}
 	result, err := env.PluginChat(req)
 	if err != nil {
 		var pe *chat.PyError

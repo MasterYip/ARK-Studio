@@ -12,12 +12,13 @@ import { icon } from "../icons.js";
 import { api } from "../api.js";
 import { relinkNotice, tunnelBusy, tunnelStateView } from "../mobile-tunnel-model.js";
 
-export function mobileTunnelPanel(ctx, { onUrlChange, isActive = () => true } = {}) {
+export function mobileTunnelPanel(ctx, { onUrlChange, onStatusChange, onDirtyChange, isActive = () => true } = {}) {
   let status = null;
   let pending = [];
   let timer = null;
   let lastUrl = null;
   let saving = false;
+  let advancedDirty = false;
 
   const enabledBox = h("input", { type: "checkbox", "data-tunnel-enabled": "" });
   const confirmBox = h("input", { type: "checkbox", "data-tunnel-confirm": "" });
@@ -62,12 +63,34 @@ export function mobileTunnelPanel(ctx, { onUrlChange, isActive = () => true } = 
     advanced,
     h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, t("settings.tunnel.network_note"))));
 
-  async function save(body, { quiet = false } = {}) {
+  function syncAdvancedDirty() {
+    const dirty = Boolean(status) && (
+      modeSelect.value !== (status.mode || "quick")
+      || hostInput.value.trim() !== String(status.hostname || "").trim()
+      || pathInput.value.trim() !== String(status.cloudflared?.custom || "").trim()
+      || tokenInput.value.trim() !== ""
+    );
+    if (dirty !== advancedDirty) {
+      advancedDirty = dirty;
+      onDirtyChange?.(dirty);
+    }
+  }
+  for (const input of [modeSelect, hostInput, tokenInput, pathInput]) {
+    input.addEventListener("input", syncAdvancedDirty);
+    input.addEventListener("change", syncAdvancedDirty);
+  }
+
+  async function save(body, { quiet = false, clearAdvancedDirty = false } = {}) {
     if (saving) return;
     saving = true;
     try {
       status = await api.setMobileTunnel(body);
+      if (clearAdvancedDirty) {
+        advancedDirty = false;
+        onDirtyChange?.(false);
+      }
       render();
+      onStatusChange?.(status);
       if (!quiet) ctx.toast(t("settings.tunnel.saved"), "ok");
     } catch (err) {
       ctx.toast(err.message, "err");
@@ -84,7 +107,7 @@ export function mobileTunnelPanel(ctx, { onUrlChange, isActive = () => true } = 
     const body = { mode: modeSelect.value, hostname: hostInput.value.trim(), cloudflared_path: pathInput.value.trim() };
     if (tokenInput.value.trim()) body.token = tokenInput.value.trim();
     tokenInput.value = "";
-    save(body);
+    save(body, { clearAdvancedDirty: true });
   });
 
   function renderStatus() {
@@ -171,7 +194,7 @@ export function mobileTunnelPanel(ctx, { onUrlChange, isActive = () => true } = 
   }
 
   function renderAdvanced() {
-    if (document.activeElement && advanced.contains(document.activeElement)) return;
+    if (advancedDirty || (document.activeElement && advanced.contains(document.activeElement))) return;
     modeSelect.value = status.mode || "quick";
     hostInput.value = status.hostname || "";
     tokenInput.placeholder = status.token_set ? t("settings.tunnel.token_saved") : t("settings.tunnel.token_placeholder");
@@ -216,9 +239,11 @@ export function mobileTunnelPanel(ctx, { onUrlChange, isActive = () => true } = 
   }
 
   async function refresh() {
+    if (!isActive()) return;
     try {
       status = await api.mobileTunnel();
       pending = status.available && status.enabled ? (await api.pendingClaims()).pending || [] : [];
+      if (!isActive()) { stop(); return; }
       render();
     } catch {
       // A phone or a remote server: no tunnel section.
@@ -229,5 +254,5 @@ export function mobileTunnelPanel(ctx, { onUrlChange, isActive = () => true } = 
     schedule();
   }
 
-  return { el, refresh, stop };
+  return { el, refresh, stop, isDirty: () => advancedDirty };
 }

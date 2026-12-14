@@ -13,10 +13,74 @@ import { offerArkConfig } from "./setup-health-model.js";
 import { isHostOnlyUserDraft } from "./setup-review-model.js";
 
 export const ONBOARDING_STORAGE_PREFIX = "ark.unifiedOnboarding.v1:";
+export const ACCOUNT_INSTANCE_PREFIX = "ark.account.instance.v1:";
 export const PHASE1_STEPS = ["ark_config", "create_project", "setup_project", "start_team"];
 export const ALL_PHASE1_STEPS = ["language", ...PHASE1_STEPS];
 export const NEW_ACCOUNT_WINDOW_DAYS = 7;
 export const NEW_ACCOUNT_WINDOW_MS = NEW_ACCOUNT_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+
+export const DEMO_PREVIEW_ALLOWED_WORKSPACES = Object.freeze(["home", "map", "execute"]);
+export const DEMO_PREVIEW_ALLOWED_TABS = Object.freeze(["overview", "home", "map", "tasks", "sessions"]);
+export const DEMO_PREVIEW_ALLOWED_ACTIONS = Object.freeze([
+  "read",
+  "open_unit",
+  "filter_rail",
+  "session_sidebar",
+  "tutorial_chapter",
+  "return_onboarding",
+]);
+
+const DEMO_PREVIEW_ALLOWED_WORKSPACES_SET = new Set(DEMO_PREVIEW_ALLOWED_WORKSPACES);
+const DEMO_PREVIEW_ALLOWED_TABS_SET = new Set(DEMO_PREVIEW_ALLOWED_TABS);
+const DEMO_PREVIEW_ALLOWED_ACTIONS_SET = new Set(DEMO_PREVIEW_ALLOWED_ACTIONS);
+
+/** Whether the computed onboarding flow is currently in read-only Demo preview mode. */
+export function isOnboardingDemoPreview(flow) {
+  return Boolean(flow?.demoPreview);
+}
+
+/**
+ * Pure allowlist guard for routes and actions during Phase 1 Demo preview.
+ * Every provided dimension (`workspace`, `tab`, `action`) must be explicitly allowed.
+ */
+export function isAllowedInDemoPreview({ workspace, tab, action } = {}) {
+  if (action !== undefined && action !== null && action !== "") {
+    if (!DEMO_PREVIEW_ALLOWED_ACTIONS_SET.has(String(action))) return false;
+  }
+  if (workspace !== undefined && workspace !== null && workspace !== "") {
+    if (!DEMO_PREVIEW_ALLOWED_WORKSPACES_SET.has(String(workspace))) return false;
+  }
+  if (tab !== undefined && tab !== null && tab !== "") {
+    if (!DEMO_PREVIEW_ALLOWED_TABS_SET.has(String(tab))) return false;
+  }
+  return true;
+}
+
+/**
+ * Storage patch to enter read-only Demo preview from an unfinished walkthrough step.
+ * Intentionally does NOT set `completedAt` so onboarding remains incomplete.
+ */
+export function enterDemoPreviewPatch(currentStep = null, { now = new Date(), accountId = null } = {}) {
+  const ts = now instanceof Date ? now.toISOString() : new Date(now).toISOString();
+  return {
+    demoPreview: true,
+    demoPreviewSince: ts,
+    demoReturnStep: currentStep || null,
+    accountId: accountId || null,
+    forceShow: false,
+  };
+}
+
+/**
+ * Storage patch to leave Demo preview and restore the Phase 1 walkthrough lock.
+ */
+export function exitDemoPreviewPatch(_record = null) {
+  return {
+    demoPreview: false,
+    demoPreviewSince: null,
+    forceShow: true,
+  };
+}
 
 let syncHook = null;
 
@@ -27,6 +91,102 @@ export function onOnboardingChange(fn) {
 
 export function onboardingKey(user = "local") {
   return `${ONBOARDING_STORAGE_PREFIX}${encodeURIComponent(String(user || "local"))}`;
+}
+
+export function accountInstanceKey(user = "local") {
+  return `${ACCOUNT_INSTANCE_PREFIX}${encodeURIComponent(String(user || "local"))}`;
+}
+
+function readJsonStorage(storage, key) {
+  try {
+    const raw = storage?.getItem?.(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Clears transient demoPreview flags on sign-out so re-entering an unfinished
+ * onboarding session always returns cleanly to the forced walkthrough.
+ */
+export function clearDemoPreviewOnSignOut(storage, user = "local") {
+  if (!storage) return false;
+  const rec = readOnboardingRecord(storage, user);
+  if (!rec.demoPreview) return false;
+  try {
+    storage.setItem?.(onboardingKey(user), JSON.stringify({
+      ...rec,
+      demoPreview: false,
+      demoPreviewSince: null,
+    }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Detects stale browser-local onboarding / guidance / ui-mode state left over
+ * from an earlier server instance or deleted account on the same origin (e.g.
+ * a freshly reinstalled desktop app or reset test server).  When a brand-new
+ * server account signs in with no completed server onboarding, resets stale
+ * local flags so forced Phase 1 onboarding always runs instead of dropping
+ * directly into Demo / Full mode.  Existing servers and same-instance reloads
+ * are left untouched.
+ */
+export function reconcileFreshAccountStorage(storage, {
+  user = "local",
+  profile = null,
+  cacheId = "",
+  projects = [],
+  now = Date.now(),
+} = {}) {
+  if (!storage || !profile || !profile.created_at) return { reset: false, reason: "no_server_account" };
+  const resolvedUser = String(user || profile.username || "local");
+  const instKey = accountInstanceKey(resolvedUser);
+  const prevInstance = readJsonStorage(storage, instKey);
+  const prevCache = readJsonStorage(storage, "ark.cache.identity");
+  const currentId = String(profile.id || "").trim();
+  const currentCacheId = String(cacheId || "").trim();
+  const prevCacheId = String(prevInstance?.cache_id || prevCache?.id || "").trim();
+  const fresh = isNewAccount({ profile, now });
+  const personalProjects = (Array.isArray(projects) ? projects : []).filter((p) => p && !p.demo && !p.archived);
+  const serverHasOnboarding = Boolean(profile.prefs?.onboarding?.completed_at);
+  const serverHasGuidance = Boolean(profile.prefs?.guidance?.status && profile.prefs.guidance.status !== "new");
+
+  const accountIdChanged = Boolean(prevInstance?.id && currentId && prevInstance.id !== currentId);
+  const cacheIdChanged = Boolean(prevCacheId && currentCacheId && prevCacheId !== currentCacheId);
+  const untrackedFreshInstall = Boolean(
+    !prevInstance?.id && fresh && !serverHasOnboarding && !serverHasGuidance && personalProjects.length === 0,
+  );
+  const shouldReset = fresh && !serverHasOnboarding && (accountIdChanged || cacheIdChanged || untrackedFreshInstall);
+
+  if (shouldReset) {
+    const encodedUser = encodeURIComponent(resolvedUser);
+    const keysToReset = [onboardingKey(resolvedUser), `ark.guidance.v3:${encodedUser}`, `ark.uiMode.v1:${encodedUser}`];
+    if (!profile.prefs?.workbench?.layout) {
+      keysToReset.push("ark.workbench.v1", "ark.workbench.presets.v1", "ark.workbench.layoutAt", "ark.workbench.owner", "ark.filtersVisible", "ark.inspectorPane", "ark.sessionDock");
+    }
+    for (const k of keysToReset) {
+      try { storage.removeItem?.(k); } catch { /* ignore */ }
+    }
+  }
+  try {
+    storage.setItem?.(instKey, JSON.stringify({
+      id: currentId,
+      cache_id: currentCacheId,
+      created_at: profile.created_at,
+    }));
+  } catch { /* storage unavailable */ }
+
+  if (!shouldReset) return { reset: false, reason: "same_instance" };
+  return {
+    reset: true,
+    reason: accountIdChanged ? "account_id_changed" : cacheIdChanged ? "cache_id_changed" : "fresh_install",
+  };
 }
 
 export function readOnboardingRecord(storage, user = "local") {
@@ -175,25 +335,51 @@ export function computeOnboardingFlow({
   // - Legacy accounts (> 7 days old) or accounts that already completed/dismissed
   //   guidance or Phase 1 are never pulled back into onboarding automatically.
   // - Local single-user mode (no profile.created_at) keeps the mature-workspace bypass.
-  const completedAt = rec.completedAt || profile?.prefs?.onboarding?.completed_at || null;
-  const resolvedGuidance = guidanceStatus || profile?.prefs?.guidance?.status || null;
-  const guidanceClosed = resolvedGuidance === "completed" || resolvedGuidance === "dismissed";
   const hasServerAccount = Boolean(profile && profile.created_at);
   const freshAccount = hasServerAccount && isNewAccount({ profile, now });
   const legacyAccount = hasServerAccount && !freshAccount;
+
+  // Guard against stale browser localStorage records left over from an earlier
+  // account or server instance on the same origin when this is a fresh account
+  // whose server profile has not completed onboarding yet.
+  const accountCreatedMs = hasServerAccount ? Date.parse(profile.created_at) : NaN;
+  const serverCompletedAt = profile?.prefs?.onboarding?.completed_at || null;
+  const recAccountMismatch = Boolean(freshAccount && !serverCompletedAt && rec.accountId && profile?.id && rec.accountId !== profile.id);
+  const recCompletedMs = rec.completedAt ? Date.parse(rec.completedAt) : NaN;
+  const recDemoMs = rec.demoPreviewSince ? Date.parse(rec.demoPreviewSince) : NaN;
+  const staleLocalCompleted = Boolean(
+    freshAccount && !serverCompletedAt && rec.completedAt
+    && (recAccountMismatch || (Number.isFinite(accountCreatedMs) && Number.isFinite(recCompletedMs) && recCompletedMs < accountCreatedMs - 60_000)),
+  );
+  const staleLocalDemoPreview = Boolean(
+    freshAccount && !serverCompletedAt && rec.demoPreview
+    && (recAccountMismatch || (Number.isFinite(accountCreatedMs) && Number.isFinite(recDemoMs) && recDemoMs < accountCreatedMs - 60_000)),
+  );
+
+  const completedAt = serverCompletedAt || (staleLocalCompleted ? null : (rec.completedAt || null));
+  const resolvedGuidance = guidanceStatus || profile?.prefs?.guidance?.status || null;
+  const guidanceClosed = resolvedGuidance === "completed" || resolvedGuidance === "dismissed";
 
   const projectReady = freshAccount
     ? Boolean(project && !project.demo && rec.projectPickedId && rec.projectPickedId === project.id)
     : Boolean(project && !project.demo);
 
+  const demoPreviewActive = uiMode === "simple"
+    && Boolean(rec.demoPreview)
+    && !staleLocalDemoPreview
+    && !completedAt
+    && !guidanceClosed
+    && (forced || freshAccount || !mature);
+
   // Full mode, completed onboarding, closed guidance, legacy server account,
   // or mature local workspace (unless explicitly re-triggered) -> unlocked.
   if (
     uiMode !== "simple"
-    || (!forced && (completedAt || guidanceClosed || legacyAccount || (!freshAccount && mature)))
+    || (!forced && !demoPreviewActive && (completedAt || guidanceClosed || legacyAccount || (!freshAccount && mature)))
   ) {
     return {
       locked: false,
+      demoPreview: false,
       phase: rec.tourPending ? "tour" : "completed",
       step: "done",
       autoStep: "done",
@@ -214,6 +400,7 @@ export function computeOnboardingFlow({
       waitingApproval: false,
       arkLoading: false,
       tourPending: Boolean(rec.tourPending && uiMode === "simple"),
+      completedAt: completedAt || null,
       personalProjects,
     };
   }
@@ -232,10 +419,10 @@ export function computeOnboardingFlow({
   const autoAvailIdx = Math.max(0, availableSteps.indexOf(autoStep));
   const requestedIdx = viewStep ? availableSteps.indexOf(viewStep) : -1;
   const currentAvailIdx = requestedIdx >= 0 && requestedIdx <= autoAvailIdx ? requestedIdx : autoAvailIdx;
-  const step = availableSteps[currentAvailIdx] || autoStep;
+  const step = demoPreviewActive ? autoStep : (availableSteps[currentAvailIdx] || autoStep);
   const prevStep = currentAvailIdx > 0 ? availableSteps[currentAvailIdx - 1] : null;
   const nextStep = currentAvailIdx < autoAvailIdx ? availableSteps[currentAvailIdx + 1] : null;
-  const isRevisiting = currentAvailIdx < autoAvailIdx;
+  const isRevisiting = !demoPreviewActive && currentAvailIdx < autoAvailIdx;
 
   const stepIndex = PHASE1_STEPS.indexOf(step);
   const steps = PHASE1_STEPS.map((id, idx) => {
@@ -262,8 +449,39 @@ export function computeOnboardingFlow({
   const visibleStepNumber = visibleStepIdx >= 0 ? visibleStepIdx + 1 : 0;
   const visibleStepTotal = visibleSteps.length;
 
+  if (demoPreviewActive) {
+    return {
+      locked: false,
+      demoPreview: true,
+      phase: "demo_preview",
+      step: autoStep,
+      autoStep,
+      stepIndex: PHASE1_STEPS.indexOf(autoStep),
+      steps,
+      visibleSteps,
+      visibleStepNumber,
+      visibleStepTotal,
+      availableSteps,
+      canGoBack: false,
+      prevStep: null,
+      canGoForward: false,
+      nextStep: null,
+      isRevisiting: false,
+      arkReady,
+      projectReady,
+      setupReady: setupConfirmed,
+      waitingApproval,
+      arkLoading,
+      tourPending: false,
+      completedAt: null,
+      demoReturnStep: rec.demoReturnStep || autoStep,
+      personalProjects,
+    };
+  }
+
   return {
     locked: true,
+    demoPreview: false,
     phase: "setup",
     step,
     autoStep,
@@ -284,6 +502,7 @@ export function computeOnboardingFlow({
     waitingApproval,
     arkLoading,
     tourPending: false,
+    completedAt: null,
     personalProjects,
   };
 }

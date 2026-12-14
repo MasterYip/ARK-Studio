@@ -68,9 +68,14 @@ public class ShellActivity extends BaseActivity {
             }
         });
     };
+    private final Runnable prewarmMapTask = () -> {
+        if (!simpleMode || isFinishing() || isDestroyed() || pages == null || pages.length <= SIMPLE_TAB_MAP) return;
+        if (pages[SIMPLE_TAB_MAP] instanceof SimpleMapPage) ((SimpleMapPage) pages[SIMPLE_TAB_MAP]).prewarmSurface();
+    };
     private final Runnable preloadTabsTask = () -> {
         if (!simpleMode || isFinishing() || isDestroyed() || session == null || api == null) return;
         SimpleFeedCache.preloadSimpleTabs(this, api, session, this::applyProfileAvatar);
+        Async.main().postDelayed(prewarmMapTask, 1200L);
     };
     private final Runnable resumeDeferredTask = () -> {
         if (!resumed || isFinishing() || isDestroyed() || session == null || api == null) return;
@@ -100,10 +105,6 @@ public class ShellActivity extends BaseActivity {
 
     static Intent workspaceTab(Context context, int tab) {
         return intent(context, tab).setFlags(WORKSPACE_TAB_FLAGS);
-    }
-
-    static Intent projectSwitcher(Context context) {
-        return intent(context, TAB_HOME).putExtra(EXTRA_SWITCH_PROJECT, true);
     }
 
     /** One native page within a workspace. */
@@ -730,6 +731,7 @@ public class ShellActivity extends BaseActivity {
     private void resetSimplePreload() {
         preloadScheduled = false;
         Async.main().removeCallbacks(preloadTabsTask);
+        Async.main().removeCallbacks(prewarmMapTask);
     }
 
     void updateSubtitle() {
@@ -760,15 +762,11 @@ public class ShellActivity extends BaseActivity {
     /** Refreshes Simple Mode pages after toggling between All Projects and single-project scope. */
     void onAllProjectsScopeChanged() {
         if (!simpleMode || pages == null) return;
-        if (pages.length > SIMPLE_TAB_SESSIONS && pages[SIMPLE_TAB_SESSIONS] != null) {
-            pages[SIMPLE_TAB_SESSIONS].invalidate();
-        }
-        if (pages.length > SIMPLE_TAB_ME && pages[SIMPLE_TAB_ME] instanceof SimpleMePage) {
-            ((SimpleMePage) pages[SIMPLE_TAB_ME]).refreshFromScopeOrLayout();
-        }
-        if (resumed && current == SIMPLE_TAB_SESSIONS && pages[SIMPLE_TAB_SESSIONS] != null) {
-            pages[SIMPLE_TAB_SESSIONS].show();
-        }
+        if (pages.length > SIMPLE_TAB_SESSIONS && pages[SIMPLE_TAB_SESSIONS] != null) pages[SIMPLE_TAB_SESSIONS].invalidate();
+        if (pages.length > SIMPLE_TAB_ME && pages[SIMPLE_TAB_ME] instanceof SimpleMePage) ((SimpleMePage) pages[SIMPLE_TAB_ME]).refreshFromScopeOrLayout();
+        if (resumed && current == SIMPLE_TAB_SESSIONS && pages[SIMPLE_TAB_SESSIONS] != null) pages[SIMPLE_TAB_SESSIONS].show();
+        memoMsgBadge = null;
+        applyBadges();
     }
 
     /** Prompts for a concrete target project (preserving All Projects scope) before running {@code action}. */
@@ -820,7 +818,7 @@ public class ShellActivity extends BaseActivity {
                 com.masteryip.arkstudio.ui.ActionSheet.Item.of(
                         "assistant", getString(R.string.simple_add_assistant),
                         R.drawable.ic_web_message, 1,
-                        () -> startActivity(new Intent(this, AssistantActivity.class)))
+                        Async.start(this, new Intent(this, AssistantActivity.class)))
                         .withSubtitle(getString(R.string.simple_add_assistant_sub));
         if (asstDotColor != 0) assistantItem = assistantItem.withDot(asstDotColor);
 

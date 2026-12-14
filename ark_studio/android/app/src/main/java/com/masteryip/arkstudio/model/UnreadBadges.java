@@ -89,6 +89,19 @@ public final class UnreadBadges {
             return new NeedsBadge(total, unseen, true);
         }
 
+        /**
+         * Builds a {@link NeedsBadge} from a server payload containing {@code review_total} and
+         * {@code review_new}, subtracting {@code session_unread} (v2.4.0+) so session notices are
+         * not double-counted alongside {@link SessionBadge}.
+         */
+        public static NeedsBadge fromReviewCounts(JSONObject obj, int fallbackTotal, int fallbackUnseen) {
+            if (obj == null) return new NeedsBadge(fallbackTotal, fallbackUnseen);
+            int sessionUnread = Math.max(0, obj.optInt("session_unread", 0));
+            int total = Math.max(0, obj.optInt("review_total", fallbackTotal) - sessionUnread);
+            int fresh = Math.max(0, obj.optInt("review_new", fallbackUnseen) - sessionUnread);
+            return new NeedsBadge(total, fresh);
+        }
+
         public NeedsBadge decrementUnseen() {
             if (unseen <= 0) return this;
             return new NeedsBadge(total, unseen - 1);
@@ -422,7 +435,7 @@ public final class UnreadBadges {
         for (int i = 0; i < projects.length(); i++) {
             JSONObject p = projects.optJSONObject(i);
             if (p != null && currentProjectId.equals(p.optString("id", ""))) {
-                return new NeedsBadge(p.optInt("review_total", 0), p.optInt("review_new", 0));
+                return NeedsBadge.fromReviewCounts(p, 0, 0);
             }
         }
         return null;

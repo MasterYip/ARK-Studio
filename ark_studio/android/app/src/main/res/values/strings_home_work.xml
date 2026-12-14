@@ -2,7 +2,6 @@
 <resources>
     <string name="home_replies">Replies and mentions</string>
     <string name="switching_project">Switching project…</string>
-    <string name="board_filter_label">Filters · %1$s</string>
     <string name="board_no_matches">No matching tasks.</string>
     <string name="board_more_tasks">Show more tasks</string>
     <string name="board_all_tasks">All tasks</string>
@@ -11,6 +10,4 @@
     <string name="board_filter">Filter tasks</string>
     <string name="home_reply">Your reply</string>
     <string name="home_reply_sent">Reply sent</string>
-    <string name="home_open_board">Task board</string>
-    <string name="home_open_map">Research map</string>
 </resources>

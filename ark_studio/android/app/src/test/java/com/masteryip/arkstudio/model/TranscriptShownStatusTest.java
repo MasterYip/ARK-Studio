@@ -115,4 +115,31 @@ public class TranscriptShownStatusTest {
         assertEquals("s_standby", sorted.get(3).optString("id"));
         assertEquals("s_manual", sorted.get(4).optString("id"));
     }
+
+    @Test
+    public void toolTitleDisplaysPlainStringInputWithoutShowingRawJson() throws Exception {
+        // OpenCode state.title plain string input is preserved on the collapsed tool row.
+        JSONObject openCodeTool = new JSONObject()
+                .put("name", "opencode_search")
+                .put("input", "Find references to NeedsBadge\nextra details");
+        assertEquals("opencode_search Find references to NeedsBadge …", Transcript.toolTitle(openCodeTool));
+
+        // Legacy stderr summary starting with bracket is preserved.
+        JSONObject legacyTool = new JSONObject()
+                .put("name", "analyzer")
+                .put("input", "[warn] 2 checks skipped");
+        assertEquals("analyzer [warn] 2 checks skipped", Transcript.toolTitle(legacyTool));
+
+        // Whitespace-only or JSON object string without recognized keys falls back to tool name.
+        JSONObject blankInput = new JSONObject().put("name", "custom_tool").put("input", "   \n ");
+        assertEquals("custom_tool", Transcript.toolTitle(blankInput));
+        JSONObject jsonStringInput = new JSONObject().put("name", "custom_tool").put("input", "{\"x\":1}");
+        assertEquals("custom_tool", Transcript.toolTitle(jsonStringInput));
+        JSONObject emptyJsonString = new JSONObject().put("name", "custom_tool").put("input", "{}");
+        assertEquals("custom_tool", Transcript.toolTitle(emptyJsonString));
+
+        // Shell command plain string still takes the "$ " command path.
+        JSONObject bashTool = new JSONObject().put("name", "bash").put("input", "git status");
+        assertEquals("$ git status", Transcript.toolTitle(bashTool));
+    }
 }

@@ -117,15 +117,18 @@ func (d Data) SwitchFor(harness string) SwitchPolicy {
 }
 
 // Candidates are the ids a harness may switch to or pick from, in the
-// policy's order: AccountServer and the harness's accounts, without the
-// excluded ones.
+// policy's order: the harness's accounts (and AccountServer for a harness
+// without a sign-in), without the excluded ones.
 func (d Data) Candidates(harness string) []string {
 	p := d.SwitchFor(harness)
 	excluded := map[string]bool{}
 	for _, id := range p.Exclude {
 		excluded[id] = true
 	}
-	all := []string{AccountServer}
+	var all []string
+	if !HostHarness(harness) { // a sign-in harness has its host entry instead
+		all = append(all, AccountServer)
+	}
 	for _, a := range d.Accounts {
 		if a.Harness == harness {
 			all = append(all, a.ID)

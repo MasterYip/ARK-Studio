@@ -32,11 +32,9 @@
     <string name="run_log_copy">复制日志</string>
     <string name="run_log_save">保存日志</string>
     <string name="run_log_follow">跟随</string>
-    <string name="run_log_stream">输出流</string>
     <string name="run_readonly_access">权限边界</string>
     <string name="run_stop_background">停止后台任务</string>
     <string name="run_stop_background_prompt">立即停止所有后台任务和子智能体（KillShell / TaskStop），保留 ARK 更新监听器，然后用一行回复说明停止了哪些任务。</string>
-    <string name="run_related_session">关联会话</string>
     <string name="run_raw">原始日志</string>
     <string name="run_session_id">会话 ID</string>
     <string name="run_started">开始时间</string>
@@ -65,13 +63,10 @@
     <string name="ext_replied">已回复</string>
     <string name="ext_max_refs">最多可附上 10 个节点</string>
     <string name="sp_activity">会话活动</string>
-    <string name="sp_messages">消息</string>
-    <string name="sp_tools">工具调用</string>
     <string name="sp_sources">已附来源</string>
     <string name="sp_progress">进度</string>
     <string name="sp_last">最近活动</string>
     <string name="sp_exit">退出码</string>
-    <string name="sp_logs">日志条目</string>
     <string name="sp_provider">提供方</string>
     <string name="sp_workspace">会话工作区</string>
     <string name="sp_snapshot">快照</string>

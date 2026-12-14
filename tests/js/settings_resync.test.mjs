@@ -34,6 +34,8 @@ test("a change to what Settings shows repaints it", () => {
   const changes = [
     (S) => { S.project.settings.agents.providers.codex.enabled = false; },
     (S) => { S.project.name = "Alpha 2"; },
+    (S) => { S.project.description = "Updated description"; },
+    (S) => { S.project.archived = true; },
     (S) => { S.session.project_permission = "write"; },
     (S) => { S.palettePresets = { sea: {} }; },
     (S) => { S.project = { ...S.project, id: "prj_b" }; },
@@ -83,6 +85,6 @@ test("project switch repaints mounted Settings and caches session permission per
   assert.match(app, /session: S\.session \? \{ \.\.\.S\.session \} : null/);
   assert.match(app, /const settingsChanged = Boolean\(prevSettingsKey && settingsViewKey\(S\) !== prevSettingsKey\)/);
   const settings = readFileSync(new URL("../../ark_studio/web/js/views/settings.js", import.meta.url), "utf8");
-  assert.match(settings, /envInputs\.length > 1 \? item\.name : "API Key"/);
+  assert.match(settings, /data-legacy-personal-secrets-notice/);
   assert.match(settings, /t\("about\.open_source"\)/);
 });

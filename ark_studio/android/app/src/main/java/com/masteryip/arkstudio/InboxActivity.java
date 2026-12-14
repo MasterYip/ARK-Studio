@@ -60,7 +60,7 @@ public final class InboxActivity extends BaseActivity {
         int generation = ++request;
         Async.run(
                 this,
-                () -> api.get("/api/inbox?status=" + GROUPS[group] + "&limit=500"),
+                com.masteryip.arkstudio.ui.Async.get(api, "/api/inbox?status=" + GROUPS[group] + "&limit=500"),
                 data -> {
                     if (request != generation) return;
                     doneRefreshing();
@@ -84,7 +84,7 @@ public final class InboxActivity extends BaseActivity {
     private Button button(LinearLayout parent, String label, Runnable click) {
         Button b = Ui.button(this, label, false, false);
         parent.addView(b);
-        b.setOnClickListener(v -> click.run());
+        b.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(click));
         return b;
     }
 
@@ -397,7 +397,7 @@ public final class InboxActivity extends BaseActivity {
                         label,
                         (d, w) -> {
                             parent.dismiss();
-                            call(() -> api.post(path, new JSONObject()), ok -> reload());
+                            call(com.masteryip.arkstudio.ui.Async.post(api, path, null), ok -> reload());
                         })
                 .show();
     }
@@ -729,7 +729,7 @@ public final class InboxActivity extends BaseActivity {
                             dialog.getButton(-1).setEnabled(false);
                             Async.run(
                                     this,
-                                    () -> api.post(path, body),
+                                    com.masteryip.arkstudio.ui.Async.post(api, path, body),
                                     result -> {
                                         dialog.dismiss();
                                         reload();

@@ -100,3 +100,63 @@ func TestTrashGoOnlyRoutesListed(t *testing.T) {
 		t.Fatal("paired devices cannot reach the recycle bin")
 	}
 }
+
+func TestTrashPermanentDeleteRequiresBothGraphAndFilesCaps(t *testing.T) {
+	app, projectID := authDesktopApp(t)
+	ownerHdr := hdrWithProject(sessionCookie(app, "owner"), projectID)
+	anaHdr := hdrWithProject(sessionCookie(app, "ana"), projectID)
+
+	// Seed two deleted units in the project's recycle bin.
+	seedDeleted := func(title string) string {
+		t.Helper()
+		r := gpuCall(t, app, "POST", "/api/units", map[string]any{"type": "idea", "title": title}, ownerHdr)
+		if r.code != 200 {
+			t.Fatalf("create %s: %d %s", title, r.code, r.raw)
+		}
+		uid := r.body["unit"].(map[string]any)["uid"].(string)
+		if d := gpuCall(t, app, "DELETE", "/api/units/"+uid, nil, ownerHdr); d.code != 200 {
+			t.Fatalf("delete %s: %d %s", uid, d.code, d.raw)
+		}
+		return uid
+	}
+	u1 := seedDeleted("Trash One")
+	u2 := seedDeleted("Trash Two")
+
+	// Missing either CapEditGraph or CapEditFiles MUST return 403 on BOTH endpoints.
+	for _, tc := range []struct {
+		name string
+		caps map[string]any
+	}{
+		{"missing_edit_files", map[string]any{"edit_graph": true, "edit_files": false}},
+		{"missing_edit_graph", map[string]any{"edit_graph": false, "edit_files": true}},
+		{"missing_both", map[string]any{"edit_graph": false, "edit_files": false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grantUserCaps(t, app, projectID, "ana", "write", tc.caps)
+			if r := gpuCall(t, app, "DELETE", "/api/trash/"+u1, nil, anaHdr); r.code != 403 || r.errCode() != codeCapabilityForbidden {
+				t.Fatalf("%s DELETE /api/trash/%s: want 403 %s, got %d %s", tc.name, u1, codeCapabilityForbidden, r.code, r.raw)
+			}
+			if r := gpuCall(t, app, "DELETE", "/api/trash", nil, anaHdr); r.code != 403 || r.errCode() != codeCapabilityForbidden {
+				t.Fatalf("%s DELETE /api/trash: want 403 %s, got %d %s", tc.name, codeCapabilityForbidden, r.code, r.raw)
+			}
+			// Bin must still hold both units.
+			list := gpuCall(t, app, "GET", "/api/trash", nil, ownerHdr)
+			if units, _ := list.body["units"].([]any); len(units) != 2 {
+				t.Fatalf("%s denied deletes mutated trash bin: %s", tc.name, list.raw)
+			}
+		})
+	}
+
+	// Granting BOTH edit_graph and edit_files allows both DELETE /api/trash/{ref} and DELETE /api/trash.
+	grantUserCaps(t, app, projectID, "ana", "write", map[string]any{"edit_graph": true, "edit_files": true})
+	if r := gpuCall(t, app, "DELETE", "/api/trash/"+u1, nil, anaHdr); r.code != 200 || r.body["deleted"] != true {
+		t.Fatalf("both caps DELETE /api/trash/%s: want 200, got %d %s", u1, r.code, r.raw)
+	}
+	if r := gpuCall(t, app, "DELETE", "/api/trash", nil, anaHdr); r.code != 200 || r.body["deleted"] != float64(1) {
+		t.Fatalf("both caps DELETE /api/trash: want 200 (deleted=1 for %s), got %d %s", u2, r.code, r.raw)
+	}
+	list := gpuCall(t, app, "GET", "/api/trash", nil, ownerHdr)
+	if units, _ := list.body["units"].([]any); len(units) != 0 {
+		t.Fatalf("bin not empty after authorized empty: %s", list.raw)
+	}
+}

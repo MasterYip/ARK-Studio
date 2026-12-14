@@ -19,10 +19,10 @@ const allSections = () => SETTINGS_TABS.flatMap((tab) => [...tab.sections, ...(t
 test("settings are grouped into four scopes", () => {
   assert.deepEqual(SETTINGS_SCOPES, ["personal", "project", "admin", "device"]);
   assert.deepEqual(ids("home"), ["common"]);
-  assert.deepEqual(ids("personal"), ["profile", "personalAgents", "display", "graphs", "notifications", "input", "plugins", "projects", "tokens", "mobile"]);
+  assert.deepEqual(ids("personal"), ["profile", "personalAgents", "display", "graphs", "notifications", "input", "projects", "tokens", "mobile"]);
   assert.deepEqual(ids("project"), ["projectInfo", "lines", "schedules", "agents", "data", "trash", "members", "resources"]);
-  assert.deepEqual(ids("admin"), ["admin", "storage", "health", "providers", "gpu", "remoteAccess", "tunnel"]);
-  assert.deepEqual(ids("device"), ["app", "browser"]);
+  assert.deepEqual(ids("admin"), ["admin", "storage", "health", "providers", "gpu", "remoteAccess"]);
+  assert.deepEqual(ids("device"), ["app", "browser", "plugins"]);
   assert.deepEqual(ids("about"), ["about"]);
   assert.equal(DEFAULT_SETTINGS_TAB, "common");
   for (const tab of SETTINGS_TABS) {
@@ -39,47 +39,51 @@ test("each setting sits in the scope it applies to", () => {
   const where = {
     common: "home", about: "about",
     // Personal: the account on this server.
-    profile: "personal", account: "personal", environment: "personal", personalAgents: "personal", display: "personal", homeFilter: "personal",
+    profile: "personal", account: "personal", environment: "personal",
+    personalAgents: "personal", sessionDefaults: "personal", assistant: "personal", personalAgentRules: "personal",
+    display: "personal", homeFilter: "personal",
     uiTheme: "personal", graph: "personal", notifications: "personal", othersReviews: "personal", agentAccess: "personal",
-    mobile: "personal", myProjects: "personal", shortcuts: "personal", guidance: "personal", experimental: "personal", plugins: "personal",
+    mobile: "personal", myProjects: "personal", shortcuts: "personal", guidance: "personal", experimental: "personal",
     // Project, including the "Just me" view of shared settings.
     markers: "project", lines: "project", schedules: "project", projectAgents: "project", projectModelAccounts: "project",
-    agentRules: "project", projectAssistant: "project", skills: "project", worktrees: "project",
-    assistant: "project", sessionDefaults: "project", localWorker: "project", personalAgentRules: "project",
+    agentRules: "project", projectAssistant: "project", autoApproval: "project", skills: "project", worktrees: "project",
     projectInfo: "project", data: "project", sessionUploads: "project", blackbox: "project", archiveProject: "project", deleteProject: "project",
     trash: "project", members: "project", setupResources: "project", personalResources: "project",
     // Admin: organization and server.
     admin: "admin", inviteSignup: "admin", projectStorage: "admin", allProjects: "admin", health: "admin", serverEnv: "admin",
-    globalAssistant: "admin", providers: "admin", gpu: "admin", remoteAccess: "admin", tunnel: "admin",
+    serverTerminal: "admin", globalAssistant: "admin", providers: "admin", gpu: "admin", remoteAccess: "admin", tunnel: "admin",
     // This device.
-    app: "device", notifyPermission: "device", cache: "device", remote: "device",
+    app: "device", notifyPermission: "device", cache: "device", localWorker: "device", remote: "device", plugins: "device",
   };
   for (const [section, scope] of Object.entries(where)) assert.equal(sectionScope(section), scope, section);
   assert.deepEqual(Object.keys(where).sort(), allSections().sort());
 });
 
-test("Agents & AI and Resources have a Just me view on their project pages", () => {
-  assert.deepEqual(SETTINGS_TABS.filter((tab) => tab.mine).map((tab) => tab.id), ["agents", "resources"]);
-  assert.ok(tabHasViews("agents"));
+test("Resources has a Just me view on its project page; Agents & AI no longer overlaps with Personal", () => {
+  assert.deepEqual(SETTINGS_TABS.filter((tab) => tab.mine).map((tab) => tab.id), ["resources"]);
+  assert.ok(!tabHasViews("agents"));
   assert.ok(tabHasViews("resources"));
   assert.ok(!tabHasViews("graphs"));
   assert.ok(!tabHasViews("display"));
   assert.ok(!tabHasViews("nope"));
   assert.deepEqual(tabSections("agents"),
-    ["projectAgents", "projectModelAccounts", "projectAssistant", "agentRules", "skills", "worktrees",
-      "sessionDefaults", "localWorker", "assistant", "personalAgentRules"]);
+    ["projectAgents", "projectModelAccounts", "projectAssistant", "autoApproval", "agentRules", "skills", "worktrees"]);
+  assert.deepEqual(tabSections("personalAgents"),
+    ["personalAgents", "sessionDefaults", "assistant", "personalAgentRules"]);
   assert.deepEqual(tabSections("resources"), ["setupResources", "personalResources"]);
   assert.deepEqual(tabSections("nope"), []);
-  for (const id of ["sessionDefaults", "localWorker", "assistant", "personalAgentRules", "personalResources"]) assert.equal(sectionView(id), "mine", id);
-  for (const id of ["uiTheme", "graph", "projectAgents", "personalAgents", "setupResources", "display", "appearanceOverride", "nope", ""]) {
+  assert.equal(sectionView("personalResources"), "mine");
+  for (const id of ["uiTheme", "graph", "projectAgents", "personalAgents", "sessionDefaults", "localWorker", "assistant", "personalAgentRules", "setupResources", "display", "appearanceOverride", "nope", ""]) {
     assert.equal(sectionView(id), "project", id);
   }
-  // No personal page repeats a project setting.
+  // Personal coding agents live once under Personal; no personal page repeats project settings.
   const personal = SETTINGS_TABS.filter((tab) => tab.scope === "personal").flatMap((tab) => tab.sections);
-  for (const id of ["appearanceOverride", "graphOverride", "assistant", "personalAgentRules"]) {
+  for (const id of ["appearanceOverride", "graphOverride", "projectAgents", "projectModelAccounts", "projectAssistant", "agentRules", "localWorker", "plugins"]) {
     assert.ok(!personal.includes(id), id);
   }
-  assert.ok(personal.includes("personalAgents"));
+  for (const id of ["personalAgents", "sessionDefaults", "assistant", "personalAgentRules"]) {
+    assert.ok(personal.includes(id), id);
+  }
   assert.deepEqual(OVERRIDE_GROUPS, ["palette", "graph", "arrows", "graph_display"]);
 });
 
@@ -119,11 +123,11 @@ test("old settings links and remembered tabs open the new places", () => {
     sessionUploads: ["data", "sessionUploads", "", "project"],
     appearanceOverride: ["display", "uiTheme", "", "personal"],
     graphOverride: ["graphs", "", "", "personal"], myOverrides: ["display", "", "", "personal"],
-    personalAI: ["agents", "assistant", "mine", "project"], assistant: ["agents", "assistant", "mine", "project"],
+    personalAI: ["personalAgents", "assistant", "", "personal"], assistant: ["personalAgents", "assistant", "", "personal"],
     personalAgents: ["personalAgents", "", "", "personal"],
-    sessionDefaults: ["agents", "", "mine", "project"],
-    localWorker: ["agents", "localWorker", "mine", "project"],
-    personalAgentRules: ["agents", "personalAgentRules", "mine", "project"],
+    sessionDefaults: ["personalAgents", "sessionDefaults", "", "personal"],
+    localWorker: ["browser", "localWorker", "", "device"],
+    personalAgentRules: ["personalAgents", "personalAgentRules", "", "personal"],
     // Personal.
     access: ["mobile", "", "", "personal"], mobile: ["mobile", "", "", "personal"],
     profile: ["profile", "", "", "personal"], account: ["profile", "account", "", "personal"],
@@ -133,13 +137,14 @@ test("old settings links and remembered tabs open the new places", () => {
     // Admin (Organization and Server before).
     admin: ["admin", "", "", "admin"], storage: ["storage", "", "", "admin"],
     projectStorage: ["storage", "", "", "admin"], health: ["health", "", "", "admin"],
-    serverEnv: ["health", "serverEnv", "", "admin"], providers: ["providers", "", "", "admin"],
-    gpu: ["gpu", "", "", "admin"], tunnel: ["tunnel", "", "", "admin"],
+    serverEnv: ["health", "serverEnv", "", "admin"], serverTerminal: ["health", "serverTerminal", "", "admin"],
+    providers: ["providers", "", "", "admin"],
+    gpu: ["gpu", "", "", "admin"], tunnel: ["remoteAccess", "tunnel", "", "admin"],
     serverAssistant: ["health", "globalAssistant", "", "admin"], globalAssistant: ["health", "globalAssistant", "", "admin"],
     // This device.
     shortcuts: ["input", "", "", "personal"], guidance: ["input", "guidance", "", "personal"],
     advanced: ["input", "experimental", "", "personal"], experimental: ["input", "experimental", "", "personal"],
-    plugins: ["plugins", "", "", "personal"],
+    plugins: ["plugins", "", "", "device"],
     browser: ["browser", "", "", "device"],
     remote: ["browser", "remote", "", "device"],
   };
@@ -194,7 +199,7 @@ test("which scopes a session sees", () => {
   assert.equal(isTabVisibleInMode("mobile", true), true);
   assert.equal(isTabVisibleInMode("projectInfo", true), true);
   assert.equal(isTabVisibleInMode("projectInfo", false), true);
-  for (const hiddenId of ["agentRules", "personalAgentRules", "skills", "worktrees", "homeFilter"]) {
+  for (const hiddenId of ["autoApproval", "agentRules", "personalAgentRules", "skills", "worktrees", "homeFilter"]) {
     assert.ok(SIMPLE_HIDDEN_SECTION_IDS.has(hiddenId), hiddenId);
     assert.equal(isSectionVisibleInMode(hiddenId, true), false, hiddenId);
     assert.equal(isSectionVisibleInMode(hiddenId, false), true, hiddenId);
@@ -204,9 +209,15 @@ test("which scopes a session sees", () => {
     visibleSections(agentsTab.sections, { local: true }, { simpleMode: true }),
     ["projectAgents", "projectModelAccounts", "projectAssistant"],
   );
+  assert.ok(
+    visibleSections(agentsTab.sections, { local: true }, { simpleMode: false }).includes("autoApproval"),
+    "autoApproval must be visible in Full Mode",
+  );
+  assert.equal(agentsTab.mine, undefined);
+  const personalAgentsTab = SETTINGS_TABS.find((t) => t.id === "personalAgents");
   assert.deepEqual(
-    agentsTab.mine.filter((id) => isSectionVisibleInMode(id, true)),
-    ["sessionDefaults", "localWorker", "assistant"],
+    visibleSections(personalAgentsTab.sections, { local: true }, { simpleMode: true }),
+    ["personalAgents", "sessionDefaults", "assistant"],
   );
   const displayTab = SETTINGS_TABS.find((t) => t.id === "display");
   assert.deepEqual(

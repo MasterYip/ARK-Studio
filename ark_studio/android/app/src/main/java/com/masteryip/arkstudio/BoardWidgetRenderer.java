@@ -251,11 +251,6 @@ final class BoardWidgetRenderer {
         return bmp;
     }
 
-    static Bitmap renderProgressBar(
-            Context c, int pct, int fillColor, int widthDp, int heightDp) {
-        return renderOwnedProgressBar(c, pct, 0, fillColor, widthDp, heightDp);
-    }
-
     /**
      * Renders a pill-shaped dual-segment utilization bar matching {@link Ui#bar}:
      * left segment highlighted in ARK semantic blue ({@link Ui#accent}) for our owned share

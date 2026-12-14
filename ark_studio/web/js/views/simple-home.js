@@ -25,6 +25,7 @@ import { replyPayload } from "../comments-model.js";
 import { commentsSection } from "../comments.js"; import { reviewGroupCommentsSection } from "../review-comments.js";
 import { mediaKinds } from "../node-model.js";
 import { reviewAcceptLabelKey, reviewAcceptStatus, reviewSendBackStatus, reviewAcceptedToastKey } from "../review-model.js"; import { createClaimChecksCompact } from "../review-claims.js";
+import { reduceSimilarMenuItem, renderAutoApprovalCardStrip, createAutoApprovalRecordTracker, AUTO_APPROVAL_CHANGED } from "../auto-approval-ui.js";
 import { createMarkerStarButton } from "../marker-actions.js"; import { openSubmitterSession, extractSubmitterSessionId, extractSubmitterSessionProject } from "../submitter-session.js";
 import {
   NEEDS_CHANGED, REVIEW_SEEN, acceptUnit, sendBackUnit, decideUnit, commentUnit,
@@ -66,8 +67,10 @@ import {
   extractProjectOptions,
   extractBranchOptions,
   extractBranchTree,
+  feedCardTopPill,
   extractAssigneeOptions,
   extractMediaRefs,
+  mediaThumbUrl,
   itemMediaCount,
   buildSimpleFeedItemSig,
   fileExtensionInfo,
@@ -1333,6 +1336,25 @@ export function renderSimpleHome(ctx, ov, {
     });
   };
 
+  const aaTracker = createAutoApprovalRecordTracker();
+  let aaVersion = 0;
+  const refreshAutoApprovalRecords = async () => {
+    const pids = new Set([currentProjectId, ...allItems.map((it) => it.projectId)].filter(Boolean));
+    if (await aaTracker.refresh([...pids])) {
+      aaVersion += 1;
+      if (page.isConnected) renderAll({ background: true });
+    }
+  };
+  const renderAutoApprovalFor = (item) => {
+    const rec = aaTracker.getForItem(item, currentProjectId);
+    return rec ? renderAutoApprovalCardStrip(rec, {
+      projectId: item.projectId || currentProjectId || "",
+      toast,
+      onChanged: () => { refreshAutoApprovalRecords(); loadFeed(true); },
+    }) : null;
+  };
+  document.addEventListener(AUTO_APPROVAL_CHANGED, () => { if (page.isConnected) refreshAutoApprovalRecords(); });
+
   /** Wires Research-Lines-equivalent right-click / long-press context menu (unit-menu.js) onto any Feed card. */
   const attachFeedCardContextMenu = (card, item) => {
     const refUid = item.unitUid || (item.targetKind === "review_group" ? item.reviewGroupId : "") || "";
@@ -1343,11 +1365,31 @@ export function renderSimpleHome(ctx, ov, {
     const projId = item.projectId || currentProjectId || "";
     if (projId) card.dataset.project = projId;
     const keys = seenKeysForFeedItem(item);
-    if (keys.length) {
-      card.menuExtras = () => [item.unread
-        ? { id: "needs-read", label: t("needs.mark_read"), icon: "check", onClick: () => toggleFeedItemRead(item, true) }
-        : { id: "needs-unread", label: t("needs.mark_unread"), icon: "eye", onClick: () => toggleFeedItemRead(item, false) }];
-    }
+    card.menuExtras = () => {
+      const extras = [];
+      if (keys.length) {
+        extras.push(item.unread
+          ? { id: "needs-read", label: t("needs.mark_read"), icon: "check", onClick: () => toggleFeedItemRead(item, true) }
+          : { id: "needs-unread", label: t("needs.mark_unread"), icon: "eye", onClick: () => toggleFeedItemRead(item, false) });
+      }
+      const reduceItem = reduceSimilarMenuItem(ctx, item, {
+        onPreferenceSaved: () => refreshAutoApprovalRecords(),
+        onApproved: async () => {
+          const pCtx = targetCtxFor(item);
+          if (item.targetKind === "review_group" && item.reviewGroupId) {
+            await apiFor(pCtx).decideReviewGroup(item.reviewGroupId, { action: "accept", note: t("auto_approval.modal.approved_with_pref_note") });
+          } else if (item.kind === "decision" && item.unitUid) {
+            await decideUnit(pCtx, item.unitUid, t("auto_approval.modal.approved_with_pref_note"));
+          } else if (item.unitUid) {
+            await acceptUnit(pCtx, item.unitUid, { reviewKind: item.reviewKind || "" });
+          }
+          dropItemLocal(item);
+          refreshNeeds(pCtx);
+        },
+      });
+      if (reduceItem) extras.push(reduceItem);
+      return extras;
+    };
     return card;
   };
 
@@ -1510,7 +1552,9 @@ export function renderSimpleHome(ctx, ov, {
       const firstHeading = (item.reviewAnchors || []).find(
         (a) => a && a.ok !== false && a.kind === "heading" && (!a.unit || a.unit === item.unitUid),
       );
-      if (firstHeading) {
+      if (item.focusCommentId != null) {
+        await pCtx.openUnit?.(item.unitUid, null, { revealPane: true, focusCommentId: item.focusCommentId });
+      } else if (firstHeading) {
         await revealAnchor(pCtx, firstHeading, item.unitUid);
       } else {
         await pCtx.openUnit?.(item.unitUid, null, { revealPane: true });
@@ -1966,6 +2010,14 @@ export function renderSimpleHome(ctx, ov, {
     return wrap;
   };
 
+  const applyBranchFilter = (val) => {
+    selectedBranch = val;
+    persistSimpleFilters();
+    openToolPop = "";
+    renderChannels();
+    renderBody({ keepAnchor: false });
+  };
+
   const renderBranchTreeFilter = (tree) => {
     const selectedLabel = !selectedBranch
       ? `${t("needs.filter.branch")} · ${t("filters.all")}`
@@ -1973,13 +2025,7 @@ export function renderSimpleHome(ctx, ov, {
         ? `${t("needs.filter.branch")} · ${t("needs.branch.none")}`
         : `${t("needs.filter.branch")} · ${selectedBranch}`);
 
-    const selectBranch = (val) => {
-      selectedBranch = val;
-      persistSimpleFilters();
-      openToolPop = "";
-      renderChannels();
-      renderBody({ keepAnchor: false });
-    };
+    const selectBranch = applyBranchFilter;
 
     return renderFilterDropdown({
       id: "branch",
@@ -2016,9 +2062,12 @@ export function renderSimpleHome(ctx, ov, {
                 "aria-expanded": folded ? "false" : "true",
                 onclick: (e) => {
                   e.stopPropagation();
+                  const prevPopTop = pop.scrollTop;
                   if (foldedBranches.has(node.path)) foldedBranches.delete(node.path);
                   else foldedBranches.add(node.path);
                   renderChannels();
+                  const nextPop = channelTools.querySelector(".sf-branch-tree-pop, .sf-filter-pop");
+                  if (nextPop) nextPop.scrollTop = prevPopTop;
                 },
               }, icon("chevron", "xs")));
             } else {
@@ -2128,7 +2177,12 @@ export function renderSimpleHome(ctx, ov, {
 
   const utilPanelOpts = { ctx, projectScoped, getCurrentProjectId: () => currentProjectId, getProjectOptions: () => projectOptions, getSelectedProjects: () => selectedProjects, targetCtxFor, onOpenUnit: (u) => openItem(u) };
   const bookmarksPanel = createBookmarksPanelController(utilPanelOpts);
-  const historyPanel = createHistoryPanelController(utilPanelOpts);
+  const historyPanel = createHistoryPanelController({
+    ...utilPanelOpts,
+    getAutoApprovalRecord: (entry) => aaTracker.getForItem(entry, currentProjectId),
+    onToast: toast,
+    onAutoApprovalChanged: () => { refreshAutoApprovalRecords(); loadFeed(true); },
+  });
 
   const renderChannels = (badgeItems = null) => {
     const inLines = layout === "lines" && Boolean(renderLinesView);
@@ -2274,13 +2328,14 @@ export function renderSimpleHome(ctx, ov, {
   const renderMediaThumb = (item, mediaList, mediaRef, index, extraCount = 0, cls = "sf-thumb") => {
     const authOpts = item.projectId ? { project: item.projectId } : {};
     const rawSrc = authenticatedUrl(mediaRef.raw_url || mediaRef.url || "", authOpts);
-    const fallbackThumb = authenticatedUrl(mediaRef.thumb_url || "", authOpts);
+    const thumbWidth = cls === "sf-hot-thumb" ? 160 : (cls === "sf-strip-item" ? 320 : 480);
+    const thumbSrc = authenticatedUrl(mediaThumbUrl(mediaRef, { width: thumbWidth }), authOpts);
     const posterSrc = authenticatedUrl(mediaRef.poster_url || "", authOpts);
     const isFile = !mediaRef.isVideo && !mediaRef.isImage;
     let inner;
     if (mediaRef.isVideo) {
       const visual = posterSrc
-        ? h("img", { src: posterSrc, alt: mediaRef.caption || "", loading: "lazy", decoding: "async" })
+        ? h("img", { src: posterSrc, alt: mediaRef.caption || "", loading: "lazy", decoding: "async", fetchpriority: "low" })
         : h("video", { src: `${rawSrc}#t=0.1`, muted: true, preload: "metadata", playsInline: true });
       inner = h("div", { class: "sf-thumb-video" },
         visual,
@@ -2289,14 +2344,16 @@ export function renderSimpleHome(ctx, ov, {
     } else if (isFile) {
       inner = createFilePreviewTile(mediaRef);
     } else {
-      // Always prefer full-resolution rawSrc so waterfall covers & strips stay crisp on HiDPI screens.
-      const imgSrc = rawSrc || fallbackThumb;
-      const img = h("img", { src: imgSrc, alt: mediaRef.caption || "", loading: "lazy", decoding: "async" });
-      let triedFallback = !fallbackThumb || imgSrc === fallbackThumb;
+      // Load bounded HiDPI thumbnail (/thumb?w=...) for cards so feed scrolling never
+      // saturates HTTP/2 with multi-MB /raw PNGs; fall back to rawSrc on 404/unsupported
+      // formats (SVG/WebP), while lightbox & context menu still use full-resolution rawSrc.
+      const imgSrc = thumbSrc || rawSrc;
+      const img = h("img", { src: imgSrc, alt: mediaRef.caption || "", loading: "lazy", decoding: "async", fetchpriority: "low" });
+      let triedFallback = !rawSrc || imgSrc === rawSrc;
       img.addEventListener("error", () => {
         if (!triedFallback) {
           triedFallback = true;
-          img.src = fallbackThumb;
+          img.src = rawSrc;
           return;
         }
         // Non-image media:N or broken image -> replace with crisp file extension tile (never a "?").
@@ -2973,6 +3030,26 @@ export function renderSimpleHome(ctx, ov, {
     return null;
   };
 
+  // T-0583: the card's top pill. A research line (click = line filter, full list in
+  // the tooltip) replaces the #project pill; the project stays as muted text.
+  const renderTopPill = (item, members = null) => {
+    const pill = feedCardTopPill(item, { projectScoped, members });
+    if (pill.kind === "project") return [h("span", { class: "sf-proj-tag" }, `#${pill.project}`)];
+    if (pill.kind !== "line") return [];
+    const label = `${t("needs.filter.branch")} · ${pill.line}`;
+    return [
+      h("button", {
+        type: "button",
+        class: "sf-branch-chip is-line",
+        title: `${t("simple_feed.line_pill_tip")}\n${pill.lines.join("\n")}`,
+        "aria-label": label,
+        "data-sf-line": pill.line,
+        onclick: (e) => { e.stopPropagation(); applyBranchFilter(pill.line); },
+      }, h("span", { class: "sf-line-name" }, pill.line), pill.extra > 0 ? h("span", { class: "sf-line-more" }, `+${pill.extra}`) : null),
+      pill.project ? h("span", { class: "sf-proj-sub muted", title: `#${pill.project}` }, pill.project) : null,
+    ];
+  };
+
   const renderHotRow = (item, idx) => {
     const rank = idx + 1;
     const rankCls = rank === 1 ? "r1" : rank === 2 ? "r2" : rank === 3 ? "r3" : "";
@@ -3000,8 +3077,9 @@ export function renderSimpleHome(ctx, ov, {
           importanceBadge(item),
           item.unitUid ? h("code", { class: "sf-uid" }, item.unitUid) : null,
           item.round > 0 ? h("span", { class: "sf-round-pill" }, t("review_req.round", { n: item.round })) : null,
-          !projectScoped && item.projectName ? h("span", { class: "sf-proj-tag" }, `#${item.projectName}`) : null),
+          ...renderTopPill(item, item.members)),
         h("h3", { class: "sf-card-title" }, item.title),
+        renderAutoApprovalFor(item),
         item.excerpt ? h("p", { class: "sf-card-excerpt is-hot" }, item.excerpt) : null,
         h("div", { class: "sf-card-foot" },
           h("div", { class: "sf-card-meta" },
@@ -3095,6 +3173,7 @@ export function renderSimpleHome(ctx, ov, {
     searchQuery,
     loading ? "1" : "0",
     remoteSearching ? "1" : "0",
+    `aa:${aaVersion}`,
     aiSearchEnabled && aiStarted ? `ai:${aiSearchQuery}` : "",
     ...(filtered || []).map((it) => buildSimpleFeedItemSig(it, { expanded: expandedKeys.has(it.stableKey) })),
   ].join("|");
@@ -3473,9 +3552,6 @@ export function renderSimpleHome(ctx, ov, {
     const nodeStatusChip = isPlainNode && item.status
       ? h("span", { class: `sf-status-chip is-${String(item.status).toLowerCase()}` }, unitStatusLabel(item.status))
       : null;
-    const nodeBranchChips = isPlainNode && Array.isArray(item.branches) && item.branches.length
-      ? item.branches.slice(0, 2).map((b) => h("span", { class: "sf-branch-chip", title: b }, b))
-      : [];
 
     const claimWidget = createClaimChecksCompact(item.claimChecks || item.rawItem?.claim_checks);
     const topMetaRow = h("div", { class: "sf-card-top" },
@@ -3492,8 +3568,7 @@ export function renderSimpleHome(ctx, ov, {
         item.unitUid ? h("code", { class: "sf-uid" }, item.unitUid) : null,
         (isGroup || isAutoGroup) && groupMembers.length > 0 ? h("span", { class: "sf-round-pill" }, t("simple_feed.group_members_n", { n: groupMembers.length })) : null,
         item.round > 0 ? h("span", { class: "sf-round-pill" }, t("review_req.round", { n: item.round })) : null,
-        ...nodeBranchChips,
-        !projectScoped && item.projectName ? h("span", { class: "sf-proj-tag" }, `#${item.projectName}`) : null),
+        ...renderTopPill(item, groupMembers)),
       (updatedEl || assigneeEl || topCollapseBtn)
         ? h("div", { class: "sf-card-top-right" },
           updatedEl,
@@ -3508,6 +3583,7 @@ export function renderSimpleHome(ctx, ov, {
       h("div", { class: "sf-card-body" },
         h("div", { class: "sf-card-main" },
           topMetaRow,
+          renderAutoApprovalFor(item),
           claimWidget?.detail || null,
           h("h3", { class: "sf-card-title" }, highlightSearchText(displayItemTitle(item), highlightQuery)),
           reviewNoteEl,
@@ -3612,8 +3688,9 @@ export function renderSimpleHome(ctx, ov, {
         importanceBadge(item),
         item.unitUid ? h("code", { class: "sf-uid" }, item.unitUid) : null,
         wfMembers.length > 1 ? h("span", { class: "sf-round-pill" }, t("simple_feed.group_members_n", { n: wfMembers.length })) : null,
-        !projectScoped && item.projectName ? h("span", { class: "sf-proj-tag" }, `#${item.projectName}`) : null),
+        ...renderTopPill(item, wfMembers)),
       h("h3", { class: "sf-wf-title" }, highlightSearchText(displayItemTitle(item), highlightQuery)),
+      renderAutoApprovalFor(item),
       wfClaimWidget?.detail || null,
       wfMembersEl);
     if (item.kind === "decision" && item.unitUid && wfComposer) {
@@ -4122,6 +4199,7 @@ export function renderSimpleHome(ctx, ov, {
       buildFallback();
       pinAllChannelsIfNeeded(allItems);
       renderAll();
+      refreshAutoApprovalRecords();
       return;
     }
     loading = true;
@@ -4145,6 +4223,7 @@ export function renderSimpleHome(ctx, ov, {
     } finally {
       loading = false;
       if (page.isConnected) renderAll({ background: !fresh });
+      refreshAutoApprovalRecords();
     }
   };
 

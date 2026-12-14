@@ -264,7 +264,7 @@ public abstract class BaseActivity extends AppCompatActivity {
                     Ui.dp(this, 7), Ui.dp(this, 7), Gravity.TOP | Gravity.END);
             dotLp.setMargins(0, Ui.dp(this, 6), Ui.dp(this, 5), 0);
             menuWrap.addView(simpleMenuFilterDot, dotLp);
-            Ui.clickable(menuWrap, v -> onQuickMenu.run());
+            Ui.clickable(menuWrap, Async.click(onQuickMenu));
             topBar.addView(menuWrap, Ui.margins(this, Ui.dp(this, 38), Ui.dp(this, 38), 0, 0, 6, 0));
         }
 
@@ -501,7 +501,7 @@ public abstract class BaseActivity extends AppCompatActivity {
         if (api != null && needMeFetch) {
             lastMeFetchedUserKey = userKey;
             lastMeFetchedAtMs = now;
-            com.masteryip.arkstudio.ui.Async.run(this, () -> api.get("/api/me"), response -> {
+            com.masteryip.arkstudio.ui.Async.run(this, Async.get(api, "/api/me"), response -> {
                 if (response != null) SimpleFeedCache.saveMe(account, response);
                 if (session == account && (display == accountButton || bar == workspaceBar)) {
                     org.json.JSONObject profile = response == null ? null : response.optJSONObject("profile");
@@ -831,7 +831,7 @@ public abstract class BaseActivity extends AppCompatActivity {
         box.addView(body);
         if (retry != null) {
             android.widget.Button button = Ui.button(a, a.getString(R.string.retry), true, false);
-            button.setOnClickListener(v -> retry.run());
+            button.setOnClickListener(Async.click(retry));
             box.addView(button, Ui.lp(Ui.WRAP, Ui.WRAP));
         }
         ServerEntry entry = a.session == null ? null : Accounts.servers(a).get(a.session.serverUrl);

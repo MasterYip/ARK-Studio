@@ -6,6 +6,38 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-14
+
+### Added
+
+- **Server agent sign-ins become accounts; personal before project, no server fallback (`T-0586`, `T-0590`, `T-0626`)**: unified 3-pool model & agent account architecture (Server / Personal / Project) with explicit scope boundaries, `Personal ∪ Project` harness availability when launching sessions, and strict personal-only account isolation when a project disables a harness.
+- **Assistant Auto-Approval & Low-Risk Autonomous Decisions (`T-0598`, `T-0602`, `T-0641`)**: configurable `off / shadow / auto` modes, confidence thresholds & presets, 6 immutable hard safety redlines, 60s cooldown buffer with instant Cancel & one-click Undo, bidirectional `"Reduce similar pushes"` preference learning, Full-mode compact settings card with View Details modal, and full Android APK parity (`vc98`, `D-0431`).
+- **Assistant Research-Line Branch API, 3-Tier Permission Modes & Controlled Shell+PTY (`T-0597`, `T-0648`)**: added `POST /api/project/branches/assign`, Assistant `read_only / read_write / full_access` permission tiers, and controlled shell execution with direct non-shell argv execution for `Tier0Read` commands and Linux `terminal_account` isolation enforcement.
+- **Unified Provider Quota & Local Budget Monitoring (`T-0631`, `T-0651`)**: 5 upstream provider quota probes with `0600` redacted cache, link-local/cloud-metadata SSRF blocking, local monthly budget caps, Quota Bar visualization across 3 account pools, composer low-quota hints, independent per-window bar coloring for multi-group providers (Antigravity Gemini vs. Claude/GPT), and whole-account cooldown only when all groups are exhausted.
+- **8-Step Spotlight Micro-Tour Checklist, Idea-to-Session & Forced Onboarding Showcase (`T-0613`, `T-0655`, `T-0656`, `T-0657`)**: upgraded onboarding checklist to 8 multi-click guided spotlight micro-tours, added one-click "Create & Start Session" in the Create Idea modal, integrated the 4-act dynamic showcase with persistent zero-reload mounting across left-side interactions, locked split-shell geometry (`0px` step shift / zero WebGL flicker), aligned Light/Dark `color-scheme` parity without white backdrop, added guarded Demo Preview return flow, and fixed stale `ark.workbench.presets.v1` sidebar reopening on fresh accounts.
+- **Dual-Platform Approval History Action-Time Sorting & Reply Deep-Jump (`T-0653`)**: added canonical server `outcome_at` / `action_at` (`MAX(created_at)` for latest replies), aligned Web (Full/Simple/Home Center) and Android approval history sorting by user action time descending, and wired reply clicks to open the unit, auto-expand resolved comment sections, and scroll/highlight the target comment.
+- **Settings Unified Typography Scale & Hierarchical Indentation (`T-0652`)**: enforced a strictly monotonic semantic typography scale (`20 → 16 → 14 → 13 → 12 → 11 → 10px`) across Settings, added L2/L3 hierarchical indentation with subtle left vertical guide lines, and removed redundant L2 bottom borders.
+- **OpenCode Structured JSON Stream, Native Resume, Comment Waking & 6×5 Switch Matrix (`T-0629`, `T-0646`, `T-0648`)**: enabled `opencode run --format json` NDJSON parsing with legacy stderr fallback, fixed false-positive error detection on turn boundaries, wired native `--session` resume & `--fork`, enabled comment/approval/peer nudge waking for stopped OpenCode sessions, and expanded the harness switch test matrix to all `6×5 = 30` pairs.
+- **Timeline Swimlane Folding & Research-Line Scroll Anchoring (`T-0610`, `T-0619`, `T-0639`)**: added toolbar depth folding and interactive canvas swimlane tree headers with family-level tinting, and anchored scroll positions when folding/expanding research lines in Simple & Full modes without affecting Reading Feed or Waterfall scrolling.
+- **Session Jump-to-Bottom Pill & Project Picker Unread Parity (`T-0624`, `T-0637`)**: added floating jump-to-bottom pill above session composer across all 3 session views, and folded waiting/errored sessions into project-picker unread indicators with live seen sync (and deduplicated Android `NeedsBadge` counts).
+- **Android Native UX Overhaul (`T-0583`, `T-0584`, `T-0588`, `T-0593`, `T-0594`, `T-0601`, `vc98`)**: research-line pills on feed cards, tap-center `6h/24h/3d/7d` token curve cycling with desktop-style axis ticks/grid, offline Demo entry, undo snackbars, and full native auto-approval & settings parity.
+
+### Security
+
+- **v2.4.0 Pre-Release Security & Reliability Hardening (`T-0648`, `F-0181`)**:
+  - Eliminated shell-expansion bypass in `isReadOnlyShellCommand` by blocking `$`, `tree -o/--output`, and `date` bundled `-s` flags and executing `Tier0Read` commands via direct argv (`exec.CommandContext`) without `/bin/sh -c`.
+  - Enforced `oneCommandTerminalAccount` (D-0044 Linux isolation) on Assistant shell access.
+  - Prevented Service Worker `INDEX` cache poisoning and recursive SPA-in-iframe boot by bypassing `networkFirstNavigation` for iframes/sub-frame HTML and requiring `id="app"` before caching `INDEX`.
+  - Blocked cloud-metadata/link-local SSRF targets in provider quota probes and prevented `http.Transport` connection leaks.
+  - Hardened `/api/media/{id}/thumb` against tall-image memory DoS with max dimension/height caps, per-key singleflight deduplication, and bounded `videoPoster` stdout.
+  - Hardened auto-approval cooldown Cancel-vs-Execute locking, kill-switch cancellation on mode change, review-group member body redline checks, and LLM recommended-option verification.
+
+### Fixed
+
+- **Connectivity & Media/Mirror Stability (`T-0643`, `T-0595`)**: added bucketed `/thumb?w=160|320|480|640` thumbnails with 256MB/800-entry SW media cache, single-blip `/api/health` offline confirmation, adaptive mirror scan backoff, and GPU queue single-leader lease/idempotency/PGID cleanup.
+- **Unlimited Graph & Research-Line Queries (`T-0603`, `T-0606`)**: lifted 400/700 node caps with SQLite batching (`json_each` / 400-ID chunks), newest-first ordering on explicit limits, and excluded non-substantive classification tag edits (`branch`) from node activity.
+- **UI & Session Fixes (`T-0609`, `T-0617`, `T-0622`, `T-0635`, `T-0648`)**: fixed active child sessions hidden in desktop sidebar, stopped-session tool shimmer lingering after manual stop (`taskRunning` + `failed`/`archived` settlement), floating external-agent topbar on 0-session projects, Win11 high-DPI settings scrollbar jitter, Canvas `arcTo` negative-radius exception across graph/timeline/showcase renderers, and Android settings background-thread View reads & `HomeMonitorDeck` loading lock.
+
 ## [2.3.10] - 2026-12-11
 
 ### Added

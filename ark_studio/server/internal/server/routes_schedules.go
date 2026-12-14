@@ -107,11 +107,11 @@ func scheduleNeedsKeyErr(reason string) error {
 	msg := "Scheduled tasks run with the project Assistant key. "
 	switch reason {
 	case org.ProjectKeyNotAllowed:
-		msg += "The key variable named in Settings › Agents & AI › Assistant (project) is not allowed on this server; a server admin must allow it."
+		msg += "The key variable named in Settings › Project › Agents & AI › Assistant (project) is not allowed on this server; a server admin must allow it."
 	case org.ProjectKeyUnset:
-		msg += "The key variable named in Settings › Agents & AI › Assistant (project) is not set on the server; a server admin must set it."
+		msg += "The key variable named in Settings › Project › Agents & AI › Assistant (project) is not set on the server; a server admin must set it."
 	default:
-		msg += "Name a key variable in Settings › Agents & AI › Assistant (project); a server admin must set it on the server."
+		msg += "Name a key variable in Settings › Project › Agents & AI › Assistant (project); a server admin must set it on the server."
 	}
 	return apiErr(409, msg, scheduleNeedsKey)
 }

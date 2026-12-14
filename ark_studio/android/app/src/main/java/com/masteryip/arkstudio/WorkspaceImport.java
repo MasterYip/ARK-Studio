@@ -77,7 +77,7 @@ final class WorkspaceImport {
             apply.setEnabled(false);
             preview.setEnabled(false);
             results.removeAllViews();
-            Async.run(a,() -> a.api.get("/api/import/infohub/preview?path="+ArkClient.enc(value)),data -> {
+            Async.run(a,Async.get(a.api, "/api/import/infohub/preview?path="+ArkClient.enc(value)),data -> {
                 if (!dialog.isShowing() || ticket != generation) return;
                 verifiedPath = value;
                 preview.setEnabled(true);
@@ -121,7 +121,7 @@ final class WorkspaceImport {
             });
         });
         dialog.show();
-        Async.run(a,() -> a.api.get("/api/import/infohub/sources"),data -> {
+        Async.run(a,Async.get(a.api, "/api/import/infohub/sources"),data -> {
             if (!dialog.isShowing()) return;
             JSONArray rows=data.optJSONArray("sources");
             java.util.List<String> choices=new java.util.ArrayList<>();

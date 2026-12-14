@@ -124,3 +124,34 @@ test("personalAssistantKeyState distinguishes own personal key from inherited ke
   assert.equal(ownKey.ownHint, "sk-…mine");
   assert.equal(ownKey.activeSource, "personal");
 });
+
+test("T-0597 permission_mode defaults to read_write, inherits global/project, and is wired in settings views", async () => {
+  assert.equal(m.ASSISTANT_DEFAULTS.permission_mode, "read_write");
+
+  const defSt = m.personalAssistantFieldState("permission_mode", {});
+  assert.equal(defSt.ownValue, "");
+  assert.equal(defSt.inheritedValue, "read_write");
+  assert.equal(defSt.inheritedSource, "default");
+
+  const globSt = m.personalAssistantFieldState("permission_mode", {
+    personal: { values: {} },
+    globalAssistant: { permission_mode: "read_only", sources: { permission_mode: "file" } },
+  });
+  assert.equal(globSt.inheritedValue, "read_only");
+  assert.equal(globSt.inheritedSource, "global");
+
+  const persSt = m.personalAssistantFieldState("permission_mode", {
+    personal: { values: { permission_mode: "full_access" } },
+    globalAssistant: { permission_mode: "read_only", sources: { permission_mode: "file" } },
+  });
+  assert.equal(persSt.ownValue, "full_access");
+  assert.equal(persSt.activeSource, "personal");
+  assert.equal(persSt.inheritedValue, "read_only");
+
+  const settingsSrc = await readFile(new URL("../../ark_studio/web/js/views/settings.js", import.meta.url), "utf8");
+  const serverSettingsSrc = await readFile(new URL("../../ark_studio/web/js/views/server-settings.js", import.meta.url), "utf8");
+  assert.match(settingsSrc, /data-assistant-permission-mode/);
+  assert.match(settingsSrc, /permission_mode:\s*apiPermSelect\.value/);
+  assert.match(serverSettingsSrc, /data-server-assistant-permission-mode/);
+  assert.match(serverSettingsSrc, /permission_mode:\s*permSelect\.value/);
+});

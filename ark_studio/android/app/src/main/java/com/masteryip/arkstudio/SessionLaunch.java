@@ -408,7 +408,7 @@ final class SessionLaunch {
         TextView closeBtn = Ui.label(a, "✕", 16f, muted, true);
         closeBtn.setGravity(Gravity.CENTER);
         closeBtn.setContentDescription(s(R.string.cancel));
-        Ui.clickable(closeBtn, v -> dialog.dismiss());
+        Ui.clickable(closeBtn, Async.dismiss(dialog));
         titleRow.addView(closeBtn, Ui.lp(Ui.dp(a, 34), Ui.dp(a, 34)));
         headerWrap.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
 
@@ -451,7 +451,7 @@ final class SessionLaunch {
         footer.setPadding(Ui.dp(a, 14), Ui.dp(a, 10), Ui.dp(a, 14), Ui.dp(a, 14));
 
         Button cancelBtn = Ui.button(a, s(R.string.cancel), false, false);
-        cancelBtn.setOnClickListener(v -> dialog.dismiss());
+        cancelBtn.setOnClickListener(Async.dismiss(dialog));
         footer.addView(cancelBtn, Ui.margins(a, 0, Ui.WRAP, 0, 0, 10, 0));
         ((LinearLayout.LayoutParams) cancelBtn.getLayoutParams()).weight = 1f;
 

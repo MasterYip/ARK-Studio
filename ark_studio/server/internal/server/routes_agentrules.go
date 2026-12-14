@@ -50,9 +50,13 @@ func toObject(v any) (*pyjson.Object, error) {
 }
 
 func (c *reqCtx) agentRulesSettings(p *project.Project) (agentrules.Settings, agentrules.Settings, error) {
-	proj, err := agentrules.Load(agentrules.ProjectFile(p.Path))
-	if err != nil {
-		return proj, agentrules.Settings{}, err
+	var proj agentrules.Settings
+	if p != nil {
+		var err error
+		proj, err = agentrules.Load(agentrules.ProjectFile(p.Path))
+		if err != nil {
+			return proj, agentrules.Settings{}, err
+		}
 	}
 	pers, err := agentrules.Load(agentrules.PersonalFile(assistcfg.PrivateDir(), c.actor()))
 	return proj, pers, err
@@ -75,17 +79,27 @@ func (c *reqCtx) agentRulesPayload(p *project.Project) (*pyjson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	canEdit := c.refuseArchivedWrite(p, "write") == nil && c.hasCap(org.CapManageProject)
+	canEdit := p != nil && c.refuseArchivedWrite(p, "write") == nil && c.hasCap(org.CapManageProject)
 	return toObject(agentRulesReply{Catalog: cat, Project: proj, Personal: pers,
 		CanEditProject: canEdit, Effective: cat.Compose(proj, pers)})
 }
 
-// agentRules answers GET and POST /api/agent-rules (people in the project).
+// agentRules answers GET and POST /api/agent-rules. Personal rules are
+// account-wide and work even when no project is open; project rules require an
+// open project and manage_project capability.
 func (c *reqCtx) agentRules() error {
 	if c.r.Method == "GET" || c.r.Method == "HEAD" {
-		p, err := c.require("read")
+		if c.app.Auth() != nil && c.actor() == "" {
+			return apiErr(401, "Sign in with an ARK account to continue.", "AUTH_REQUIRED")
+		}
+		p, err := c.currentProject()
 		if err != nil {
 			return err
+		}
+		if p != nil {
+			if p, err = c.require("read"); err != nil {
+				return err
+			}
 		}
 		out, err := c.agentRulesPayload(p)
 		if err == nil {
@@ -108,7 +122,13 @@ func (c *reqCtx) agentRules() error {
 			err = c.refuseArchivedWrite(p, "write")
 		}
 	case "personal":
-		p, err = c.require("read")
+		if c.actor() == "" {
+			return apiErr(401, "Sign in with an ARK account to continue.", "AUTH_REQUIRED")
+		}
+		p, err = c.currentProject()
+		if err == nil && p != nil {
+			p, err = c.require("read")
+		}
 	default:
 		return apiErr(400, "scope must be project or personal", "AGENT_RULES_SCOPE")
 	}

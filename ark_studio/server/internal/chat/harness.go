@@ -61,7 +61,12 @@ type Env struct {
 	Config      *pyjson.Object // the effective assistant config (App.effective_assistant)
 	Infohub     *pyjson.Object // the InfoHub UI context or nil
 	AgentToken  string
-	BaseURL     string
+	// MultiUser is true when the server runs with account auth (not personal
+	// local mode). Prevents leaking the global server AgentToken to dsh stdin
+	// unless AllowDSHToken is explicitly enabled (T-0582).
+	MultiUser     bool
+	AllowDSHToken bool
+	BaseURL       string
 	HistoryUser *string
 	// HistoryLegacy adds the pre-v10 rows (empty user): local mode only.
 	HistoryLegacy bool
@@ -84,6 +89,9 @@ type Env struct {
 	// Sessions enables agent-session discovery, status inspection, and
 	// controlled messaging tools (nil: hidden from tool specs).
 	Sessions SessionBridge
+	// API enables tiered in-process ARK API discovery, calls, and shortcuts
+	// (nil: hidden from tool specs; never set in AI Search / Plugin / Scheduled runs).
+	API APIBridge
 	// Actor names the tool writes in the activity log (Go only; default
 	// "assistant:deepseek"; scheduled tasks use their own).
 	Actor string
@@ -508,6 +516,9 @@ func parseCreate(text string) (string, string, bool) {
 }
 
 func (e *Env) create(typeName, value string) (*pyjson.Object, error) {
+	if e.PermissionMode() == assistcfg.PermissionReadOnly {
+		return reply("Assistant permission mode is `read_only`; creating units is disabled.", nil, false, nil)
+	}
 	if value == "" {
 		return reply("Tell me what the node should say, for example `create idea: Use a learned recovery policy`.", nil, false, nil)
 	}
@@ -529,13 +540,21 @@ func (e *Env) create(typeName, value string) (*pyjson.Object, error) {
 		due = m.group(1)
 		title = reDueStrip.sub("", title)
 	}
-	unit, err := e.Store.CreateUnit(e.Ctx, pyjson.NewObject("type", typeName, "title", title, "body", body,
-		"status", "open", "importance", "p2", "end_at", due, "origin", "assistant", "tags", []any{"origin:chat"}),
-		"assistant:chat", e.Who)
+	t, err := e.target(nil, "edit_graph")
 	if err != nil {
-		if se, ok := err.(*store.Error); ok {
-			return reply("I couldn't create that node: "+se.Message, []any{tool("create_unit",
-				pyjson.NewObject("type", typeName), se.Message, false)}, false, nil)
+		if toolCaught(err) {
+			return reply("I couldn't create that node: "+errMessage(err), []any{tool("create_unit",
+				pyjson.NewObject("type", typeName), errMessage(err), false)}, false, nil)
+		}
+		return nil, err
+	}
+	unit, err := t.Store.CreateUnit(e.Ctx, pyjson.NewObject("type", typeName, "title", title, "body", body,
+		"status", "open", "importance", "p2", "end_at", due, "origin", "assistant", "tags", []any{"origin:chat"}),
+		"assistant:chat", t.Who)
+	if err != nil {
+		if toolCaught(err) {
+			return reply("I couldn't create that node: "+errMessage(err), []any{tool("create_unit",
+				pyjson.NewObject("type", typeName), errMessage(err), false)}, false, nil)
 		}
 		return nil, err
 	}
@@ -588,11 +607,21 @@ func parseLink(text string) (string, string, string, bool) {
 }
 
 func (e *Env) link(source, target, relation string) (*pyjson.Object, error) {
-	l, err := e.Store.CreateLink(e.Ctx, source, target, relation, "Created from chat", "assistant:chat")
+	if e.PermissionMode() == assistcfg.PermissionReadOnly {
+		return reply("Assistant permission mode is `read_only`; linking units is disabled.", nil, false, nil)
+	}
 	args := pyjson.NewObject("source", source, "target", target, "relation", relation)
+	t, err := e.target(nil, "edit_graph")
 	if err != nil {
-		if se, ok := err.(*store.Error); ok {
-			return reply("I couldn't create that link: "+se.Message, []any{tool("link_units", args, se.Message, false)}, false, nil)
+		if toolCaught(err) {
+			return reply("I couldn't create that link: "+errMessage(err), []any{tool("link_units", args, errMessage(err), false)}, false, nil)
+		}
+		return nil, err
+	}
+	l, err := t.Store.CreateLink(e.Ctx, source, target, relation, "Created from chat", "assistant:chat")
+	if err != nil {
+		if toolCaught(err) {
+			return reply("I couldn't create that link: "+errMessage(err), []any{tool("link_units", args, errMessage(err), false)}, false, nil)
 		}
 		return nil, err
 	}
@@ -601,16 +630,27 @@ func (e *Env) link(source, target, relation string) (*pyjson.Object, error) {
 }
 
 func (e *Env) setStatus(ref, status string) (*pyjson.Object, error) {
+	if e.PermissionMode() == assistcfg.PermissionReadOnly {
+		return reply("Assistant permission mode is `read_only`; updating units is disabled.", nil, false, nil)
+	}
 	if !statusSet[status] {
 		sorted := append([]string(nil), store.KnownStatuses...)
 		sort.Strings(sorted)
 		return reply("`"+status+"` isn't an ARK status. Try: "+strings.Join(sorted, ", ")+".", nil, false, nil)
 	}
-	unit, err := e.Store.UpdateUnit(e.Ctx, ref, pyjson.NewObject("status", status), "assistant:chat", e.Who)
+	t, err := e.target(nil, "edit_graph")
 	if err != nil {
-		if se, ok := err.(*store.Error); ok {
-			return reply("I couldn't update "+ref+": "+se.Message, []any{tool("update_unit",
-				pyjson.NewObject("uid", ref, "status", status), se.Message, false)}, false, nil)
+		if toolCaught(err) {
+			return reply("I couldn't update "+ref+": "+errMessage(err), []any{tool("update_unit",
+				pyjson.NewObject("uid", ref, "status", status), errMessage(err), false)}, false, nil)
+		}
+		return nil, err
+	}
+	unit, err := t.Store.UpdateUnit(e.Ctx, ref, pyjson.NewObject("status", status), "assistant:chat", t.Who)
+	if err != nil {
+		if toolCaught(err) {
+			return reply("I couldn't update "+ref+": "+errMessage(err), []any{tool("update_unit",
+				pyjson.NewObject("uid", ref, "status", status), errMessage(err), false)}, false, nil)
 		}
 		return nil, err
 	}

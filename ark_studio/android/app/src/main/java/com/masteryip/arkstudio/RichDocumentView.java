@@ -324,7 +324,7 @@ final class RichDocumentView extends WebView {
         bar.addView(Ui.label(c, "Mermaid", 16f, fg, true), Ui.lp(0, Ui.WRAP, 1f));
         android.widget.TextView closeBtn = Ui.mediumLabel(c, "✕", 18f, fg);
         closeBtn.setPadding(Ui.dp(c, 10), Ui.dp(c, 6), Ui.dp(c, 10), Ui.dp(c, 6));
-        Ui.clickable(closeBtn, v -> dialog.dismiss());
+        Ui.clickable(closeBtn, com.masteryip.arkstudio.ui.Async.dismiss(dialog));
         bar.addView(closeBtn, Ui.lp(Ui.WRAP, Ui.WRAP));
         root.addView(bar, Ui.lp(Ui.MATCH, Ui.WRAP));
         root.addView(Ui.divider(c));

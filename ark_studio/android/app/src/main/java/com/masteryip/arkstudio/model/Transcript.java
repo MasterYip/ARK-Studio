@@ -311,6 +311,11 @@ public final class Transcript {
             String value = input.optString(key, "");
             if (!value.isEmpty()) return name + " " + firstLine(value);
         }
+        Object raw = item.opt("input");
+        if (raw instanceof String) {
+            String summary = firstLine((String) raw);
+            if (!summary.isEmpty() && !summary.startsWith("{")) return name + " " + summary;
+        }
         return name;
     }
 

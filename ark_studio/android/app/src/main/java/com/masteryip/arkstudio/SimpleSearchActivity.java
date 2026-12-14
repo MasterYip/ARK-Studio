@@ -396,15 +396,6 @@ public final class SimpleSearchActivity extends BaseActivity {
                 .apply();
     }
 
-    private void maybeAutoFetchAiGuesses() {
-        if (session == null || session.isReadOnly() || api == null) return;
-        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        long lastAt = prefs.getLong(KEY_AI_GUESS_AT + scopeKey(session), 0L);
-        if (aiGuessList.isEmpty() || (System.currentTimeMillis() - lastAt) > AI_GUESS_TTL_MS) {
-            fetchAiGuessesFromAssistant(false);
-        }
-    }
-
     /** Asks the ARK Assistant for 6 crisp "猜你想搜" search queries tailored to the active workspace. */
     private void fetchAiGuessesFromAssistant(boolean userInitiated) {
         if (guessLoading || api == null || session == null || session.isReadOnly()) {
@@ -552,7 +543,7 @@ public final class SimpleSearchActivity extends BaseActivity {
         back.setColorFilter(ZhihuReviewCardView.zhihuTitle(this));
         back.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         back.setPadding(dp(6), dp(6), dp(6), dp(6));
-        Ui.clickable(back, v -> finish());
+        Ui.clickable(back, Async.finish(this));
         topRow.addView(back, Ui.margins(this, dp(34), dp(34), 0, 0, 4, 0));
 
         EditText input = new EditText(this);

@@ -84,7 +84,7 @@ final class WorkspaceSheet extends AppCompatDialog {
         TextView close = Ui.label(a, "×", 24, Ui.muted(a), false);
         close.setGravity(Gravity.CENTER);
         close.setContentDescription(a.getString(android.R.string.cancel));
-        Ui.clickable(close, v -> dismiss());
+        Ui.clickable(close, com.masteryip.arkstudio.ui.Async.dismiss(this));
         head.addView(close, Ui.lp(Ui.dp(a, 44), Ui.dp(a, 44)));
         body.addView(head);
         setContentView(body);

@@ -181,4 +181,11 @@ public class UiModeStoreTest {
         assertEquals(UiModeStore.EXPERIENCE_ADVANCED,
                 UiModeStore.resolveExperienceMode(null, UiModeStore.MODE_FULL));
     }
+
+    @Test
+    public void defaultAllProjectsScopeIsUnifiedAcrossSimpleMode() {
+        // Fresh Simple Mode sessions default to All Projects across Feed, Messages and Me Board.
+        assertTrue(UiModeStore.isAllProjectsScope(null, null));
+        assertTrue(UiModeStore.isBoardAllProjects(null, null));
+    }
 }

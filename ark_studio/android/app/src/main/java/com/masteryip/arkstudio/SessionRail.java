@@ -122,7 +122,7 @@ final class SessionRail {
     private void load() {
         Async.run(
                 a,
-                () -> a.api.get("/api/agent-sessions"),
+                Async.get(a.api, "/api/agent-sessions"),
                 result -> {
                     if (!sheet.isShowing()) return;
                     runs = Transcript.sortSessions(result.optJSONArray("sessions"));
@@ -131,14 +131,14 @@ final class SessionRail {
                 error -> {
                     if (sheet.isShowing()) a.toastError(error);
                 });
-        Async.run(a, () -> a.api.get("/api/agent-conversations"), result -> {
+        Async.run(a, Async.get(a.api, "/api/agent-conversations"), result -> {
             if (!sheet.isShowing()) return;
             conversations = SessionThread.objects(result.optJSONArray("conversations"));
             renderRuns();
         }, error -> { if (sheet.isShowing()) a.toastError(error); });
         Async.run(
                 a,
-                () -> a.api.get("/api/session-contexts"),
+                Async.get(a.api, "/api/session-contexts"),
                 result -> {
                     if (!sheet.isShowing()) return;
                     contexts = SessionThread.objects(result.optJSONArray("sessions"));
@@ -161,7 +161,7 @@ final class SessionRail {
         item.setMinimumWidth(Ui.dp(a, 44));
         item.setMinimumHeight(Ui.dp(a, 44));
         item.setPadding(Ui.dp(a, 8), 0, Ui.dp(a, 8), 0);
-        Ui.clickable(item, v -> run.run());
+        Ui.clickable(item, Async.click(run));
         return item;
     }
 

@@ -155,6 +155,8 @@ func init() {
 		// Go only (routes_schedules.go: scheduled Assistant tasks).
 		exact(schedulesPath, (*reqCtx).schedulesGet),
 		exact(scheduleTranscript, (*reqCtx).scheduleTranscriptGet),
+		// Go only (routes_auto_approval.go: T-0598 Assistant auto-approval & preferences).
+		when(isAutoApprovalGetPath, (*reqCtx).autoApprovalGet),
 		// Go only (routes_sessionstart.go: the Run dialog's start preview).
 		exact(sessionStartPath, (*reqCtx).sessionStartGet),
 		// Go only (media_thumb.go: list thumbnails of images and videos).
@@ -215,6 +217,8 @@ func init() {
 		exact(needsHistoryPath, (*reqCtx).getNeedsHistory),
 		// Go only (myboard.go; ids in GoOnlyRoutes).
 		exact(meBoardPath, (*reqCtx).getMeBoard),
+		// Go only (routes_token_series.go, T-0588: lightweight multi-window token curves).
+		exact(runtimeTokenSeriesPath, (*reqCtx).getRuntimeTokenSeries),
 		// Go only (routes_device_aliases.go, T-0275: user custom device names).
 		exact(deviceAliasesPath, (*reqCtx).deviceAliasesGet),
 		// Go only (routes_importark.go, T-0070: import from another ARK project).
@@ -257,6 +261,8 @@ func init() {
 		exact(projectModelAccountsPath, (*reqCtx).projectModelAccountsGet),
 		exact(personalModelAccountsPath, (*reqCtx).personalModelAccountsGet),
 		match(reModelAccountSocket, (*reqCtx).modelAccountLoginSocket),
+		match(rePersonalModelAccountSocket, (*reqCtx).personalModelAccountLoginSocket),
+		match(reProjectModelAccountSocket, (*reqCtx).projectModelAccountLoginSocket),
 		// Go only (routes_prompts.go: the Home prompt library).
 		exact(promptsPath, (*reqCtx).prompts),
 		// Go only (routes_acp_engines.go; ids in GoOnlyRoutes): Declarative Generic ACP registry.
@@ -264,8 +270,9 @@ func init() {
 		sub((*reqCtx).providersGet,
 			PortedRoute{"exact:/api/providers", "GET,HEAD"},
 			PortedRoute{"exact:/api/worktrees", "GET,HEAD"}),
-		// Go only (routes_chat.go, T-0415: attach to live detached Assistant stream).
+		// Go only (routes_chat.go, T-0415: attach to live detached Assistant stream; T-0582: Tier 2 proposal inspect).
 		exact(chatapi.ChatAttachPath, (*reqCtx).chatAttach),
+		match(reChatProposal, (*reqCtx).chatProposalGet),
 		// Go only (session_notices.go; ids in GoOnlyRoutes).
 		exact(sessionNoticesPath, (*reqCtx).getSessionNotices),
 		// Go only (routes_sessions_sideask.go; ids in GoOnlyRoutes): Side Chat & Zero-Wakeup Notes.
@@ -299,9 +306,11 @@ func init() {
 		exact(mobile.DesktopProjectsPath, func(c *reqCtx) error { return c.desktopProjectsPost(c.body) }),
 		// Go only (routes_chat.go, D-0003: the ai:chat permission of view plugins).
 		exact(chatapi.PluginChatPath, func(c *reqCtx) error { return c.chatHandlers().PluginChat(c, c.body, c.writer) }),
-		// Go only (routes_chat.go, T-0397: stop & mid-turn steer for live Assistant streams).
+		// Go only (routes_chat.go, T-0397: stop & mid-turn steer for live Assistant streams; T-0582: Tier 2 proposals).
 		exact(chatapi.ChatStopPath, func(c *reqCtx) error { return c.chatHandlers().Stop(c, c.body) }),
 		exact(chatapi.ChatSteerPath, func(c *reqCtx) error { return c.chatHandlers().Steer(c, c.body) }),
+		match(reChatProposalConfirm, (*reqCtx).chatProposalConfirm),
+		match(reChatProposalCancel, (*reqCtx).chatProposalCancel),
 		// Go only (routes_presence.go, T-0043: an agent announces what it works on).
 		exact(presenceAnnouncePath, func(c *reqCtx) error { return c.presenceAnnounce(c.body) }),
 		// Go only (routes_workers.go, T-0247 remote workstation bridge).
@@ -335,10 +344,18 @@ func init() {
 		match(reModelAccountLogin, (*reqCtx).modelAccountLoginPost),
 		match(reModelAccount, (*reqCtx).modelAccountPost),
 		exact(projectModelAccountsPath, (*reqCtx).projectModelAccountsPost),
+		exact(projectModelAccountsOwnedPath, (*reqCtx).projectModelAccountOwnedCreate),
+		match(reProjectModelAccountLogin, (*reqCtx).projectModelAccountLoginPost),
+		match(reProjectModelAccountOwned, (*reqCtx).projectModelAccountOwnedPost),
 		exact(personalModelAccountsPath, (*reqCtx).personalModelAccountsCreate),
+		match(rePersonalModelAccountLogin, (*reqCtx).personalModelAccountLoginPost),
+		match(rePersonalModelAccountAction, (*reqCtx).personalModelAccountActionPost),
 		// Go only (routes_schedules.go).
 		exact(schedulesPath, func(c *reqCtx) error { return c.schedulesPost(c.body) }),
+		// Go only (routes_auto_approval.go: T-0598 Assistant auto-approval & preferences).
+		when(isAutoApprovalPostPath, (*reqCtx).autoApprovalPost),
 		exact(branchRenamePath, func(c *reqCtx) error { return c.branchRenamePost(c.body) }),
+		exact(branchAssignPath, func(c *reqCtx) error { return c.branchAssignPost(c.body, "") }),
 		exact(projectRevealPath, (*reqCtx).projectReveal),
 		// Go only (routes_projectarchive.go).
 		exact(projectArchivePath, func(c *reqCtx) error { return c.projectArchive(true) }),
@@ -413,6 +430,9 @@ func init() {
 		exact("/api/project", func(c *reqCtx) error { return c.updateProject(c.body) }, PortedRoute{"exact:/api/project", "PATCH"}),
 		exact("/api/project/settings", func(c *reqCtx) error { return c.updateProjectSettings(c.body) },
 			PortedRoute{"exact:/api/project/settings", "PATCH"}),
+		// Go only (routes_auto_approval.go: T-0598 Assistant auto-approval config & preferences).
+		when(isAutoApprovalPatchPath, (*reqCtx).autoApprovalPatch),
+		match(reProjectModelAccountOwnedID, (*reqCtx).projectModelAccountOwnedUpdate),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.sessionContextsPatch(path, c.body) },
 			PortedRoute{"fullmatch:/api/session-contexts/([^/]+)", "PATCH"}),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.sessionsPatch(path, c.body) },
@@ -443,6 +463,9 @@ func init() {
 		match(reTerminal, func(c *reqCtx, m []string) error { return c.terminalDelete(m[1]) },
 			PortedRoute{`regex:^/api/workspace/terminals/([^/]+)$`, "DELETE"}),
 		exact("/api/chat", (*reqCtx).deleteChat, PortedRoute{"exact:/api/chat", "DELETE"}),
+		// Go only (routes_auto_approval.go: T-0598 Assistant auto-approval preferences).
+		when(isAutoApprovalDeletePath, (*reqCtx).autoApprovalDelete),
+		match(reProjectModelAccountOwnedID, (*reqCtx).projectModelAccountOwnedDelete),
 		// Go only (routes_sessions_sideask.go; ids in GoOnlyRoutes): Side Chat & Zero-Wakeup Notes.
 		when(isSessionSideAskOrNoteDeletePath, (*reqCtx).sessionSideAskOrNoteDelete),
 		sub((*reqCtx).sessionsDelete,

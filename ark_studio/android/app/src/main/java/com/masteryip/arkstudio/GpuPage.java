@@ -341,7 +341,7 @@ final class GpuPage extends ShellActivity.Page {
         if ((servers == null || servers.length() == 0) && dash.has("registration")) {
             Button setup = Ui.button(a, a.getString(R.string.shell_resources), false, false);
             setup.setOnClickListener(
-                    v -> a.startActivity(WorkspaceToolsActivity.intent(a, "#/execute/resources")));
+                    Async.startClick(a, WorkspaceToolsActivity.intent(a, "#/execute/resources")));
             content.addView(setup);
         }
         if (!details) {
@@ -702,7 +702,7 @@ final class GpuPage extends ShellActivity.Page {
 
         String session = value(job, "session");
         if (!session.isEmpty()) {
-            Ui.clickable(card, v -> a.startActivity(RunActivity.intent(a, session, label)));
+            Ui.clickable(card, Async.startClick(a, RunActivity.intent(a, session, label)));
         }
         if (id.isEmpty()) return card;
         Button toggle = Ui.button(a, "", false, false);
@@ -770,8 +770,7 @@ final class GpuPage extends ShellActivity.Page {
         if (task.matches("(?:[A-Z]{1,6}-)?[0-9]+")) {
             Button open = Ui.button(a, a.getString(R.string.gpu_open_task, task), false, false);
             open.setOnClickListener(
-                    v ->
-                            a.startActivity(
+                    Async.startClick(a, 
                                     task.startsWith("T-")
                                             ? TaskActivity.intent(a, task)
                                             : NodeActivity.intent(a, task)));

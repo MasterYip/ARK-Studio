@@ -18,6 +18,32 @@ export function mediaRawUrl(mediaId, projectId = "", currentProjectId = "") {
   return base;
 }
 
+const THUMB_SKIP_EXT_RE = /\.(?:svg|webp)(?:[?#\s]|$)/i;
+
+/**
+ * Returns the server thumbnail URL for an image preview card (/api/media/<id>/thumb)
+ * with an optional width bucket (?w=...) so feed cards never flood HTTP/2 with
+ * multi-MB /raw PNGs, while click-to-zoom lightbox and downloads still use raw_url.
+ */
+export function mediaThumbUrl(mediaRef, { width = 0, projectId = "", currentProjectId = "" } = {}) {
+  if (!mediaRef || typeof mediaRef !== "object") return "";
+  const hint = `${mediaRef.sourceUrl || ""} ${mediaRef.raw_url || ""} ${mediaRef.url || ""}`;
+  let base = mediaRef.thumb_url ? scopeProjectApiUrl(mediaRef.thumb_url, projectId, currentProjectId) : "";
+  if (!base && mediaRef.isImage && !THUMB_SKIP_EXT_RE.test(hint)) {
+    const raw = String(mediaRef.raw_url || mediaRef.url || "").trim();
+    const m = /^(\/api\/media\/\d+)\/raw(\?[^#]*)?$/.exec(raw);
+    if (m) {
+      base = scopeProjectApiUrl(`${m[1]}/thumb${m[2] || ""}`, projectId, currentProjectId);
+    }
+  }
+  if (!base) return "";
+  const w = Number(width) || 0;
+  if (w > 0 && /\/api\/media\/\d+\/thumb(?:\?|$)/.test(base) && !/[?&]w=/.test(base)) {
+    return `${base}${base.includes("?") ? "&" : "?"}w=${Math.round(w)}`;
+  }
+  return base;
+}
+
 export function scopeProjectApiUrl(href, projectId, currentProjectId) {
   const raw = String(href || "").trim();
   if (!raw) return "";
@@ -467,6 +493,24 @@ export function matchesBranch(item, branch) {
   const list = Array.isArray(item?.branches) ? item.branches.filter(Boolean) : [];
   if (branch === NO_BRANCH_VALUE) return list.length === 0;
   return list.some((b) => b === branch || b.startsWith(`${branch}/`));
+}
+
+/**
+ * T-0583: what the top pill of a feed card shows. Research lines (`branch:<name>`)
+ * win over the `#project` pill: the first line becomes the pill with `extra` more
+ * lines (`+N`), and the project stays as muted secondary text unless the feed is
+ * scoped to one project. Review groups union their members' lines.
+ * Returns `{ kind: "line"|"project"|"none", line, extra, lines, project }`.
+ */
+export function feedCardTopPill(item, { projectScoped = false, members = null } = {}) {
+  const lines = extractBranches(item);
+  const memberList = Array.isArray(members) ? members : [];
+  for (const m of memberList) {
+    for (const b of extractBranches(m)) if (!lines.includes(b)) lines.push(b);
+  }
+  const project = projectScoped ? "" : String(item?.projectName || "").trim();
+  if (lines.length) return { kind: "line", line: lines[0], extra: lines.length - 1, lines, project };
+  return { kind: project ? "project" : "none", line: "", extra: 0, lines, project };
 }
 
 export function matchesAssignee(item, assignee) {

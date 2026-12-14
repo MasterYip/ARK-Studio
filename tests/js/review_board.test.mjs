@@ -148,6 +148,54 @@ test("History: decisions and reviews with replies, mentions and assignments, new
   assert.equal(normalizeHistoryKind("session"), "all");
 });
 
+test("History sorts by user action time (outcome_at, reply time, epoch ms across +00:00/.000000Z) and preserves commentId (T-0653)", async () => {
+  // outcome_at beats later post-accept agent edit updated_at
+  const accepted = historyFromUnit({
+    uid: "T-10", type: "task", tags: ["needs:accepted"],
+    outcome_at: "2026-12-13T10:00:00+00:00",
+    updated_at: "2026-12-13T18:00:00+00:00",
+  });
+  assert.equal(accepted.at, "2026-12-13T10:00:00+00:00");
+
+  // read reply uses reply time (since), NOT later bulk mark-all-read seen time (at)
+  const readReply = historyFromNotice({
+    kind: "reply", id: 421, key: "c:421", uid: "T-11", state: "read",
+    since: "2026-12-13T11:00:00+00:00",
+    at: "2026-12-13T19:00:00.000000Z",
+  });
+  assert.equal(readReply.at, "2026-12-13T11:00:00+00:00");
+  assert.equal(readReply.commentId, 421);
+
+  // answered reply uses user's reply time (at / action_at)
+  const answered = historyFromNotice({
+    kind: "reply", id: 422, key: "c:422", uid: "T-12", state: "answered",
+    since: "2026-12-13T09:00:00+00:00",
+    at: "2026-12-13T12:00:00+00:00",
+    action_at: "2026-12-13T12:00:00+00:00",
+  });
+  assert.equal(answered.at, "2026-12-13T12:00:00+00:00");
+  assert.equal(answered.commentId, 422);
+
+  // Mixed +00:00 vs .000000Z timestamps sort chronologically (epoch ms), not lexicographically
+  const merged = mergeHistory(
+    [
+      { uid: "T-10", type: "task", tags: ["needs:accepted"], outcome_at: "2026-12-13T10:00:00+00:00", updated_at: "2026-12-13T18:00:00+00:00" },
+      { uid: "D-20", type: "decision", tags: ["needs:decided"], outcome_at: "2026-12-13T12:00:01+00:00", updated_at: "2026-12-13T12:00:01+00:00" },
+    ],
+    [
+      { kind: "reply", id: 421, key: "c:421", uid: "T-11", state: "read", since: "2026-12-13T11:00:00+00:00", at: "2026-12-13T19:00:00.000000Z" },
+      { kind: "assigned", key: "a:T-13", uid: "T-13", state: "cleared", at: "2026-12-13T12:00:00.500000Z" },
+    ],
+  );
+  assert.deepEqual(merged.map((e) => e.key), ["u:D-20", "a:T-13", "c:421", "u:T-10"]);
+
+  // Reply click passes focusCommentId across Full Review, Simple Feed History, Simple Home & Home Center
+  assert.match(await read("js/views/review.js"), /focusCommentId:\s*e\.commentId/);
+  assert.match(await read("js/feed/feed-history-view.js"), /focusCommentId:\s*e\.commentId/);
+  assert.match(await read("js/views/simple-home.js"), /item\.focusCommentId\s*!=\s*null/);
+  assert.match(await read("js/home-center.js"), /u\.focusCommentId\s*!=\s*null/);
+});
+
 test("History view reads both lists and labels every state", async () => {
   const src = await read("js/views/review.js");
   assert.match(src, /api\.needsHistory\(\)\.catch\(/);

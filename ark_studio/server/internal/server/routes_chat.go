@@ -40,6 +40,9 @@ var chatControlGoOnly = []PortedRoute{
 	{"goonly:exact:" + chatapi.ChatStopPath, "POST"},
 	{"goonly:exact:" + chatapi.ChatSteerPath, "POST"},
 	{"goonly:exact:" + chatapi.ChatAttachPath, "GET,HEAD"},
+	{`goonly:regex:^/api/chat/proposals/([^/]+)$`, "GET,HEAD"},
+	{`goonly:regex:^/api/chat/proposals/([^/]+)/confirm$`, "POST"},
+	{`goonly:regex:^/api/chat/proposals/([^/]+)/cancel$`, "POST"},
 }
 
 func init() { GoOnlyRoutes = append(GoOnlyRoutes, chatControlGoOnly...) }
@@ -103,16 +106,24 @@ func (c *reqCtx) detached(ctx context.Context) *reqCtx {
 }
 
 func (c *reqCtx) chatHandlers() *chatapi.Handlers {
+	localMode := c.app.Auth() == nil
 	return &chatapi.Handlers{
 		Effective:       func(api.Ctx) (*pyjson.Object, error) { return c.effectiveAssistant() },
 		EffectivePublic: func(api.Ctx) (*pyjson.Object, error) { return c.effectiveAssistantPublic() },
-		AgentToken:      c.app.AgentToken,
-		LocalMode:       c.app.Auth() == nil,
-		Scope:           func(ctx context.Context, _ api.Ctx, p *project.Project) *chat.Scope { return c.detached(ctx).assistantScope(p) },
-		Sessions:        func(ctx context.Context, _ api.Ctx, p *project.Project) chat.SessionBridge { return c.assistantSessionBridge(ctx, p) },
-		Who:             func(ctx context.Context, _ api.Ctx, p *project.Project) store.Who { return c.detached(ctx).who(p) },
-		Runs:            c.app.ChatRuns,
-		UserChat:        c.app.Org,
+		AgentToken: func() string {
+			if localMode {
+				return c.app.AgentToken()
+			}
+			return ""
+		},
+		LocalMode: localMode,
+		Scope:     func(ctx context.Context, _ api.Ctx, p *project.Project) *chat.Scope { return c.detached(ctx).assistantScope(p) },
+		Sessions:  func(ctx context.Context, _ api.Ctx, p *project.Project) chat.SessionBridge { return c.assistantSessionBridge(ctx, p) },
+		API:       func(ctx context.Context, _ api.Ctx, p *project.Project) chat.APIBridge { return c.assistantAPIBridge(ctx, p) },
+		Proposals: c.app.Proposals,
+		Who:       func(ctx context.Context, _ api.Ctx, p *project.Project) store.Who { return c.detached(ctx).who(p) },
+		Runs:      c.app.ChatRuns,
+		UserChat:  c.app.Org,
 		Docs: func() *agentdocs.Set {
 			webDir := ""
 			if c.app != nil && c.app.Assets != nil {

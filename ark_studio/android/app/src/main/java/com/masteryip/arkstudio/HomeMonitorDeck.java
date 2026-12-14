@@ -20,6 +20,7 @@ import android.widget.TextView;
 
 import com.masteryip.arkstudio.model.HomeBoardCompactFormat;
 import com.masteryip.arkstudio.model.HomePulseModel;
+import com.masteryip.arkstudio.model.TokenCurveScale;
 import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.Labels;
@@ -53,15 +54,17 @@ final class HomeMonitorDeck extends LinearLayout {
     private static final int TOKEN_LEGEND_SCROLL_MAX_DP = 148;
 
     private final ShellActivity a;
-    private final HomePulseModel pulse;
+    private HomePulseModel pulse;
     private final SharedPreferences prefs;
     private final boolean embedded;
 
     private int activeTab;
-    private boolean collapsed;
-    private String varAgents;
-    private String varGpu;
-    private String varDevices;
+    private boolean collapsed, curveLoading;
+    private String varAgents, varGpu, varDevices, curveScope;
+    private int curveFetchSeq;
+    private TokenCurveView activeCurveView;
+    private TextView agentKpiView, curveSummaryView;
+    private ScrollView curveLegendScroll;
 
     HomeMonitorDeck(ShellActivity a, HomePulseModel pulse) {
         this(a, pulse, false);
@@ -70,7 +73,6 @@ final class HomeMonitorDeck extends LinearLayout {
     HomeMonitorDeck(ShellActivity a, HomePulseModel pulse, boolean embedded) {
         super(a);
         this.a = a;
-        this.pulse = pulse;
         this.embedded = embedded;
         this.prefs = a.getSharedPreferences(PREFS, 0);
         this.activeTab = prefs.getInt(KEY_TAB, TAB_AGENTS);
@@ -78,14 +80,22 @@ final class HomeMonitorDeck extends LinearLayout {
         this.varAgents = prefs.getString(KEY_VAR_AGENTS, "list");
         this.varGpu = prefs.getString(KEY_VAR_GPU, "queue-list");
         this.varDevices = prefs.getString(KEY_VAR_DEVICES, "device-list");
+        this.curveScope = PulseWindowStore.currentScope(a);
+        this.pulse = PulseWindowStore.adoptOrRemember(a, pulse, embedded, this.curveScope);
         setOrientation(VERTICAL);
         paint();
-        if (pulse != null && a.session != null) {
+        if (this.pulse != null && "token-curve".equals(varAgents)
+                && !TokenCurveScale.isExpectedWindow(this.pulse.tokenSeries, curveScope)) {
+            requestCurveScope(curveScope, false, false);
+        } else if (this.pulse != null) {
+            PulseWindowStore.prefetchScopesAsync(a, embedded, curveScope);
+        }
+        if (this.pulse != null && a.session != null) {
             boolean allProj = UiModeStore.isBoardAllProjects(a, a.session);
             String scope = allProj
                     ? a.getString(R.string.picker_all_projects)
                     : (a.session.projectName.isEmpty() ? a.getString(R.string.simple_me_simple_board) : "#" + a.session.projectName);
-            BoardWidgetProvider.pushPulse(a, pulse, scope);
+            BoardWidgetProvider.pushPulse(a, this.pulse, scope);
         }
     }
 
@@ -94,7 +104,21 @@ final class HomeMonitorDeck extends LinearLayout {
         return loc != null && "zh".equalsIgnoreCase(loc.getLanguage());
     }
 
+    void updatePulseInPlace(HomePulseModel incoming) {
+        if (incoming == null || curveLoading || PulseWindowStore.isCurveInteractionRecent()) return;
+        this.pulse = PulseWindowStore.reconcileIncoming(a, this.pulse, incoming, embedded, curveScope);
+        if (activeCurveView != null && "token-curve".equals(varAgents)) {
+            refreshCurveInPlace(false);
+        } else {
+            paint();
+        }
+    }
+
     private void paint() {
+        activeCurveView = null;
+        agentKpiView = null;
+        curveSummaryView = null;
+        curveLegendScroll = null;
         removeAllViews();
         if (pulse == null) return;
         boolean tablet = a.getResources().getConfiguration().screenWidthDp > 760;
@@ -166,18 +190,11 @@ final class HomeMonitorDeck extends LinearLayout {
         card.addView(tabRow);
 
         if (!collapsed) {
-            if (!embedded) {
-                card.addView(Ui.divider(a), Ui.margins(a, Ui.MATCH, Ui.hairline(a), 0, 8, 0, 8));
-            } else {
-                card.addView(new View(a), Ui.lp(Ui.MATCH, Ui.dp(a, 6)));
-            }
-            if (activeTab == TAB_AGENTS) {
-                populateAgents(card, false);
-            } else if (activeTab == TAB_GPU) {
-                populateGpu(card, false);
-            } else {
-                populateDevices(card, false);
-            }
+            if (!embedded) card.addView(Ui.divider(a), Ui.margins(a, Ui.MATCH, Ui.hairline(a), 0, 8, 0, 8));
+            else card.addView(new View(a), Ui.lp(Ui.MATCH, Ui.dp(a, 6)));
+            if (activeTab == TAB_AGENTS) populateAgents(card, false);
+            else if (activeTab == TAB_GPU) populateGpu(card, false);
+            else populateDevices(card, false);
         }
         addView(card, Ui.lp(Ui.MATCH, Ui.WRAP));
     }
@@ -187,30 +204,20 @@ final class HomeMonitorDeck extends LinearLayout {
         LinearLayout tab = Ui.row(a);
         tab.setGravity(Gravity.CENTER);
         tab.setMinimumHeight(Ui.dp(a, embedded ? 30 : 38));
-        tab.setPadding(
-                Ui.dp(a, embedded ? 4 : 6),
-                Ui.dp(a, embedded ? 3 : 4),
-                Ui.dp(a, embedded ? 4 : 6),
-                Ui.dp(a, embedded ? 3 : 4));
-        if (embedded) {
-            tab.setBackground(active
-                    ? Ui.rounded(Ui.accentSoft(a), Ui.accent(a), a, 7)
-                    : Ui.rounded(Color.TRANSPARENT, 0, a, 7));
-        } else {
-            tab.setBackground(Ui.rounded(active ? Ui.accentSoft(a) : Ui.codeBg(a),
-                    active ? Ui.accent(a) : Ui.border(a), a, 8));
-        }
+        int hp = Ui.dp(a, embedded ? 4 : 6), vp = Ui.dp(a, embedded ? 3 : 4);
+        tab.setPadding(hp, vp, hp, vp);
+        tab.setBackground(embedded
+                ? (active ? Ui.rounded(Ui.accentSoft(a), Ui.accent(a), a, 7) : Ui.rounded(Color.TRANSPARENT, 0, a, 7))
+                : Ui.rounded(active ? Ui.accentSoft(a) : Ui.codeBg(a), active ? Ui.accent(a) : Ui.border(a), a, 8));
         View dot = Ui.unreadDot(a, dotColor, false);
         if (embedded && dot.getLayoutParams() instanceof LinearLayout.LayoutParams) {
             LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) dot.getLayoutParams();
-            dlp.width = Ui.dp(a, 6);
-            dlp.height = Ui.dp(a, 6);
+            dlp.width = dlp.height = Ui.dp(a, 6);
             dlp.rightMargin = Ui.dp(a, 4);
         }
         tab.addView(dot);
         TextView txt = Ui.oneLine(Ui.label(a, a.getString(labelRes) + " " + count,
-                embedded ? 11.5f : 12f,
-                active ? Ui.color(a, R.color.ark_link) : Ui.text(a), active));
+                embedded ? 11.5f : 12f, active ? Ui.color(a, R.color.ark_link) : Ui.text(a), active));
         txt.setEllipsize(TextUtils.TruncateAt.END);
         tab.addView(txt);
         Ui.clickable(tab, v -> {
@@ -241,19 +248,15 @@ final class HomeMonitorDeck extends LinearLayout {
         populateDevices(devCard, true);
 
         boolean threeCol = a.getResources().getConfiguration().screenWidthDp >= 1040;
+        row.addView(agCard, Ui.margins(a, 0, Ui.WRAP, 0, 4, 8, 4));
+        ((LinearLayout.LayoutParams) agCard.getLayoutParams()).weight = 1f;
+        row.addView(gpuCard, Ui.margins(a, 0, Ui.WRAP, 0, 4, threeCol ? 8 : 0, 4));
+        ((LinearLayout.LayoutParams) gpuCard.getLayoutParams()).weight = 1f;
         if (threeCol) {
-            row.addView(agCard, Ui.margins(a, 0, Ui.WRAP, 0, 4, 8, 4));
-            ((LinearLayout.LayoutParams) agCard.getLayoutParams()).weight = 1f;
-            row.addView(gpuCard, Ui.margins(a, 0, Ui.WRAP, 0, 4, 8, 4));
-            ((LinearLayout.LayoutParams) gpuCard.getLayoutParams()).weight = 1f;
             row.addView(devCard, Ui.margins(a, 0, Ui.WRAP, 0, 4, 0, 4));
             ((LinearLayout.LayoutParams) devCard.getLayoutParams()).weight = 1f;
             addView(row);
         } else {
-            row.addView(agCard, Ui.margins(a, 0, Ui.WRAP, 0, 4, 8, 4));
-            ((LinearLayout.LayoutParams) agCard.getLayoutParams()).weight = 1f;
-            row.addView(gpuCard, Ui.margins(a, 0, Ui.WRAP, 0, 4, 0, 4));
-            ((LinearLayout.LayoutParams) gpuCard.getLayoutParams()).weight = 1f;
             addView(row);
             addView(devCard, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
         }
@@ -261,10 +264,10 @@ final class HomeMonitorDeck extends LinearLayout {
 
     // --------------------------------------------------------- Widget headers
 
-    private void widgetHeader(LinearLayout host, int titleRes, String badgeText, int badgeFg, int badgeBg,
-                              String[] varIds, int[] varLabels, String currentVar,
-                              java.util.function.Consumer<String> onVar, Runnable onViewAll, boolean showTitle,
-                              String inlineKpi, int inlineKpiFg, int inlineKpiBg) {
+    private TextView widgetHeader(LinearLayout host, int titleRes, String badgeText, int badgeFg, int badgeBg,
+                                  String[] varIds, int[] varLabels, String currentVar,
+                                  java.util.function.Consumer<String> onVar, Runnable onViewAll, boolean showTitle,
+                                  String inlineKpi, int inlineKpiFg, int inlineKpiBg) {
         if (showTitle) {
             LinearLayout titleRow = Ui.row(a);
             titleRow.addView(HomePulse.caption(a, titleRes));
@@ -290,22 +293,18 @@ final class HomeMonitorDeck extends LinearLayout {
                     on ? Ui.color(a, R.color.ark_link) : Ui.muted(a), on));
             pill.setGravity(Gravity.CENTER);
             pill.setMinHeight(Ui.dp(a, embedded ? 25 : 30));
-            pill.setPadding(
-                    Ui.dp(a, embedded ? 8 : 9),
-                    Ui.dp(a, embedded ? 2.5f : 4),
-                    Ui.dp(a, embedded ? 8 : 9),
-                    Ui.dp(a, embedded ? 2.5f : 4));
+            pill.setPadding(Ui.dp(a, embedded ? 8 : 9), Ui.dp(a, embedded ? 2.5f : 4),
+                    Ui.dp(a, embedded ? 8 : 9), Ui.dp(a, embedded ? 2.5f : 4));
             pill.setBackground(Ui.rounded(on ? Ui.accentSoft(a) : Ui.codeBg(a),
                     on ? Ui.accent(a) : Ui.border(a), a, 999));
-            Ui.clickable(pill, v -> {
-                if (!on) onVar.accept(id);
-            });
+            Ui.clickable(pill, v -> { if (!on) onVar.accept(id); });
             chips.addView(pill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, embedded ? 4 : 6, 0));
         }
         scroll.addView(chips);
         bar.addView(scroll, Ui.lp(0, Ui.WRAP, 1));
+        TextView kpiChip = null;
         if (embedded && !showTitle && inlineKpi != null && !inlineKpi.isEmpty()) {
-            TextView kpiChip = Ui.oneLine(Ui.mediumLabel(a, inlineKpi, 11f, inlineKpiFg));
+            kpiChip = Ui.oneLine(Ui.mediumLabel(a, inlineKpi, 11f, inlineKpiFg));
             kpiChip.setBackground(Ui.rounded(inlineKpiBg, 0, a, 999));
             kpiChip.setPadding(Ui.dp(a, 7), Ui.dp(a, 2.5f), Ui.dp(a, 7), Ui.dp(a, 2.5f));
             bar.addView(kpiChip, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
@@ -313,6 +312,7 @@ final class HomeMonitorDeck extends LinearLayout {
             bar.addView(viewAllLink(onViewAll));
         }
         host.addView(bar, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, embedded ? 6 : 8));
+        return kpiChip;
     }
 
     private View viewAllLink(Runnable action) {
@@ -322,7 +322,7 @@ final class HomeMonitorDeck extends LinearLayout {
         link.setGravity(Gravity.CENTER);
         link.setMinHeight(Ui.dp(a, 34));
         link.setPadding(Ui.dp(a, 6), 0, Ui.dp(a, 2), 0);
-        Ui.clickable(link, v -> action.run());
+        Ui.clickable(link, com.masteryip.arkstudio.ui.Async.click(action));
         return link;
     }
 
@@ -338,15 +338,17 @@ final class HomeMonitorDeck extends LinearLayout {
         int[] labels = embedded
                 ? new int[]{R.string.pulse_var_agent_list_short, R.string.pulse_var_token_curve_short, R.string.pulse_var_timeline_short}
                 : new int[]{R.string.pulse_var_agent_list, R.string.pulse_var_token_curve, R.string.pulse_var_timeline};
-        String inlineKpi = embedded ? HomeBoardCompactFormat.agentsKpi(ag, HomeBoardCompactFormat.filterRunningTokenSeries(pulse.tokenSeries), isZh()) : null;
-        widgetHeader(host, R.string.pulse_tab_agents, badge, fg, bg,
-                new String[]{"list", "token-curve", "timeline"},
-                labels,
-                varAgents,
-                next -> { varAgents = next; prefs.edit().putString(KEY_VAR_AGENTS, next).apply(); paint(); },
-                null,
-                showTitle,
-                inlineKpi, fg, bg);
+        String inlineKpi = embedded ? HomeBoardCompactFormat.agentsKpi(ag, pulse.tokenSeries, isZh()) : null;
+        agentKpiView = widgetHeader(host, R.string.pulse_tab_agents, badge, fg, bg,
+                new String[]{"list", "token-curve", "timeline"}, labels, varAgents, next -> {
+                    varAgents = next;
+                    prefs.edit().putString(KEY_VAR_AGENTS, next).apply();
+                    paint();
+                    if ("token-curve".equals(next) && pulse != null
+                            && !TokenCurveScale.isExpectedWindow(pulse.tokenSeries, curveScope)) {
+                        requestCurveScope(curveScope, false, false);
+                    }
+                }, null, showTitle, inlineKpi, fg, bg);
 
         // Status summary chips (merged into Row 2 KPI chip in embedded compact mode)
         if (!embedded) {
@@ -404,8 +406,8 @@ final class HomeMonitorDeck extends LinearLayout {
                         Ui.margins(a, Ui.MATCH, Ui.WRAP, 13, 2, 0, 0));
             }
             if (!it.id.isEmpty()) {
-                Runnable openSession = () -> a.startActivity(RunActivity.intent(a, it.id, it.title));
-                Ui.clickable(row, v -> openSession.run());
+                Runnable openSession = com.masteryip.arkstudio.ui.Async.start(a, RunActivity.intent(a, it.id, it.title));
+                Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(openSession));
                 try {
                     org.json.JSONObject stub = new org.json.JSONObject()
                             .put("id", it.id)
@@ -421,88 +423,91 @@ final class HomeMonitorDeck extends LinearLayout {
         addBoundedScroll(host, list, MONITOR_SCROLL_MAX_DP);
     }
 
+    private String formatCurveScopeSummary(HomePulseModel.TokenSeries ts) {
+        String tok = HomePulseModel.fmtTokens(ts == null ? 0L : ts.totalInWindow());
+        int sc = ts == null ? 0 : Math.max(ts.sessionCount, ts.sessions.size());
+        return sc > 0
+                ? a.getString(R.string.pulse_token_window_scope_sessions, curveScope, tok, sc)
+                : a.getString(R.string.pulse_token_window_scope, curveScope, tok);
+    }
+
     private void renderAgentTokenCurve(LinearLayout host) {
-        HomePulseModel.TokenSeries ts = HomeBoardCompactFormat.filterRunningTokenSeries(pulse.tokenSeries);
-        if (!ts.hasTraffic()) {
-            host.addView(Ui.small(a, a.getString(R.string.pulse_token_empty)));
-            return;
-        }
+        HomePulseModel.TokenSeries ts = TokenCurveScale.selectCurveSeries(pulse.tokenSeries, embedded);
         if (!embedded) {
-            host.addView(Ui.small(a, a.getString(R.string.pulse_token_window,
-                    ts.windowMin, HomePulseModel.fmtTokens(ts.totalInWindow()))),
-                    Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
+            curveSummaryView = Ui.small(a, formatCurveScopeSummary(ts));
+            host.addView(curveSummaryView, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
         }
-        host.addView(new TokenCurveView(a, ts), Ui.lp(Ui.MATCH, Ui.dp(a, embedded ? 76 : 92)));
+        TokenCurveView chart = new TokenCurveView(a, ts, curveScope, curveLoading, embedded, this::onCycleCurveScope);
+        activeCurveView = chart;
+        host.addView(chart, Ui.lp(Ui.MATCH, Ui.dp(a, embedded ? 118 : 134)));
 
-        boolean dark = Ui.isDark(a);
-        int count = ts.sessions.size();
-        if (embedded) {
-            // Desktop-widget-inspired 2-column dense legend grid with secondary scroll when >4 sessions
-            LinearLayout grid = Ui.column(a);
-            LinearLayout row = null;
-            for (int i = 0; i < count; i++) {
-                if (i % 2 == 0) {
-                    row = Ui.row(a);
-                    grid.addView(row, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, i == 0 ? 5 : 4, 0, 0));
-                }
-                HomePulseModel.TokenSessionSeries s = ts.sessions.get(i);
-                LinearLayout tile = Ui.row(a);
-                tile.setGravity(Gravity.CENTER_VERTICAL);
-                tile.setMinimumHeight(Ui.dp(a, 28));
-                tile.setBackground(Ui.rounded(Ui.codeBg(a), 0, a, 7));
-                tile.setPadding(Ui.dp(a, 7), Ui.dp(a, 4), Ui.dp(a, 7), Ui.dp(a, 4));
+        curveLegendScroll = addBoundedScroll(host, TokenCurveView.buildLegend(a, ts, embedded),
+                embedded ? TOKEN_LEGEND_SCROLL_MAX_DP : TOKEN_LEGEND_SCROLL_MAX_DP + 20);
+        curveLegendScroll.setVisibility(ts.sessions.isEmpty() ? GONE : VISIBLE);
+    }
 
-                View dot = Ui.unreadDot(a, HomePulseModel.seriesColor(s.colorIndex, dark), false);
-                if (dot.getLayoutParams() instanceof LinearLayout.LayoutParams) {
-                    LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) dot.getLayoutParams();
-                    dlp.width = Ui.dp(a, 6);
-                    dlp.height = Ui.dp(a, 6);
-                    dlp.rightMargin = Ui.dp(a, 5);
-                }
-                tile.addView(dot);
-
-                TextView titleTv = Ui.oneLine(Ui.label(a, s.title, 11.5f, Ui.text(a), false));
-                titleTv.setEllipsize(TextUtils.TruncateAt.END);
-                tile.addView(titleTv, Ui.lp(0, Ui.WRAP, 1f));
-
-                TextView tokTv = Ui.oneLine(Ui.label(a, HomePulseModel.fmtTokens(s.tokens1h), 11f, Ui.muted(a), true));
-                tile.addView(tokTv, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
-
-                if (!s.id.isEmpty()) {
-                    Ui.clickable(tile, v -> a.startActivity(RunActivity.intent(a, s.id, s.title)));
-                }
-                LinearLayout.LayoutParams lp = Ui.lp(0, Ui.WRAP, 1f);
-                lp.rightMargin = (i % 2 == 0) ? Ui.dp(a, 5) : 0;
-                row.addView(tile, lp);
-            }
-            if (count % 2 == 1 && row != null) {
-                row.addView(new View(a), Ui.lp(0, 1, 1f));
-            }
-            addBoundedScroll(host, grid, TOKEN_LEGEND_SCROLL_MAX_DP);
+    private void refreshCurveInPlace(boolean loading) {
+        if (pulse == null || activeCurveView == null) {
+            paint();
             return;
         }
-        LinearLayout legendList = Ui.column(a);
-        for (int i = 0; i < count; i++) {
-            HomePulseModel.TokenSessionSeries s = ts.sessions.get(i);
-            LinearLayout leg = Ui.row(a);
-            leg.setMinimumHeight(Ui.dp(a, 34));
-            leg.setPadding(Ui.dp(a, 2), Ui.dp(a, 3), Ui.dp(a, 2), Ui.dp(a, 3));
-            leg.addView(Ui.unreadDot(a, HomePulseModel.seriesColor(s.colorIndex, dark), false));
-            leg.addView(Ui.oneLine(Ui.label(a, s.title, 12.5f, Ui.text(a), false)),
-                    Ui.lp(0, Ui.WRAP, 1));
-            String suffix = HomePulseModel.fmtTokens(s.tokens1h);
-            if (s.childSessions > 0) suffix += " · " + a.getString(R.string.pulse_agents_children, s.childSessions);
-            leg.addView(Ui.label(a, suffix, 11.5f, Ui.muted(a), true));
-            if (!s.id.isEmpty()) {
-                Ui.clickable(leg, v -> a.startActivity(RunActivity.intent(a, s.id, s.title)));
-            }
-            legendList.addView(leg);
+        HomePulseModel.TokenSeries ts = TokenCurveScale.selectCurveSeries(pulse.tokenSeries, embedded);
+        activeCurveView.update(ts, curveScope, loading);
+        if (agentKpiView != null) {
+            agentKpiView.setText(HomeBoardCompactFormat.agentsKpi(pulse.agents, pulse.tokenSeries, isZh()));
         }
-        addBoundedScroll(host, legendList, TOKEN_LEGEND_SCROLL_MAX_DP + 20);
+        if (curveSummaryView != null) {
+            curveSummaryView.setText(formatCurveScopeSummary(ts));
+        }
+        if (curveLegendScroll != null) {
+            if (curveLegendScroll.getChildCount() > 0) curveLegendScroll.removeViewAt(0);
+            curveLegendScroll.addView(TokenCurveView.buildLegend(a, ts, embedded),
+                    new ScrollView.LayoutParams(Ui.MATCH, Ui.WRAP));
+            curveLegendScroll.scrollTo(0, 0);
+            curveLegendScroll.setVisibility(ts.sessions.isEmpty() ? GONE : VISIBLE);
+        }
+    }
+
+    private void onCycleCurveScope() {
+        String next = PulseWindowStore.cycleScope(a);
+        curveScope = next;
+        ++curveFetchSeq;
+        boolean allProj = PulseWindowStore.isAllProjects(a, embedded);
+        HomePulseModel.TokenSeries warm = PulseWindowStore.peekCachedSeries(a.session, allProj, next);
+        if (warm != null) {
+            if (pulse != null) pulse = pulse.withTokenSeries(warm);
+            curveLoading = false;
+            refreshCurveInPlace(false);
+            if (!PulseWindowStore.isFresh(a.session, allProj, next)) {
+                requestCurveScope(next, false, true);
+            }
+            return;
+        }
+        requestCurveScope(next, false, false);
+    }
+
+    private void requestCurveScope(String targetScope, boolean forceFresh, boolean silent) {
+        final int seq = ++curveFetchSeq;
+        if (!silent) {
+            curveLoading = true;
+            if (activeCurveView != null) {
+                HomePulseModel.TokenSeries cur = pulse == null ? null
+                        : TokenCurveScale.selectCurveSeries(pulse.tokenSeries, embedded);
+                activeCurveView.update(cur, targetScope, true);
+            }
+        }
+        PulseWindowStore.fetchScopeAsync(a, embedded, targetScope, forceFresh, fetched -> {
+            if (seq != curveFetchSeq) return;
+            curveLoading = false;
+            if (fetched != null && pulse != null) pulse = pulse.withTokenSeries(fetched);
+            if (a.isFinishing() || a.isDestroyed()) return;
+            if (isAttachedToWindow()) refreshCurveInPlace(false);
+            else if (activeCurveView != null && pulse != null) activeCurveView.update(TokenCurveScale.selectCurveSeries(pulse.tokenSeries, embedded), curveScope, false);
+        });
     }
 
     private void renderAgentTimeline(LinearLayout host) {
-        List<HomePulseModel.TokenSessionSeries> sessions = HomeBoardCompactFormat.filterRunningTokenSessions(pulse.tokenSeries);
+        List<HomePulseModel.TokenSessionSeries> sessions = TokenCurveScale.selectTimelineSessions(pulse.tokenSeries);
         if (sessions.isEmpty()) {
             renderAgentList(host);
             return;
@@ -549,7 +554,7 @@ final class HomeMonitorDeck extends LinearLayout {
             }
             lane.addView(strip, Ui.lp(Ui.MATCH, Ui.WRAP));
             if (!s.id.isEmpty()) {
-                Ui.clickable(lane, v -> a.startActivity(RunActivity.intent(a, s.id, s.title)));
+                Ui.clickable(lane, com.masteryip.arkstudio.ui.Async.startClick(a, RunActivity.intent(a, s.id, s.title)));
             }
             list.addView(lane);
             if (i < count - 1) list.addView(Ui.divider(a));
@@ -643,7 +648,7 @@ final class HomeMonitorDeck extends LinearLayout {
                 if (!cleanRef.isEmpty()) ReviewUi.openUnit(a, cleanRef, "task");
                 else a.select(ShellActivity.TAB_GPU);
             };
-            Ui.clickable(row, v -> openJob.run());
+            Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(openJob));
             com.masteryip.arkstudio.ui.ActionSheet.bindLongPress(row, () -> {
                 if (!cleanRef.isEmpty()) {
                     try {
@@ -861,10 +866,11 @@ final class HomeMonitorDeck extends LinearLayout {
 
     // ----------------------------------------- Bounded secondary vertical scroll
 
-    private void addBoundedScroll(LinearLayout host, LinearLayout inner, int maxHeightDp) {
+    private ScrollView addBoundedScroll(LinearLayout host, LinearLayout inner, int maxHeightDp) {
         BoundedMonitorScrollView scroller = new BoundedMonitorScrollView(a, Ui.dp(a, maxHeightDp));
         scroller.addView(inner, new ScrollView.LayoutParams(Ui.MATCH, Ui.WRAP));
         host.addView(scroller, Ui.lp(Ui.MATCH, Ui.WRAP));
+        return scroller;
     }
 
     /**

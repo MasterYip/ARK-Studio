@@ -111,7 +111,7 @@ public final class OutputActivity extends BaseActivity {
     private Button action(LinearLayout row, String label, boolean active, Runnable click) {
         Button b = Ui.segment(this, label, active);
         b.setSelected(active);
-        b.setOnClickListener(v -> click.run());
+        b.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(click));
         row.addView(b);
         return b;
     }

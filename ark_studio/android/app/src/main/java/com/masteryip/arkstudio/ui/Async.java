@@ -6,10 +6,16 @@
 package com.masteryip.arkstudio.ui;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 
 import com.masteryip.arkstudio.api.ApiException;
+import com.masteryip.arkstudio.api.ArkClient;
+
+import org.json.JSONObject;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -89,5 +95,114 @@ public final class Async {
                 }
             });
         });
+    }
+
+    // ------------------------------------------------------------- Shared zero-lambda helpers
+
+    private static final Failed IGNORE_ERR = new Failed() {
+        @Override public void error(ApiException error) {}
+    };
+
+    public static Failed ignoreErr() {
+        return IGNORE_ERR;
+    }
+
+    private static final class RunClick implements View.OnClickListener {
+        private final Runnable r;
+        RunClick(Runnable r) { this.r = r; }
+        @Override public void onClick(View v) { if (r != null) r.run(); }
+    }
+
+    public static View.OnClickListener click(Runnable r) {
+        return new RunClick(r);
+    }
+
+    private static final class ThenDone<T> implements Done<T> {
+        private final Runnable r;
+        ThenDone(Runnable r) { this.r = r; }
+        @Override public void ok(T value) { if (r != null) r.run(); }
+    }
+
+    public static <T> Done<T> then(Runnable r) {
+        return new ThenDone<>(r);
+    }
+
+    private static final class StartRun implements Runnable, View.OnClickListener {
+        private final Context ctx;
+        private final Intent intent;
+        StartRun(Context ctx, Intent intent) { this.ctx = ctx; this.intent = intent; }
+        @Override public void run() { ctx.startActivity(intent); }
+        @Override public void onClick(View v) { ctx.startActivity(intent); }
+    }
+
+    public static Runnable start(Context ctx, Intent intent) {
+        return new StartRun(ctx, intent);
+    }
+
+    public static View.OnClickListener startClick(Context ctx, Intent intent) {
+        return new StartRun(ctx, intent);
+    }
+
+    private static final class SimpleClick implements View.OnClickListener {
+        private final Object target; // Activity -> finish(), Dialog -> dismiss()
+        SimpleClick(Object target) { this.target = target; }
+        @Override
+        public void onClick(View v) {
+            if (target instanceof android.app.Dialog) ((android.app.Dialog) target).dismiss();
+            else if (target instanceof Activity) ((Activity) target).finish();
+        }
+    }
+
+    public static View.OnClickListener dismiss(android.app.Dialog dialog) {
+        return new SimpleClick(dialog);
+    }
+
+    public static View.OnClickListener finish(Activity activity) {
+        return new SimpleClick(activity);
+    }
+
+    private static final class ApiWork implements Work<JSONObject> {
+        private final ArkClient api;
+        private final int op; // 0=get, 1=getFresh, 2=post, 3=patch, 4=delete
+        private final String path;
+        private final JSONObject body;
+
+        ApiWork(ArkClient api, int op, String path, JSONObject body) {
+            this.api = api;
+            this.op = op;
+            this.path = path;
+            this.body = body;
+        }
+
+        @Override
+        public JSONObject run() throws Exception {
+            switch (op) {
+                case 0: return api.get(path);
+                case 1: return api.getFresh(path);
+                case 2: return api.post(path, body != null ? body : new JSONObject());
+                case 3: return api.patch(path, body != null ? body : new JSONObject());
+                default: return api.delete(path);
+            }
+        }
+    }
+
+    public static Work<JSONObject> get(ArkClient api, String path) {
+        return new ApiWork(api, 0, path, null);
+    }
+
+    public static Work<JSONObject> getFresh(ArkClient api, String path) {
+        return new ApiWork(api, 1, path, null);
+    }
+
+    public static Work<JSONObject> post(ArkClient api, String path, JSONObject body) {
+        return new ApiWork(api, 2, path, body);
+    }
+
+    public static Work<JSONObject> patch(ArkClient api, String path, JSONObject body) {
+        return new ApiWork(api, 3, path, body);
+    }
+
+    public static Work<JSONObject> delete(ArkClient api, String path) {
+        return new ApiWork(api, 4, path, null);
     }
 }

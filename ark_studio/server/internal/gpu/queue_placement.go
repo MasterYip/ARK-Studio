@@ -277,7 +277,8 @@ func selectPlacement(job *pyjson.Object, cfg *pyjson.Object, results []*pyjson.O
 			if errObj != nil {
 				errKind = pyjson.Str(orEmpty(errObj.Value("kind")))
 			}
-			if errKind == "unreachable" || errKind == "timeout" || errKind == "auth_failed" {
+			if errKind == "unreachable" || errKind == "timeout" || errKind == "auth_failed" ||
+				errKind == "worker_offline" || errKind == "worker_unavailable" {
 				continue
 			}
 		}

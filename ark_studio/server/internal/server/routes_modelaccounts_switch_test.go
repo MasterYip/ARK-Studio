@@ -30,7 +30,7 @@ func TestModelAccountsSwitchingSettings(t *testing.T) {
 	r := gpuCall(t, app, "GET", modelAccountsPath, nil, owner)
 	sw := r.body["switching"].(map[string]any)
 	codex := sw["codex"].(map[string]any)
-	if codex["effective_mode"] != "ask" || len(codex["candidates"].([]any)) != 3 {
+	if codex["effective_mode"] != "ask" || len(codex["candidates"].([]any)) != 2 { // no host sign-in here: no "server" pseudo-entry for codex (D-0390)
 		t.Fatalf("defaults: %s", r.raw)
 	}
 	if p, _ := r.body["project"].(map[string]any); p == nil || p["id"] != projectID {
@@ -51,7 +51,7 @@ func TestModelAccountsSwitchingSettings(t *testing.T) {
 	sw = r.body["switching"].(map[string]any)
 	codex = sw["codex"].(map[string]any)
 	cands := codex["candidates"].([]any)
-	if codex["effective_mode"] != "auto" || codex["effective_new_sessions"] != "round_robin" || cands[0] != b || cands[1] != "server" ||
+	if codex["effective_mode"] != "auto" || codex["effective_new_sessions"] != "round_robin" || cands[0] != b || len(cands) != 2 || cands[1] != a ||
 		sw["claude"].(map[string]any)["effective_mode"] != "never" {
 		t.Fatalf("saved: %s", r.raw)
 	}

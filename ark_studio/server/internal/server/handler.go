@@ -70,9 +70,10 @@ type reqCtx struct {
 	writer       string
 	routeProject *project.Project
 
-	releaseAdmission func()             // gives the admission slot back early (streams)
-	cancelTimeout    context.CancelFunc // cancels the per-request RequestTimeout timer when detached
-	observed         []observedActivity // activity rows logged by this write request (session_nudge_projects.go)
+	releaseAdmission  func()                  // gives the admission slot back early (streams)
+	cancelTimeout     context.CancelFunc      // cancels the per-request RequestTimeout timer when detached
+	observed          []observedActivity      // activity rows logged by this write request (session_nudge_projects.go)
+	assistantDispatch *assistantDispatchState // non-nil only for in-process Assistant API dispatch (T-0582)
 }
 
 // detachedCtx removes the per-request timeout deadline (switching cancellation
@@ -106,22 +107,26 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Server", ServerHeader)
 	ctx, cancel := context.WithTimeout(r.Context(), a.Cfg.RequestTimeout)
 	defer cancel()
-	if err := a.Admission.Acquire(ctx); err != nil {
-		return // the client gave up while queued
-	}
-	released := false
-	release := func() {
-		if !released {
-			released = true
-			a.Admission.Release()
+	ds, _ := r.Context().Value(assistantDispatchCtxKey{}).(*assistantDispatchState)
+	release := func() {}
+	if ds == nil {
+		if err := a.Admission.Acquire(ctx); err != nil {
+			return // the client gave up while queued
 		}
+		released := false
+		release = func() {
+			if !released {
+				released = true
+				a.Admission.Release()
+			}
+		}
+		defer release()
 	}
-	defer release()
 	target := r.RequestURI
 	parsed := pyurl.Parse(target)
 	c := &reqCtx{app: a, w: w, r: r, ctx: ctx, target: target, rawPath: parsed.Path,
 		path: pyurl.Unquote(parsed.Path), query: pyurl.ParseQS(parsed.Query),
-		releaseAdmission: release, cancelTimeout: cancel}
+		releaseAdmission: release, cancelTimeout: cancel, assistantDispatch: ds}
 	if c.refuseStandbyWrite() {
 		return
 	}
@@ -284,6 +289,9 @@ func (c *reqCtx) notPorted() {
 
 // checkHost is Handler._check_host.
 func (c *reqCtx) checkHost() error {
+	if c.assistantDispatch != nil {
+		return nil
+	}
 	if viaTunnel(c.r) { // TunnelHandler admitted only the tunnel's own hostname
 		return nil
 	}
@@ -335,6 +343,9 @@ func (c *reqCtx) clientIP() string {
 
 // trustedLocal is Handler._trusted_local.
 func (c *reqCtx) trustedLocal() bool {
+	if c.assistantDispatch != nil {
+		return c.assistantDispatch.trustedLocal
+	}
 	// Tunnel traffic reaches ARK from 127.0.0.1 but comes from the internet.
 	if viaTunnel(c.r) || cloudflareForwarded(c.r) {
 		return false
@@ -410,6 +421,9 @@ func (c *reqCtx) externalPath() string {
 
 // sameOrigin is Handler._same_origin.
 func (c *reqCtx) sameOrigin() bool {
+	if c.assistantDispatch != nil {
+		return true
+	}
 	host := strings.ToLower(pytext.Strip(c.r.Host))
 	origin := c.r.Header.Values("Origin")
 	site := strings.ToLower(pytext.Strip(c.header("Sec-Fetch-Site")))
@@ -480,6 +494,9 @@ func (c *reqCtx) agentToken() string {
 
 // writeActor is Handler._actor for writes.
 func (c *reqCtx) writeActor() string {
+	if c.assistantDispatch != nil && c.assistantDispatch.actorLabel != "" {
+		return c.assistantDispatch.actorLabel
+	}
 	name := pytext.Strip(c.header("X-Agent-Name"))
 	if c.token != nil {
 		out := "agent:" + c.actor()

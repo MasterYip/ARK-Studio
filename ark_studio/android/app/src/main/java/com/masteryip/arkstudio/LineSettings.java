@@ -31,7 +31,7 @@ final class LineSettings {
 
     LineSettings(WorkspaceSettingsActivity a) {
         this.a = a;
-        write = !a.session.isReadOnly() && ("write".equals(a.session.projectAccess) || "admin".equals(a.session.projectAccess));
+        write = a.caps.canEditGraph();
     }
 
     static boolean validPrefix(String s) {
@@ -46,7 +46,7 @@ final class LineSettings {
         EditText field = Ui.input(a,a.getString(R.string.ls_prefix),InputType.TYPE_CLASS_TEXT);
         field.setText(prefix);
         config.addView(field);
-        boolean admin = write && "admin".equals(a.session.projectAccess);
+        boolean admin = a.caps.canManageProject();
         field.setEnabled(admin);
         config.addView(Ui.small(a,a.getString(admin ? R.string.ls_prefix_hint : R.string.ls_prefix_admin)));
         if (admin) {
@@ -75,9 +75,9 @@ final class LineSettings {
             String stats = a.getString(R.string.ls_units,line.optInt("units"));
             if (line.optInt("pending")>0) stats += " · "+a.getString(R.string.ls_pending,line.optInt("pending"));
             card.addView(Ui.small(a,stats));
-            Ui.clickable(card,v -> a.startActivity(ResearchActivity.topic(a,tag)));
+            Ui.clickable(card,Async.startClick(a, ResearchActivity.topic(a,tag)));
             LineMenu.attach(a, card, name, tag, true, !write,
-                    () -> a.startActivity(ResearchActivity.topic(a, tag)), null, null);
+                    Async.start(a, ResearchActivity.topic(a, tag)), null, null);
             if (write) {
                 Button rename = Ui.button(a,a.getString(R.string.rs_rename),false,false);
                 rename.setOnClickListener(v -> ResearchLineMove.edit(a,tag));
@@ -85,7 +85,7 @@ final class LineSettings {
             }
         }
         if (write) a.button(R.string.ls_suggest,() -> a.call(
-                () -> a.api.getFresh("/api/project/branches/suggest?limit=400"), this::suggestions));
+                Async.getFresh(a.api, "/api/project/branches/suggest?limit=400"), this::suggestions));
         a.button(R.string.ls_schedules,() -> a.openSetting("schedules"));
     }
 

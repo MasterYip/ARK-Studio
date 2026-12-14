@@ -211,3 +211,97 @@ func TestWithAccountEnvPreservesPersonalAPIKey(t *testing.T) {
 		t.Fatalf("explicit server subscription should unset ANTHROPIC_API_KEY: %s", gotExplicit)
 	}
 }
+
+func TestSessionPresetsUnionAndBoundary(t *testing.T) {
+	m := &Manager{Presets: []*pyjson.Object{
+		echoPreset("codex", "exec", "{prompt}"),
+	}}
+	h := &Hooks{
+		AgentConfig: func(actor string) (*pyjson.Object, error) {
+			return pyjson.NewObject("presets", pyjson.NewObject("codex", pyjson.NewObject(
+				"enabled", false, "project_enabled", false, "personal_disabled", false, "disabled_by", "project",
+			))), nil
+		},
+		ModelAccountOptions: func(actor, platform string) ([]any, string) {
+			return []any{
+				pyjson.NewObject("id", "ma_proj", "scope", modelaccounts.ScopeProject, "ready", true),
+				pyjson.NewObject("id", "ma_srv", "scope", modelaccounts.ScopeServer, "ready", true),
+				pyjson.NewObject("id", "ma_pers", "scope", modelaccounts.ScopePersonal, "ready", true),
+			}, "ma_proj"
+		},
+		ModelAccount: func(actor, platform, id string, isolated bool) (*modelaccounts.Launch, error) {
+			if id == "ma_pers" {
+				return &modelaccounts.Launch{ID: "ma_pers", Scope: modelaccounts.ScopePersonal}, nil
+			}
+			return &modelaccounts.Launch{ID: id, Scope: modelaccounts.ScopeProject}, nil
+		},
+	}
+	presets := m.PresetsPublic(h, "ana")
+	if len(presets) != 1 {
+		t.Fatalf("expected 1 preset, got %d", len(presets))
+	}
+	p := presets[0]
+	if !pyjson.Truthy(p.Value("available")) || pyjson.Truthy(p.Value("project_enabled")) ||
+		!pyjson.Truthy(p.Value("personal_available")) || p.Value("availability_source") != "personal" {
+		t.Fatalf("unexpected preset union flags: %s", pyjson.Dumps(p))
+	}
+	if pyjson.Truthy(p.Value("account_server_allowed")) || p.Value("default_account") != "ma_pers" {
+		t.Fatalf("unexpected account default/server_allowed: %s", pyjson.Dumps(p))
+	}
+	opts, _ := p.Value("account_options").([]any)
+	if len(opts) != 1 || opts[0].(*pyjson.Object).Value("id") != "ma_pers" {
+		t.Fatalf("non-personal account leaked: %s", pyjson.Dumps(p))
+	}
+	// Launch enforcement in startAccount: empty/server/project rejected; personal accepted.
+	var se *Error
+	for _, bad := range []string{"", AccountServer, "ma_proj"} {
+		if _, err := m.startAccount(h, "ana", "codex", bad); !errors.As(err, &se) || se.Status != 403 {
+			t.Fatalf("startAccount(%q): got %v, want 403", bad, err)
+		}
+	}
+	if l, err := m.startAccount(h, "ana", "codex", "ma_pers"); err != nil || l == nil || l.ID != "ma_pers" {
+		t.Fatalf("startAccount(ma_pers): got %+v %v", l, err)
+	}
+}
+
+func TestSpawnAccountEnforcesPersonalDisabledAndProjectDisabledPolicy(t *testing.T) {
+	m := &Manager{}
+	personalDisabled := false
+	projectEnabled := false
+	h := &Hooks{
+		AgentConfig: func(actor string) (*pyjson.Object, error) {
+			return pyjson.NewObject("presets", pyjson.NewObject("codex", pyjson.NewObject(
+				"project_enabled", projectEnabled,
+				"personal_disabled", personalDisabled,
+			))), nil
+		},
+		ModelAccount: func(actor, platform, id string, isolated bool) (*modelaccounts.Launch, error) {
+			if id == "ma_pers" {
+				return &modelaccounts.Launch{ID: id, Scope: modelaccounts.ScopePersonal}, nil
+			}
+			return &modelaccounts.Launch{ID: id, Scope: modelaccounts.ScopeProject}, nil
+		},
+	}
+
+	var se *Error
+	// 1. Project disabled: empty (server) model_account -> 403 MODEL_ACCOUNT_PERSONAL_REQUIRED.
+	sEmpty := &Session{Meta: pyjson.NewObject("model_account", "")}
+	if _, err := m.spawnAccount(h, sEmpty, "ana", "codex"); !errors.As(err, &se) || se.Status != 403 || se.Code != "MODEL_ACCOUNT_PERSONAL_REQUIRED" {
+		t.Fatalf("spawnAccount(empty, project disabled): got %v, want 403 MODEL_ACCOUNT_PERSONAL_REQUIRED", err)
+	}
+	// 2. Project disabled: project-scoped model_account -> 403 MODEL_ACCOUNT_PERSONAL_REQUIRED.
+	sProj := &Session{Meta: pyjson.NewObject("model_account", "ma_proj")}
+	if _, err := m.spawnAccount(h, sProj, "ana", "codex"); !errors.As(err, &se) || se.Status != 403 || se.Code != "MODEL_ACCOUNT_PERSONAL_REQUIRED" {
+		t.Fatalf("spawnAccount(ma_proj, project disabled): got %v, want 403 MODEL_ACCOUNT_PERSONAL_REQUIRED", err)
+	}
+	// 3. Project disabled: personal-scoped model_account -> allowed!
+	sPers := &Session{Meta: pyjson.NewObject("model_account", "ma_pers")}
+	if l, err := m.spawnAccount(h, sPers, "ana", "codex"); err != nil || l == nil || l.ID != "ma_pers" {
+		t.Fatalf("spawnAccount(ma_pers, project disabled): got %+v %v", l, err)
+	}
+	// 4. Personal disabled: even personal-scoped model_account -> 403 AGENT_DISABLED_PERSONAL.
+	personalDisabled = true
+	if _, err := m.spawnAccount(h, sPers, "ana", "codex"); !errors.As(err, &se) || se.Status != 403 || se.Code != "AGENT_DISABLED_PERSONAL" {
+		t.Fatalf("spawnAccount(ma_pers, personal disabled): got %v, want 403 AGENT_DISABLED_PERSONAL", err)
+	}
+}

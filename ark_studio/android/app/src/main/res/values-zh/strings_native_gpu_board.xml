@@ -11,7 +11,6 @@
     <string name="gpu_ended_jobs">已结束的作业</string>
     <string name="board_task_actions">%1$s 的操作</string>
     <string name="board_dispatch_session">派发智能体会话</string>
-    <string name="board_actions">任务操作</string>
     <string name="board_review_note">审阅说明（含工作内容链接）</string>
     <string name="gpu_refresh_failed">刷新失败，正在显示上次检查结果。点此重试。%1$s</string>
     <string name="gpu_no_gpus">此服务器未报告 GPU。</string>

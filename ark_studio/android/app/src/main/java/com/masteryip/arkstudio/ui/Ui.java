@@ -538,10 +538,6 @@ public final class Ui {
         return input(new EditText(c),hint,type);
     }
 
-    public static android.widget.AutoCompleteTextView autoCompleteInput(Context c, CharSequence hint) {
-        return input(new android.widget.AutoCompleteTextView(c),hint,android.text.InputType.TYPE_CLASS_TEXT);
-    }
-
     private static <T extends EditText> T input(T edit,CharSequence hint,int type) {
         Context c=edit.getContext();
         edit.setHint(hint);

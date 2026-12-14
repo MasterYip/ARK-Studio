@@ -1,0 +1,413 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+/* Phase 1 Onboarding Demo Preview — banner, topbar return pill, and defense-in-depth UI guards (T-0616). */
+
+.demo-preview-banner {
+  position: sticky;
+  top: 8px;
+  z-index: 30;
+  margin: 0;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--amber) 48%, var(--line));
+  border-left: 4px solid var(--amber);
+  background: linear-gradient(100deg, color-mix(in srgb, var(--amber) 14%, var(--card)), var(--card) 72%);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+}
+
+.demo-preview-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.demo-preview-banner-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent);
+  white-space: nowrap;
+}
+
+.demo-preview-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.demo-preview-banner-title {
+  font-size: var(--fs-ui);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-snug);
+  color: var(--ink);
+}
+
+.demo-preview-banner-sub {
+  font-size: var(--fs-xs);
+  line-height: var(--lh-normal);
+  color: var(--sub);
+}
+
+.demo-preview-banner-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.demo-preview-return-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-weight: var(--fw-semibold);
+}
+
+/* Compact topbar pill button ("返回引导") */
+.demo-preview-top-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--top-control-height);
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--amber) 52%, var(--accent));
+  background: color-mix(in srgb, var(--accent) 88%, var(--amber));
+  color: var(--accent-ink);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: filter .14s ease, border-color .14s ease;
+}
+
+.demo-preview-top-pill:hover {
+  filter: brightness(1.08);
+  border-color: var(--amber);
+}
+
+.demo-preview-top-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--amber);
+  flex: 0 0 auto;
+}
+
+.demo-preview-top-label {
+  white-space: nowrap;
+}
+
+/* Walkthrough secondary button ("先体验示例项目（Demo）") */
+.onboard-wt-actions .onboard-wt-demo-btn {
+  color: var(--accent-2);
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg3));
+}
+
+.onboard-wt-actions .onboard-wt-demo-btn:hover {
+  color: var(--ink);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* Defense-in-depth visual guards while in read-only Demo preview.
+   JS route and action interception enforces the same policy at the logic layer. */
+html[data-onboarding-demo-preview="1"] .settings-top-btn,
+html[data-onboarding-demo-preview="1"] .wb-foot-btn[data-workspace="settings"],
+html[data-onboarding-demo-preview="1"] [data-workspace="settings"],
+html[data-onboarding-demo-preview="1"] [data-workspace="assistant"],
+html[data-onboarding-demo-preview="1"] [data-workspace="research"],
+html[data-onboarding-demo-preview="1"] [data-workspace="output"],
+html[data-onboarding-demo-preview="1"] [data-workspace="deliver"],
+html[data-onboarding-demo-preview="1"] .assistant-top-btn,
+html[data-onboarding-demo-preview="1"] .assistant-dock,
+html[data-onboarding-demo-preview="1"] .project-picker [data-menu-action="new-project"],
+html[data-onboarding-demo-preview="1"] .project-picker [data-menu-action="open-project"],
+html[data-onboarding-demo-preview="1"] .app-menu-actions [data-menu-action="new-project"],
+html[data-onboarding-demo-preview="1"] .app-menu-actions [data-menu-action="open-project"],
+html[data-onboarding-demo-preview="1"] .project-picker-toolbar,
+html[data-onboarding-demo-preview="1"] .hero-secondary[data-telemetry-variant="idea"],
+html[data-onboarding-demo-preview="1"] [data-launch-agent],
+html[data-onboarding-demo-preview="1"] [data-telemetry="action:create:new"] {
+  display: none !important;
+}
+
+@media (max-width: 760px) {
+  .demo-preview-banner {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .demo-preview-banner-main {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .demo-preview-banner-actions {
+    width: 100%;
+  }
+
+  .demo-preview-return-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .demo-preview-top-pill {
+    padding: 0 9px;
+  }
+}
+
+/* Wider two-column Phase 1 forced onboarding panel: left walkthrough + thin gray divider + right 4-image carousel (RG-158 / T-0656). */
+.onboard-wt-shell {
+  margin: auto 0;
+  width: 100%;
+  max-width: min(1240px, 95vw);
+  height: min(636px, calc(100dvh - var(--topbar, 56px) - 40px));
+  min-height: 540px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow-sm);
+  display: grid;
+  grid-template-columns: clamp(440px, 42%, 520px) 1px minmax(0, 1fr);
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.onboard-wt-left-slot {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  contain: layout style;
+}
+
+.onboard-wt-shell > .onboard-wt-card,
+.onboard-wt-left-slot > .onboard-wt-card {
+  margin: auto 0;
+  width: 100%;
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 24px 28px;
+  justify-content: center;
+}
+
+.onboard-wt-shell .onboard-wt-steps {
+  gap: 6px;
+}
+
+.onboard-wt-shell .onboard-wt-step {
+  padding: 7px 8px;
+  gap: 6px;
+}
+
+.onboard-wt-split-divider {
+  width: 1px;
+  margin: 26px 0;
+  background: var(--line-soft, var(--line));
+}
+
+.onboard-wt-showcase {
+  min-width: 0;
+  min-height: 0;
+  padding: 24px 32px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+  contain: layout style paint;
+  isolation: isolate;
+}
+
+.onboard-showcase-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.onboard-showcase-eyebrow {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--sub);
+  letter-spacing: 0.02em;
+}
+
+.onboard-showcase-counter {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted, var(--sub));
+}
+
+.onboard-showcase-stage {
+  position: relative;
+  width: 100%;
+  flex: 1 1 0;
+  min-height: 240px;
+  max-height: 368px;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+}
+
+.onboard-showcase-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: transparent;
+  color-scheme: inherit;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+.onboard-showcase-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 66px;
+}
+
+.onboard-showcase-title {
+  margin: 0;
+  font-size: var(--fs-heading, 17px);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-snug);
+  color: var(--ink);
+  letter-spacing: -0.015em;
+}
+
+.onboard-showcase-desc {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-relaxed);
+  color: var(--sub);
+}
+
+.onboard-showcase-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 2px;
+}
+
+.onboard-showcase-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.onboard-showcase-dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sub) 34%, transparent);
+  cursor: pointer;
+  transition: width .18s ease, background-color .18s ease;
+}
+
+.onboard-showcase-dot:hover {
+  background: color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+.onboard-showcase-dot.is-active {
+  width: 24px;
+  background: var(--accent);
+}
+
+.onboard-showcase-nav-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.onboard-showcase-nav {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-soft, var(--bg2));
+  color: var(--sub);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color .14s ease, color .14s ease, background-color .14s ease;
+}
+
+.onboard-showcase-nav:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+  background: var(--accent-soft);
+}
+
+@media (max-width: 960px) {
+  .onboard-wt-shell {
+    max-width: 680px;
+    height: auto;
+    min-height: 0;
+    grid-template-columns: 1fr;
+  }
+
+  .onboard-wt-left-slot {
+    overflow-y: visible;
+    contain: none;
+  }
+
+  .onboard-wt-shell > .onboard-wt-card,
+  .onboard-wt-left-slot > .onboard-wt-card {
+    padding: 24px 20px;
+  }
+
+  .onboard-wt-split-divider {
+    width: auto;
+    height: 1px;
+    margin: 0 20px;
+  }
+
+  .onboard-wt-showcase {
+    padding: 22px 20px 24px;
+  }
+
+  .onboard-showcase-stage {
+    flex: none;
+    height: 300px;
+  }
+}

@@ -23,16 +23,34 @@ function rank(preset) {
   return [preset.demo ? 2 : 0, auth, index < 0 ? PROVIDER_ORDER.length - 3 : index];
 }
 
-/** Providers a session can start with: available and not switched off, best first. */
-export function launchProviders(presets = []) {
+/** Whether a preset is available solely through the user's personal model account(s). */
+export function isPersonalOnlyPreset(preset) {
+  return Boolean(preset && preset.available && (preset.availability_source === "personal" || preset.project_enabled === false));
+}
+
+/** Whether the preset list includes at least one personal-only available provider. */
+export function hasPersonalOnlyProviders(presets = []) {
+  return presets.some((preset) => isPersonalOnlyPreset(preset));
+}
+
+/** Provider option label with auth status and personal-only badge when applicable. */
+export function providerOptionLabel(preset, baseLabel, t = (key) => key) {
+  let label = baseLabel;
+  if (preset?.provider_status === "unauthenticated") label = t("tasks.launcher.provider_unauth", { provider: baseLabel });
+  else if (preset?.provider_status === "unknown") label = t("tasks.launcher.provider_auth_unknown", { provider: baseLabel });
+  return isPersonalOnlyPreset(preset) ? t("tasks.launcher.provider_personal_only", { provider: label }) : label;
+}
+
+/** Providers a session can start with: available (personal ∪ project by default), best first. */
+export function launchProviders(presets = [], { includePersonal = true } = {}) {
   return presets
-    .filter((preset) => preset && preset.available)
+    .filter((preset) => preset && preset.available && (includePersonal || preset.project_enabled !== false))
     .map((preset, order) => ({ preset, order, key: rank(preset) }))
     .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2] || a.order - b.order)
     .map((entry) => entry.preset);
 }
 
-/** Coding agents switched off in this person's settings (named in the dialog). */
+/** Coding agents switched off in settings (truly unavailable; personal-only available ones are excluded). */
 export function disabledProviders(presets = []) {
   return presets.filter((preset) => preset && !preset.available && preset.disabled && !preset.demo
     && preset.provider_status !== "missing");
@@ -44,8 +62,8 @@ export function disabledProviders(presets = []) {
  * the same way, and ``keep`` (the session's own provider) when it is not
  * offered, so its select still shows what the session runs.
  */
-export function composerProviders(presets = [], keep = "") {
-  const providers = launchProviders(presets);
+export function composerProviders(presets = [], keep = "", opts = {}) {
+  const providers = launchProviders(presets, opts);
   const off = disabledProviders(presets);
   const id = str(keep);
   const kept = id && !providers.some((preset) => preset.id === id)

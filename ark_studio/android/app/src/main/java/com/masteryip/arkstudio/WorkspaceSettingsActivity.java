@@ -26,7 +26,6 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
     static final int AVATAR_PICK = 2308;
 
     String tab;
-    String agentsView;
     int generation;
     SessionDialogs dialogs;
     private String settingsQuery = "";
@@ -34,12 +33,14 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
     private String previousQuery = "";
     boolean adminAccount;
     boolean manageMembers;
+    SettingsCapabilities caps;
 
     private SettingsGraphSection graphSection;
 
     static final String[] PAGES = {
         "common",
         "profile",
+        "personalAgents",
         "display",
         "graphs",
         "notifications",
@@ -75,6 +76,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         "markers",
         "projectAgents",
         "projectAssistant",
+        "autoApproval",
         "projectModelAccounts",
         "skills",
         "worktrees",
@@ -85,6 +87,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
     private static final int[] TITLES = {
         R.string.web_settings_tab_common,
         R.string.web_settings_tab_profile,
+        R.string.setp_tab_personal_agents,
         R.string.web_settings_tab_display,
         R.string.web_settings_tab_graphs,
         R.string.web_settings_tab_notifications,
@@ -120,6 +123,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         R.string.prefs_markers,
         R.string.prefs_project_agents,
         R.string.prefs_project_assistant,
+        R.string.prefs_auto_approval,
         R.string.prefs_model_accounts,
         R.string.prefs_skills,
         R.string.prefs_worktrees,
@@ -157,16 +161,8 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
     }
 
     static String viewOf(String route) {
-        switch (rawIdOf(route)) {
-            case "assistant":
-            case "personalAI":
-            case "personalAgents":
-            case "personalAgentRules":
-            case "assistantAccess":
-                return "mine";
-            default:
-                return "";
-        }
+        if ("personalResources".equals(rawIdOf(route))) return "mine";
+        return "";
     }
 
     static String tabOf(String route) {
@@ -177,6 +173,13 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
             case "account":
             case "environment":
                 return "profile";
+            case "personalAgents":
+            case "sessionDefaults":
+            case "assistant":
+            case "personalAI":
+            case "personalAgentRules":
+            case "assistantAccess":
+                return "personalAgents";
             case "uiTheme":
             case "appearanceOverride":
             case "appearance":
@@ -198,17 +201,13 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
             case "access":
                 return "mobile";
             case "agentRules":
-            case "assistant":
-            case "personalAI":
-            case "personalAgents":
-            case "personalAgentRules":
-            case "assistantAccess":
                 return "agents";
             case "sessionUploads":
             case "blackbox":
                 return "data";
             case "setup":
             case "setupResources":
+            case "personalResources":
                 return "resources";
             case "organization":
             case "inviteSignup":
@@ -217,12 +216,16 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
             case "allProjects":
                 return "storage";
             case "serverEnv":
+            case "serverTerminal":
             case "globalAssistant":
             case "serverAssistant":
                 return "health";
+            case "tunnel":
+                return "remoteAccess";
             case "device":
                 return "app";
             case "cache":
+            case "localWorker":
             case "remote":
                 return "browser";
         }
@@ -239,11 +242,8 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         String initialRoute = getIntent().getStringExtra("route");
         if (state == null) {
             tab = tabOf(initialRoute);
-            String initialView = viewOf(initialRoute);
-            agentsView = initialView.isEmpty() ? null : initialView;
         } else {
             tab = state.getString("tab", "common");
-            agentsView = state.getString("agentsView");
             settingsQuery = state.getString("settingsQuery", "");
             previousQuery = state.getString("previousQuery", "");
         }
@@ -257,10 +257,11 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         root.addView(nav.strip, root.indexOfChild(stage), Ui.lp(Ui.MATCH, Ui.WRAP));
         root.setFocusableInTouchMode(true);
         content.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 24));
-        manageMembers = !session.isReadOnly() && "admin".equals(session.projectAccess);
+        caps = SettingsCapabilities.fromSession(session);
+        manageMembers = caps.canManageMembers();
         Async.run(
                 this,
-                () -> api.get("/api/bootstrap"),
+                Async.get(api, "/api/bootstrap"),
                 data -> {
                     JSONObject actor = data.optJSONObject("session");
                     JSONObject org = data.optJSONObject("org");
@@ -272,14 +273,14 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                                             && (actor.optBoolean("is_admin")
                                                     || actor.optBoolean("local")
                                                     || "owner".equals(actor.optString("role"))));
-                    manageMembers |=
-                            !session.isReadOnly()
-                                    && actor != null
-                                    && "admin".equals(actor.optString("project_permission"));
+                    SettingsCapabilities next = SettingsCapabilities.fromBootstrap(session, data);
+                    boolean changed = !next.matches(caps);
+                    caps = next;
+                    manageMembers = caps.canManageMembers();
                     nav.render(tab, settingsQuery, false);
-                    if ("common".equals(tab) && settingsQuery.isEmpty()) reload();
+                    if (settingsQuery.isEmpty() && ("common".equals(tab) || changed)) reload();
                 },
-                e -> {});
+                Async.ignoreErr());
     }
 
     @Override
@@ -292,7 +293,6 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putString("tab", tab);
-        if (agentsView != null) out.putString("agentsView", agentsView);
         out.putString("settingsQuery", settingsQuery);
         out.putString("previousQuery", previousQuery);
     }
@@ -360,6 +360,9 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
             case "profile":
                 new SettingsPersonalSections(this).renderProfile();
                 break;
+            case "personalAgents":
+                new SettingsAgentSections(this).renderPersonalAgentsTab();
+                break;
             case "display":
                 new SettingsAppearanceSection(this).renderAll();
                 break;
@@ -375,87 +378,23 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
             case "plugins":
                 new SettingsPersonalSections(this).renderPlugins();
                 break;
-            case "projects":
-                load(
-                        "/api/projects",
-                        data ->
-                                new SettingsPersonalSections(this)
-                                        .renderProjects(data.optJSONArray("projects"), false));
-                break;
             case "tokens":
                 new SettingsPersonalSections(this).renderTokens();
                 break;
             case "mobile":
                 new SettingsPersonalSections(this).renderMobile();
                 break;
-            case "project":
-                load("/api/project", this::project);
-                break;
             case "lines":
                 new SettingsProjectSections(this).renderLinesAndMarkers();
                 break;
-            case "markers":
-                load(
-                        "/api/project/settings",
-                        data ->
-                                new SettingsProjectSections(this)
-                                        .renderMarkersCard(data.optJSONObject("settings")));
-                break;
-            case "schedules":
-                load(
-                        "/api/project/schedules",
-                        data -> new ScheduleSettings(this, data).render(data));
-                break;
             case "agents":
-                String view =
-                        agentsView != null
-                                ? agentsView
-                                : (manageMembers || adminAccount ? "project" : "mine");
-                new SettingsAgentSections(this).renderAgentsTab(view);
+                new SettingsAgentSections(this).renderAgentsTab();
                 break;
-            case "projectAgents":
-                load(
-                        "/api/project/settings",
-                        data ->
-                                new SettingsAgentSections(this)
-                                        .renderProjectAgentsCard(data.optJSONObject("settings")));
-                break;
-            case "projectAssistant":
-                load(
-                        "/api/project/settings",
-                        data ->
-                                new SettingsAgentSections(this)
-                                        .renderProjectAssistantCard(
-                                                data.optJSONObject("settings")));
-                break;
-            case "projectModelAccounts":
-                load(
-                        "/api/project/model-accounts",
-                        data -> new SettingsAgentSections(this).renderModelAccountsCard(data));
-                break;
-            case "skills":
-                load(
-                        "/api/skills",
-                        data -> new SettingsAgentSections(this).renderSkillsCard(data));
-                break;
-            case "worktrees":
-                load(
-                        "/api/worktrees",
-                        data -> new SettingsAgentSections(this).renderWorktreesCard(data));
+            case "autoApproval":
+                new SettingsAutoApprovalSection(this).renderStandalone();
                 break;
             case "data":
                 new SettingsProjectSections(this).renderData();
-                break;
-            case "archiveProject":
-            case "deleteProject":
-                load("/api/bootstrap", this::projectLifecycle);
-                break;
-            case "trash":
-                load(
-                        "/api/trash",
-                        data ->
-                                new SettingsProjectSections(this)
-                                        .renderTrash(data.optJSONArray("units")));
                 break;
             case "members":
                 new SettingsProjectSections(this).renderMembers();
@@ -479,10 +418,9 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                 new SettingsAdminSections(this).renderGpu();
                 break;
             case "remoteAccess":
-                new SettingsAdminSections(this).renderRemoteAccess();
-                break;
-            case "tunnel":
-                new SettingsAdminSections(this).renderTunnel();
+                SettingsAdminSections adminSections = new SettingsAdminSections(this);
+                adminSections.renderRemoteAccess();
+                adminSections.renderTunnel();
                 break;
             case "app":
                 new SettingsDeviceSections(this).renderApp();
@@ -496,25 +434,8 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
             case "guidance":
                 NativeGuide.settings(this);
                 break;
-            case "othersReviews":
-                load("/api/me", data -> othersReviewsOnly(data.optJSONObject("profile")));
-                break;
-            case "homeFilter":
-                load(
-                        "/api/me",
-                        data ->
-                                new SettingsAppearanceSection(this)
-                                        .renderHomeFilterOnly(data.optJSONObject("profile")));
-                break;
-            case "experimental":
-                load(
-                        "/api/me",
-                        data ->
-                                new SettingsPersonalSections(this)
-                                        .renderExperimentalOnly(data.optJSONObject("profile")));
-                break;
             default:
-                common();
+                if (!SettingsUi.dispatchLoadedTab(this, tab)) common();
         }
     }
 
@@ -541,6 +462,8 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                 return getString(R.string.web_settings_tab_common_hint);
             case "profile":
                 return getString(R.string.web_settings_tab_profile_hint);
+            case "personalAgents":
+                return getString(R.string.setp_tab_personal_agents_hint);
             case "display":
                 return getString(R.string.web_settings_tab_display_hint);
             case "graphs":
@@ -627,80 +550,76 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                 R.drawable.ic_web_sun,
                 getString(R.string.web_settings_overview_language_theme),
                 language + " · " + getString(dark ? R.string.prefs_dark : R.string.prefs_light),
-                () -> openSetting("display"));
-        if (!session.projectId.isEmpty())
-            settingsLink(
-                    list,
-                    R.drawable.ic_web_message,
-                    getString(R.string.web_settings_common_assistant),
-                    getString(R.string.web_settings_common_assistant_hint),
-                    () -> {
-                        agentsView = "mine";
-                        openSetting("agents");
-                    });
+                SettingsUi.openTab(this, "display"));
+        settingsLink(
+                list,
+                R.drawable.ic_web_message,
+                getString(R.string.web_settings_common_assistant),
+                getString(R.string.web_settings_common_assistant_hint),
+                SettingsUi.openTab(this, "personalAgents"));
         if (manageMembers)
             settingsLink(
                     list,
                     R.drawable.ic_web_user,
                     getString(R.string.web_settings_common_invite),
                     getString(R.string.web_settings_common_invite_hint),
-                    () -> openSetting("members"));
+                    SettingsUi.openTab(this, "members"));
         if (adminAccount)
             settingsLink(
                     list,
                     R.drawable.ic_web_activity,
                     getString(title("health")),
                     hint("health"),
-                    () -> openSetting("health"));
+                    SettingsUi.openTab(this, "health"));
         settingsLink(
                 list,
                 R.drawable.ic_web_smartphone,
                 getString(R.string.web_settings_common_mobile),
                 hint("mobile"),
-                () -> openSetting("mobile"));
+                SettingsUi.openTab(this, "mobile"));
         settingsLink(
                 list,
                 R.drawable.ic_web_key,
                 getString(R.string.web_settings_overview_agent_access),
                 getString(R.string.web_settings_overview_agent_access_hint),
-                () -> openSetting("tokens"));
+                SettingsUi.openTab(this, "tokens"));
         settingsLink(
                 list,
                 R.drawable.ic_web_command,
                 getString(R.string.web_settings_shortcuts),
                 getString(R.string.web_settings_common_shortcuts_hint),
-                () -> openSetting("input"));
-        if (!session.isReadOnly() && !session.projectId.isEmpty())
+                SettingsUi.openTab(this, "input"));
+        if (caps.canEditGraph() && !session.projectId.isEmpty())
             settingsLink(
                     list,
                     R.drawable.ic_web_trash,
                     getString(R.string.web_trash_title),
                     getString(R.string.web_trash_hint),
-                    () -> openSetting("trash"));
+                    SettingsUi.openTab(this, "trash"));
         settingsLink(
                 list,
                 R.drawable.ic_web_play,
                 getString(R.string.guide_tour_title),
                 getString(R.string.guide_settings_overview_guide_hint),
-                () -> openSetting("guidance"));
+                SettingsUi.openTab(this, "guidance"));
         settingsLink(
                 list,
                 R.drawable.ic_web_settings,
                 getString(R.string.setp_tab_browser),
                 getString(R.string.setp_tab_browser_hint),
-                () -> openSetting("browser"));
+                SettingsUi.openTab(this, "browser"));
         settingsLink(
                 list,
                 R.drawable.ic_web_smartphone,
                 getString(R.string.prefs_device),
                 getString(R.string.prefs_mobile_panel),
-                () -> openSetting("app"));
+                SettingsUi.openTab(this, "app"));
         settingsLink(
                 list,
                 R.drawable.ic_web_overview,
                 getString(R.string.prefs_about),
                 BuildConfig.VERSION_NAME,
-                () -> openSetting("about"));
+                SettingsUi.openTab(this, "about"));
     }
 
     void settingsLink(
@@ -726,7 +645,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         }
         line.addView(copy, Ui.lp(0, Ui.WRAP, 1));
         line.addView(Ui.label(this, "›", 19, Ui.muted(this), false));
-        Ui.clickable(line, v -> action.run());
+        Ui.clickable(line, SettingsUi.click(action));
         list.addView(line);
     }
 
@@ -744,6 +663,16 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                             R.string.setp_account_title,
                             R.string.setp_env_title,
                             R.string.sign_out
+                        };
+                break;
+            case "personalAgents":
+                labels =
+                        new int[] {
+                            R.string.setp_tab_personal_agents,
+                            R.string.setp_ma_personal_title,
+                            R.string.setp_agents_personal_agents,
+                            R.string.setp_agents_personal_assistant,
+                            R.string.setp_agents_rules_personal
                         };
                 break;
             case "display":
@@ -801,8 +730,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                 labels =
                         new int[] {
                             R.string.setp_plugins_builtin,
-                            R.string.setp_plugins_mine,
-                            R.string.setp_plugins_opt_in
+                            R.string.setp_plugins_mine
                         };
                 break;
             case "projects":
@@ -850,9 +778,8 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                             R.string.prefs_project_agents,
                             R.string.prefs_model_accounts,
                             R.string.setp_agents_rules_project,
-                            R.string.setp_agents_rules_personal,
                             R.string.prefs_project_assistant,
-                            R.string.setp_agents_personal_assistant,
+                            R.string.prefs_auto_approval,
                             R.string.prefs_skills,
                             R.string.prefs_worktrees
                         };
@@ -979,7 +906,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         if (content.getChildCount() == 0) showLoading();
         Async.run(
                 this,
-                () -> api.get(path),
+                Async.get(api, path),
                 data -> {
                     if (current != generation) return;
                     content.removeAllViews();
@@ -1002,7 +929,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         LinearLayout row = Ui.card(this);
         row.addView(Ui.label(this, label, 15, Ui.text(this), true));
         if (!detail.isEmpty()) row.addView(Ui.small(this, detail));
-        if (action != null) Ui.clickable(row, v -> action.run());
+        if (action != null) Ui.clickable(row, SettingsUi.click(action));
         content.addView(row);
     }
 
@@ -1015,13 +942,13 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         EditText field = Ui.multiline(this, getString(label));
         field.setText(initial);
         field.setFilters(new InputFilter[] {new InputFilter.LengthFilter(max)});
-        field.setEnabled(!session.isReadOnly());
+        field.setEnabled(!caps.isDeviceReadOnly());
         form.addView(field);
         return field;
     }
 
     void save(LinearLayout form, String path, Async.Work<JSONObject> fields) {
-        if (session.isReadOnly()) return;
+        if (caps.isDeviceReadOnly()) return;
         Button save = Ui.button(this, getString(R.string.prefs_save), true, false);
         save.setOnClickListener(
                 v -> {
@@ -1036,7 +963,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                     }
                     Async.run(
                             this,
-                            () -> api.patch(path, body),
+                            Async.patch(api, path, body),
                             ok -> {
                                 save.setEnabled(true);
                                 toast(getString(R.string.setp_saved));
@@ -1060,7 +987,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                         api.patch(
                                 "/api/me",
                                 new JSONObject().put("prefs", new JSONObject().put(key, value))),
-                ok -> apply.run());
+                Async.then(apply));
     }
 
     void toggle(int label, boolean enabled, Runnable change) {
@@ -1130,7 +1057,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                             "/api/me/avatar",
                             new JSONObject().put("content_type", "image/jpeg").put("data", data));
                 },
-                ok -> reload());
+                SettingsUi.reloadDone(this));
     }
 
     private void notifications() {
@@ -1168,7 +1095,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         };
         Async.run(
                 this,
-                () -> api.get("/api/agent-sessions/notices"),
+                Async.get(api, "/api/agent-sessions/notices"),
                 data -> {
                     if (current != generation) return;
                     JSONObject prefs = data.optJSONObject("prefs");
@@ -1219,7 +1146,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         parent.addView(account);
         Async.run(
                 this,
-                () -> api.get("/api/me"),
+                Async.get(api, "/api/me"),
                 data -> {
                     if (current != generation) return;
                     JSONObject profile = data.optJSONObject("profile");
@@ -1248,10 +1175,10 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                 R.drawable.ic_web_smartphone,
                 getString(R.string.notify_settings),
                 getString(R.string.prefs_device),
-                () -> startActivity(NotifySettingsActivity.intent(this)));
+                SettingsUi.startActivityRun(this, NotifySettingsActivity.intent(this)));
     }
 
-    private void othersReviewsOnly(JSONObject profile) {
+    void othersReviewsOnly(JSONObject profile) {
         JSONObject prefs = profile == null ? null : profile.optJSONObject("prefs");
         boolean on = prefs != null && prefs.optBoolean("highlight_others_reviews", false);
         toggle(
@@ -1305,30 +1232,33 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         return item;
     }
 
-    private void project(JSONObject result) {
+    void project(JSONObject result) {
         JSONObject p = result.optJSONObject("manifest");
         if (p == null) p = result.optJSONObject("project");
         if (p == null) p = result;
+        boolean canManage =
+                SettingsCapabilities.fromProjectResponse(caps, session, result).canManageProject();
         LinearLayout form = Ui.card(this);
         content.addView(form);
         EditText name =
                 field(form, R.string.prefs_name, p.optString("name", session.projectName), 120);
         EditText desc = field(form, R.string.prefs_description, p.optString("description"), 4000);
-        save(
-                form,
-                "/api/project",
-                () ->
-                        new JSONObject()
-                                .put("name", name.getText().toString().trim())
-                                .put("description", desc.getText().toString().trim()));
+        name.setEnabled(canManage);
+        desc.setEnabled(canManage);
+        if (canManage) {
+            save(
+                    form,
+                    "/api/project",
+                    () ->
+                            new JSONObject()
+                                    .put("name", name.getText().toString().trim())
+                                    .put("description", desc.getText().toString().trim()));
+        }
     }
 
-    private void projectLifecycle(JSONObject data) {
-        JSONObject account = data.optJSONObject("session");
-        if (session.isReadOnly()
-                || account == null
-                || !"admin".equals(account.optString("project_permission", session.projectAccess))
-                || "ark-demo".equals(session.projectId)) {
+    void projectLifecycle(JSONObject data) {
+        if (!SettingsCapabilities.fromBootstrap(session, data)
+                .canEditProjectLifecycle(session.projectId)) {
             note(getString(R.string.prefs_restricted));
             return;
         }
@@ -1365,19 +1295,14 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
             row(
                     getString(label),
                     session.projectName,
-                    () ->
-                            dialogs.confirm(
-                                    label,
-                                    getString(R.string.prefs_archive_confirm, session.projectName),
-                                    () ->
-                                            call(
-                                                    () ->
-                                                            api.post(
-                                                                    archived
-                                                                            ? "/api/project/unarchive"
-                                                                            : "/api/project/archive",
-                                                                    new JSONObject()),
-                                                    ok -> reload())));
+                    SettingsUi.confirmApi(
+                            this,
+                            label,
+                            getString(R.string.prefs_archive_confirm, session.projectName),
+                            "POST",
+                            archived ? "/api/project/unarchive" : "/api/project/archive",
+                            null,
+                            true));
         }
     }
 }

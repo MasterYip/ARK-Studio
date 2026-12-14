@@ -84,8 +84,8 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 	if handled, err := c.agentPromptsPost(path, body); handled { // Go only (routes_prompts.go)
 		return err
 	}
-	if path == agentBranchPrefix { // Go only (routes_branches.go)
-		return c.agentBranchPrefixPost(body, actor)
+	if handled, err := c.agentBranchesPost(path, body, actor); handled { // Go only (routes_branches.go, routes_branches_assign.go)
+		return err
 	}
 	if path == agentSchedulesPath { // Go only (routes_schedules.go)
 		return c.schedulesPost(body)
@@ -141,6 +141,7 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 			return err
 		}
 		invalidateBoardCache()
+		c.app.onUnitNeedsReview(p, unit, c.actor())
 		out := pyjson.NewObject("unit", unit)
 		c.withReviewWarnings(s, pyjson.Str(unit.Value("uid")), body, out) // Go only (routes_reviews.go)
 		c.ok(out)
@@ -195,6 +196,7 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 			return err
 		}
 		invalidateBoardCache()
+		c.app.onUnitNeedsReview(p, unit, c.actor())
 		out := pyjson.NewObject("unit", unit)
 		if ownerWarn != "" {
 			out.Set("ownership_warning", ownerWarn)

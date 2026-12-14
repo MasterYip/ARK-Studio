@@ -269,7 +269,7 @@ final class ReviewUi {
                 return;
             }
             panel.addView(Ui.small(a, a.getString(R.string.loading)));
-            a.call(() -> a.api.get("/api/units/" + ArkClient.enc(uid) + "/review"), info -> {
+            a.call(com.masteryip.arkstudio.ui.Async.get(a.api, "/api/units/" + ArkClient.enc(uid) + "/review"), info -> {
                 panel.removeAllViews();
                 panel.addView(diffView(a, info));
             });
@@ -360,9 +360,9 @@ final class ReviewUi {
             String mediaKind = image ? "image" : "video";
             int mediaId = m.optInt("id");
             String mediaRef = mediaId > 0 ? "media:" + mediaId : MediaDownload.extractMediaRef(url);
-            Ui.clickable(thumb, v -> a.startActivity(MediaActivity.intent(a, url, c, mediaKind)));
+            Ui.clickable(thumb, com.masteryip.arkstudio.ui.Async.startClick(a, MediaActivity.intent(a, url, c, mediaKind)));
             MediaMenu.attach(a, thumb, url, c, mediaKind, mediaRef, true,
-                    () -> a.startActivity(MediaActivity.intent(a, url, c, mediaKind)), null);
+                    com.masteryip.arkstudio.ui.Async.start(a, MediaActivity.intent(a, url, c, mediaKind)), null);
             shown++;
         }
         scroll.addView(row);
@@ -550,22 +550,6 @@ final class ReviewUi {
             row.addView(btn, lp);
         }
         return row;
-    }
-
-    /** A row of equal-width buttons that wraps two per line. */
-    static LinearLayout buttonGrid(Context c, List<Button> buttons) {
-        LinearLayout grid = Ui.column(c);
-        grid.setPadding(0, Ui.dp(c, 6), 0, 0);
-        for (int i = 0; i < buttons.size(); i += 2) {
-            LinearLayout row = Ui.row(c);
-            for (int k = i; k < Math.min(i + 2, buttons.size()); k++) {
-                LinearLayout.LayoutParams lp = Ui.lp(0, Ui.WRAP, 1);
-                lp.setMargins(k == i ? 0 : Ui.dp(c, 4), Ui.dp(c, 3), k == i && k + 1 < buttons.size() ? Ui.dp(c, 4) : 0, Ui.dp(c, 3));
-                row.addView(buttons.get(k), lp);
-            }
-            grid.addView(row);
-        }
-        return grid;
     }
 
     private static void noteDialog(BaseActivity a, String title, String label, boolean optional, String initial,
@@ -773,7 +757,7 @@ final class ReviewUi {
         LinearLayout section = Ui.column(a);
         content.addView(section);
         String uid = unit.optString("uid");
-        a.call(() -> a.api.get("/api/units/" + ArkClient.enc(uid) + "/review"), info -> {
+        a.call(com.masteryip.arkstudio.ui.Async.get(a.api, "/api/units/" + ArkClient.enc(uid) + "/review"), info -> {
             boolean inReview = info.optBoolean("in_review");
             JSONArray gs = info.optJSONArray("groups");
             if (!inReview && (gs == null || gs.length() == 0)) return;
@@ -796,7 +780,7 @@ final class ReviewUi {
                         13f, Ui.color(a, R.color.ark_link), false);
                 row.setPadding(0, Ui.dp(a, 4), 0, Ui.dp(a, 4));
                 if (!rgId.isEmpty()) {
-                    Ui.clickable(row, v -> a.startActivity(SimpleFeedDetailActivity.intentForReviewGroup(
+                    Ui.clickable(row, com.masteryip.arkstudio.ui.Async.startClick(a, SimpleFeedDetailActivity.intentForReviewGroup(
                             a, a.session.projectId, a.session.projectName, rgId, rgTitle, rgKind)));
                 }
                 section.addView(row);
@@ -1022,7 +1006,7 @@ final class ReviewUi {
                 a.getString(R.string.ni_comment_reply), text -> {
                     JSONObject payload = com.masteryip.arkstudio.model.CommentThreads.replyPayload(parentId, text);
                     if (payload == null) return;
-                    a.call(() -> a.api.post("/api/units/" + ArkClient.enc(uid) + "/comments", payload), ok -> {
+                    a.call(com.masteryip.arkstudio.ui.Async.post(a.api, "/api/units/" + ArkClient.enc(uid) + "/comments", payload), ok -> {
                         a.toast(a.getString(R.string.home_reply_sent));
                         if (done != null) done.run();
                     });

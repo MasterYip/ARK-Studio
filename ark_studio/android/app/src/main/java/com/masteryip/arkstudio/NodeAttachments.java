@@ -67,6 +67,6 @@ final class NodeAttachments {
     static void remove(NodeActivity a,String endpoint,String label) {
         new ArkDialogs.Platform(a).setTitle(R.string.ni_remove).setMessage(label)
                 .setNegativeButton(R.string.cancel,null)
-                .setPositiveButton(R.string.ni_remove,(d,w) -> a.call(() -> a.api.delete(endpoint),result -> a.changed())).show();
+                .setPositiveButton(R.string.ni_remove,(d,w) -> a.call(Async.delete(a.api, endpoint),result -> a.changed())).show();
     }
 }

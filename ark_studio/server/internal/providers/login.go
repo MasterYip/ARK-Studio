@@ -252,7 +252,7 @@ func ClaudeAccountFile(configDir, home string) string {
 
 // DefaultLogin is the sign-in of the server's own (unmanaged) setup of a
 // harness: $CODEX_HOME or ~/.codex, $CLAUDE_CONFIG_DIR or ~/.claude,
-// $GEMINI_CLI_HOME/.gemini or ~/.gemini, OpenCode's auth.json (login_more.go).
+// $GEMINI_CLI_HOME/.gemini or ~/.gemini, OpenCode's auth.json / opencode.db (opencode.go).
 func DefaultLogin(harness, home string) (LoginInfo, bool) {
 	switch harness {
 	case "codex":

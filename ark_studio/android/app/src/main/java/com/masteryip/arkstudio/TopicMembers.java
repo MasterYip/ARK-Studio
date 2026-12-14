@@ -131,8 +131,7 @@ final class TopicMembers {
         String query = keyword.getText().toString().trim();
         Async.run(
                 a,
-                () ->
-                        a.api.get(
+                com.masteryip.arkstudio.ui.Async.get(a.api, 
                                 "/api/units?facets=0&limit=40&sort=updated&q="
                                         + ArkClient.enc(query)),
                 data -> {

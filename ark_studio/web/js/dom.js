@@ -549,13 +549,13 @@ function rememberMermaid(key, entry) {
   if (mermaidCache.size > MERMAID_CACHE_LIMIT) mermaidCache.delete(mermaidCache.keys().next().value);
 }
 
-/**
- * The rendered SVG as a standalone image: explicit width/height from the
- * viewBox (Mermaid writes width="100%"), so the zoom viewer knows its natural
- * size, and the vector stays sharp at any zoom.
- */
-export function standaloneMermaidSvg(svgText) {
-  const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+/** Standalone SVG with explicit width/height from viewBox (safe for XML/data:<img>). */
+export function standaloneMermaidSvg(svgInput) {
+  const raw = typeof svgInput === "string" ? svgInput : (svgInput ? new XMLSerializer().serializeToString(svgInput) : "");
+  if (!raw) return null;
+  const parse = (s) => new DOMParser().parseFromString(s, "image/svg+xml");
+  let doc = parse(raw);
+  if (doc.querySelector("parsererror")) doc = parse(raw.replace(/<(br|hr|wbr|img)(\s[^<>]*?)?>/gi, (m, tag, a = "") => (a.trimEnd().endsWith("/") ? m : `<${tag}${a}/>`)));
   const svg = doc.documentElement;
   if (!svg || svg.nodeName.toLowerCase() !== "svg" || doc.querySelector("parsererror")) return null;
   const size = mermaidNaturalSize(svg.getAttribute("viewBox"), svg.style.maxWidth);
@@ -567,22 +567,20 @@ export function standaloneMermaidSvg(svgText) {
 }
 
 let imageLightboxOpener = null;
-/** Registered by image-viewer.js so dom.js can preview Mermaid SVGs without importing image-viewer.js. */
-export function registerImageLightbox(fn) {
-  imageLightboxOpener = typeof fn === "function" ? fn : null;
-}
+let imageLightboxLoader = null;
+export function registerImageLightbox(fn) { imageLightboxOpener = typeof fn === "function" ? fn : null; }
+export function registerImageLightboxLoader(fn) { imageLightboxLoader = typeof fn === "function" ? fn : null; }
 
 async function openMermaidPreview(event) {
   const node = event.currentTarget;
-  if (!node?.classList.contains("rendered")) return;
-  if (String(window.getSelection?.() || "")) return; // selecting label text
+  if (!node?.classList.contains("rendered") || String(window.getSelection?.() || "")) return;
   event.preventDefault();
   event.stopPropagation();
   const svg = node.querySelector("svg");
-  const text = svg && standaloneMermaidSvg(svg.outerHTML);
-  if (!text || !imageLightboxOpener) return;
-  // A data: URL in an <img>: the SVG can never run script there, and data:
-  // images are allowed by the web and desktop CSPs.
+  const text = svg && standaloneMermaidSvg(svg);
+  if (!text) return;
+  if (!imageLightboxOpener && imageLightboxLoader) await Promise.resolve(imageLightboxLoader()).catch(() => {});
+  if (!imageLightboxOpener) return;
   const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
   imageLightboxOpener({
     src, alt: t("mermaid.title"), title: t("mermaid.title"), className: "iv-mermaid",

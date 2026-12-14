@@ -164,7 +164,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
     SimpleMapPage(ShellActivity activity) {
         super(activity);
         rootView = Ui.column(a);
-        rootView.setBackgroundColor(Ui.bg(a));
+        rootView.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(a));
 
         // 1. Ultra-minimal single top bar (~46dp) maximizing graph viewport (~90% screen height):
         //    [≡] [#Project ▾] [Scope (Full Map / Topic / Line) ▾]   [Mode ▾] [Filter] [⋮]
@@ -253,7 +253,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
 
         // 2. Live full-bleed interactive graph stage (zero ScrollView/SwipeRefresh conflict)
         graphStage = new FrameLayout(a);
-        graphStage.setBackgroundColor(Ui.bg(a));
+        graphStage.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(a));
         rootView.addView(graphStage, Ui.lp(Ui.MATCH, 0, 1f));
 
         ganttCanvas = new GraphCanvas(a, this);
@@ -342,7 +342,9 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             hydrateFromWarmCache(false);
         }
         updateSurfaces();
+        if (usesSharedGraph() && !forcePainted && overlayView == null) showLoadingView();
         if (force != null) {
+            force.setBackgroundColor(Ui.isDark(a) ? 0xFF0F141C : 0xFFF5F6F8);
             final ForceSurface targetForce = force;
             rootView.postOnAnimation(() -> {
                 if (pageVisible && force == targetForce && !a.isFinishing() && !a.isDestroyed()) {
@@ -351,22 +353,15 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             });
         }
         if (!loaded) {
-            if (graph != null && scene == null && force != null) {
-                renderGraph(true);
-            }
-            if (!loadingInFlight) {
-                load(false);
-            }
+            if (graph != null && scene == null && force != null) renderGraph(true);
+            if (!loadingInFlight) load(false);
         } else if (seenMutationVersion != SimpleFeedDetailActivity.mutationVersion) {
             load(true);
         } else if (graph != null && scene == null) {
             renderGraph(true);
         } else if (graph != null && scene != null && !scene.boxes.isEmpty()) {
-            if (!usesSharedGraph() || forcePainted) {
-                hideLoadingView();
-            } else if (loadingView != null && loadingFallback == null) {
-                armLoadingFallback(layoutGeneration, 2500);
-            }
+            if (!usesSharedGraph() || forcePainted) hideLoadingView();
+            else if (loadingView != null && loadingFallback == null) armLoadingFallback(layoutGeneration, 15000);
         }
     }
 
@@ -592,9 +587,9 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                     : null;
 
             JSONObject graphJson = awaitRequired(graphFut);
-            JSONObject topicsJson = topicsFut == null ? null : awaitOptional(topicsFut);
-            JSONObject branchesJson = branchesFut == null ? null : awaitOptional(branchesFut);
-            JSONObject bootJson = bootFut == null ? null : awaitOptional(bootFut);
+            JSONObject topicsJson = topicsFut == null ? null : awaitOptional(topicsFut, new JSONObject());
+            JSONObject branchesJson = branchesFut == null ? null : awaitOptional(branchesFut, new JSONObject());
+            JSONObject bootJson = bootFut == null ? null : awaitOptional(bootFut, new JSONObject());
 
             String nextPrefix = existingPrefix;
             if (branchesJson != null) {
@@ -684,7 +679,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         }
     }
 
-    private static JSONObject awaitRequired(Future<JSONObject> fut) throws Exception {
+    static JSONObject awaitRequired(Future<JSONObject> fut) throws Exception {
         try {
             return fut.get(20, java.util.concurrent.TimeUnit.SECONDS);
         } catch (java.util.concurrent.TimeoutException e) {
@@ -697,18 +692,20 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         }
     }
 
-    private static JSONObject awaitOptional(Future<JSONObject> fut) throws Exception {
+    static JSONObject awaitOptional(Future<JSONObject> fut, JSONObject fallback) throws Exception {
+        if (fut == null) return fallback;
         try {
-            return fut.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            JSONObject out = fut.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            return out == null ? fallback : out;
         } catch (java.util.concurrent.TimeoutException e) {
             fut.cancel(true);
-            return new JSONObject();
+            return fallback;
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof ApiException && ((ApiException) cause).isSignedOut()) {
                 throw (ApiException) cause;
             }
-            return new JSONObject();
+            return fallback;
         }
     }
 
@@ -807,8 +804,9 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             } else if (!shared || forcePainted) {
                 clearOverlay();
                 hideLoadingView();
-            } else {
-                armLoadingFallback(gen, 4000);
+            } else if (pageVisible) {
+                showLoadingView();
+                armLoadingFallback(gen, 15000);
             }
         }, err -> {
             if (gen == layoutGeneration) {
@@ -991,73 +989,21 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                             if (!searching && row.depth > hiddenDepth) continue;
 
                             boolean active = uid.equals(activeTopicRef);
-                            LinearLayout entry = Ui.row(a);
-                            entry.setGravity(Gravity.CENTER_VERTICAL);
-                            entry.setMinimumHeight(Ui.dp(a, 44));
-                            int indent = Ui.dp(a, Math.min(row.depth, 5) * 12);
-                            entry.setPadding(indent + Ui.dp(a, 6), Ui.dp(a, 4), Ui.dp(a, 6), Ui.dp(a, 4));
-                            if (active) {
-                                entry.setBackground(Ui.rounded(blueSoft, 0, a, 10));
-                            }
-                            if (row.children) {
-                                boolean folded = MapScopeFoldState.isFolded(closed, "t:" + uid, searching);
-                                entry.addView(explorerFoldButton(folded, () -> {
-                                    MapScopeFoldState.toggle(closed, "t:" + uid);
-                                    persistClosed.run();
-                                    run();
-                                }), Ui.lp(Ui.dp(a, 30), Ui.dp(a, 36)));
-                                if (folded) hiddenDepth = row.depth;
-                            }
-
-                            LinearLayout labels = Ui.column(a);
-                            labels.setGravity(Gravity.CENTER_VERTICAL);
-                            LinearLayout titleRow = Ui.row(a);
-                            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+                            boolean folded = row.children && MapScopeFoldState.isFolded(closed, "t:" + uid, searching);
+                            if (folded) hiddenDepth = row.depth;
                             String topicStatus = row.data == null ? "" : safe(row.data.optString("status")).toLowerCase(Locale.ROOT);
-                            TextView topicStatusPill = explorerStatusPill(topicStatus);
-                            TextView topicNameTv = Ui.oneLine(Ui.label(a, label, 14f,
-                                    active ? blue : Ui.text(a), active));
-                            topicNameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                            if (topicStatusPill != null) {
-                                topicNameTv.setMaxWidth(Ui.dp(a, 180));
-                            }
-                            titleRow.addView(topicNameTv, Ui.lp(Ui.WRAP, Ui.WRAP));
-                            if (topicStatusPill != null) {
-                                titleRow.addView(topicStatusPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
-                            }
-                            labels.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
                             int memberCount = row.data == null ? -1 : row.data.optInt("member_count", -1);
                             String topicAgo = com.masteryip.arkstudio.ui.Fmt.ago(a, ResearchModel.firstTimestamp(row.data));
-                            StringBuilder topicSub = new StringBuilder();
-                            if (memberCount >= 0) {
-                                topicSub.append(a.getString(R.string.rs_members_n, memberCount));
-                            }
-                            if (!topicAgo.isEmpty()) {
-                                if (topicSub.length() > 0) topicSub.append(" · ");
-                                topicSub.append(topicAgo);
-                            }
-                            if (topicSub.length() > 0) {
-                                labels.addView(Ui.oneLine(Ui.small(a, topicSub.toString())));
-                            }
-                            Ui.clickable(labels, v -> {
-                                sheet.dismiss();
-                                selectTopic(uid);
-                            });
-                            entry.addView(labels, Ui.lp(0, Ui.WRAP, 1f));
-
-                            if (active) {
-                                TextView check = Ui.label(a, "✓", 14f, blue, true);
-                                entry.addView(check, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 6, 0));
-                            }
-
+                            String sub = (memberCount >= 0 ? a.getString(R.string.rs_members_n, memberCount) : "")
+                                    + (memberCount >= 0 && !topicAgo.isEmpty() ? " · " : "") + topicAgo;
+                            LinearLayout entry = buildExplorerRow(row.depth, active, row.children, folded,
+                                    () -> { MapScopeFoldState.toggle(closed, "t:" + uid); persistClosed.run(); run(); },
+                                    label, topicStatus, sub,
+                                    () -> { sheet.dismiss(); selectTopic(uid); });
                             TextView docChip = Ui.chip(a, a.getString(R.string.simple_map_doc_short),
                                     ZhihuReviewCardView.zhihuMuted(a), ZhihuReviewCardView.zhihuPillBg(a));
-                            Ui.clickable(docChip, v -> {
-                                sheet.dismiss();
-                                a.startActivity(ResearchActivity.topic(a, uid));
-                            });
+                            Ui.clickable(docChip, v -> { sheet.dismiss(); a.startActivity(ResearchActivity.topic(a, uid)); });
                             entry.addView(docChip, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
-
                             list.addView(entry, Ui.lp(Ui.MATCH, Ui.WRAP));
                             list.addView(Ui.divider(a));
                         }
@@ -1107,67 +1053,20 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                             shown++;
 
                             boolean active = lineName.equals(activeLine);
-                            LinearLayout entry = Ui.row(a);
-                            entry.setGravity(Gravity.CENTER_VERTICAL);
-                            entry.setMinimumHeight(Ui.dp(a, 44));
-                            int indent = Ui.dp(a, Math.min(row.depth, 5) * 12);
-                            entry.setPadding(indent + Ui.dp(a, 6), Ui.dp(a, 4), Ui.dp(a, 6), Ui.dp(a, 4));
-                            if (active) {
-                                entry.setBackground(Ui.rounded(blueSoft, 0, a, 10));
-                            }
-                            if (row.children) {
-                                boolean folded = MapScopeFoldState.isFolded(closed, "l:" + rawKey, searching);
-                                entry.addView(explorerFoldButton(folded, () -> {
-                                    MapScopeFoldState.toggle(closed, "l:" + rawKey);
-                                    persistClosed.run();
-                                    run();
-                                }), Ui.lp(Ui.dp(a, 30), Ui.dp(a, 36)));
-                                if (folded) hiddenDepth = row.depth;
-                            }
-
-                            LinearLayout labels = Ui.column(a);
-                            labels.setGravity(Gravity.CENTER_VERTICAL);
-                            LinearLayout titleRow = Ui.row(a);
-                            titleRow.setGravity(Gravity.CENTER_VERTICAL);
-                            String state = ResearchModel.lineStatus(row, branches);
-                            TextView statePill = explorerStatusPill(state);
-                            TextView lineNameTv = Ui.oneLine(Ui.label(a, label, 14f,
-                                    active ? blue : Ui.text(a), active));
-                            lineNameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                            if (statePill != null) {
-                                lineNameTv.setMaxWidth(Ui.dp(a, 180));
-                            }
-                            titleRow.addView(lineNameTv, Ui.lp(Ui.WRAP, Ui.WRAP));
-                            if (statePill != null) {
-                                titleRow.addView(statePill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
-                            }
-                            labels.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
-                            int members = ResearchModel.lineMemberCount(row, branches);
-                            String lastAgo = com.masteryip.arkstudio.ui.Fmt.ago(
-                                    a, ResearchModel.lineLastActivity(row, branches));
-                            String sub = a.getString(R.string.rs_members_n, members);
-                            if (!lastAgo.isEmpty()) {
-                                sub += " · " + lastAgo;
-                            }
-                            labels.addView(Ui.oneLine(Ui.small(a, sub)));
-                            Ui.clickable(labels, v -> {
-                                sheet.dismiss();
-                                selectLine(lineName);
-                            });
-                            entry.addView(labels, Ui.lp(0, Ui.WRAP, 1f));
-
-                            if (active) {
-                                TextView check = Ui.label(a, "✓", 14f, blue, true);
-                                entry.addView(check, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 4, 0));
-                            }
+                            boolean folded = row.children && MapScopeFoldState.isFolded(closed, "l:" + rawKey, searching);
+                            if (folded) hiddenDepth = row.depth;
+                            String lastAgo = com.masteryip.arkstudio.ui.Fmt.ago(a, ResearchModel.lineLastActivity(row, branches));
+                            String sub = a.getString(R.string.rs_members_n, ResearchModel.lineMemberCount(row, branches))
+                                    + (lastAgo.isEmpty() ? "" : " · " + lastAgo);
+                            LinearLayout entry = buildExplorerRow(row.depth, active, row.children, folded,
+                                    () -> { MapScopeFoldState.toggle(closed, "l:" + rawKey); persistClosed.run(); run(); },
+                                    label, ResearchModel.lineStatus(row, branches), sub,
+                                    () -> { sheet.dismiss(); selectLine(lineName); });
                             JSONObject linked = row.data == null ? null : row.data.optJSONObject("topic");
                             if (linked != null && !safe(linked.optString("uid")).isEmpty()) {
                                 final String linkedUid = safe(linked.optString("uid"));
                                 TextView topicBtn = Ui.chip(a, a.getString(R.string.shell_topics), blue, blueSoft);
-                                Ui.clickable(topicBtn, v -> {
-                                    sheet.dismiss();
-                                    selectTopic(linkedUid);
-                                });
+                                Ui.clickable(topicBtn, v -> { sheet.dismiss(); selectTopic(linkedUid); });
                                 entry.addView(topicBtn, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
                             }
                             list.addView(entry, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -1213,6 +1112,31 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         sheet.show();
     }
 
+    private LinearLayout buildExplorerRow(
+            int depth, boolean active, boolean hasChildren, boolean folded, Runnable onFold,
+            String label, String status, String sub, Runnable onPick) {
+        int blue = ZhihuReviewCardView.zhihuBlue(a);
+        LinearLayout entry = Ui.row(a);
+        entry.setMinimumHeight(Ui.dp(a, 44));
+        entry.setPadding(Ui.dp(a, Math.min(depth, 5) * 12) + Ui.dp(a, 6), Ui.dp(a, 4), Ui.dp(a, 6), Ui.dp(a, 4));
+        if (active) entry.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 10));
+        if (hasChildren) entry.addView(explorerFoldButton(folded, onFold), Ui.lp(Ui.dp(a, 30), Ui.dp(a, 36)));
+        LinearLayout labels = Ui.column(a);
+        labels.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titleRow = Ui.row(a);
+        TextView pill = explorerStatusPill(status);
+        TextView nameTv = Ui.oneLine(Ui.label(a, label, 14f, active ? blue : Ui.text(a), active));
+        if (pill != null) nameTv.setMaxWidth(Ui.dp(a, 180));
+        titleRow.addView(nameTv, Ui.lp(Ui.WRAP, Ui.WRAP));
+        if (pill != null) titleRow.addView(pill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+        labels.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
+        if (sub != null && !sub.isEmpty()) labels.addView(Ui.oneLine(Ui.small(a, sub)));
+        Ui.clickable(labels, Async.click(onPick));
+        entry.addView(labels, Ui.lp(0, Ui.WRAP, 1f));
+        if (active) entry.addView(Ui.label(a, "✓", 14f, blue, true), Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 4, 0));
+        return entry;
+    }
+
     private LinearLayout explorerSectionHeader(
             String title, boolean folded, String clearLabel, Runnable onToggle, Runnable onClear) {
         LinearLayout row = Ui.row(a);
@@ -1221,12 +1145,12 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         TextView head = Ui.label(a, (folded ? "▸  " : "▾  ") + title, 12.5f, Ui.muted(a), true);
         head.setMinimumHeight(Ui.dp(a, 32));
         head.setGravity(Gravity.CENTER_VERTICAL);
-        Ui.clickable(head, v -> onToggle.run());
+        Ui.clickable(head, Async.click(onToggle));
         row.addView(head, Ui.lp(0, Ui.WRAP, 1f));
         if (clearLabel != null && !clearLabel.isEmpty()) {
             TextView clearBtn = Ui.chip(a, clearLabel,
                     ZhihuReviewCardView.zhihuBlue(a), ZhihuReviewCardView.zhihuBlueSoft(a));
-            Ui.clickable(clearBtn, v -> onClear.run());
+            Ui.clickable(clearBtn, Async.click(onClear));
             row.addView(clearBtn);
         }
         return row;
@@ -1268,7 +1192,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
     private TextView explorerFoldButton(boolean folded, Runnable onToggle) {
         TextView btn = Ui.label(a, folded ? "▸" : "▾", 13f, Ui.muted(a), false);
         btn.setGravity(Gravity.CENTER);
-        Ui.clickable(btn, v -> onToggle.run());
+        Ui.clickable(btn, Async.click(onToggle));
         return btn;
     }
 
@@ -1329,7 +1253,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                 R.drawable.ic_web_search, 1, this::findNode));
         sheet.add(ActionSheet.Item.of("list", a.getString(R.string.graph_list),
                 R.drawable.ic_web_list, 1,
-                () -> a.startActivity(NodeBrowserActivity.intent(a,
+                Async.start(a, NodeBrowserActivity.intent(a,
                         com.masteryip.arkstudio.model.WebRoutes.MAP).putExtra("graph_list", true))));
         sheet.show();
     }
@@ -1758,20 +1682,21 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         clearOverlay();
         if (loadingView == null) {
             loadingView = new GraphLoadingView(
-                    a, a.getString(R.string.graph_loading), a.getString(R.string.graph_loading_hint));
+                    a, a.getString(R.string.graph_loading), a.getString(R.string.graph_loading_hint)).withRetry(() -> load(true));
             graphStage.addView(loadingView, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         } else {
             loadingView.setAlpha(1f);
             loadingView.setVisibility(View.VISIBLE);
-            loadingView.bringToFront();
         }
+        loadingView.bringToFront();
     }
 
     private void armLoadingFallback(int expectedLayoutGen, long delayMs) {
         cancelLoadingFallback();
         loadingFallback = () -> {
             loadingFallback = null;
-            if (expectedLayoutGen == layoutGeneration && scene != null && !scene.boxes.isEmpty()) {
+            if (expectedLayoutGen == layoutGeneration && pageVisible && scene != null
+                    && !scene.boxes.isEmpty() && (force == null || force.ready)) {
                 forcePainted = true;
                 if (mapLoadStartMs > 0) {
                     Log.i("ARK_PERF", "map_painted_ms="
@@ -1848,7 +1773,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         btn.setMinHeight(Ui.dp(a, 40));
         btn.setSingleLine();
         btn.setContentDescription(contentDesc);
-        Ui.clickable(btn, v -> fn.run());
+        Ui.clickable(btn, Async.click(fn));
         btn.setLayoutParams(Ui.lp(Ui.WRAP, Ui.dp(a, 40)));
         return btn;
     }

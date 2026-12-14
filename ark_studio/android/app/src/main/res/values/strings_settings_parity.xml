@@ -38,11 +38,9 @@
     <string name="setp_saved">Saved</string>
     <string name="setp_read_only">Read-only</string>
     <string name="setp_enabled">Enabled</string>
-    <string name="setp_disabled">Disabled</string>
     <string name="setp_add">Add</string>
     <string name="setp_edit">Edit</string>
     <string name="setp_remove">Remove</string>
-    <string name="setp_move_up">Move up</string>
     <string name="setp_copy">Copy</string>
     <string name="setp_open_web">Open in Web mode</string>
     <string name="setp_status_ok">Ready</string>
@@ -57,9 +55,22 @@
     <string name="setp_env_title">Linux &amp; terminal account</string>
     <string name="setp_env_lead">The Linux account used when running host agent sessions and terminals on this server.</string>
     <string name="setp_env_linux_account">Linux account</string>
-    <string name="setp_env_test">Test account</string>
     <string name="setp_env_not_selected">Not selected</string>
-    <string name="setp_env_mobile_note">Host Linux and terminal account bindings (/api/personal/settings) are restricted to desktop sessions for security.</string>
+    <string name="setp_env_mobile_note">Linking or changing your host Linux terminal account (/api/personal/terminal-account) is restricted to desktop sessions for security.</string>
+    <string name="setp_env_status_linked">Linked</string>
+    <string name="setp_env_status_pending">Pending approval</string>
+    <string name="setp_env_status_none">Not linked</string>
+    <string name="setp_env_placeholder">e.g. alice</string>
+    <string name="setp_env_link">Link account</string>
+    <string name="setp_env_unlink">Unlink</string>
+    <string name="setp_env_local_note">Linking your own Linux account is only available on servers with sign-in.</string>
+    <string name="setp_env_unsupported">Linking Linux accounts is only supported on Linux servers.</string>
+    <string name="setp_env_pending_hint">This account is already used by another member and is waiting for an organization admin to approve.</string>
+    <string name="setp_env_locked">Too many failed sign-ins. Try again in %1$d min.</string>
+    <string name="setp_env_terminal_disabled">Host terminals are disabled on this server.</string>
+    <string name="setp_env_password_hint">Only the account name is stored. Each terminal asks for your password when it opens.</string>
+    <string name="setp_env_saved_pending">Saved; waiting for admin approval.</string>
+    <string name="setp_env_unlinked">Linux account unlinked.</string>
 
     <!-- Display, UI Theme & Home Filter -->
     <string name="setp_display_title">Display &amp; reading</string>
@@ -95,7 +106,6 @@
     <string name="setp_sem_preview_ok">Done</string>
     <string name="setp_sem_preview_warn">Warn</string>
     <string name="setp_sem_preview_error">Error</string>
-    <string name="setp_palette_hex_hint">Hex colour (#rrggbb)</string>
     <string name="setp_palette_invalid_hex">Enter a 6-digit hex colour such as #2563eb.</string>
     <string name="setp_home_filter_lead">Control which nodes load on the Home graph by default.</string>
 
@@ -168,7 +178,6 @@
     <string name="setp_shortcuts_group_graph_nav">Graph navigation</string>
     <string name="setp_shortcuts_group_graph_edit">Graph editing</string>
     <string name="setp_shortcuts_group_mind">Mind map</string>
-    <string name="setp_shortcuts_group_needs">Needs you</string>
     <string name="setp_shortcuts_note">Custom keybindings and tag shortcuts can be recorded in Web or desktop mode with a physical keyboard.</string>
     <string name="setp_exp_messages_hint">Shows the experimental Message agent panel on Home and in node menus.</string>
 
@@ -176,7 +185,6 @@
     <string name="setp_plugins_builtin">Built-in workbench views</string>
     <string name="setp_plugins_builtin_badge">Built-in</string>
     <string name="setp_plugins_mine">User view plugins</string>
-    <string name="setp_plugins_opt_in">Allow user view plugins on this device</string>
     <string name="setp_plugins_web_note">User plugins run inside a sandboxed browser iframe and are stored per browser. Switch to Web mode or use desktop ARK to import .zip / .html / .js plugin bundles.</string>
     <string name="setp_plugins_loc_left">Left sidebar</string>
     <string name="setp_plugins_loc_right">Right sidebar</string>
@@ -201,7 +209,6 @@
     <string name="setp_tokens_open_inbox">Open Inbox</string>
     <string name="setp_tokens_create">Create token</string>
     <string name="setp_tokens_label">Token label</string>
-    <string name="setp_tokens_scope">Scope</string>
     <string name="setp_tokens_revoke">Revoke</string>
     <string name="setp_tokens_empty">No tokens created yet.</string>
     <string name="setp_tokens_created_once">Copy this token now — it will not be shown again.</string>
@@ -232,8 +239,22 @@
     <string name="setp_markers_admin_only">Only project admins can modify project markers.</string>
 
     <!-- Agents -->
-    <string name="setp_agents_view_project">Project</string>
-    <string name="setp_agents_view_mine">Just me</string>
+    <string name="setp_tab_personal_agents">My coding agents</string>
+    <string name="setp_tab_personal_agents_hint">Your own coding agent accounts, assistant, and rules across all projects.</string>
+    <string name="setp_ma_effective_title">Effective for you</string>
+    <string name="setp_ma_defaults_title">Project defaults</string>
+    <string name="setp_ma_bound_title">Bound server accounts</string>
+    <string name="setp_ma_owned_title">Project-owned accounts</string>
+    <string name="setp_ma_personal_title">My coding agent accounts</string>
+    <string name="setp_ma_personal_note">Personal coding agent accounts (/api/personal/model-accounts) are managed on desktop for secret isolation.</string>
+    <string name="setp_ma_bind_server">Bind server account</string>
+    <string name="setp_ma_unlink">Unlink</string>
+    <string name="setp_ma_no_default">No project default</string>
+    <string name="setp_ma_pool_server">Server</string>
+    <string name="setp_ma_pool_project">Project</string>
+    <string name="setp_ma_pool_personal">Personal</string>
+    <string name="setp_ma_active">%1$s (%2$s)</string>
+    <string name="setp_ma_overrides">%1$s (%2$s) overrides %3$s (%4$s)</string>
     <string name="setp_agents_env_vars">Credential env variables</string>
     <string name="setp_agents_rules_project">Project agent rules</string>
     <string name="setp_agents_rules_personal">Personal agent rules</string>
@@ -251,6 +272,13 @@
     <string name="setp_agents_api_key">API key</string>
     <string name="setp_agents_test">Test connection</string>
     <string name="setp_agents_clear_key">Clear saved key</string>
+    <string name="setp_agents_inherit_hint">Inherit (%1$s): %2$s</string>
+    <string name="setp_agents_key_personal_saved">Personal key saved (%1$s)</string>
+    <string name="setp_agents_key_inherited">Inherited from %1$s (%2$s)</string>
+    <string name="setp_agents_key_inherited_no_hint">Inherited from %1$s</string>
+    <string name="setp_agents_source_project">project</string>
+    <string name="setp_agents_source_global">global</string>
+    <string name="setp_agents_source_default">default</string>
     <string name="setp_worktrees_create">Create worktree</string>
     <string name="setp_worktrees_branch">New branch name</string>
     <string name="setp_worktrees_base">Base ref (optional)</string>
@@ -260,8 +288,6 @@
     <!-- Data, Trash & Members -->
     <string name="setp_data_export_title">Project export &amp; info</string>
     <string name="setp_data_export_lead">Export the full project archive or share selected Markdown bundles.</string>
-    <string name="setp_data_export_sessions">Include stored agent session transcripts</string>
-    <string name="setp_data_import">Import into project</string>
     <string name="setp_data_project_info">Edit project name &amp; description</string>
     <string name="setp_data_blackbox_title">Snapshots (Black box)</string>
     <string name="setp_data_blackbox_lead">Automatic and manual recovery snapshots of the project database.</string>
@@ -273,7 +299,6 @@
     <string name="setp_trash_count">%1$d deleted nodes</string>
     <string name="setp_members_invites_title">Invite links &amp; role management</string>
     <string name="setp_members_invites_mobile_note">Creating invite links and changing organization member roles (/api/org/projects/…) requires a desktop browser session.</string>
-    <string name="setp_members_create_invite">Create invite link</string>
 
     <!-- Resources / Setup -->
     <string name="setp_res_open_graph">Open Resource Graph</string>
@@ -295,8 +320,6 @@
     <string name="setp_res_path">Path or reference</string>
     <string name="setp_res_host_label">Device label</string>
     <string name="setp_res_no_location">No path registered on current host</string>
-    <string name="setp_res_missing_paths">%1$d missing paths</string>
-    <string name="setp_res_complete">All paths set</string>
 
     <!-- Admin -->
     <string name="setp_admin_users_title">Organization members &amp; roles</string>
@@ -305,6 +328,12 @@
     <string name="setp_admin_invite_signup_note">Controls whether invited people may register new accounts. Changed by the organization owner on desktop.</string>
     <string name="setp_storage_root_title">Project storage directory</string>
     <string name="setp_storage_mobile_note">Changing the host filesystem projects root (/api/org/project-storage) requires a desktop session.</string>
+    <string name="setp_storage_default">Default folder</string>
+    <string name="setp_storage_builtin">Built-in folder</string>
+    <string name="setp_storage_free">Free space</string>
+    <string name="setp_storage_fallback">Configured folder unavailable; using built-in folder.</string>
+    <string name="setp_storage_folders">Project folders</string>
+    <string name="setp_storage_projects_count">%1$d projects</string>
     <string name="setp_storage_all_projects">All projects on this server</string>
     <string name="setp_health_live">Live server health</string>
     <string name="setp_health_checks_title">Dependency &amp; tool checks</string>
@@ -341,7 +370,6 @@
     <string name="setp_browser_ssh_user">SSH user</string>
     <string name="setp_browser_ssh_port">SSH port</string>
     <string name="setp_browser_local_port">Local port</string>
-    <string name="setp_browser_mount_path">Local mount folder</string>
     <string name="setp_browser_copy_ssh">Copy SSH tunnel command</string>
     <string name="setp_about_desc">Graph-first research &amp; engineering studio for humans and coding agents.</string>
     <string name="setp_about_website">Website</string>
@@ -353,4 +381,6 @@
     <string name="setp_about_docs">Documentation</string>
     <string name="setp_about_issues">Issues &amp; feedback</string>
     <string name="setp_about_affiliations">Affiliations</string>
+    <string name="prefs_auto_approval">Assistant auto-approval</string>
+    <string name="aa_reduce_similar">Reduce similar pushes (auto-approve)</string>
 </resources>

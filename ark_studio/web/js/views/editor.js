@@ -37,19 +37,12 @@ import { api, authenticatedUrl, mediaUrl, appUrl } from "../api.js";
 import { confirmDialog, toast } from "../components.js";
 import { openContextMenu } from "../context-menu.js";
 import { getShortcut, shortcutMatches, shortcutLabel, matchChord, FOLD_ACTIONS } from "../shortcuts.js";
-import {
-  outlineFor, supportsOutline, itemIds, currentIndex, foldVisibility, foldAllIds, foldLevelIds, foldAt, revealIds,
-} from "../outline-model.js";
+import { outlineFor, supportsOutline, itemIds, currentIndex, foldVisibility, foldAllIds, foldLevelIds, foldAt, revealIds } from "../outline-model.js";
 import { EDITOR_DOC, createOutlinePanel, createTimelinePanel } from "./editor-panels.js";
-import {
-  SECTION_IDS, SECTIONS_KEY, parseSections, toggleSection, toggleMaximized as toggleSectionMax, revealSection,
-  sectionLayout, resizeAt,
-} from "../explorer-sections-model.js";
+import { SECTION_IDS, SECTIONS_KEY, parseSections, toggleSection, toggleMaximized as toggleSectionMax, revealSection, sectionLayout, resizeAt } from "../explorer-sections-model.js";
 import { renderNodeTab, saveNodeTab, dropNodeTab } from "./node-editor.js";
-import {
-  registerSurface, restoreLine, rememberLine, caretLine, caretLineOf, previewAnchors, textareaAnchors,
-  syncScrollEnabled, setSyncScroll,
-} from "../scroll-sync.js";
+import { buildNodeDocInfo, jumpToNodeHeading } from "./node-outline-bridge.js";
+import { registerSurface, restoreLine, rememberLine, caretLine, caretLineOf, previewAnchors, textareaAnchors, syncScrollEnabled, setSyncScroll } from "../scroll-sync.js";
 import { SYNCED_SWITCHES, switchOn, writeSwitch } from "../synced-switches.js";
 import { shellActive, viewHost, showView, isViewDisplayed, setStatusSegment, viewShown } from "../workbench.js";
 import { parseDiffRows, diffStat } from "../files-model.js";
@@ -297,8 +290,9 @@ const nodeHost = {
       if (activeTab(getGroup(session.layout, id))?.kind === "unit") paintGroup(id);
     }
   },
-  // A node page was edited: refresh other groups showing the same node.
+  // A node page was edited: refresh other groups showing the same node and Outline.
   edited: (key) => scheduleMirror(key),
+  setLine: (groupId, key, line) => { const k = `${groupId}|${key}`; if (session.lines.get(k) !== line) { session.lines.set(k, line); notifyDoc(); } },
 };
 
 // ---------------------------------------------------------------- closing
@@ -974,6 +968,7 @@ function scheduleMirror(key, onlyGroup = "") {
       if (getGroup(session.layout, id)?.active !== key || view?.el.contains(document.activeElement)) continue;
       paintGroup(id);
     }
+    notifyDoc();
   }, 260));
 }
 
@@ -2161,12 +2156,13 @@ function docInfo(groupId = session.layout.focused) {
   const tab = activeTab(getGroup(session.layout, groupId));
   if (!tab) return null;
   const viewer = viewerFor(tab);
+  const line = session.lines.get(`${groupId}|${tab.key}`) || 1;
+  if (viewer === "node") return buildNodeDocInfo({ tab, groupId, line, collapsed: session.folds.get(tab.key) || EMPTY_SET, currentIndex, projectId: session.ctx?.S?.project?.id || "" });
   const textual = isTextViewer(viewer);
   const buffer = textual ? session.buffers.get(tab.key) : null;
   const language = buffer?.language || languageFor(tab.title || tab.path) || viewer;
   const supported = textual && supportsOutline({ viewer, language });
   const items = supported ? outlineItems(buffer, viewer, language) : [];
-  const line = session.lines.get(`${groupId}|${tab.key}`) || 1;
   return {
     key: tab.key, tab, groupId, viewer, language, supported, items, line,
     loading: textual && (!buffer || buffer.status === "loading"),
@@ -2355,7 +2351,9 @@ function jumpTo(index) {
   if (open.length) setFolds(doc.key, new Set([...doc.collapsed].filter((id) => !open.includes(id))));
   const view = session.views.get(doc.groupId);
   session.lines.set(`${doc.groupId}|${doc.key}`, item.line);
-  if (view?.editor?.key === doc.key) {
+  if (doc.viewer === "node") {
+    jumpToNodeHeading(doc.key, doc.groupId, item, index);
+  } else if (view?.editor?.key === doc.key) {
     view.editor.gotoLine(item.line);
   } else if (view?.fold?.key === doc.key) {
     const target = view.fold.entries.find((entry) => Number(entry.el.dataset.sourceLine) === item.line)?.el
@@ -2379,6 +2377,7 @@ function jumpTo(index) {
 const panels = { outline: null, timeline: null };
 const panelHost = {
   doc: () => (editorVisible() ? docInfo() : null),
+  ctx: () => session.ctx,
   jump: (index) => jumpTo(index),
   toggle: (id) => { const doc = docInfo(); if (doc) toggleFold(doc.key, id); },
   fold: (id) => runFold(id),

@@ -61,7 +61,8 @@ final class ForceSurface extends WebView {
     private WebMessagePort port;
     private JSONObject pending, latest, environment;
     private String environmentSignature = "";
-    private boolean ready, released, threeOpen, filtersOpen, overlayBackEnabled, hostActive = true;
+    boolean ready;
+    private boolean released, threeOpen, filtersOpen, overlayBackEnabled, hostActive = true;
 
     ForceSurface(BaseActivity owner, Consumer<JSONObject> events) {
         this(owner, events, false, false);
@@ -77,9 +78,7 @@ final class ForceSurface extends WebView {
         this.simpleMapChrome = simpleMapChrome;
         ThemeGuard.afterWebViewCreated(owner);
         setLayerType(LAYER_TYPE_HARDWARE, null);
-        setBackgroundColor(Ui.bg(owner));
-        final boolean initialDark = (owner.getResources().getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        setBackgroundColor(Ui.isDark(owner) ? 0xFF0F141C : 0xFFF5F6F8);
         this.events = events;
         pageUrl = ORIGIN + (resources ? "/assets/force/resources.html" : "/assets/force/index.html");
         graphBack = new OnBackPressedCallback(false) {
@@ -138,14 +137,17 @@ final class ForceSurface extends WebView {
                         : path.endsWith(".woff2") ? "font/woff2" : "application/octet-stream";
                 try {
                     java.io.InputStream stream = owner.getAssets().open(path.substring("/assets/".length()));
-                    if ("text/html".equals(mime) && (initialDark || simpleMapChrome)) {
+                    boolean dark = Ui.isDark(owner);
+                    if ("text/html".equals(mime) && (dark || simpleMapChrome)) {
                         try (java.io.BufferedReader reader = new java.io.BufferedReader(
                                 new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) {
                             StringBuilder html = new StringBuilder();
                             for (String line; (line = reader.readLine()) != null;) html.append(line).append('\n');
                             String patched = html.toString();
-                            if (initialDark) {
-                                patched = patched.replace("data-theme=\"light\"", "data-theme=\"dark\"");
+                            if (dark) {
+                                patched = patched.replace("data-theme=\"light\"", "data-theme=\"dark\"")
+                                        .replace("</head>",
+                                                "<style>html,body{background:#0f141c;color:#e8eef6;color-scheme:dark}</style></head>");
                             }
                             if (simpleMapChrome) {
                                 patched = patched.replace("<html ", "<html class=\"ark-simple-map\" ");
@@ -233,20 +235,7 @@ final class ForceSurface extends WebView {
     }
 
     private static JSONObject awaitOptional(Future<JSONObject> fut) throws Exception {
-        if (fut == null) return new JSONObject();
-        try {
-            JSONObject out = fut.get(15, java.util.concurrent.TimeUnit.SECONDS);
-            return out == null ? new JSONObject() : out;
-        } catch (java.util.concurrent.TimeoutException e) {
-            fut.cancel(true);
-            return new JSONObject();
-        } catch (ExecutionException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof ApiException && ((ApiException) cause).isSignedOut()) {
-                throw (ApiException) cause;
-            }
-            return new JSONObject();
-        }
+        return SimpleMapPage.awaitOptional(fut, new JSONObject());
     }
 
     void setHostActive(boolean active) {
@@ -295,6 +284,7 @@ final class ForceSurface extends WebView {
     }
 
     void refreshAppearance(BaseActivity owner) {
+        setBackgroundColor(Ui.isDark(owner) ? 0xFF0F141C : 0xFFF5F6F8);
         ArkClient client = owner.api;
         final String cacheKey = appearanceCacheKey(owner);
         CachedAppearance cached = cacheKey.isEmpty() ? null : APPEARANCE_CACHE.get(cacheKey);
@@ -373,6 +363,7 @@ final class ForceSurface extends WebView {
         latest = payload;
         Configuration conf = getResources().getConfiguration();
         BaseActivity owner = (BaseActivity) getContext();
+        setBackgroundColor(Ui.isDark(owner) ? 0xFF0F141C : 0xFFF5F6F8);
         try {
             if (environment != null) {
                 java.util.Iterator<String> keys = environment.keys();

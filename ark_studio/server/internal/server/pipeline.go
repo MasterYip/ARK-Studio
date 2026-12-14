@@ -9,6 +9,7 @@ import (
 
 	"arkstudio/go/internal/mobile"
 
+	chatapi "arkstudio/go/internal/api/chat"
 	"arkstudio/go/internal/auth"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
@@ -83,6 +84,60 @@ func (c *reqCtx) authSession() (*auth.Session, error) {
 
 // guardPublicAuth is Handler._guard_public_auth.
 func (c *reqCtx) guardPublicAuth() error {
+	if ds := c.assistantDispatch; ds != nil {
+		if c.app.Auth() == nil {
+			c.user = ds.user
+			c.forcedProject = ds.forcedProject
+			return nil
+		}
+		if ds.token != nil {
+			c.token = ds.token
+			c.user = ds.user
+			c.forcedProject = ds.forcedProject
+			if !c.personalAgentPathAllowed(c.path) {
+				return apiErr(403, "Personal agent token cannot access this route.", "AGENT_TOKEN_SCOPE")
+			}
+			return c.rejectPersonalModelAccountAgentTokens()
+		}
+		if ds.session != nil {
+			row, ok, err := c.app.Org.UserByName(c.ctx, ds.user)
+			if err != nil {
+				return err
+			}
+			if !ok || pyjson.Truthy(row.Get("disabled")) {
+				return apiErr(401, "Sign in with the ARK account to continue.", "AUTH_REQUIRED")
+			}
+			c.session = ds.session
+			c.user = ds.user
+			c.localSession = ds.localSession
+			c.forcedProject = ds.forcedProject
+			return nil
+		}
+		if ds.mobileSession != nil {
+			if ds.user != "" {
+				row, ok, err := c.app.Org.UserByName(c.ctx, ds.user)
+				if err != nil {
+					return err
+				}
+				if !ok || pyjson.Truthy(row.Get("disabled")) {
+					return apiErr(401, "Sign in with the ARK account to continue.", "AUTH_REQUIRED")
+				}
+			}
+			c.bindMobile(ds.user, ds.mobileSession)
+			return nil
+		}
+		if ds.task != nil {
+			if strings.HasPrefix(c.path, "/api/task-agent/") {
+				c.bindTaskSession(ds.task)
+				return nil
+			}
+			return apiErr(403, "Task-agent sessions cannot access this route.", "TASK_AGENT_FORBIDDEN")
+		}
+		if ds.trustedLocal && c.personalLocalOwner() {
+			return nil
+		}
+		return apiErr(401, "Sign in with the ARK account to continue.", "AUTH_REQUIRED")
+	}
 	if bound, err := c.bindPersonalToken(); bound || err != nil {
 		if err != nil {
 			return err
@@ -149,7 +204,7 @@ func (c *reqCtx) guardProjectScope() error {
 	// Go-only desktop-link routes check their own access (routes_desktop.go).
 	// The notification feed covers the person's projects (notifications.go).
 	// So does the message board (myboard.go): it checks each project itself.
-	if path == desktopLinkPath || path == mobile.DesktopProjectsPath || path == notificationsPath || path == meBoardPath {
+	if path == desktopLinkPath || path == mobile.DesktopProjectsPath || path == notificationsPath || path == meBoardPath || path == runtimeTokenSeriesPath {
 		return nil
 	}
 	// Remote workers are global/per-user (not project-scoped); routes_workers.go
@@ -163,7 +218,9 @@ func (c *reqCtx) guardProjectScope() error {
 	}
 	// The prompt library checks per scope: a person's own prompts and pins
 	// need read access, the project's need an admin (routes_prompts.go).
-	if path == promptsPath {
+	// Agent rules also check per scope: personal rules work even without an
+	// open project; project rules require manage_project (routes_agentrules.go).
+	if path == promptsPath || path == agentRulesPath {
 		return nil
 	}
 	// The Inbox is the person's, across projects (routes_inbox.go checks
@@ -175,6 +232,18 @@ func (c *reqCtx) guardProjectScope() error {
 	// read access (createPairing), and people manage their own devices.
 	if path == "/api/mobile/pair" || strings.HasPrefix(path, "/api/mobile/pairs/") {
 		return nil
+	}
+	// Tier 2 Assistant proposals are owner-bound across projects; confirm
+	// re-dispatches through the target route's full live guards (T-0582).
+	if strings.HasPrefix(path, chatapi.ChatProposalsPrefix) {
+		return nil
+	}
+	// Interactive Assistant turns only append to the caller's own chat thread;
+	// every project mutation happens inside tools that enforce exact T-0571
+	// capabilities and archived-project guards (T-0582).
+	if (path == "/api/chat" || path == "/api/chat/stream" || path == chatapi.ChatStopPath || path == chatapi.ChatSteerPath) && c.r.Method == "POST" {
+		_, err := c.require("read")
+		return err
 	}
 	// Marking Needs you items seen only writes the person's own marks, so
 	// read-only members may do it for their assignments (project_reviews.go).

@@ -428,29 +428,7 @@ func (c *Catalog) authFor(id string) *pyjson.Object {
 		}
 		return base("unauthenticated", false, nil, sources, authDetail["codex"])
 	case "opencode":
-		if len(sources) > 0 {
-			return base("authenticated", true, "environment", sources, "Provider API key found in the environment.")
-		}
-		candidates := []string{
-			filepath.Join(home, ".local", "share", "opencode", "auth.json"),
-			filepath.Join(home, ".config", "opencode", "auth.json"),
-		}
-		if appdata := pytext.Strip(os.Getenv("APPDATA")); appdata != "" {
-			candidates = append(candidates, filepath.Join(appdata, "opencode", "auth.json"))
-		}
-		for _, path := range candidates {
-			state, data := readJSONStructure(path)
-			if state == "present" {
-				sources = appendSources(sources, fileLabel(path, home))
-				if d, ok := asObject(data); ok && d.Len() > 0 {
-					return base("authenticated", true, "credentials_file", sources, "OpenCode auth file found.")
-				}
-			} else if state == "unreadable" {
-				return base("unknown", nil, nil, appendSources(sources, fileLabel(path, home)),
-					"OpenCode's auth file exists but could not be read.")
-			}
-		}
-		return base("unauthenticated", false, nil, sources, authDetail["opencode"])
+		return opencodeAuth(home, sources)
 	case "gemini":
 		if len(sources) > 0 {
 			return base("authenticated", true, "environment", sources, "Provider API key found in the environment.")

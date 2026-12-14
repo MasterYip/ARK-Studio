@@ -3,16 +3,11 @@
 package sessions
 
 import (
-	"bytes"
-	"io"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
-	"arkstudio/go/internal/compat/pyurl"
 )
 
 // TokenBucket is one time slice of token activity for a session.
@@ -27,7 +22,6 @@ type TokenBucket struct {
 const (
 	tokenBucketCacheMax  = 256
 	tokenBucketCacheIdle = 20 * time.Minute
-	maxInitialTokenScan  = 8 * 1024 * 1024 // cap first read on very large historical logs
 	maxTokenSamples      = 16384
 	tokenSampleRetention = 31 * 24 * time.Hour
 	tokenFineWindow      = 2 * time.Hour
@@ -56,6 +50,7 @@ type sessionTokenCache struct {
 	off           int64
 	usedAt        time.Time
 	maxAt         time.Time
+	lastSaved     time.Time
 	samples       []tokenSample
 	taskToTool    map[string]string
 	childAccum    map[string]int64
@@ -97,6 +92,7 @@ func (m *Manager) tokenBucketCacheFor(id string) *sessionTokenCache {
 func (c *sessionTokenCache) reset() {
 	c.off = 0
 	c.maxAt = time.Time{}
+	c.lastSaved = time.Time{}
 	c.samples = nil
 	c.taskToTool = nil
 	c.childAccum = nil
@@ -205,28 +201,7 @@ func (c *sessionTokenCache) addSample(at time.Time, in, out, cacheRead, total in
 		reported:  reported,
 	})
 	if len(c.samples) > maxTokenSamples && !c.maxAt.IsZero() {
-		cutoff := c.maxAt.Add(-tokenSampleRetention)
-		fineCutoff := c.maxAt.Add(-tokenFineWindow)
-		kept := make([]tokenSample, 0, len(c.samples)/2+64)
-		for _, sm := range c.samples {
-			if sm.at.Before(cutoff) {
-				continue
-			}
-			if sm.at.Before(fineCutoff) {
-				slot := sm.at.Truncate(tokenCoarseSpan)
-				if n := len(kept); n > 0 && kept[n-1].at.Equal(slot) && kept[n-1].reported == sm.reported {
-					kept[n-1].in += sm.in
-					kept[n-1].out += sm.out
-					kept[n-1].cacheRead += sm.cacheRead
-					kept[n-1].total += sm.total
-					kept[n-1].events += sm.events
-					continue
-				}
-				sm.at = slot
-			}
-			kept = append(kept, sm)
-		}
-		c.samples = kept
+		c.compactSamples()
 	}
 }
 
@@ -454,6 +429,15 @@ func (c *sessionTokenCache) ingestLine(at time.Time, line, kind, platform string
 			}
 		}
 
+		// OpenCode step_finish token usage.
+		if etype == "step_finish" && obj.Has("sessionID") {
+			if part, ok := obj.Value("part").(*pyjson.Object); ok && part != nil {
+				if n := opencodeUsage(part); c.addUsageObj(at, n) {
+					return
+				}
+			}
+		}
+
 		// Claude result, Codex turn.completed, generic usage records, and OpenAI choices with usage.
 		if etype == "result" || etype == "turn.completed" || usageTypes[etype] || (etype == "" && obj.Has("usage")) {
 			if n := usageNumbers(obj); c.addUsageObj(at, n) {
@@ -481,55 +465,6 @@ func (c *sessionTokenCache) ingestLine(at time.Time, line, kind, platform string
 	c.addSample(at, inTok, outTok, 0, est, false)
 }
 
-func readTokenLogTail(s *Session, off int64) ([]byte, int64, bool) {
-	path := filepath.Join(s.Folder, "stdout.jsonl")
-	s.logMu.Lock()
-	defer s.logMu.Unlock()
-	fh, err := os.Open(path)
-	if err != nil {
-		return nil, off, off == 0
-	}
-	defer fh.Close()
-	fi, err := fh.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
-		return nil, off, off == 0
-	}
-	size := fi.Size()
-	if size < off {
-		return nil, 0, false
-	}
-	if size == off {
-		return nil, off, true
-	}
-	skipFirst := false
-	start := off
-	if start == 0 && size > maxInitialTokenScan {
-		start = size - maxInitialTokenScan
-		skipFirst = true
-	}
-	if _, err := fh.Seek(start, io.SeekStart); err != nil {
-		return nil, off, false
-	}
-	raw, err := io.ReadAll(fh)
-	if err != nil {
-		return nil, off, false
-	}
-	end := bytes.LastIndexByte(raw, '\n')
-	if end < 0 {
-		return nil, off, true
-	}
-	raw = raw[:end+1]
-	newOff := start + int64(len(raw))
-	if skipFirst {
-		if nl := bytes.IndexByte(raw, '\n'); nl >= 0 {
-			raw = raw[nl+1:]
-		} else {
-			raw = nil
-		}
-	}
-	return raw, newOff, true
-}
-
 func parseTokenTime(v any) (time.Time, bool) {
 	s, ok := v.(string)
 	if !ok || s == "" {
@@ -541,34 +476,6 @@ func parseTokenTime(v any) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
-}
-
-func (c *sessionTokenCache) sync(s *Session, platform string) {
-	for attempt := 0; attempt < 2; attempt++ {
-		raw, newOff, ok := readTokenLogTail(s, c.off)
-		if !ok {
-			c.reset()
-			continue
-		}
-		if len(raw) > 0 {
-			for _, lineBytes := range bytes.SplitAfter(raw, []byte{'\n'}) {
-				if len(lineBytes) == 0 {
-					continue
-				}
-				entry, ok := parseObject(pyurl.DecodeReplace(lineBytes))
-				if !ok {
-					continue
-				}
-				at, ok := parseTokenTime(entry.Value("t"))
-				if !ok {
-					continue
-				}
-				c.ingestLine(at, strOr(entry.Value("line")), strOr(entry.Value("kind")), platform)
-			}
-		}
-		c.off = newOff
-		return
-	}
 }
 
 // SessionTokenBuckets returns `count` consecutive token buckets starting at
@@ -587,10 +494,12 @@ func (m *Manager) SessionTokenBuckets(id string, bucketStart time.Time, span tim
 	s := m.sessions[id]
 	var lastRaw, createdRaw any
 	var platform string
+	var active bool
 	if s != nil {
 		lastRaw = s.Meta.Value("last_activity_at")
 		createdRaw = s.Meta.Value("created_at")
 		platform = strOr(s.Meta.Value("platform"))
+		active = activeStatuses[strOr(s.Meta.Value("status"))]
 	}
 	m.mu.Unlock()
 	if s == nil {
@@ -608,34 +517,6 @@ func (m *Manager) SessionTokenBuckets(id string, bucketStart time.Time, span tim
 	c := m.tokenBucketCacheFor(id)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.sync(s, platform)
-
-	rep := make([]TokenBucket, count)
-	est := make([]TokenBucket, count)
-	for _, sm := range c.samples {
-		if sm.at.Before(bucketStart) {
-			continue
-		}
-		idx := int(sm.at.Sub(bucketStart) / span)
-		if idx < 0 || idx >= count {
-			continue
-		}
-		dst := &est[idx]
-		if sm.reported {
-			dst = &rep[idx]
-		}
-		dst.Input += sm.in
-		dst.Output += sm.out
-		dst.CacheRead += sm.cacheRead
-		dst.Total += sm.total
-		dst.Events += sm.events
-	}
-	for i := 0; i < count; i++ {
-		if rep[i].Events > 0 {
-			out[i] = rep[i]
-		} else if est[i].Events > 0 {
-			out[i] = est[i]
-		}
-	}
-	return out
+	c.syncStream(s, platform, active)
+	return projectTokenBuckets(c.samples, bucketStart, span, count)
 }

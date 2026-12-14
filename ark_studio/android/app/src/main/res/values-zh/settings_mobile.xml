@@ -40,7 +40,6 @@
     <string name="web_settings_gravity_hint" formatted="false">拉向画布中心的力。默认 0.01151。</string>
     <string name="web_settings_damping" formatted="false">阻尼</string>
     <string name="web_settings_damping_hint" formatted="false">每帧损失的速度比例。默认 0.30。</string>
-    <string name="web_needs_title" formatted="false">待你处理</string>
     <string name="web_settings_tab_members" formatted="false">成员</string>
     <string name="web_settings_tab_members_hint" formatted="false">谁能访问这个项目，以及邀请链接。</string>
     <string name="web_settings_common_assistant" formatted="false">我的 Assistant 密钥</string>
@@ -49,10 +48,8 @@
     <string name="web_settings_overview_agent_access_hint" formatted="false">让你的编码智能体以你的身份访问你所有项目的令牌</string>
     <string name="web_settings_shortcuts" formatted="false">快捷键</string>
     <string name="web_settings_common_shortcuts_hint" formatted="false">查看和修改键盘快捷键</string>
-    <string name="web_settings_mobile_paired_device" formatted="false">这台手机已用你的账号登录。配对、限制或移除手机请在电脑上的 设置 → 移动端 中操作。</string>
+    <string name="web_settings_mobile_paired_device" formatted="false">这台手机已用你的账号登录。配对、限制或移除手机请在电脑上的 设置 → 手机 中操作。</string>
     <string name="web_settings_discard" formatted="false">放弃修改</string>
-    <string name="mobile_shortcuts">Ctrl+F · 搜索设置\nEscape · 返回</string>
-    <string name="needs_flat">平铺</string>
     <string name="needs_by_line">按研究线</string>
     <string name="needs_no_line">未归入研究线</string>
     <string name="picker_fresh_count">%d 个新事项</string>

@@ -59,7 +59,7 @@ final class InlineReview {
         if (decision) {
             String body = ReviewUi.str(item,"body");
             if (!body.isEmpty()) addOptions(choicesHost,body);
-            else Async.run(a, () -> api.get("/api/units/"+ArkClient.enc(uid)), data -> {
+            else Async.run(a, Async.get(api, "/api/units/"+ArkClient.enc(uid)), data -> {
                 JSONObject unit = data.optJSONObject("unit");
                 if (unit != null) addOptions(choicesHost, ReviewUi.str(unit,"body"));
             }, error -> { /* A typed decision is still available. */ });

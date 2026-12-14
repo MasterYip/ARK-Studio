@@ -3,11 +3,14 @@
 package modelaccounts
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	_ "modernc.org/sqlite"
 )
 
 func envOf(l *Launch) map[string]string {
@@ -210,6 +213,72 @@ func TestOtherHarnessKeyLaunch(t *testing.T) {
 	args, _, _, _ := LoginCommand(oc, Dir(root, oc.ID), "", "")
 	if strings.Join(args, " ") != "auth login" {
 		t.Fatalf("opencode login args: %v", args)
+	}
+}
+
+func TestOpenCodeDBSignInAndSignOut(t *testing.T) {
+	root := t.TempDir()
+	oc := Account{ID: "ma_00000000c5", Label: "oc-db", Harness: HarnessOpenCode, Method: MethodSubscription}
+	ocDir := filepath.Join(Dir(root, oc.ID), "opencode")
+	if err := os.MkdirAll(ocDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeJSON(t, filepath.Join(ocDir, "auth.json"), map[string]any{
+		"anthropic": map[string]any{"type": "api", "key": "SECRET-KEY"},
+	})
+	dbPath := filepath.Join(ocDir, "opencode.db")
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL;
+		CREATE TABLE credential (
+			id TEXT PRIMARY KEY,
+			integration_id TEXT,
+			label TEXT NOT NULL,
+			value TEXT NOT NULL,
+			connector_id TEXT,
+			method_id TEXT,
+			active INTEGER,
+			time_created INTEGER NOT NULL,
+			time_updated INTEGER NOT NULL
+		);
+		INSERT INTO credential VALUES ('c1', 'google-ai-plan', 'oauth@example.com', '{"access":"SECRET"}', NULL, NULL, 1, 1, 1);`); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	// Ensure -wal and -shm sidecars exist so SignOut cleans all three.
+	_ = os.WriteFile(dbPath+"-wal", []byte("wal"), 0o600)
+	_ = os.WriteFile(dbPath+"-shm", []byte("shm"), 0o600)
+
+	login := LoginOf(root, oc, os.Getenv)
+	if !login.SignedIn() || login.Method != "opencode" || login.Email != "oauth@example.com" ||
+		login.Provider != "anthropic, google-ai-plan" || Kind(oc, login) != KindOpenCode {
+		t.Fatalf("opencode db login: %+v kind=%q", login, Kind(oc, login))
+	}
+
+	// Host OpenCode account must never be wiped by SignOut.
+	hostAcct := Account{ID: "ma_00000000c6", Label: "Server sign-in (OpenCode)", Harness: HarnessOpenCode,
+		Method: MethodSubscription, Host: true, ConfigDir: Dir(root, oc.ID)}
+	if err := SignOut(root, hostAcct); err == nil {
+		t.Fatal("expected SignOut to refuse host entry")
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		t.Fatalf("host SignOut touched opencode.db: %v", err)
+	}
+
+	// Non-host account SignOut removes auth.json and opencode.db (+ -wal/-shm).
+	if err := SignOut(root, oc); err != nil {
+		t.Fatalf("signout: %v", err)
+	}
+	for _, rel := range []string{"auth.json", "opencode.db", "opencode.db-wal", "opencode.db-shm"} {
+		if _, err := os.Stat(filepath.Join(ocDir, rel)); !os.IsNotExist(err) {
+			t.Fatalf("expected %s removed after SignOut, stat err=%v", rel, err)
+		}
+	}
+	if after := LoginOf(root, oc, os.Getenv); after.SignedIn() {
+		t.Fatalf("expected signed out after SignOut: %+v", after)
 	}
 }
 

@@ -433,7 +433,7 @@ final class SimpleDetailCommentComposer {
             tile.addView(thumb, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
             Async.run(host, () -> decodeComposerThumbnail(uri, tilePx * 2), bmp -> {
                 if (bmp != null) thumb.setImageBitmap(bmp);
-            }, err -> {});
+            }, Async.ignoreErr());
 
             TextView removeBtn = Ui.label(host, "×", 12f, Color.WHITE, true);
             removeBtn.setGravity(Gravity.CENTER);

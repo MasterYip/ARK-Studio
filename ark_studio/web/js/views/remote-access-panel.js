@@ -17,7 +17,7 @@ import {
 
 const problemText = (code) => t(`settings.remote_access.problem.${code}`);
 
-export function remoteAccessPanel(ctx) {
+export function remoteAccessPanel(ctx, { isActive = () => true } = {}) {
   let status = null;
   let timer = null;
   let busy = false;
@@ -109,21 +109,10 @@ export function remoteAccessPanel(ctx) {
         t("settings.remote_access.sessions", { n: acc.sessions, users: signedIn })) : null);
   }
 
-  // ---------------------------------------------------------- tunnel
-  const modeQuick = h("input", { type: "radio", name: "ra-mode", value: "quick", "data-ra-mode": "quick" });
-  const modeNamed = h("input", { type: "radio", name: "ra-mode", value: "named", "data-ra-mode": "named" });
-  const hostInput = h("input", { class: "input", placeholder: "ark.example.com", autocapitalize: "off", spellcheck: "false",
-    "data-ra-hostname": "" });
-  const tokenInput = h("input", { class: "input", type: "password", autocomplete: "off", spellcheck: "false", "data-ra-token": "" });
-  const namedFields = h("div", { class: "stack", style: { gap: "6px" } },
-    h("div", { class: "assistant-api-grid" },
-      h("div", { class: "field" }, h("label", null, t("settings.tunnel.hostname")), hostInput),
-      h("div", { class: "field" }, h("label", null, t("settings.tunnel.token")), tokenInput)),
-    h("div", { class: "physics-hint", "data-ra-named-hint": "" }));
-  const syncMode = () => { namedFields.hidden = !modeNamed.checked; };
-  modeQuick.addEventListener("change", syncMode);
-  modeNamed.addEventListener("change", syncMode);
-
+  // ---------------------------------------------------------- tunnel summary
+  // Tunnel configuration and lifecycle live once in the authoritative
+  // Cloudflare Tunnel panel below on this same Admin › Remote access tab
+  // (mobile-tunnel-panel.js) so there is never a second conflicting form.
   function tunnelBlock() {
     const tunnel = status.tunnel || {};
     const view = remoteAccessView(status);
@@ -136,45 +125,7 @@ export function remoteAccessPanel(ctx) {
       host.append(h("p", { class: "physics-hint", style: { margin: 0 } }, t("settings.remote_access.tunnel_needs_account")));
       return host;
     }
-    if (!document.activeElement || !namedFields.contains(document.activeElement)) {
-      (tunnel.mode === "named" ? modeNamed : modeQuick).checked = true;
-      if (!hostInput.value) hostInput.value = tunnel.hostname || "";
-      tokenInput.placeholder = tunnel.token_set ? t("settings.tunnel.token_saved") : t("settings.tunnel.token_placeholder");
-      namedFields.querySelector("[data-ra-named-hint]").textContent = tunnel.local_port && tunnel.mode === "named"
-        ? t("settings.tunnel.named_hint_port", { origin: `http://127.0.0.1:${tunnel.local_port}` })
-        : t("settings.tunnel.named_hint");
-    }
-    syncMode();
-    const modes = h("div", { class: "ra-modes ra-mode-grid" },
-      h("label", { class: "ra-mode-card" }, modeQuick,
-        h("div", { class: "settings-toggle-copy" },
-          h("span", { class: "settings-toggle-title" }, t("settings.remote_access.mode_quick")),
-          h("span", { class: "settings-toggle-desc" }, t("settings.remote_access.mode_quick_hint")))),
-      h("label", { class: "ra-mode-card" }, modeNamed,
-        h("div", { class: "settings-toggle-copy" },
-          h("span", { class: "settings-toggle-title" }, t("settings.remote_access.mode_named")),
-          h("span", { class: "settings-toggle-desc" }, t("settings.remote_access.mode_named_hint")))));
-    for (const input of [modeQuick, modeNamed, hostInput, tokenInput]) input.disabled = on || busy;
-    host.append(modes, namedFields);
-
-    const start = h("button", { class: "btn primary", type: "button", "data-ra-start": "", disabled: busy },
-      icon("globe", "sm"), t("settings.remote_access.start"));
-    start.addEventListener("click", async () => {
-      const request = { action: "start", mode: modeNamed.checked ? "named" : "quick" };
-      if (modeNamed.checked) {
-        request.hostname = hostInput.value.trim();
-        if (tokenInput.value.trim()) request.token = tokenInput.value.trim();
-      }
-      tokenInput.value = "";
-      if (await post(request)) ctx.toast(t("settings.remote_access.started"), "ok");
-    });
-    const stop = h("button", { class: "btn danger", type: "button", "data-ra-stop": "", disabled: busy },
-      t("settings.remote_access.stop"));
-    stop.addEventListener("click", async () => {
-      if (await post({ action: "stop" })) ctx.toast(t("settings.remote_access.stopped"), "ok");
-    });
-    host.append(h("div", { class: "mobile-actions" }, on ? stop : start));
-
+    host.append(h("p", { class: "physics-hint", style: { margin: 0 } }, t("settings.remote_access.tunnel_managed_below")));
     if (on) host.append(tunnelState(tunnel, view));
     return host;
   }
@@ -256,29 +207,34 @@ export function remoteAccessPanel(ctx) {
       tunnelBlock());
   }
 
-  function schedule() {
+  function stop() {
     if (timer) clearTimeout(timer);
     timer = null;
+  }
+
+  function schedule() {
+    stop();
     const view = remoteAccessView(status);
-    if (view.step !== "on") return;
+    if (view.step !== "on" || !isActive() || !el.isConnected) return;
     timer = setTimeout(async () => {
       timer = null;
-      if (!el.isConnected) return; // Settings closed: stop polling
+      if (!el.isConnected || !isActive()) return; // Settings closed or tab inactive: stop polling
       await refresh();
     }, view.busy ? 2000 : 8000);
   }
 
   async function refresh() {
-    if (busy) return;
+    if (busy || !isActive()) return;
     try {
       status = await api.remoteAccess();
     } catch {
       status = { available: false, reason: "not_local" };
     }
+    if (!isActive()) { stop(); return; }
     // Typing in the form must not be interrupted by a refresh.
     if (!el.contains(document.activeElement) || document.activeElement === document.body) render();
     schedule();
   }
 
-  return { el, refresh };
+  return { el, refresh, stop };
 }

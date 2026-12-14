@@ -15,7 +15,8 @@ import { api, projectApi } from "../api.js";
 import { resourcesGraphPanel } from "../resources-view.js";
 import { modelOptions, modelEfforts, sessionLaunchBlock } from "../session-model.js";
 import {
-  launchProviders, disabledProviders, providerCapabilities, modelChoices, defaultEffort, effortChoices, accessChoices, agentChoices,
+  launchProviders, disabledProviders, isPersonalOnlyPreset, hasPersonalOnlyProviders, providerOptionLabel,
+  providerCapabilities, modelChoices, defaultEffort, effortChoices, accessChoices, agentChoices,
   loadLaunchDefaults, saveLaunchDefaults, initialChoice, taskOptions, parseTaskValue, contextTask, autoTitle,
   splitPrefillPrompt, firstMessage, CUSTOM_MODEL,
   START_FREE, startOptions, defaultStartMode, startPreview, startPlaceholder, startRequest,
@@ -220,8 +221,8 @@ function launchStore() {
   try { return globalThis.localStorage || null; } catch { return null; }
 }
 
-function launchCatalog(presets) {
-  const providers = launchProviders(presets);
+function launchCatalog(presets, opts = {}) {
+  const providers = launchProviders(presets, opts);
   const modelsFor = (preset) => (preset ? modelOptions(preset, providerCapabilities(preset)) : []);
   const effortsFor = (preset, model) => (preset ? modelEfforts(preset, providerCapabilities(preset), model) : []);
   return { providers, modelsFor, effortsFor };
@@ -372,16 +373,12 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
     });
     return;
   }
-  let presets = [];
-  let worktreeData = null;
-  let effective = null;
-  let user = "";
-  let promptsData = null;
-  let launchState = null;
-  let workersList = [];
+  let presets = [], worktreeData = null, effective = null, user = "", promptsData = null, launchState = null, workersList = [];
+  const prefillProject = String(prefill.project || "").trim();
+  const presetClient = prefillProject && prefillProject !== (ctx.S.project?.id || "") ? projectApi(prefillProject) : api;
   try {
     const [presetData, worktreeResult, effectiveData, who, library, workersResult] = await Promise.all([
-      api.sessionPresets(),
+      presetClient.sessionPresets(prefillProject ? { fresh: true } : {}),
       api.worktrees().catch(() => ({ available: false, worktrees: [] })),
       api.effectiveSettings().catch(() => null),
       launchUser(),
@@ -391,15 +388,14 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
     promptsData = library;
     presets = presetData.presets || [];
     launchState = presetData.launch || null;
-    worktreeData = worktreeResult;
-    effective = effectiveData;
-    user = who;
+    worktreeData = worktreeResult; effective = effectiveData; user = who;
     workersList = Array.isArray(workersResult?.workers) ? workersResult.workers : [];
   } catch (err) {
     ctx.toast(err.message, "err");
     return;
   }
-  const catalogFor = (rows) => launchCatalog(history ? rows.filter((row) => row.id !== "shell") : rows);
+  let includePersonal = true;
+  const catalogFor = (rows) => launchCatalog(history ? rows.filter((row) => row.id !== "shell") : rows, { includePersonal });
   let catalog = catalogFor(presets);
   if (!catalog.providers.length) {
     openModal({
@@ -414,7 +410,7 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
   }
   const projectId = ctx.S.project?.id || "";
   const store = launchStore();
-  const remembered = loadLaunchDefaults(store, user, projectId);
+  const remembered = loadLaunchDefaults(store, user, prefillProject || projectId);
   const managedWorktrees = freeWorktrees(worktreeData);
   const pickableWorktrees = managedWorktrees.filter((item) => !Number(item.active_count || 0)).map((item) => item.path);
   const parent = prefill.parent || null;
@@ -433,18 +429,21 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
   const currentPreset = () => catalog.providers.find((item) => item.id === platformSelect.value) || catalog.providers[0];
 
   // ---- provider
-  const providerLabel = (preset) => {
-    if (preset.provider_status === "unauthenticated") return t("tasks.launcher.provider_unauth", { provider: platformLabel(preset) });
-    if (preset.provider_status === "unknown") return t("tasks.launcher.provider_auth_unknown", { provider: platformLabel(preset) });
-    return platformLabel(preset);
-  };
+  const providerLabel = (preset) => providerOptionLabel(preset, platformLabel(preset), t);
   const platformSelect = h("select", { class: "select", "aria-label": t("tasks.launch_platform") });
   const platformHint = hint();
+  const scopeToggle = h("button", { class: "link launch-scope-toggle", type: "button", title: t("tasks.launcher.scope_toggle_title") });
   const providerRefresh = h("button", { class: "link launch-refresh", type: "button", title: t("tasks.launcher.refresh_providers_title") },
     t("tasks.launcher.refresh_providers"));
+  function syncScopeToggle() {
+    const show = hasPersonalOnlyProviders(presets) && launchProviders(presets, { includePersonal: false }).length > 0;
+    scopeToggle.classList.toggle("hidden", !show);
+    scopeToggle.textContent = t(includePersonal ? "tasks.launcher.scope_union" : "tasks.launcher.scope_project_only");
+  }
   function fillProviders(selected) {
     platformSelect.replaceChildren(...catalog.providers.map((preset) => h("option", { value: preset.id }, providerLabel(preset))));
     platformSelect.value = catalog.providers.some((preset) => preset.id === selected) ? selected : catalog.providers[0].id;
+    syncScopeToggle();
   }
 
   // ---- model account (D-0064): which account of the agent runs it; the
@@ -458,7 +457,7 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
     accountSelect.replaceChildren(...rows.map((row) => h("option", { value: row.value, disabled: row.disabled }, row.label)));
     accountSelect.value = initialAccount(preset, { prefill: wanted, remembered: remembered.platform === preset?.id ? remembered.account : "" });
     accountField.classList.toggle("hidden", !rows.length);
-    accountHint.textContent = rows.length && preset?.default_account ? t("tasks.launcher.account_default_hint") : "";
+    accountHint.textContent = !rows.length ? "" : (isPersonalOnlyPreset(preset) ? t("tasks.launcher.account_personal_only_hint") : (preset?.default_account ? t("tasks.launcher.account_default_hint") : ""));
   }
 
   // ---- model
@@ -621,10 +620,18 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
 
   function syncPlatform() {
     const preset = currentPreset();
+    if (isPersonalOnlyPreset(preset)) { platformHint.textContent = t("tasks.launcher.platform_personal_only_hint"); return; }
     const key = `tasks.launcher.platform_hint.${preset.id}`;
     const text = t(key);
     platformHint.textContent = text === key ? "" : text;
   }
+  const applyCatalog = (keepModel = "", keepEffort = "") => {
+    fillProviders(platformSelect.value); syncPlatform(); fillAccounts(accountSelect.value);
+    fillModels(keepModel); fillEfforts(keepEffort); fillAccess(chosenAccess()); fillAgents();
+  };
+  scopeToggle.addEventListener("click", () => {
+    includePersonal = !includePersonal; catalog = catalogFor(presets); applyCatalog(chosenModel(), effortSelect.value);
+  });
 
   platformSelect.addEventListener("change", () => {
     const keep = chosenAccess();
@@ -654,19 +661,11 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
     providerRefresh.disabled = true;
     try {
       // Re-probed for the session composers too (session-presets.js).
-      presets = (await loadSessionPresets(ctx.S, { refresh: true }))?.presets || presets;
+      presets = (prefillProject && prefillProject !== projectId ? await presetClient.sessionPresets({ fresh: true }) : await loadSessionPresets(ctx.S, { refresh: true }))?.presets || presets;
       const refreshed = catalogFor(presets);
       if (!refreshed.providers.length) throw new Error(t("tasks.launch_no_platforms"));
       catalog = refreshed;
-      const model = chosenModel();
-      const effort = effortSelect.value;
-      fillProviders(platformSelect.value);
-      syncPlatform();
-      fillAccounts(accountSelect.value);
-      fillModels(model);
-      fillEfforts(effort);
-      fillAccess(chosenAccess());
-      fillAgents();
+      applyCatalog(chosenModel(), effortSelect.value);
       ctx.toast(t("tasks.launcher.providers_refreshed"), "ok");
     } catch (err) {
       ctx.toast(err.message, "err");
@@ -1044,7 +1043,7 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
     typeSwitcher,
     workerPanel,
     field("platform", t("tasks.launch_platform"), platformSelect,
-      h("div", { class: "session-hint launch-platform-hint" }, platformHint, providerRefresh)),
+      h("div", { class: "session-hint launch-platform-hint" }, platformHint, scopeToggle, providerRefresh)),
     accountField,
     field("model", t("tasks.launch_model"), modelSelect, customModel),
     effortField,

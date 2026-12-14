@@ -181,7 +181,7 @@ final class SettingsAppearanceSection {
                     if (!a.session.projectId.isEmpty()) {
                         renderHomeFilterCard(prefs);
                     }
-                    a.button(R.string.web_map, () -> a.startActivity(WorkspaceMapActivity.open(a)));
+                    a.button(R.string.web_map, Async.start(a, WorkspaceMapActivity.open(a)));
                 },
                 err -> {
                     if (current == a.generation) {

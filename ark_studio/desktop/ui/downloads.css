@@ -10,10 +10,15 @@
 .dl-head .link { margin-left: auto; font-size: 0.8125rem; }
 .dl-head .link:disabled { color: var(--mute); opacity: .6; cursor: default; text-decoration: none; }
 .dl-list {
-  flex: 1; min-height: 0; overflow: auto; list-style: none; margin: 0; padding: 0;
+  flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; list-style: none; margin: 0; padding: 0;
   border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
-  scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--mute) 45%, transparent) transparent;
 }
+@supports (-moz-appearance: none) {
+  .dl-list { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--mute) 45%, transparent) transparent; }
+}
+.dl-list::-webkit-scrollbar { width: 10px; }
+.dl-list::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 6px; background: color-mix(in srgb, var(--mute) 45%, transparent) padding-box; }
+.dl-list::-webkit-scrollbar-track { background: transparent; }
 .dl-list:empty { display: none; }
 .dl-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--line); }
 .dl-row:first-child { border-top: 0; }

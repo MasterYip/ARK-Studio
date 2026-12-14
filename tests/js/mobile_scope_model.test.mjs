@@ -29,6 +29,8 @@ test("phoneMayCall follows the server's rules", () => {
     ["/api/mobile/session", "GET"], ["/api/health", "GET"], ["/index.html", "GET"],
     // The desktop's work: Needs you, My Board, messages to agents, the Inbox.
     ["/api/needs/replies", "GET"], ["/api/needs/seen", "POST"], ["/api/me/board?project=p", "GET"],
+    ["/api/auto-approval/config", "GET"], ["/api/auto-approval/config", "PATCH"],
+    ["/api/auto-approval/preferences/suggest", "POST"], ["/api/auto-approval/records/aa_1/undo", "POST"],
     ["/api/agent-messages", "POST"], ["/api/agent-conversations/thread", "GET"], ["/api/reviews/RG-1/decide", "POST"],
     ["/api/inbox", "GET"], ["/api/inbox/items/7/accept", "POST"], ["/api/worktrees", "GET"]]) {
     assert.equal(phoneMayCall(route, method), true, `${method} ${route}`);

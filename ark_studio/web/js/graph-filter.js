@@ -319,8 +319,14 @@ export class GraphFilterIndex {
         matched = baseRows.filter(({ search }) => fallbackPatterns.some((re) => search.some((text) => re.test(text))));
       }
     }
-    const limit = all ? matched.length : Math.max(1, Math.min(Number(query.limit) || 700, 10000));
-    const selected = matched.slice(0, limit).map((row) => row.node);
+    const rawLimit = Number(query.limit);
+    const hasExplicitLimit = !all && Number.isFinite(rawLimit) && rawLimit > 0;
+    const limit = hasExplicitLimit ? Math.max(1, Math.floor(rawLimit)) : matched.length;
+    let pool = matched;
+    if (hasExplicitLimit && matched.length > limit && query.sort && query.sort !== "updated" && query.sort !== "created") {
+      pool = [...matched].sort((a, b) => compare(b.node.updated_at, a.node.updated_at) || compare(b.node.id, a.node.id));
+    }
+    const selected = pool.slice(0, limit).map((row) => row.node);
     const ids = new Set(selected.map((n) => n.id));
     const extra = new Set();
     if (enabled(query.context)) {

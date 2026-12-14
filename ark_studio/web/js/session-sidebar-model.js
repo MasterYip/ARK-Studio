@@ -99,18 +99,54 @@ export function pickPreset(presets = [], platform = "") {
 /** Sessions for the switcher: running first, then by last activity; archived ones left out. */
 export function recentSessions(sessions = [], limit = RECENT_LIMIT, keep = "") {
   const rank = (session) => (isActive(session) ? 0 : 1);
+  const byTime = (a, b) => rank(a) - rank(b)
+    || String(b.last_activity_at || b.created_at || "").localeCompare(String(a.last_activity_at || a.created_at || ""));
   const byId = new Map((sessions || []).filter((s) => s && s.status !== "archived").map((s) => [s.id, s]));
-  const hasParentInList = (session) => {
+  const parentOf = (session) => {
     const pid = session?.parent_id || session?.forked_from || "";
-    return Boolean(pid && byId.has(pid) && pid !== session.id);
+    return pid && byId.has(pid) && pid !== session.id ? pid : "";
   };
-  // Keep top-level main sessions in the switcher; include a child/fork only
-  // when it is currently selected (`keep`) so main list stays uncluttered.
-  const list = [...byId.values()]
-    .filter((session) => !hasParentInList(session))
-    .sort((a, b) => rank(a) - rank(b)
-      || String(b.last_activity_at || b.created_at || "").localeCompare(String(a.last_activity_at || a.created_at || "")));
-  const out = list.slice(0, limit);
+  const rootOf = (session) => {
+    let cur = session;
+    const seen = new Set([cur.id]);
+    while (cur) {
+      const pid = parentOf(cur);
+      if (!pid || seen.has(pid)) break;
+      seen.add(pid);
+      cur = byId.get(pid);
+    }
+    return cur;
+  };
+  // Keep top-level main sessions plus actively running child/fork sessions
+  // (placed right beneath their root so running long-horizon children like
+  // T-0601 are always directly visible and selectable in the sidebar).
+  // Stopped children stay folded out unless currently selected (`keep`).
+  const roots = [];
+  const activeChildrenByRoot = new Map();
+  for (const session of byId.values()) {
+    if (!parentOf(session)) {
+      roots.push(session);
+    } else if (isActive(session)) {
+      const root = rootOf(session);
+      if (!activeChildrenByRoot.has(root.id)) activeChildrenByRoot.set(root.id, []);
+      activeChildrenByRoot.get(root.id).push(session);
+    }
+  }
+  roots.sort((a, b) => {
+    const aBusy = isActive(a) || activeChildrenByRoot.has(a.id) ? 0 : 1;
+    const bBusy = isActive(b) || activeChildrenByRoot.has(b.id) ? 0 : 1;
+    return aBusy - bBusy || byTime(a, b);
+  });
+  const ordered = [];
+  for (const root of roots) {
+    ordered.push(root);
+    const kids = activeChildrenByRoot.get(root.id);
+    if (kids?.length) {
+      kids.sort(byTime);
+      ordered.push(...kids);
+    }
+  }
+  const out = ordered.slice(0, limit);
   if (keep && !out.some((session) => session.id === keep)) {
     const extra = sessions.find((session) => session?.id === keep);
     if (extra) out.push(extra);
@@ -653,10 +689,11 @@ export function sessionProjectOptions(sessions = [], projects = []) {
 }
 
 export function formatSessionOptionLabel(session, title, { scope = SCOPE_PROJECT, activeMark = "", projectMap = null } = {}) {
-  const base = `${activeMark}${title}`;
+  const childMark = session?.parent_id || session?.forked_from ? "↳ " : "";
+  const base = `${childMark}${activeMark}${title}`;
   if (scope !== SCOPE_ALL) return base;
   const pname = sessionProjectName(session, projectMap);
-  return pname ? `${activeMark}[${pname}] ${title}` : base;
+  return pname ? `${childMark}${activeMark}[${pname}] ${title}` : base;
 }
 
 export function launchableProjects(projects = []) {

@@ -412,6 +412,9 @@ func NativeSessionIDFromLine(line string) string {
 	if candidate == "" && (etype == "session" || etype == "final") {
 		candidate = strOr(obj.Value("sessionId"))
 	}
+	if candidate == "" && obj.Has("sessionID") {
+		candidate = strOr(obj.Value("sessionID"))
+	}
 	if nativeIDRe.MatchString(candidate) {
 		return candidate
 	}

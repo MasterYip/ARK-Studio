@@ -215,6 +215,22 @@ func ValidateCapabilitiesInput(v any) (CapabilityOverrides, string, error) {
 	return ov, MarshalCapabilityOverrides(ov), nil
 }
 
+// ResolveCapabilitiesPatch distinguishes an omitted "capabilities" key
+// (explicit == false: preserve existing capabilities_json on update, default
+// "{}" on create) from an explicitly present key (explicit == true: validate
+// and overwrite, where explicit {} or explicit null resets overrides to "{}").
+func ResolveCapabilitiesPatch(body *pyjson.Object) (capsJSON string, explicit bool, err error) {
+	raw, ok := body.Get("capabilities")
+	if !ok {
+		return "", false, nil
+	}
+	_, capsJSON, err = ValidateCapabilitiesInput(raw)
+	if err != nil {
+		return "", true, err
+	}
+	return capsJSON, true, nil
+}
+
 // MarshalCapabilityOverrides serializes CapabilityOverrides to compact JSON ("{}" when empty).
 func MarshalCapabilityOverrides(ov CapabilityOverrides) string {
 	if ov.EditGraph == nil && ov.EditFiles == nil && ov.RunAgents == nil &&
@@ -512,6 +528,55 @@ func (m *Manager) SetTeamGrantWithCapabilities(ctx context.Context, projectID, t
 		projectID, teamID, permission, capsJSON, grantedBy, clock.UTCNow())
 }
 
+// SetTeamGrant upserts a team project grant without overwriting existing capabilities_json.
+func (m *Manager) SetTeamGrant(ctx context.Context, projectID, teamID, permission, grantedBy string) error {
+	return m.exec(ctx, "INSERT INTO team_grants(project_id,team_id,permission,granted_by,created_at)"+
+		" VALUES(?,?,?,?,?) ON CONFLICT(project_id,team_id) DO UPDATE SET "+
+		"permission=excluded.permission, granted_by=excluded.granted_by",
+		projectID, teamID, permission, grantedBy, clock.UTCNow())
+}
+
+// upsertGrant atomically checks capability ceilings and upserts a user or team grant.
+// When explicit is false ("capabilities" key omitted from the request), an existing
+// row's capabilities_json is preserved and checked against guard; a brand-new row
+// defaults to "{}". When explicit is true, capabilities_json is overwritten.
+func (m *Manager) upsertGrant(ctx context.Context, table, targetCol, projectID, targetID, permission, explicitCapsJSON string, explicit bool, guard grantActor, actorID string) (string, error) {
+	finalCaps := "{}"
+	if explicit {
+		if strings.TrimSpace(explicitCapsJSON) != "" {
+			finalCaps = explicitCapsJSON
+		}
+	}
+	err := m.DB.Write(ctx, func(q sqlitedb.Querier) error {
+		if !explicit {
+			row, ok, err := sqlitedb.QueryOne(ctx, q, "SELECT capabilities_json FROM "+table+" WHERE project_id=? AND "+targetCol+"=?", projectID, targetID)
+			if err != nil {
+				return err
+			}
+			if ok && strings.TrimSpace(row.Str("capabilities_json")) != "" {
+				finalCaps = row.Str("capabilities_json")
+			}
+		}
+		if err := guard.checkCapabilities(permission, finalCaps); err != nil {
+			return err
+		}
+		now := clock.UTCNow()
+		if explicit {
+			_, err := q.ExecContext(ctx, "INSERT INTO "+table+"(project_id,"+targetCol+",permission,capabilities_json,granted_by,created_at)"+
+				" VALUES(?,?,?,?,?,?) ON CONFLICT(project_id,"+targetCol+") DO UPDATE SET "+
+				"permission=excluded.permission, capabilities_json=excluded.capabilities_json, granted_by=excluded.granted_by",
+				projectID, targetID, permission, finalCaps, actorID, now)
+			return err
+		}
+		_, err := q.ExecContext(ctx, "INSERT INTO "+table+"(project_id,"+targetCol+",permission,capabilities_json,granted_by,created_at)"+
+			" VALUES(?,?,?,?,?,?) ON CONFLICT(project_id,"+targetCol+") DO UPDATE SET "+
+			"permission=excluded.permission, granted_by=excluded.granted_by",
+			projectID, targetID, permission, finalCaps, actorID, now)
+		return err
+	}, nil)
+	return finalCaps, err
+}
+
 // GrantTeam grants a team access (and optional capabilities) to a project.
 // It delegates to GrantProject, which handles both user and team grant bodies.
 func (m *Manager) GrantTeam(ctx context.Context, actor, projectID string, body *pyjson.Object) (*pyjson.Object, error) {
@@ -568,7 +633,7 @@ func (m *Manager) grantGuard(ctx context.Context, actor, projectID string) (gran
 }
 
 // checkCapabilities verifies a non-org-admin actor does not grant capabilities
-// they do not hold themselves.
+// or GPU servers they do not hold themselves.
 func (g grantActor) checkCapabilities(permission, capsJSON string) error {
 	if g.orgAdmin {
 		return nil
@@ -577,6 +642,20 @@ func (g grantActor) checkCapabilities(permission, capsJSON string) error {
 	for _, capName := range KnownCapabilities {
 		if eff.Has(capName) && !g.caps.Has(capName) {
 			return orgErr(403, "you cannot grant capability "+capName+" without holding it yourself", "GRANT_ABOVE_OWN")
+		}
+	}
+	if eff.UseGPU && g.caps.UseGPU && len(g.caps.AllowedGPUServers) > 0 {
+		if len(eff.AllowedGPUServers) == 0 {
+			return orgErr(403, "you cannot grant unrestricted GPU access beyond your own allowed servers", "GRANT_ABOVE_OWN")
+		}
+		allowed := make(map[string]bool, len(g.caps.AllowedGPUServers))
+		for _, s := range g.caps.AllowedGPUServers {
+			allowed[s] = true
+		}
+		for _, s := range eff.AllowedGPUServers {
+			if !allowed[s] {
+				return orgErr(403, "you cannot grant GPU server "+s+" without holding access to it yourself", "GRANT_ABOVE_OWN")
+			}
 		}
 	}
 	return nil

@@ -99,8 +99,9 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	}
 	// Gemini CLI continues its own conversation with --resume (gemini.go),
 	// Antigravity CLI with --conversation (antigravity.go), Codex its thread
-	// with `codex exec resume <id>`, and DSH headless with `--session-id <id>`.
-	for _, p := range []string{"gemini", PlatformAntigravity, "codex", "dsh"} {
+	// with `codex exec resume <id>`, DSH headless with `--session-id <id>`,
+	// and OpenCode with `opencode run --session <id>`.
+	for _, p := range []string{"gemini", PlatformAntigravity, "codex", "dsh", "opencode"} {
 		if !o.Resume && !o.Fresh && !workerChanged && pyEq(platformNow, p) && m.Resumable(s) && !m.IsActive(s) &&
 			(isNoneOrEmpty(o.Platform) || pyEq(o.Platform, p)) {
 			o.Resume = true
@@ -214,6 +215,8 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 			accountSwitched = true
 			o.Resume = false
 		}
+	} else if _, err := m.spawnAccount(h, s, actor, newPlatform); err != nil {
+		return nil, accountError(err)
 	}
 	m.mu.Lock()
 	accessIn := o.AccessMode
@@ -427,6 +430,7 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	}
 	meta.Set("status", "starting").Set("error", "").Set("notice", "").Set("ended_at", nil).Set("exit_code", nil).
 		Set("pid", nil).Set("started_at", nil).Set("last_activity_at", NowISO())
+	meta.Delete("turn_end")
 	if o.Resume {
 		meta.Set("resume_native_id", strOr(meta.Value("native_session_id"))).Set("resumed_natively_at", NowISO())
 	}
@@ -634,8 +638,8 @@ func (m *Manager) ForkSession(h *Hooks, id string, body *pyjson.Object, baseURL,
 	var composed string
 	if nativeOK {
 		composed = prompt
-		if composed == "" && platform == "codex" {
-			composed = nativeForkPrompt // codex exec fork needs a prompt
+		if composed == "" && (platform == "codex" || platform == "opencode") {
+			composed = nativeForkPrompt // codex exec fork / opencode run --fork needs a prompt
 		}
 	} else {
 		if prompt == "" {

@@ -18,6 +18,7 @@ import {
   attachCurveHover, buildAxisGridElements, buildCurveCanvas, createTruePixelSvgBox,
   makeCurveWindowPill,
 } from "./widget-curves.js";
+import { sortTokenSeriesSessions } from "../token-series-store.js";
 
 // --------------------------------------------------------- Layer 2A: Agents
 export function renderAgentList(pulse, {
@@ -116,25 +117,29 @@ export function renderTokenCurve(pulse, {
   const subH = compact ? 74 : 92;
 
   const metaById = new Map((pulse.agents.items || []).map((it) => [it.id, it]));
-  const allSeries = (pulse.token_series.sessions || []).map((s) => {
+  const allSeries = sortTokenSeriesSessions((pulse.token_series.sessions || []).map((s) => {
     const m = metaById.get(s.id);
-    return m ? {
+    const bVals = Array.isArray(s.buckets) ? s.buckets : [];
+    const tokWin = s.tokens_1h != null ? Math.max(0, Number(s.tokens_1h) || 0) : bVals.reduce((a, v) => a + (Number(v) || 0), 0);
+    return {
       ...s,
-      provider: s.provider || m.provider || m.platform || "",
-      platform: s.platform || m.platform || "",
-      model: s.model || m.model || "",
-      project_id: s.project_id || m.project_id || "",
-      project_name: s.project_name || m.project_name || "",
-    } : s;
-  });
-  const runningN = allSeries.filter((s) => String(s.state || "").toLowerCase() === "running").length;
-  const maxSeries = Math.max(compact ? 4 : 6, Math.min(12, runningN));
-  const series = allSeries.slice(0, maxSeries);
+      provider: s.provider || m?.provider || m?.platform || "",
+      platform: s.platform || m?.platform || "",
+      model: s.model || m?.model || "",
+      project_id: s.project_id || m?.project_id || "",
+      project_name: s.project_name || m?.project_name || "",
+      tokens_1h: tokWin,
+    };
+  }));
+  const maxCurves = compact ? 6 : 8;
+  const maxLegend = compact ? 10 : 16;
+  const series = allSeries.slice(0, maxCurves);
+  const legendSeries = allSeries.slice(0, maxLegend);
   const tokensWinLabel = t("home.widget.tokens_window", { w: activeWindow });
   const makeWindowPill = () => makeCurveWindowPill({ activeWindow, windowLoading, onSelectWindow });
 
-  if (series.length > 0) {
-    const distinctProjects = new Set(series.map((s) => s.project_id || s.project_name).filter(Boolean));
+  if (allSeries.length > 0) {
+    const distinctProjects = new Set(allSeries.map((s) => s.project_id || s.project_name).filter(Boolean));
     const allowProject = distinctProjects.size > 1;
     const activeGroup = normalizeTokenCurveGroup(curveGroup, allowProject);
     const groupModes = allowProject ? ["all", "provider", "model", "project"] : ["all", "provider", "model"]; // i18n-ignore: mode ids, labels from t()
@@ -165,15 +170,18 @@ export function renderTokenCurve(pulse, {
     const eventsStatEl = h("span", { class: "hw-chart-stat hw-chart-stat-events muted" }, t("home.widget.events_n", { n: fmtCount(sumEvents) }));
 
     if (activeGroup !== "all") {
-      const groups = groupTokenSeries(series, activeGroup, {
+      const groups = groupTokenSeries(allSeries, activeGroup, {
         fallbackLabel: t("home.widget.curve_group.other"),
         bucketLen: Math.max(buckets.length, 12),
       });
+      const subMaxCurves = compact ? 4 : 6;
+      const subMaxLegend = compact ? 8 : 16;
       const stack = h("div", { class: "hw-curve-stack", dataset: { curveGroup: activeGroup } },
         groups.map((grp) => {
           const built = buildCurveCanvas({
             ctx,
-            series: grp.sessions,
+            series: grp.sessions.slice(0, subMaxCurves),
+            legendSeries: grp.sessions.slice(0, subMaxLegend),
             totals: grp.totals,
             bucketsMeta: buckets,
             bucketMin,
@@ -218,6 +226,7 @@ export function renderTokenCurve(pulse, {
     const built = buildCurveCanvas({
       ctx,
       series,
+      legendSeries,
       totals,
       bucketsMeta: buckets,
       bucketMin,
@@ -230,7 +239,7 @@ export function renderTokenCurve(pulse, {
       smoothCurve,
       touchCurve,
       onOpenSession,
-      showTotalRef: true,
+      showTotalRef: allSeries.length > 1,
       agentBoardMenuItems,
     });
     const wrap = h("div", {
@@ -242,9 +251,9 @@ export function renderTokenCurve(pulse, {
           tokenStatEl,
           eventsStatEl,
           h("span", { class: "hw-chart-stat hw-chart-stat-peak muted" }, `${t("home.widget.peak")} ${fmtTokens(built.peak)}`)),
-        (groupSwitch || series.length > 1) ? h("div", { class: "hw-curve-controls" },
+        (groupSwitch || allSeries.length > 1) ? h("div", { class: "hw-curve-controls" },
           groupSwitch,
-          series.length > 1 ? h("span", { class: "hw-legend-total" },
+          allSeries.length > 1 ? h("span", { class: "hw-legend-total" },
             h("i", { class: "hw-legend-dash", "aria-hidden": "true" }),
             t("home.widget.curve_total")) : null) : null),
       built.box,
@@ -372,8 +381,10 @@ export function renderAgentTimeline(pulse, {
   const buckets = pulse.token_series?.buckets || [];
   const bucketMin = pulse.token_series?.bucket_min || null;
   const metaById = new Map((pulse.agents.items || []).map((it) => [it.id, it]));
-  const rawSeries = (pulse.token_series?.sessions || []).map((s, idx) => {
+  const rawSeries = sortTokenSeriesSessions((pulse.token_series?.sessions || []).map((s, idx) => {
     const m = metaById.get(s.id);
+    const bVals = Array.isArray(s.buckets) ? s.buckets : [];
+    const tokWin = s.tokens_1h != null ? Math.max(0, Number(s.tokens_1h) || 0) : bVals.reduce((a, v) => a + (Number(v) || 0), 0);
     return {
       ...s,
       project_id: s.project_id || m?.project_id || "",
@@ -382,8 +393,9 @@ export function renderAgentTimeline(pulse, {
       stalled: Boolean(s.stalled || m?.stalled),
       child_sessions: Number(s.child_sessions ?? m?.child_sessions) || 0,
       color_index: s.color_index ?? m?.color_index ?? idx,
+      tokens_1h: tokWin,
     };
-  });
+  }));
   const hasBucketedSeries = rawSeries.length > 0 && rawSeries.some((s) => Array.isArray(s.buckets) && s.buckets.length > 0);
   const winPill = makeCurveWindowPill({ activeWindow, windowLoading, onSelectWindow });
 

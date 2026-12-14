@@ -225,3 +225,66 @@ test("login redirect on static or navigation clears INDEX across all older ark-s
   assert.equal(await prevCache.match("https://ark.test/prefix/index.html"), undefined);
 });
 
+test("media thumbnails (/thumb and /thumb?w=...) are cached per account alongside /raw with 256MB/800-entry caps", async () => {
+  const swSrc = fs.readFileSync(new URL("../../ark_studio/web/sw.js", import.meta.url), "utf8");
+  assert.match(swSrc, /const MEDIA_MAX_ENTRIES = 800;/);
+  assert.match(swSrc, /const MEDIA_MAX_BYTES = 256 \* 1024 \* 1024;/);
+
+  const w = worker();
+  const send = (data) => {
+    const pending = [];
+    w.handlers.message({ data, waitUntil: (value) => pending.push(value) });
+    return Promise.all(pending);
+  };
+  await send({ type: "ark-media-identity", id: "acct1" });
+  w.fetch = async () => new Response("jpeg-thumb", {
+    headers: { "Content-Type": "image/jpeg", "Content-Length": "10", ETag: '"t1"' },
+  });
+  await w.request("./api/media/42/thumb?w=480&ark_project=p1", "image");
+  const afterFirst = w.calls;
+  w.fetch = async () => { throw new Error("thumbnail must be served from SW media cache"); };
+  assert.equal(await (await w.request("./api/media/42/thumb?w=480&ark_project=p1", "image")).text(), "jpeg-thumb");
+  assert.equal(w.calls, afterFirst);
+});
+
+test("embedded iframes and sub-frame HTML bypass networkFirstNavigation and never poison INDEX", async () => {
+  const w = worker();
+  const shellCache = await w.caches.open("ark-shell-v729");
+  await shellCache.put("https://ark.test/prefix/index.html", new Response(
+    '<!doctype html><meta name="ark-build" content="r1"><main id="app"></main>',
+    { headers: { "Content-Type": "text/html" } },
+  ));
+  w.fetch = async () => { throw new Error("Must bypass service worker for iframes/sub-frames"); };
+
+  // Any iframe navigation must bypass networkFirstNavigation (prevents recursive SPA-in-iframe boot).
+  assert.equal(await w.request("./onboarding-showcase/index.html?slide=sync", "iframe", "navigate"), undefined);
+  assert.equal(await w.request("./some-other-frame.html", "iframe", "navigate"), undefined);
+  // Explicit sub-frame HTML routes bypass even when requested with destination=document.
+  assert.equal(await w.request("./onboarding-showcase/index.html", "document", "navigate"), undefined);
+  assert.equal(await w.request("./plugin-frame.html", "document", "navigate"), undefined);
+  assert.equal(await w.request("./viz-frame.html", "document", "navigate"), undefined);
+  assert.equal(w.calls, 0);
+});
+
+test("networkFirstNavigation requires id=\"app\" before caching INDEX so sub-frame HTML cannot overwrite it", async () => {
+  const w = worker();
+  // HTML with ark-build but without id="app" must NOT be cached into INDEX.
+  w.fetch = async () => new Response(
+    '<!doctype html><meta name="ark-build" content="r2"><div id="showcase">subframe</div>',
+    { headers: { "Content-Type": "text/html" } },
+  );
+  const subRes = await w.request("./", "document", "navigate");
+  assert.equal(subRes.status, 200);
+  assert.equal(await w.caches.match("https://ark.test/prefix/index.html"), undefined);
+
+  // Real SPA shell HTML carrying both ark-build and id="app" IS cached into INDEX.
+  w.fetch = async () => new Response(
+    '<!doctype html><meta name="ark-build" content="r2"><main id="app"></main>',
+    { headers: { "Content-Type": "text/html" } },
+  );
+  const spaRes = await w.request("./", "document", "navigate");
+  assert.equal(spaRes.status, 200);
+  const cached = await w.caches.match("https://ark.test/prefix/index.html");
+  assert.ok(cached, "real SPA shell should be cached into INDEX");
+  assert.match(await cached.text(), /id="app"/);
+});

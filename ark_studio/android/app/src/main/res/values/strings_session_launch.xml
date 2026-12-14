@@ -35,7 +35,6 @@
     <string name="sl_title_placeholder">Auto-generated from task or first message</string>
     <string name="sl_cwd_placeholder">Subfolder path (optional)</string>
     <string name="sl_clear">Clear</string>
-    <string name="sl_type_label">Session target</string>
     <string name="sl_type_standard">Server session</string>
     <string name="sl_type_remote">Remote PC</string>
     <string name="sl_remote_mode_short">Remote PC workspace</string>

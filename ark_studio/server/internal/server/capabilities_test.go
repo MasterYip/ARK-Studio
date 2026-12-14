@@ -301,3 +301,116 @@ func TestViewerHardCeilingAndEnumerationClosureHTTP(t *testing.T) {
 		t.Fatalf("org admin GET /api/gpu/admin/servers on archived project: want 200, got %d %s", r.code, r.raw)
 	}
 }
+
+func TestGrantHTTPPreservesCapabilitiesWhenOmitted(t *testing.T) {
+	app, projectID := authDesktopApp(t)
+	ctx := context.Background()
+	ownerHdr := sessionCookie(app, "owner")
+	grantPath := "/api/org/projects/" + projectID + "/grants"
+
+	// Create a team containing ana for team grant regression coverage.
+	teamObj, err := app.Org.CreateTeam(ctx, "owner", pyjson.NewObject("name", "core-team"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	teamID := pyjson.Str(teamObj.Value("id"))
+	if _, err := app.Org.CreateUser(ctx, "owner", pyjson.NewObject("username", "carl", "password", desktopPassword, "role", "member")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Org.AddTeamMember(ctx, "owner", teamID, pyjson.NewObject("user", "carl")); err != nil {
+		t.Fatal(err)
+	}
+
+	// --- User grant via HTTP ---
+	// (d) Brand-new grant without capabilities defaults to permission defaults.
+	if r := gpuCall(t, app, "POST", grantPath, map[string]any{"user": "ana", "permission": "write"}, ownerHdr); r.code != 200 {
+		t.Fatalf("brand-new user grant: %d %s", r.code, r.raw)
+	}
+	caps0, _ := app.Org.ProjectCapabilities(ctx, "ana", projectID)
+	if !caps0.EditGraph || !caps0.EditFiles || caps0.UseGPU {
+		t.Fatalf("brand-new write grant caps = %+v", caps0)
+	}
+
+	// (c) Explicit capabilities map updates overrides.
+	if r := gpuCall(t, app, "POST", grantPath, map[string]any{
+		"user":       "ana",
+		"permission": "write",
+		"capabilities": map[string]any{
+			"use_gpu":             true,
+			"edit_files":          false,
+			"allowed_gpu_servers": []string{"gpu-a", "gpu-b"},
+		},
+	}, ownerHdr); r.code != 200 {
+		t.Fatalf("explicit user caps: %d %s", r.code, r.raw)
+	}
+
+	// (a) Changing permission with capabilities key omitted preserves overrides & GPU allowlist.
+	rPreserved := gpuCall(t, app, "POST", grantPath, map[string]any{"user": "ana", "permission": "admin"}, ownerHdr)
+	if rPreserved.code != 200 {
+		t.Fatalf("omitted-caps permission update: %d %s", rPreserved.code, rPreserved.raw)
+	}
+	grantCaps, _ := rPreserved.body["grant"].(map[string]any)["capabilities"].(map[string]any)
+	if grantCaps["use_gpu"] != true || grantCaps["edit_files"] != false || grantCaps["manage_project"] != true {
+		t.Fatalf("HTTP grant response capabilities lost overrides: %v", grantCaps)
+	}
+	capsAfter, _ := app.Org.ProjectCapabilities(ctx, "ana", projectID)
+	if !capsAfter.UseGPU || capsAfter.EditFiles || !capsAfter.ManageProject ||
+		len(capsAfter.AllowedGPUServers) != 2 || capsAfter.AllowedGPUServers[0] != "gpu-a" || capsAfter.AllowedGPUServers[1] != "gpu-b" {
+		t.Fatalf("persisted user caps after omitted-caps update = %+v", capsAfter)
+	}
+
+	// (b) Explicit {} resets overrides back to permission defaults.
+	if r := gpuCall(t, app, "POST", grantPath, map[string]any{
+		"user": "ana", "permission": "write", "capabilities": map[string]any{},
+	}, ownerHdr); r.code != 200 {
+		t.Fatalf("explicit {} reset: %d %s", r.code, r.raw)
+	}
+	capsReset, _ := app.Org.ProjectCapabilities(ctx, "ana", projectID)
+	if capsReset.UseGPU || !capsReset.EditFiles || len(capsReset.AllowedGPUServers) != 0 {
+		t.Fatalf("user caps after explicit {} reset = %+v", capsReset)
+	}
+
+	// --- Team grant via HTTP ---
+	// (d) Brand-new team grant without capabilities defaults to "{}".
+	if r := gpuCall(t, app, "POST", grantPath, map[string]any{"team_id": teamID, "permission": "write"}, ownerHdr); r.code != 200 {
+		t.Fatalf("brand-new team grant: %d %s", r.code, r.raw)
+	}
+	// (c) Explicit team capabilities updates overrides.
+	if r := gpuCall(t, app, "POST", grantPath, map[string]any{
+		"team_id":    teamID,
+		"permission": "write",
+		"capabilities": map[string]any{
+			"use_gpu":             true,
+			"edit_files":          false,
+			"allowed_gpu_servers": []string{"gpu-c"},
+		},
+	}, ownerHdr); r.code != 200 {
+		t.Fatalf("explicit team caps: %d %s", r.code, r.raw)
+	}
+	// (a) Changing team permission with capabilities omitted preserves overrides.
+	if r := gpuCall(t, app, "POST", grantPath, map[string]any{"team_id": teamID, "permission": "read"}, ownerHdr); r.code != 200 {
+		t.Fatalf("omitted-caps team permission update: %d %s", r.code, r.raw)
+	}
+	carlCaps, _ := app.Org.ProjectCapabilities(ctx, "carl", projectID)
+	if !carlCaps.UseGPU || carlCaps.EditFiles || len(carlCaps.AllowedGPUServers) != 1 || carlCaps.AllowedGPUServers[0] != "gpu-c" {
+		t.Fatalf("team member caps after omitted-caps update = %+v", carlCaps)
+	}
+	// (b) Explicit {} resets team overrides.
+	if r := gpuCall(t, app, "POST", grantPath, map[string]any{
+		"team_id": teamID, "permission": "write", "capabilities": map[string]any{},
+	}, ownerHdr); r.code != 200 {
+		t.Fatalf("explicit {} team reset: %d %s", r.code, r.raw)
+	}
+	carlReset, _ := app.Org.ProjectCapabilities(ctx, "carl", projectID)
+	if carlReset.UseGPU || !carlReset.EditFiles || len(carlReset.AllowedGPUServers) != 0 {
+		t.Fatalf("team member caps after explicit {} reset = %+v", carlReset)
+	}
+
+	// Non-admin manager without use_gpu cannot update a member whose preserved grant holds use_gpu.
+	grantUserCaps(t, app, projectID, "ana", "write", map[string]any{"manage_members": true})
+	grantUserCaps(t, app, projectID, "carl", "write", map[string]any{"use_gpu": true, "allowed_gpu_servers": []string{"gpu-a"}})
+	anaHdr := hdrWithProject(sessionCookie(app, "ana"), projectID)
+	if r := gpuCall(t, app, "POST", grantPath, map[string]any{"user": "carl", "permission": "read"}, anaHdr); r.code != 403 || r.errCode() != "GRANT_ABOVE_OWN" {
+		t.Fatalf("manager without use_gpu omitted-caps update: want 403 GRANT_ABOVE_OWN, got %d %s", r.code, r.raw)
+	}
+}

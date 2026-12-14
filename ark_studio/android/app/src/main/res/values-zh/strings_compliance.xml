@@ -14,10 +14,8 @@
     <string name="about_privacy_policy">隐私政策</string>
     <string name="about_terms_of_service">服务协议</string>
     <string name="about_icp_filing">工信部 App 备案号</string>
-    <string name="about_icp_pending">备案办理中</string>
     <string name="about_channel_label">分发渠道</string>
     <string name="about_channel_store">应用商店版</string>
-    <string name="about_channel_direct">直装发行版</string>
 
     <string name="about_data_summary_title">个人信息收集与权限说明</string>
     <string name="about_data_summary_body">• 收集清单：服务器地址、登录用户名与设备会话令牌仅加密保存于本机，用于连接您自托管的 ARK 服务端。\n• 相机权限：仅在您主动扫码配对服务器时调用，不上传或留存影像。\n• 通知权限：可选开启，用于接收任务与消息提醒。\n• 第三方 SDK 清单：未接入任何广告、归因或行为统计 SDK；仅内置 AndroidX 基础库与本地 ZXing 二维码识别组件。</string>

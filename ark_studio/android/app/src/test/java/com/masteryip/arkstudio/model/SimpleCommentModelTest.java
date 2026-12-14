@@ -258,6 +258,9 @@ public class SimpleCommentModelTest {
         assertNotNull(collapsedTarget);
         assertEquals("Target inside collapsed thread", collapsedTarget.body);
         assertEquals(30L, SimpleCommentModel.findRootThreadId(grouped, 34L));
+        assertTrue(SimpleCommentModel.isInResolvedThreads(grouped, 34L));
+        assertTrue(SimpleCommentModel.isInResolvedThreads(grouped, 30L));
+        assertFalse(SimpleCommentModel.isInResolvedThreads(grouped, 12L));
         assertTrue(grouped.resolvedThreads.get(0).shouldCollapseRepliesByDefault());
         assertEquals(4, grouped.resolvedThreads.get(0).visibleReplies(true).size());
 

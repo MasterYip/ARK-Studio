@@ -18,7 +18,6 @@
     <string name="node_relation">从 %1$s 到 %2$s 的关系</string>
     <string name="node_image">附加图片</string>
     <string name="node_uploading">正在上传图片…</string>
-    <string name="node_open_image">查看附图</string>
     <string name="node_empty_relations">暂无关系</string>
     <string name="map_open_details">打开节点</string>
     <string name="map_outgoing">从此节点出发的关系</string>

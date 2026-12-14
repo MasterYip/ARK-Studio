@@ -207,9 +207,9 @@ test("seen body: the list watermark only when every card was shown unfiltered", 
 });
 
 test("badge counts: per card, the dot counts other projects only", () => {
-  assert.deepEqual(reviewBadge({ review_new: 3, review_total: 7 }), { fresh: 3, total: 7 });
-  assert.deepEqual(reviewBadge({}), { fresh: 0, total: 0 });
-  assert.deepEqual(reviewBadge({ review_new: "2", review_total: 1 }), { fresh: 2, total: 2 });
+  assert.deepEqual(reviewBadge({ review_new: 3, review_total: 7 }), { fresh: 3, total: 7, sessionWaiting: 0, sessionError: 0, sessionUnread: 0 });
+  assert.deepEqual(reviewBadge({}), { fresh: 0, total: 0, sessionWaiting: 0, sessionError: 0, sessionUnread: 0 });
+  assert.deepEqual(reviewBadge({ review_new: "2", review_total: 1 }), { fresh: 2, total: 2, sessionWaiting: 0, sessionError: 0, sessionUnread: 0 });
   const projects = [{ id: "a", review_new: 2, review_total: 4 }, { id: "b", review_new: 3, review_total: 3 }, { id: "c" }];
   assert.equal(otherProjectsNew(projects, "a"), 3);
   assert.equal(otherProjectsNew(projects, "b"), 2);

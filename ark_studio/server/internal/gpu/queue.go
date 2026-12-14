@@ -243,8 +243,12 @@ type Queue struct {
 	OnFinished func(job *pyjson.Object, wake Wake) error
 	// onProbe, when attached by Service, feeds queue probe results back into
 	// the shared per-server cache.
-	onProbe  func(results []*pyjson.Object)
-	notifyMu sync.Mutex
+	onProbe   func(results []*pyjson.Object)
+	notifyMu  sync.Mutex
+	leaseMu   sync.Mutex
+	holderID  string
+	leaseFile *os.File
+	leaseTTL  time.Duration
 }
 
 func (q *Queue) backendFor(server *pyjson.Object) Backend {
@@ -290,7 +294,25 @@ const queueDDL = `CREATE TABLE IF NOT EXISTS gpu_jobs (
                 external_id TEXT NOT NULL DEFAULT '',
                 external_state TEXT NOT NULL DEFAULT '',
                 telemetry_level TEXT NOT NULL DEFAULT 'rich',
-                resource_spec_json TEXT NOT NULL DEFAULT '{}')`
+                resource_spec_json TEXT NOT NULL DEFAULT '{}',
+                idempotency_key TEXT NOT NULL DEFAULT '',
+                payload_hash TEXT NOT NULL DEFAULT '',
+                attempt INTEGER NOT NULL DEFAULT 0,
+                dispatch_token TEXT NOT NULL DEFAULT '',
+                pgid INTEGER,
+                cancel_requested_at TEXT,
+                retry_of TEXT NOT NULL DEFAULT '',
+                max_retries INTEGER NOT NULL DEFAULT 0,
+                poll_failures INTEGER NOT NULL DEFAULT 0,
+                last_heartbeat_at TEXT)`
+
+const queueLeasesDDL = `CREATE TABLE IF NOT EXISTS gpu_queue_leases (
+                name TEXT PRIMARY KEY,
+                holder_id TEXT NOT NULL,
+                pid INTEGER NOT NULL,
+                host TEXT NOT NULL,
+                acquired_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL)`
 
 // NewQueue is GpuQueue(config_path, environ=os.environ).
 func NewQueue(configPath string) (*Queue, error) {
@@ -300,7 +322,8 @@ func NewQueue(configPath string) (*Queue, error) {
 		dbPath = configPath + ".queue.sqlite3"
 	}
 	q := &Queue{ConfigPath: configPath, DBPath: pathStr(pyos.ExpandUser(dbPath)),
-		ProbeRunner: RunRemoteAllocation, CommandRunner: RunRemoteCommand}
+		ProbeRunner: RunRemoteAllocation, CommandRunner: RunRemoteCommand,
+		holderID: newHolderID()}
 	if err := q.ensureDB(); err != nil {
 		return nil, err
 	}
@@ -311,14 +334,16 @@ func (q *Queue) ensureDB() error {
 	if err := os.MkdirAll(filepath.Dir(q.DBPath), 0o755); err != nil {
 		return err
 	}
-	db, err := sqlitedb.Open(q.DBPath, sqlitedb.Options{Journal: "DELETE", Readers: 2, BusyTimeoutMS: 15000})
+	db, err := sqlitedb.Open(q.DBPath, sqlitedb.Options{Journal: "WAL", Readers: 2, BusyTimeoutMS: 15000})
 	if err != nil {
 		return err
 	}
 	q.db = db
-	ctx := context.Background()
-	return db.Write(ctx, func(tx sqlitedb.Querier) error {
+	return q.writeImmediate(func(ctx context.Context, tx sqlitedb.Querier) error {
 		if _, err := tx.ExecContext(ctx, queueDDL); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, queueLeasesDDL); err != nil {
 			return err
 		}
 		rows, err := sqlitedb.Query(ctx, tx, "PRAGMA table_info(gpu_jobs)")
@@ -347,10 +372,23 @@ func (q *Queue) ensureDB() error {
 			{"external_id", "TEXT NOT NULL DEFAULT ''"},
 			{"external_state", "TEXT NOT NULL DEFAULT ''"},
 			{"telemetry_level", "TEXT NOT NULL DEFAULT 'rich'"},
-			{"resource_spec_json", "TEXT NOT NULL DEFAULT '{}'"}} {
+			{"resource_spec_json", "TEXT NOT NULL DEFAULT '{}'"},
+			// T-0595: submission idempotency, CAS fencing token, PGID tracking, retry lineage, heartbeats.
+			{"idempotency_key", "TEXT NOT NULL DEFAULT ''"},
+			{"payload_hash", "TEXT NOT NULL DEFAULT ''"},
+			{"attempt", "INTEGER NOT NULL DEFAULT 0"},
+			{"dispatch_token", "TEXT NOT NULL DEFAULT ''"},
+			{"pgid", "INTEGER"},
+			{"cancel_requested_at", "TEXT"},
+			{"retry_of", "TEXT NOT NULL DEFAULT ''"},
+			{"max_retries", "INTEGER NOT NULL DEFAULT 0"},
+			{"poll_failures", "INTEGER NOT NULL DEFAULT 0"},
+			{"last_heartbeat_at", "TEXT"}} {
 			if !existing[col[0]] {
 				if _, err := tx.ExecContext(ctx, "ALTER TABLE gpu_jobs ADD COLUMN "+col[0]+" "+col[1]); err != nil {
-					return err
+					if !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+						return err
+					}
 				}
 			}
 		}
@@ -360,13 +398,15 @@ func (q *Queue) ensureDB() error {
 			"CREATE INDEX IF NOT EXISTS gpu_jobs_project_status ON gpu_jobs(project, status, created_at DESC, id DESC)",
 			"CREATE INDEX IF NOT EXISTS gpu_jobs_project_name ON gpu_jobs(project, job, created_at DESC, id DESC)",
 			"CREATE INDEX IF NOT EXISTS gpu_jobs_group ON gpu_jobs(group_id, created_at)",
+			"CREATE UNIQUE INDEX IF NOT EXISTS gpu_jobs_project_idem_uq ON gpu_jobs(project, idempotency_key) WHERE idempotency_key != ''",
+			"CREATE INDEX IF NOT EXISTS gpu_jobs_retry_of ON gpu_jobs(retry_of) WHERE retry_of != ''",
 		} {
 			if _, err := tx.ExecContext(ctx, ddl); err != nil {
 				return err
 			}
 		}
 		return nil
-	}, nil)
+	})
 }
 
 func (q *Queue) query(sql string, args ...any) ([]sqlitedb.Row, error) {
@@ -380,11 +420,10 @@ func (q *Queue) query(sql string, args ...any) ([]sqlitedb.Row, error) {
 }
 
 func (q *Queue) exec(sql string, args ...any) error {
-	ctx := context.Background()
-	return q.db.Write(ctx, func(tx sqlitedb.Querier) error {
+	return q.writeImmediate(func(ctx context.Context, tx sqlitedb.Querier) error {
 		_, err := tx.ExecContext(ctx, sql, args...)
 		return err
-	}, nil)
+	})
 }
 
 // public is GpuQueue._public.
@@ -416,6 +455,21 @@ func public(row sqlitedb.Row) *pyjson.Object {
 	data.Delete("resource_spec_json")
 	data.Delete("wake") // wake.go: server-side routing, not part of the job
 	data.Delete("notified")
+	data.Delete("payload_hash")
+	data.Delete("dispatch_token")
+	data.Delete("max_retries")
+	data.Delete("poll_failures")
+	data.Delete("last_heartbeat_at")
+	for _, k := range []string{"idempotency_key", "retry_of", "cancel_requested_at"} {
+		if !pyjson.Truthy(data.Value(k)) {
+			data.Delete(k)
+		}
+	}
+	for _, k := range []string{"attempt", "pgid"} {
+		if n, ok := data.Value(k).(int64); !ok || n == 0 {
+			data.Delete(k)
+		}
+	}
 	data.Set("name", orDefault(data, "job", ""))
 	data.Set("log_tail", logTail(pyjson.Str(orDefault(data, "log", "")), 20))
 	if code := data.Value("exit_code"); code != nil && code != int64(0) && !pyjson.Truthy(data.Value("error")) {
@@ -544,6 +598,7 @@ func (q *Queue) Close() {
 		case <-time.After(5 * time.Second):
 		}
 	}
+	q.releaseLease()
 }
 
 func (q *Queue) loop(stop chan struct{}) {

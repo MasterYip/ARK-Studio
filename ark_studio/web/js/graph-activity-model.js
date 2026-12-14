@@ -26,7 +26,33 @@ export const DAY_SLIDER_STEPS = 1000;
 export const ACTIVITY_CURVES = ["exp", "linear", "step"];
 export const ACTIVITY_SOURCES = ["last", "count"];
 export const MIN_OPACITY = { min: 0.08, max: 0.6, step: 0.01 };
-export const ACTIVITY_DEFAULTS = Object.freeze({ on: false, source: "last", min: 0.15, curve: "exp", days: 7, live: true });
+export const DEFAULT_IGNORED_TAG_PREFIXES = "branch, line, area, seq, pin";
+export const ACTIVITY_DEFAULTS = Object.freeze({
+  on: false, source: "last", min: 0.15, curve: "exp", days: 7, live: true,
+  ignoreMetaTags: true, ignoredTagPrefixes: "",
+});
+
+/** Clean a comma-separated list of tag prefixes (lowercase, no trailing ":"). */
+export function normalizeIgnoredTagPrefixes(raw) {
+  if (typeof raw !== "string") return "";
+  const seen = new Set();
+  const out = [];
+  for (const part of raw.slice(0, 240).split(",")) {
+    const clean = part.trim().toLowerCase().replace(/:+$/, "");
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out.join(", ");
+}
+
+/** Query value for GET /api/graph/activity?ignore_tags=... */
+export function activityIgnoreTagsParam(settings) {
+  const s = normalizeActivitySettings(settings);
+  if (!s.ignoreMetaTags) return "0";
+  const list = normalizeIgnoredTagPrefixes(s.ignoredTagPrefixes);
+  return list ? list.replace(/\s+/g, "") : "1";
+}
 
 const DAY_MS = 86400000;
 const KEY = "ark.graphActivity.v1";
@@ -67,6 +93,8 @@ export function normalizeActivitySettings(raw) {
     curve: ACTIVITY_CURVES.includes(v.curve) ? v.curve : d.curve,
     days: v.days === null || v.days === undefined || v.days === "" ? d.days : roundDays(v.days),
     live: typeof v.live === "boolean" ? v.live : d.live,
+    ignoreMetaTags: typeof v.ignoreMetaTags === "boolean" ? v.ignoreMetaTags : d.ignoreMetaTags,
+    ignoredTagPrefixes: typeof v.ignoredTagPrefixes === "string" ? normalizeIgnoredTagPrefixes(v.ignoredTagPrefixes) : d.ignoredTagPrefixes,
   };
 }
 
@@ -97,33 +125,55 @@ export function decayAlpha(age, settings) {
   return s.min + (1 - s.min) * clamp(k, 0, 1);
 }
 
+function parseActivityTimeMs(value) {
+  if (!value) return null;
+  const ms = typeof value === "number" ? value : Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 /** Latest of the server's activity time and the node's own timestamps (ms), or null. */
 export function lastActivityMs(node, serverAt) {
   let best = null;
   for (const value of [serverAt, node?.last_activity_at, node?.updated_at, node?.created_at]) {
-    if (!value) continue;
-    const ms = typeof value === "number" ? value : Date.parse(value);
-    if (Number.isFinite(ms) && (best === null || ms > best)) best = ms;
+    const ms = parseActivityTimeMs(value);
+    if (ms !== null && (best === null || ms > best)) best = ms;
   }
   return best;
 }
 
 /**
+ * Effective activity timestamp (ms).  When `filtered` is true (the server
+ * excluded housekeeping tag-only edits such as branch reorganization), the
+ * server's filtered timestamp is authoritative and is NOT overridden by a
+ * tag-bumped `node.updated_at`; if a node has no substantive activity rows,
+ * fall back to `created_at` before `updated_at`.
+ */
+export function effectiveActivityMs(node, serverAt, filtered = false) {
+  if (!filtered) return lastActivityMs(node, serverAt);
+  const srv = parseActivityTimeMs(serverAt);
+  if (srv !== null) return srv;
+  const created = parseActivityTimeMs(node?.created_at);
+  if (created !== null) return created;
+  return lastActivityMs(node, null);
+}
+
+/**
  * Map id -> opacity for every node.  `data` is the /api/graph/activity
- * reply ({last: {id: iso}, count: {id: n}}) or null.  `live` is a Set of
- * ids (as strings) agents are on right now.
+ * reply ({last: {id: iso}, count: {id: n}, filtered?: bool}) or null.  `live`
+ * is a Set of ids (as strings) agents are on right now.
  */
 export function computeActivityAlphas(nodes, data, settings, now = Date.now(), live = null) {
   const s = normalizeActivitySettings(settings);
   const last = data?.last || {};
   const count = data?.count || {};
+  const filtered = Boolean(data?.filtered);
   const out = new Map();
   let busiest = 0;
   if (s.source === "count") for (const node of nodes || []) busiest = Math.max(busiest, Number(count[node.id]) || 0);
   for (const node of nodes || []) {
     const key = String(node.id);
     if (s.live && live?.has(key)) { out.set(node.id, 1); continue; }
-    const at = lastActivityMs(node, last[key]);
+    const at = effectiveActivityMs(node, last[key], filtered);
     const recency = decayAlpha(at === null ? null : now - at, s);
     if (s.source !== "count") { out.set(node.id, recency); continue; }
     const n = Number(count[key]) || 0;

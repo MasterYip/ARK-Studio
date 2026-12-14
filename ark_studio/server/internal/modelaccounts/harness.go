@@ -9,7 +9,7 @@ package modelaccounts
 //	codex     CODEX_HOME = folder (auth.json)               -c model_providers.* (any variable)
 //	claude    CLAUDE_CONFIG_DIR = folder                    ANTHROPIC_API_KEY / _AUTH_TOKEN, ANTHROPIC_BASE_URL
 //	gemini    GEMINI_CLI_HOME = folder (.gemini/oauth_creds) GEMINI_API_KEY, GOOGLE_GEMINI_BASE_URL
-//	opencode  XDG_DATA_HOME = folder (opencode/auth.json)    one provider variable (ANTHROPIC_API_KEY, ...)
+//	opencode  XDG_DATA_HOME = folder (opencode/auth.json, opencode/opencode.db) one provider variable (ANTHROPIC_API_KEY, ...)
 //	cursor    -                                             CURSOR_API_KEY
 //	dsh       -                                             DEEPSEEK_API_KEY / TENCENTHUB_API_KEY / DSH_API_KEY
 //	antigravity --gemini_dir=folder (antigravity-cli/antigravity-oauth-token)
@@ -109,7 +109,7 @@ var specs = map[string]Spec{
 		KeyTargets: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
 			"DEEPSEEK_API_KEY", "GROQ_API_KEY"},
 		SetupKeys:   []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY"},
-		SignInFiles: []string{"opencode/auth.json"}},
+		SignInFiles: []string{"opencode/auth.json", "opencode/opencode.db", "opencode/opencode.db-wal", "opencode/opencode.db-shm"}},
 	HarnessCursor: {ID: HarnessCursor, KeyTargets: []string{"CURSOR_API_KEY"}, KeyEnvs: []string{"CURSOR_API_KEY"},
 		SetupKeys: []string{"CURSOR_API_KEY"}},
 	HarnessDSH: {ID: HarnessDSH, KeyTargets: []string{"DEEPSEEK_API_KEY", "TENCENTHUB_API_KEY", "DSH_API_KEY"},

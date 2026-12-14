@@ -22,7 +22,7 @@ import { readThemePref, resolveTheme, setDisplayPrefs, systemPrefersDark, writeT
 import { setAppearanceOverrides } from "./appearance-overrides.js";
 import { adoptShortcutPrefs, hasCustomShortcuts, onShortcutsChange, shortcutPrefs } from "./shortcuts.js";
 import { adoptGuidance, guidanceKey, hasGuidanceProgress, onGuidanceChange, readGuidance } from "./guidance-model.js";
-import { onOnboardingChange, syncOnboardingPrefs } from "./onboarding-flow-model.js";
+import { clearDemoPreviewOnSignOut, onOnboardingChange, reconcileFreshAccountStorage, syncOnboardingPrefs } from "./onboarding-flow-model.js"; import { applyUiModeAttr } from "./ui-mode.js";
 import { localLayoutBackend } from "./mind-node-state.js";
 import {
   homeFilterEntry, homeFilterFromPrefs, homeFilterIsDefault, homeFilterMigration, homeFilterParams,
@@ -130,6 +130,7 @@ export function initProfilePrefs(profile) {
   onOnboardingChange((value) => queuePersist({ onboarding: value }));
   onSwitchChange((group, value) => queuePersist({ [group]: value }));
   onSessionSteerModeChange((value) => queuePersist({ session_steer_mode: value }));
+  if (reconcileFreshAccountStorage(browserStorage(), { user: S.session?.user || profile?.username || "local", profile, cacheId: S.session?.cache_id || "", projects: S.projects || [] }).reset) { applyUiModeAttr("simple"); S.filtersVisible = false; S.inspectorPane = false; S.sessionDock = false; }
   adoptSyncedPrefs(prefs);
   if (prefsState.persist) refreshAccountPrefs();
   if (!query.get("lang") && prefs.lang && prefs.lang !== getLang()) {
@@ -422,7 +423,7 @@ export async function switchAccount(username) {
 }
 
 async function signOut({ all = false } = {}) {
-  let next = "";
+  clearDemoPreviewOnSignOut(browserStorage(), currentUsername() || S.session?.user || "local"); let next = "";
   try { next = (await api.logout({ all }))?.user || ""; } catch { /* cookie may already be gone */ }
   try { sessionStorage.removeItem("ark.recentUnits"); } catch { /* storage disabled */ }
   if (next) location.reload();
@@ -581,7 +582,7 @@ function setError(el, text) {
  * Settings -> Personal -> Profile.  Returns [profilePanel, passwordPanel].
  * Everything is staged in a draft and written by the Save button.
  */
-export function renderProfilePanels(ctx) {
+export function renderProfilePanels(ctx, { onPasswordDirtyChange = null } = {}) {
   const state = { profile: null, options: null, draft: null, saving: false };
   const status = h("span", { class: "settings-status" });
   const username = h("code", { class: "profile-username" });
@@ -594,10 +595,6 @@ export function renderProfilePanels(ctx) {
   const langSelect = h("select", { class: "select", "data-profile-field": "lang" },
     h("option", { value: "en" }, t("profile.lang_en")),
     h("option", { value: "zh" }, t("profile.lang_zh")));
-  const themeSelect = h("select", { class: "select", "data-profile-field": "theme", "data-theme-pref": "" },
-    h("option", { value: "system" }, t("profile.theme_system")),
-    h("option", { value: "light" }, t("profile.theme_light")),
-    h("option", { value: "dark" }, t("profile.theme_dark")));
   const nameError = errorLine();
   const bioError = errorLine();
   const emailError = errorLine();
@@ -666,7 +663,6 @@ export function renderProfilePanels(ctx) {
     bioInput.value = p.bio || "";
     emailInput.value = p.email || "";
     langSelect.value = p.prefs?.lang || getLang();
-    themeSelect.value = p.prefs?.theme || themePref();
     state.draft = {
       avatar: p.avatar?.kind === "image"
         ? { kind: "image", url: p.avatar.url, authUrl: userAvatarUrl(p), color: p.avatar.color }
@@ -683,7 +679,7 @@ export function renderProfilePanels(ctx) {
       },
     })));
     const readOnly = Boolean(p.permissions?.read_only);
-    for (const el of [nameInput, bioInput, emailInput, langSelect, themeSelect, uploadBtn, removeBtn, saveBtn]) {
+    for (const el of [nameInput, bioInput, emailInput, langSelect, uploadBtn, removeBtn, saveBtn]) {
       el.disabled = readOnly;
     }
     for (const sw of swatches.children) sw.disabled = readOnly;
@@ -800,7 +796,7 @@ export function renderProfilePanels(ctx) {
       field(t("profile.bio"), bioInput, { error: bioError, counter: bioCount, full: true }),
       field(t("profile.language"), langSelect, { hint: t("profile.prefs_hint") })));
 
-  const passwordPanel = renderPasswordPanel(ctx);
+  const passwordPanel = renderPasswordPanel(ctx, { onDirtyChange: onPasswordDirtyChange });
   const boot = prefsState.profile;
   api.me().then(load).catch((err) => {
     status.replaceChildren(h("span", { class: "pill warn" }, err.message || String(err)));
@@ -818,7 +814,7 @@ export function renderProfilePanels(ctx) {
   return [profilePanel, passwordPanel];
 }
 
-function renderPasswordPanel(ctx) {
+function renderPasswordPanel(ctx, { onDirtyChange = null } = {}) {
   const session = S.session || {};
   const panel = h("section", { class: "panel settings-panel profile-password", "data-password-panel": "1" },
     h("div", { class: "panel-head" }, h("h3", null, t("profile.change_password"))));
@@ -849,7 +845,10 @@ function renderPasswordPanel(ctx) {
     if (confirm.value && next.value !== confirm.value) return t("profile.password_mismatch");
     return "";
   };
-  for (const input of [next, confirm]) input.addEventListener("input", () => setError(error, check()));
+  const syncPasswordDirty = () => onDirtyChange?.(Boolean(current.value || next.value || confirm.value || revokeTokens.checked));
+  current.addEventListener("input", syncPasswordDirty);
+  for (const input of [next, confirm]) input.addEventListener("input", () => { setError(error, check()); syncPasswordDirty(); });
+  revokeTokens.addEventListener("change", syncPasswordDirty);
   button.addEventListener("click", async () => {
     const problem = !current.value || !next.value || !confirm.value ? t("profile.password_required") : check();
     setError(error, problem);
@@ -862,6 +861,7 @@ function renderPasswordPanel(ctx) {
       });
       current.value = next.value = confirm.value = "";
       revokeTokens.checked = false;
+      syncPasswordDirty();
       let message = t("profile.password_changed", {
         n: (data.sessions_revoked || 0) + (data.devices_revoked || 0),
       });

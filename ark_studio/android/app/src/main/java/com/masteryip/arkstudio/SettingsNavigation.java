@@ -40,18 +40,18 @@ final class SettingsNavigation {
     static final String[][] PAGES = {
         {
             "profile",
+            "personalAgents",
             "display",
             "graphs",
             "notifications",
             "input",
-            "plugins",
             "projects",
             "tokens",
             "mobile"
         },
         {"project", "lines", "schedules", "agents", "data", "trash", "members", "resources"},
-        {"admin", "storage", "health", "providers", "gpu", "remoteAccess", "tunnel"},
-        {"app", "browser"}
+        {"admin", "storage", "health", "providers", "gpu", "remoteAccess"},
+        {"app", "browser", "plugins"}
     };
 
     private final WorkspaceSettingsActivity a;
@@ -192,6 +192,10 @@ final class SettingsNavigation {
     static String primaryTabForNav(String page) {
         if (page == null) return "common";
         switch (page) {
+            case "sessionDefaults":
+            case "assistant":
+            case "personalAgentRules":
+                return "personalAgents";
             case "homeFilter":
                 return "display";
             case "othersReviews":
@@ -203,6 +207,7 @@ final class SettingsNavigation {
                 return "lines";
             case "projectAgents":
             case "projectAssistant":
+            case "autoApproval":
             case "projectModelAccounts":
             case "skills":
             case "worktrees":
@@ -210,6 +215,11 @@ final class SettingsNavigation {
             case "archiveProject":
             case "deleteProject":
                 return "data";
+            case "serverTerminal":
+                return "health";
+            case "tunnel":
+                return "remoteAccess";
+            case "localWorker":
             case "notifyPermission":
                 return "browser";
             default:

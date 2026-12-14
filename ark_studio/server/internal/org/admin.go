@@ -748,14 +748,15 @@ func (m *Manager) GrantProject(ctx context.Context, actor, projectID string, bod
 	if err := guard.checkPermission(permission); err != nil {
 		return nil, err
 	}
-	_, capsJSON, err := ValidateCapabilitiesInput(body.Value("capabilities"))
+	capsJSON, explicitCaps, err := ResolveCapabilitiesPatch(body)
 	if err != nil {
 		return nil, err
 	}
-	if err := guard.checkCapabilities(permission, capsJSON); err != nil {
-		return nil, err
+	if explicitCaps {
+		if err := guard.checkCapabilities(permission, capsJSON); err != nil {
+			return nil, err
+		}
 	}
-	effCaps := EffectiveGrantCapabilities(permission, capsJSON).Object()
 	actorID := m.userIDFor(ctx, actor)
 	if pyjson.Truthy(body.Value("team")) || pyjson.Truthy(body.Value("team_id")) {
 		team, ok, err := m.grantTeam(ctx, body)
@@ -770,12 +771,14 @@ func (m *Manager) GrantProject(ctx context.Context, actor, projectID string, bod
 		} else if !has {
 			return nil, orgErr(403, "not an organization member", "ORG_FORBIDDEN")
 		}
-		if err := m.SetTeamGrantWithCapabilities(ctx, projectID, team.Str("id"), permission, capsJSON, actorID); err != nil {
+		finalCaps, err := m.upsertGrant(ctx, "team_grants", "team_id", projectID, team.Str("id"), permission, capsJSON, explicitCaps, guard, actorID)
+		if err != nil {
 			return nil, err
 		}
 		if err := m.Log(ctx, actorID, "project.grant.team", projectID, pyjson.NewObject("team", team.Get("name"), "permission", permission, "via", guard.via())); err != nil {
 			return nil, err
 		}
+		effCaps := EffectiveGrantCapabilities(permission, finalCaps).Object()
 		return pyjson.NewObject("project_id", projectID, "team_id", team.Get("id"), "permission", permission, "team", team.Get("name"), "capabilities", effCaps), nil
 	}
 	user, ok, err := m.grantTarget(ctx, body)
@@ -793,12 +796,14 @@ func (m *Manager) GrantProject(ctx context.Context, actor, projectID string, bod
 	if err := m.checkGrantUser(ctx, guard, actor, user); err != nil {
 		return nil, err
 	}
-	if err := m.SetProjectGrantWithCapabilities(ctx, projectID, user.Str("id"), permission, capsJSON, actorID); err != nil {
+	finalCaps, err := m.upsertGrant(ctx, "project_grants", "user_id", projectID, user.Str("id"), permission, capsJSON, explicitCaps, guard, actorID)
+	if err != nil {
 		return nil, err
 	}
 	if err := m.Log(ctx, actorID, "project.grant.user", projectID, pyjson.NewObject("user", user.Get("username"), "permission", permission, "via", guard.via())); err != nil {
 		return nil, err
 	}
+	effCaps := EffectiveGrantCapabilities(permission, finalCaps).Object()
 	return pyjson.NewObject("project_id", projectID, "user_id", user.Get("id"), "permission", permission, "user", user.Get("username"), "capabilities", effCaps), nil
 }
 

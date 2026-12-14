@@ -267,6 +267,15 @@ public final class SimpleCommentModel {
         return null;
     }
 
+    /** Returns true when {@code commentId} belongs to a resolved thread (so callers auto-expand resolved section). */
+    public static boolean isInResolvedThreads(GroupedComments grouped, long commentId) {
+        if (grouped == null || commentId <= 0) return false;
+        for (CommentThread t : grouped.resolvedThreads) {
+            if (matchesThread(t, commentId)) return true;
+        }
+        return false;
+    }
+
     private static CommentNode findInThread(CommentThread thread, long commentId) {
         if (thread == null) return null;
         if (thread.root.id == commentId) return thread.root;

@@ -22,6 +22,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.core.graphics.ColorUtils;
@@ -36,6 +37,7 @@ import com.masteryip.arkstudio.ui.Ui;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.json.JSONArray;
 
 /**
  * Zhihu-style threaded comments renderer, sort toggle, comment media strip, and long-press
@@ -57,10 +59,32 @@ final class SimpleDetailCommentsSection {
         SimpleCommentModel.CommentNode target =
                 SimpleCommentModel.findCommentNode(grouped, targetCommentId);
         if (target == null) return;
+        if (SimpleCommentModel.isInResolvedThreads(grouped, targetCommentId)) {
+            host.showResolvedComments = true;
+        }
         long rootId = SimpleCommentModel.findRootThreadId(grouped, targetCommentId);
         if (rootId > 0) host.expandedReplyThreads.add(rootId);
         if (target.isLong) host.expandedLongComments.add(target.id);
         host.highlightedCommentId = targetCommentId;
+    }
+
+    /** Reveals, expands (including resolved threads), and scrolls to {@code targetCommentId} in {@link NodeActivity}. */
+    static void revealTargetCommentInNode(NodeActivity host, long targetCommentId) {
+        if (host == null || targetCommentId <= 0 || host.unit == null) return;
+        JSONArray raw = host.unit.optJSONArray("comments");
+        if (raw != null) {
+            SimpleCommentModel.GroupedComments g = SimpleCommentModel.group(raw, host.commentSortMode);
+            SimpleCommentModel.CommentNode t = SimpleCommentModel.findCommentNode(g, targetCommentId);
+            if (t != null) {
+                if (SimpleCommentModel.isInResolvedThreads(g, targetCommentId)) host.showResolvedComments = true;
+                long rootId = SimpleCommentModel.findRootThreadId(g, targetCommentId);
+                if (rootId > 0) host.expandedReplyThreads.add(rootId);
+                if (t.isLong) host.expandedLongComments.add(t.id);
+                host.highlightedCommentId = targetCommentId;
+            }
+        }
+        host.openDrawer(0);
+        scrollDrawerToComment(host, host.drawerScroll, host.drawerBody, targetCommentId);
     }
 
     /**
@@ -68,24 +92,23 @@ final class SimpleDetailCommentsSection {
      * {@code targetCommentId} (retried once after the 220ms drawer entrance animation finishes).
      */
     static void scrollDrawerToComment(SimpleFeedDetailActivity host, long targetCommentId) {
-        if (host == null || targetCommentId <= 0
-                || host.drawerScroll == null || host.drawerBody == null) {
-            return;
-        }
+        scrollDrawerToComment(host, host == null ? null : host.drawerScroll,
+                host == null ? null : host.drawerBody, targetCommentId);
+    }
+
+    static void scrollDrawerToComment(BaseActivity host, ScrollView drawerScroll,
+                                      LinearLayout drawerBody, long targetCommentId) {
+        if (host == null || targetCommentId <= 0 || drawerScroll == null || drawerBody == null) return;
         final String tag = COMMENT_ROW_TAG_PREFIX + targetCommentId;
         Runnable doScroll = () -> {
-            if (host.isFinishing() || host.isDestroyed()
-                    || host.drawerScroll == null || host.drawerBody == null) {
-                return;
-            }
-            View targetView = findTaggedView(host.drawerBody, tag);
+            if (host.isFinishing() || host.isDestroyed() || drawerScroll == null || drawerBody == null) return;
+            View targetView = findTaggedView(drawerBody, tag);
             if (targetView == null) return;
-            int offsetY = computeOffsetInsideAncestor(targetView, host.drawerBody);
-            int scrollY = Math.max(0, offsetY - Ui.dp(host, 24));
-            host.drawerScroll.smoothScrollTo(0, scrollY);
+            int offsetY = computeOffsetInsideAncestor(targetView, drawerBody);
+            drawerScroll.smoothScrollTo(0, Math.max(0, offsetY - Ui.dp(host, 24)));
         };
-        host.drawerBody.post(doScroll);
-        host.drawerBody.postDelayed(doScroll, 260L);
+        drawerBody.post(doScroll);
+        drawerBody.postDelayed(doScroll, 260L);
     }
 
     /**
@@ -102,7 +125,10 @@ final class SimpleDetailCommentsSection {
             SimpleCommentModel.CommentNode target =
                     SimpleCommentModel.findCommentNode(grouped, targetCommentId);
             if (target != null) {
-                long rootId = SimpleCommentModel.findRootThreadId(grouped, targetCommentId);
+                if (SimpleCommentModel.isInResolvedThreads(grouped, targetCommentId)) {
+            host.showResolvedComments = true;
+        }
+        long rootId = SimpleCommentModel.findRootThreadId(grouped, targetCommentId);
                 String author = target.authorName.isEmpty()
                         ? host.getString(target.isAgent ? R.string.ni_comment_agent : R.string.oe_unassigned)
                         : target.authorName;
@@ -137,8 +163,7 @@ final class SimpleDetailCommentsSection {
         return y;
     }
 
-    private static void applyFocusHighlight(
-            SimpleFeedDetailActivity host, View row, long commentId) {
+    static void applyFocusHighlight(BaseActivity host, View row, long commentId) {
         int accent = ZhihuReviewCardView.zhihuBlue(host);
         int maxFillAlpha = Ui.isDark(host) ? 64 : 36;
         int maxStrokeAlpha = Ui.isDark(host) ? 155 : 115;
@@ -155,16 +180,17 @@ final class SimpleDetailCommentsSection {
         fade.addUpdateListener(anim -> {
             float frac = (Float) anim.getAnimatedValue();
             overlay.setColor(ColorUtils.setAlphaComponent(accent, Math.round(maxFillAlpha * frac)));
-            overlay.setStroke(strokePx,
-                    ColorUtils.setAlphaComponent(accent, Math.round(maxStrokeAlpha * frac)));
+            overlay.setStroke(strokePx, ColorUtils.setAlphaComponent(accent, Math.round(maxStrokeAlpha * frac)));
             row.invalidate();
         });
         fade.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
                 row.setForeground(null);
-                if (host.highlightedCommentId == commentId) {
-                    host.highlightedCommentId = -1L;
+                if (host instanceof SimpleFeedDetailActivity && ((SimpleFeedDetailActivity) host).highlightedCommentId == commentId) {
+                    ((SimpleFeedDetailActivity) host).highlightedCommentId = -1L;
+                } else if (host instanceof NodeActivity && ((NodeActivity) host).highlightedCommentId == commentId) {
+                    ((NodeActivity) host).highlightedCommentId = -1L;
                 }
             }
         });
@@ -245,7 +271,7 @@ final class SimpleDetailCommentsSection {
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(Ui.dp(host, 10), Ui.dp(host, 3.5f), Ui.dp(host, 10), Ui.dp(host, 3.5f));
         btn.setBackground(active ? Ui.rounded(ZhihuReviewCardView.zhihuSurface(host), 0, host, 999) : null);
-        Ui.clickable(btn, v -> onTap.run());
+        Ui.clickable(btn, com.masteryip.arkstudio.ui.Async.click(onTap));
         return btn;
     }
 
@@ -363,7 +389,7 @@ final class SimpleDetailCommentsSection {
                 folded.setMaxLines(8);
                 folded.setEllipsize(TextUtils.TruncateAt.END);
                 folded.setLineSpacing(Ui.dp(host, 3), 1f);
-                if (openReply != null) Ui.clickable(folded, v -> openReply.run());
+                if (openReply != null) Ui.clickable(folded, com.masteryip.arkstudio.ui.Async.click(openReply));
                 ActionSheet.bindLongPress(folded, openActionSheet);
                 col.addView(folded, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 4, 0, 2));
 
@@ -409,7 +435,7 @@ final class SimpleDetailCommentsSection {
             TextView replyBtn = Ui.mediumLabel(host, host.getString(R.string.simple_comment_reply),
                     12f, ZhihuReviewCardView.zhihuMuted(host));
             replyBtn.setPadding(Ui.dp(host, 2), Ui.dp(host, 3), Ui.dp(host, 12), Ui.dp(host, 3));
-            Ui.clickable(replyBtn, v -> openReply.run());
+            Ui.clickable(replyBtn, com.masteryip.arkstudio.ui.Async.click(openReply));
             actions.addView(replyBtn);
 
             if (!isNested && !node.isAgent) {
@@ -424,7 +450,7 @@ final class SimpleDetailCommentsSection {
         col.addView(actions, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 4, 0, 0));
 
         row.addView(col, Ui.lp(0, Ui.WRAP, 1));
-        if (openReply != null) Ui.clickable(row, v -> openReply.run());
+        if (openReply != null) Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(openReply));
         ActionSheet.bindLongPress(row, openActionSheet);
         if (node.id > 0 && node.id == host.highlightedCommentId) {
             applyFocusHighlight(host, row, node.id);
@@ -441,7 +467,7 @@ final class SimpleDetailCommentsSection {
                     && ((Spanned) cs).getSpans(0, cs.length(), ClickableSpan.class).length > 0;
             if (!hasClickableLinks) {
                 tv.setMovementMethod(null);
-                if (onTap != null) Ui.clickable(tv, v -> onTap.run());
+                if (onTap != null) Ui.clickable(tv, com.masteryip.arkstudio.ui.Async.click(onTap));
             } else {
                 tv.setMovementMethod(LinkMovementMethod.getInstance());
                 tv.setLinksClickable(true);

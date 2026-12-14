@@ -54,8 +54,9 @@ func (c *reqCtx) projectCaps() org.Capabilities {
 	return c.projectCapsFor(p.ID())
 }
 
-// projectCapsFor returns the caller's effective capabilities on projectID.
-func (c *reqCtx) projectCapsFor(projectID string) org.Capabilities {
+// rawProjectCapsFor resolves the underlying account's project capabilities
+// before applying mobile/token management-capability clamps.
+func (c *reqCtx) rawProjectCapsFor(projectID string) org.Capabilities {
 	if c.app.Auth() == nil {
 		return org.AllCapabilities()
 	}
@@ -72,23 +73,26 @@ func (c *reqCtx) projectCapsFor(projectID string) org.Capabilities {
 	if user == "" || projectID == "" {
 		return org.NoneCapabilities()
 	}
-	var caps org.Capabilities
 	if projectID == demoID {
 		role, ok, err := c.app.Org.RoleFor(c.ctx, user)
 		if err != nil || !ok || role == "viewer" {
-			caps = org.NoneCapabilities()
-		} else if org.RoleRank[role] >= org.RoleRank["admin"] {
-			caps = org.AllCapabilities()
-		} else {
-			caps = org.DefaultCapabilities("write")
-		}
-	} else {
-		got, err := c.app.Org.ProjectCapabilities(c.ctx, user, projectID)
-		if err != nil {
 			return org.NoneCapabilities()
 		}
-		caps = got
+		if org.RoleRank[role] >= org.RoleRank["admin"] {
+			return org.AllCapabilities()
+		}
+		return org.DefaultCapabilities("write")
 	}
+	got, err := c.app.Org.ProjectCapabilities(c.ctx, user, projectID)
+	if err != nil {
+		return org.NoneCapabilities()
+	}
+	return got
+}
+
+// projectCapsFor returns the caller's effective capabilities on projectID.
+func (c *reqCtx) projectCapsFor(projectID string) org.Capabilities {
+	caps := c.rawProjectCapsFor(projectID)
 	// A write-scoped personal agent token or paired mobile device (D-0366)
 	// cannot perform project/member management capabilities.
 	if (c.token != nil && c.tokenBelow("admin")) || c.mobileSession != nil {
@@ -96,6 +100,34 @@ func (c *reqCtx) projectCapsFor(projectID string) org.Capabilities {
 		caps.ManageMembers = false
 	}
 	return caps
+}
+
+// autoApprovalConfigCapsFor resolves capabilities specifically for
+// GET/PATCH /api/auto-approval/config (D-0431 Option A): non-read-only mobile
+// sessions keep their underlying account's manage_project capability on this
+// route only, while read_only phones, write-scoped agent tokens, and all other
+// D-0366 management routes remain strictly unchanged.
+func (c *reqCtx) autoApprovalConfigCapsFor(projectID string) org.Capabilities {
+	caps := c.rawProjectCapsFor(projectID)
+	if c.token != nil && c.tokenBelow("admin") {
+		caps.ManageProject = false
+		caps.ManageMembers = false
+	} else if c.mobileSession != nil {
+		caps.ManageMembers = false
+	}
+	return caps
+}
+
+// requireAutoApprovalConfigEdit enforces manage_project for /api/auto-approval/config
+// under D-0431 Option A.
+func (c *reqCtx) requireAutoApprovalConfigEdit(p *project.Project) error {
+	if c.app.Auth() == nil {
+		return nil
+	}
+	if p == nil || !c.autoApprovalConfigCapsFor(p.ID()).Has(org.CapManageProject) {
+		return apiErr(403, capabilityDeniedMessage(org.CapManageProject), codeCapabilityForbidden)
+	}
+	return nil
 }
 
 // projectCapsForSession resolves project_capabilities for /api/auth/session,

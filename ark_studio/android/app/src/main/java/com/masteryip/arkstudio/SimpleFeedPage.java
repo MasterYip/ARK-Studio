@@ -171,6 +171,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
     private ParsedFeed pendingSyncFeed;
     private LinearLayout syncBannerBar;
     private TextView syncBannerLabel;
+    private final AutoApprovalUi.FeedController autoApproval = new AutoApprovalUi.FeedController(a, () -> load(true));
 
     SimpleFeedPage(ShellActivity activity) {
         super(activity);
@@ -256,6 +257,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
             }
             if (hasMutation) load(true);
         }
+        autoApproval.onShow(allItems, dynamicBody);
         super.show();
     }
 
@@ -482,6 +484,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
             dynamicBody.setTranslationX(0f);
             dynamicBody.setAlpha(1f);
         }
+        autoApproval.stop();
     }
 
     @Override
@@ -509,6 +512,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
         pendingSyncFeed = null;
         renderedCardHandles.clear();
         knownItemFingerprints.clear();
+        autoApproval.clear();
         hideSyncBanner();
     }
 
@@ -715,6 +719,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
                 handledCount++;
             }
         }
+        autoApproval.refresh(freshItems, dynamicBody);
 
         // 3. Auto-apply at top or on Home resume; otherwise offer non-intrusive refresh pill
         List<SimpleFeedModel.FeedItem> freshVisible = allProjectsHidden
@@ -1558,6 +1563,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
             dynamicBody.addView(footer, Ui.lp(Ui.MATCH, Ui.WRAP));
             feedLoadMoreFooter = footer;
         }
+        autoApproval.onPageRendered(dynamicBody, pagedVisible);
     }
 
     private void appendHotRange(List<SimpleFeedModel.FeedItem> visible, int start, int end,
@@ -1730,11 +1736,14 @@ final class SimpleFeedPage extends ShellActivity.Page {
         int onUnread = Ui.semOnUnread(a);
         int seenBg = Ui.semSeenBg(a);
         int seenFg = Ui.semSeen(a);
+        String allLabel = (badges.length > 0 && badges[0] != null) ? badges[0].label : "";
         for (int i = 0; i < CHANNELS.length; i++) {
             TextView pill = channelBadges[i];
             if (pill == null) continue;
             com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge b = i < badges.length ? badges[i] : null;
-            if (b == null || b.state == com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge.State.NONE) {
+            boolean dupHot = SimpleFeedModel.FILTER_HOT.equals(CHANNELS[i])
+                    && b != null && !allLabel.isEmpty() && allLabel.equals(b.label);
+            if (b == null || dupHot || b.state == com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge.State.NONE) {
                 Ui.styleBadgePill(pill, "", 0, onUnread);
             } else if (b.state == com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge.State.NEW) {
                 Ui.styleBadgePill(pill, b.label, unreadBg, onUnread);
@@ -1900,7 +1909,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
                 org.json.JSONArray ids = new org.json.JSONArray().put(sid);
                 return scoped.post("/api/agent-sessions/notices",
                         new JSONObject().put("seen", ids));
-            }, ok -> BadgeStore.get().invalidate(), err -> {});
+            }, ok -> BadgeStore.get().invalidate(), Async.ignoreErr());
             return;
         }
         final List<String> keys = SimpleFeedCache.collectSeenKeys(item);
@@ -1915,7 +1924,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
             JSONObject body = new JSONObject().put("items", itemsArr);
             if (openedArr.length() > 0) body.put("opened", openedArr);
             return scoped.post("/api/needs/seen", body);
-        }, ok -> BadgeStore.get().invalidate(), err -> {});
+        }, ok -> BadgeStore.get().invalidate(), Async.ignoreErr());
     }
 
     /**
@@ -2000,13 +2009,8 @@ final class SimpleFeedPage extends ShellActivity.Page {
             }
             return new String[]{foundId, foundTitle};
         }, result -> {
-            String foundId = result[0];
-            String foundTitle = result[1];
-            if (!foundId.isEmpty()) {
-                a.startActivity(RunActivity.intent(a, foundId, foundTitle, targetProj));
-            } else {
-                a.startActivity(new Intent(a, AssistantActivity.class));
-            }
+            if (!result[0].isEmpty()) a.startActivity(RunActivity.intent(a, result[0], result[1], targetProj));
+            else a.startActivity(new Intent(a, AssistantActivity.class));
         }, err -> {
             if (err.isSignedOut()) a.signedOut();
             else a.startActivity(new Intent(a, AssistantActivity.class));

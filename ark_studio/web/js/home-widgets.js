@@ -21,6 +21,10 @@ import {
 } from "./widgets/widget-shared.js";
 import { renderAgentsWidget } from "./widgets/widget-agents.js";
 import { renderDevicesWidget, renderGpuWidget } from "./widgets/widget-gpu-devices.js";
+import {
+  applyTokenSeriesToPulse, fetchTokenSeriesWindow, getCachedTokenSeries,
+  resolveTokenSeriesScope, scheduleTokenSeriesPrefetch, seedTokenSeries,
+} from "./token-series-store.js";
 
 export {
   CURVE_SMOOTH_CHANGED, DEVICE_ALIASES_CHANGED, PULSE_WINDOW_CHANGED,
@@ -47,6 +51,7 @@ export function runtimeCommandPanel(ctx, {
   onOpenMap = null,
   onLaunchSession = null,
   onRefreshPulse = null,
+  onTokenSeriesUpdated = null,
 } = {}) {
   const normFallback = {
     review: ov?.kpis?.review?.now,
@@ -54,6 +59,7 @@ export function runtimeCommandPanel(ctx, {
     overdue: ov?.kpis?.overdue?.now,
   };
   let pulse = normalizePulse(rawPulse, normFallback);
+  const tsScope = resolveTokenSeriesScope(projectId, ctx);
   const key = storageKey(ctx, projectId, compact);
   const storage = typeof localStorage !== "undefined" ? localStorage : null;
   let variants = loadWidgetVariants(storage, key);
@@ -104,12 +110,29 @@ export function runtimeCommandPanel(ctx, {
     dataset: { health: pulse.health, layout },
   });
 
-  const refreshPulseFallback = async (targetWindow, seq) => {
+  const applyWindowTokenSeries = (tokenSeries, cleanWin) => {
+    pulse = normalizePulse(applyTokenSeriesToPulse(pulse, tokenSeries), normFallback);
+    pendingWindow = null;
+    if (root.isConnected !== false) render();
+    onTokenSeriesUpdated?.(tokenSeries, cleanWin, pulse);
+    scheduleTokenSeriesPrefetch(tsScope, { exclude: cleanWin });
+  };
+
+  const refreshPulseFallback = async (targetWindow, seq, { fresh = false } = {}) => {
     const win = normalizeCurveWindow(targetWindow || curveWindow);
     try {
+      if (!fresh && tsScope.scopeKey) {
+        const fast = await fetchTokenSeriesWindow(tsScope, win);
+        if (seq !== refreshSeq) return;
+        if (fast.supported && fast.tokenSeries) {
+          applyWindowTokenSeries(fast.tokenSeries, win);
+          return;
+        }
+      }
       const isUnified = String(projectId || "").startsWith("unified:");
       if (isUnified || compact) {
-        const board = await serverJSON(`/api/me/board?fresh=1&pulse_window=${encodeURIComponent(win)}`);
+        const freshParam = fresh ? "fresh=1&" : "";
+        const board = await serverJSON(`/api/me/board?${freshParam}pulse_window=${encodeURIComponent(win)}`);
         if (seq !== refreshSeq) return;
         const projs = Array.isArray(board?.projects) ? board.projects : [];
         if (compact && projectId) {
@@ -120,15 +143,16 @@ export function runtimeCommandPanel(ctx, {
             return;
           }
         }
-        if (isUnified && projs.length) {
+        if (isUnified && (projs.length || board?.token_series)) {
           const scope = String(projectId).slice("unified:".length);
           const wanted = scope && scope !== "all" ? new Set(scope.split(",").filter(Boolean)) : null;
           const scoped = wanted ? projs.filter((p) => wanted.has(p.id)) : projs;
           const pulsed = scoped.filter((p) => p?.pulse);
-          if (pulsed.length) {
+          const topTS = !wanted ? (board?.token_series || null) : null;
+          if (pulsed.length || topTS) {
             const bm = await import("./board-model.js");
             if (seq !== refreshSeq) return;
-            const agg = bm.aggregateRuntimePulse(pulsed);
+            const agg = bm.aggregateRuntimePulse(pulsed, { tokenSeries: topTS });
             if (agg) {
               pulse = normalizePulse(agg, normFallback);
               render();
@@ -153,10 +177,13 @@ export function runtimeCommandPanel(ctx, {
     const seq = ++refreshSeq;
     try {
       if (typeof onRefreshPulse === "function") {
-        await onRefreshPulse(fresh ? { window: win, fresh: true } : { window: win });
+        const res = await onRefreshPulse(fresh ? { window: win, fresh: true } : { window: win });
+        if (seq === refreshSeq && res?.tokenSeries) {
+          applyWindowTokenSeries(res.tokenSeries, win);
+        }
         return;
       }
-      await refreshPulseFallback(win, seq);
+      await refreshPulseFallback(win, seq, { fresh });
     } finally {
       if (seq === refreshSeq && pendingWindow === win) {
         pendingWindow = null;
@@ -168,12 +195,24 @@ export function runtimeCommandPanel(ctx, {
   const selectCurveWindow = (nextWin) => {
     const clean = setCurveWindow(nextWin);
     curveWindow = clean;
+    const cached = showMonitors && tsScope.scopeKey ? getCachedTokenSeries(tsScope, clean) : null;
+    if (cached) {
+      applyWindowTokenSeries(cached, clean);
+      try {
+        window.dispatchEvent?.(new CustomEvent(PULSE_WINDOW_CHANGED, {
+          detail: { window: clean, handledInPlace: true, scopeKey: tsScope.scopeKey, tokenSeries: cached },
+        }));
+      } catch { /* headless */ }
+      return;
+    }
     pendingWindow = clean;
     render();
     try {
-      window.dispatchEvent?.(new CustomEvent(PULSE_WINDOW_CHANGED, { detail: { window: clean } }));
+      window.dispatchEvent?.(new CustomEvent(PULSE_WINDOW_CHANGED, {
+        detail: { window: clean, handledInPlace: true, scopeKey: tsScope.scopeKey },
+      }));
     } catch { /* headless */ }
-    triggerRefresh(clean, { fresh: true });
+    triggerRefresh(clean, { fresh: false });
   };
 
   const switchCurveGroup = (nextGroup) => {
@@ -256,7 +295,7 @@ export function runtimeCommandPanel(ctx, {
         onSelectGpuFilter: selectGpuFilter,
         onOpenGpu, onOpenUnit,
         onSwitchVariant: (v) => switchVariant("gpu", v),
-        onRefresh: () => triggerRefresh(),
+        onRefresh: () => triggerRefresh(null, { fresh: true }),
       });
     }
     if (deckState.tab === "devices" && showDevices) {
@@ -268,7 +307,7 @@ export function runtimeCommandPanel(ctx, {
         onRestoreDevice: handleRestoreDevice,
         onOpenDevices, onOpenDeviceSettings,
         onSwitchVariant: (v) => switchVariant("devices", v),
-        onRefresh: () => triggerRefresh(),
+        onRefresh: () => triggerRefresh(null, { fresh: true }),
       });
     }
     return renderAgentsWidget(pulse, variants.agents, {
@@ -388,14 +427,14 @@ export function runtimeCommandPanel(ctx, {
             onSwitchCurveGroup: switchCurveGroup,
             onOpenSession, onOpenSessions, onOpenUnit, onLaunchSession,
             onSwitchVariant: (v) => switchVariant("agents", v),
-            onRefresh: () => triggerRefresh(),
+            onRefresh: () => triggerRefresh(null, { fresh: true }),
           }),
           renderGpuWidget(pulse, variants.gpu, {
             ctx, compact, gpuFilter,
             onSelectGpuFilter: selectGpuFilter,
             onOpenGpu, onOpenUnit,
             onSwitchVariant: (v) => switchVariant("gpu", v),
-            onRefresh: () => triggerRefresh(),
+            onRefresh: () => triggerRefresh(null, { fresh: true }),
           }),
           showDevices ? renderDevicesWidget(pulse, variants.devices, {
             ctx, compact, deviceAliases, hideOffline: hideOfflineDevices,
@@ -404,7 +443,7 @@ export function runtimeCommandPanel(ctx, {
             onRestoreDevice: handleRestoreDevice,
             onOpenDevices, onOpenDeviceSettings,
             onSwitchVariant: (v) => switchVariant("devices", v),
-            onRefresh: () => triggerRefresh(),
+            onRefresh: () => triggerRefresh(null, { fresh: true }),
           }) : null));
       }
     }
@@ -457,6 +496,19 @@ export function runtimeCommandPanel(ctx, {
       const next = normalizeCurveWindow(e?.detail?.window || loadCurveWindow(storage));
       if (next === curveWindow) return;
       curveWindow = next;
+      if (showMonitors && tsScope.scopeKey) {
+        const cached = getCachedTokenSeries(tsScope, next);
+        if (cached) {
+          applyWindowTokenSeries(cached, next);
+          return;
+        }
+        if (e?.detail?.handledInPlace && e?.detail?.scopeKey !== tsScope.scopeKey) {
+          pendingWindow = next;
+          render();
+          triggerRefresh(next, { fresh: false });
+          return;
+        }
+      }
       render();
     };
     window.addEventListener(PULSE_WINDOW_CHANGED, onWindowSync);
@@ -502,16 +554,28 @@ export function runtimeCommandPanel(ctx, {
     }
   }
 
+  if (showMonitors && tsScope.scopeKey && (pulse.token_series?.buckets?.length || pulse.token_series?.sessions?.length)) {
+    seedTokenSeries(tsScope, pulse.token_series);
+  }
+
   render();
 
   // If mounted on MyBoard without a custom onRefreshPulse and the persisted curve window
-  // differs from the initial server payload (default 1h), fetch the matching window once.
-  if (showMonitors && !onRefreshPulse && typeof fetch === "function") {
+  // differs from the initial server payload (default 1h), fetch the matching window once;
+  // otherwise schedule idle multi-window prefetch so switching windows is 0ms.
+  if (showMonitors && typeof fetch === "function") {
     const payloadWin = normalizeCurveWindow(pulse.token_series?.window_label || "1h");
-    if (curveWindow !== payloadWin) {
-      pendingWindow = curveWindow;
-      render();
-      triggerRefresh(curveWindow, { fresh: true });
+    if (!onRefreshPulse && curveWindow !== payloadWin) {
+      const cached = tsScope.scopeKey ? getCachedTokenSeries(tsScope, curveWindow) : null;
+      if (cached) {
+        applyWindowTokenSeries(cached, curveWindow);
+      } else {
+        pendingWindow = curveWindow;
+        render();
+        triggerRefresh(curveWindow, { fresh: false });
+      }
+    } else if (tsScope.scopeKey) {
+      scheduleTokenSeriesPrefetch(tsScope, { exclude: curveWindow });
     }
   }
 

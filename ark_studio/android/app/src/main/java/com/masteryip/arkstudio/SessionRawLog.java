@@ -118,7 +118,7 @@ final class SessionRawLog {
 
     private void button(LinearLayout row, int title, Runnable action) {
         Button b = Ui.button(a,a.getString(title),false,false);
-        b.setOnClickListener(v -> action.run());
+        b.setOnClickListener(Async.click(action));
         row.addView(b);
     }
     private Button streamButton(LinearLayout row, String name) {

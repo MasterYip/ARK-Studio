@@ -4,7 +4,7 @@
 
     <!-- Servers and sign-in -->
     <string name="servers_heading">Servers</string>
-    <string name="servers_subtitle">Sign in to an ARK server on your network or the internet.</string>
+    <string name="servers_subtitle">Connect to a LAN or cloud ARK server.</string>
     <string name="no_servers_title">No servers yet</string>
     <string name="no_servers_body">Scan the pairing QR from ARK Settings → Mobile on your computer, or sign in with your ARK account.</string>
     <string name="sign_in_scan">Scan pairing QR</string>
@@ -28,7 +28,7 @@
     <string name="delete_server_title">Remove server?</string>
     <string name="delete_server_message">Remove %1$s from this phone? Its device session is revoked when the server is reachable.</string>
     <string name="server_url_label">Server URL</string>
-    <string name="url_hint">https://ark.example.net or http://192.168.1.20:8890</string>
+    <string name="url_hint">https://ark.example.net or LAN IP:port</string>
     <string name="username">Username</string>
     <string name="password">Password</string>
     <string name="read_only_device">Read-only on this phone</string>
@@ -92,11 +92,9 @@
 
     <!-- Home -->
     <string name="switch_project">Switch</string>
-    <string name="only_one_project">This account has one project.</string>
     <string name="switched_project">Switched to %1$s</string>
     <string name="setup_status">Project setup</string>
     <string name="setup_hint">Open project setup</string>
-    <string name="count_units">Units</string>
     <string name="count_open_tasks">Open tasks</string>
     <string name="count_ideas">Ideas</string>
     <string name="count_overdue">Overdue</string>
@@ -116,7 +114,6 @@
     <string name="status_quiet">Quiet</string>
     <string name="status_archived">Archived</string>
     <string name="column_empty">No tasks in %1$s.</string>
-    <string name="open_board_web">Open the full board in the web app</string>
     <string name="task">Task</string>
     <string name="change_status">Change status</string>
     <string name="status_changed">Moved to %1$s</string>
@@ -126,7 +123,6 @@
     <string name="note_explainer">Notes are saved as a note unit linked to this task.</string>
 
     <!-- Node -->
-    <string name="open_in_web">Editor</string>
     <string name="body">Body</string>
     <string name="empty_body">No body.</string>
     <string name="rich_body">Diagrams, math or HTML</string>
@@ -139,13 +135,11 @@
     <string name="starts">Starts %1$s</string>
     <string name="due">Due %1$s</string>
     <string name="updated">Updated %1$s</string>
-    <string name="open_externally">Open</string>
     <string name="video_failed">This video can\'t be played here. Use Open to try another app.</string>
 
     <!-- Runs -->
     <string name="runs_summary">%1$d active · %2$d total</string>
     <string name="no_runs">No agent runs yet.</string>
-    <string name="open_runs_web">Open Runs in the web app</string>
     <string name="approvals_pending">%1$d approval(s) waiting</string>
     <string name="run_running">Running</string>
     <string name="run_idle">Idle</string>
@@ -160,8 +154,6 @@
     <string name="stopping">Stopping…</string>
     <string name="web_short">Web</string>
     <string name="composer_hint">Message the agent…</string>
-    <string name="composer_steer">Running — your message is delivered as a steer.</string>
-    <string name="composer_continue">Stopped — sending continues the run with one more turn.</string>
     <string name="send">Send</string>
     <string name="steer">Steer</string>
     <string name="continue_run">Continue</string>
@@ -181,10 +173,8 @@
     <string name="gpu_queue">Queue</string>
     <string name="gpu_queue_empty">The queue is empty.</string>
     <string name="gpu_read_only_note">Read-only on phones: submit and cancel jobs from the desktop or a task agent.</string>
-    <string name="open_gpu_web">Open GPU in the web app</string>
     <string name="gpu_online">ONLINE</string>
     <string name="gpu_offline">OFFLINE</string>
-    <string name="gpu_yours">%1$d job(s)</string>
     <string name="gpu_util">Util %1$s</string>
     <string name="gpu_owned">ours %1$s</string>
     <string name="gpu_owned_est">ours ≈%1$s</string>
@@ -192,7 +182,6 @@
 
     <!-- More -->
     <string name="project_line">Project: %1$s</string>
-    <string name="web_workspaces">Open in web app</string>
     <string name="web_map">Map graph</string>
     <string name="web_editor">Editor</string>
     <string name="web_ideas">Research · Ideas</string>
@@ -240,7 +229,6 @@
     <string name="notify_ch_session_done_desc">Your agent sessions that finished a turn and wait for your reply</string>
     <string name="notify_session_done">Waiting for reply</string>
     <string name="notify_session_error">Stopped with error</string>
-    <string name="notify_session_error_reason">%1$s: %2$s</string>
     <string name="notify_tag_review">Review</string>
     <string name="notify_tag_review_group">Group</string>
     <string name="notify_tag_decision">Decision</string>
@@ -257,8 +245,6 @@
     <string name="notify_kind_approval">Approval requested</string>
     <string name="notify_kind_session_error">Session error</string>
     <string name="notify_kind_session_done">Finished sessions</string>
-    <string name="notify_item_title">%1$s · %2$s</string>
-    <string name="notify_item_count">%1$s (%2$d items)</string>
     <string name="notify_sum_review">New for review: %1$d</string>
     <string name="notify_sum_decision">Decisions: %1$d</string>
     <string name="notify_sum_approval">Approvals: %1$d</string>
@@ -267,8 +253,6 @@
     <string name="notify_ch_assigned">Assigned to you</string>
     <string name="notify_ch_assigned_desc">Nodes someone assigned to you</string>
     <string name="notify_kind_assigned">Assigned to you</string>
-    <string name="notify_assigned_one">%1$s assigned you: %2$s</string>
-    <string name="notify_assigned_many">%1$s assigned you %2$d nodes</string>
     <string name="notify_sum_assigned">Assigned to you: %1$d</string>
     <string name="notify_sum_sep">" · "</string>
     <string name="account">Account</string>
@@ -395,9 +379,7 @@
     <!-- Needs you and review requests (web: needs-ui.js, i18n needs.* / review_req.*) -->
     <string name="needs_you">Needs you</string>
     <string name="needs_empty">Nothing needs you right now.</string>
-    <string name="needs_summary">%1$d waiting · %2$d mine</string>
     <string name="needs_show_all">Show all %1$d</string>
-    <string name="needs_kind_review">Accept</string>
     <string name="needs_kind_decision">Decide</string>
     <string name="needs_accept">Accept</string>
     <string name="needs_send_back">Send back</string>
@@ -466,10 +448,8 @@
     <string name="refresh">Refresh</string>
     <string name="refreshing">Refreshing…</string>
     <string name="server_refreshed">Server refreshed</string>
-    <string name="back_again_servers">Press back again for the server list</string>
     <string name="back_again_servers_button">Press back again for server list</string>
     <string name="back_again_servers_gesture">Swipe back again for server list</string>
-    <string name="project_switch_unsupported">This server does not let phones switch projects yet. Update the ARK server to 2.1.4 or later.</string>
 
     <!-- Cloudflare Tunnel: confirmation and re-link -->
     <string name="chip_tunnel">CLOUDFLARE TUNNEL</string>
@@ -561,22 +541,21 @@
     <string name="pulse_view_all">View all</string>
     <string name="pulse_agents_running">%1$d running</string>
     <string name="pulse_agents_waiting">%1$d waiting</string>
-    <string name="pulse_agents_errored">%1$d errored</string>
     <string name="pulse_agents_stalled">%1$d stalled</string>
     <string name="pulse_agents_empty">No active agent sessions</string>
     <string name="pulse_agents_sub">%1$d sub</string>
     <string name="pulse_agents_bg">%1$d bg</string>
     <string name="pulse_agents_children">+%1$d child</string>
-    <string name="pulse_token_window">Last %1$d min · %2$s tokens</string>
-    <string name="pulse_token_empty">No token traffic in the last hour</string>
+    <string name="pulse_token_window_scope">Last %1$s · %2$s tokens</string>
+    <string name="pulse_token_window_scope_sessions">Last %1$s · %2$s tokens · %3$d sessions</string>
+    <string name="pulse_token_empty_scope">No traffic in %1$s · Tap to switch</string>
+    <string name="pulse_curve_now">now</string>
+    <string name="pulse_curve_tap_cd">Token curve (%1$s). Tap center to cycle time range.</string>
     <string name="pulse_gpu_unconfigured">GPU cluster not configured</string>
     <string name="pulse_gpu_summary">%1$d running · %2$d queued · %3$d/%4$d free</string>
     <string name="pulse_gpu_summary_simple">%1$d running · %2$d queued</string>
     <string name="pulse_gpu_no_jobs">No running or queued GPU jobs</string>
     <string name="pulse_gpu_no_occupied">No GPUs currently occupied by active tasks</string>
-    <string name="pulse_gpu_ours">Ours</string>
-    <string name="pulse_gpu_free">Free</string>
-    <string name="pulse_gpu_busy">Busy</string>
     <string name="pulse_gpu_slots_count">%1$d/%2$d free · %3$d ours</string>
     <string name="pulse_gpu_util_mem">Util %1$d%% · Mem %2$d%%</string>
     <string name="pulse_dev_summary">%1$d online · %2$d stale · %3$d offline</string>
@@ -597,17 +576,13 @@
     <string name="myboard_projects_count">%1$d projects</string>
     <string name="myboard_fold">Collapse</string>
     <string name="myboard_unfold">Expand</string>
-    <string name="myboard_runtime_toggle">Runtime</string>
     <string name="myboard_no_messages_active">No pending items · runtime active</string>
-    <string name="myboard_unread_only">Unread only</string>
 
     <!-- T-0273: Experience Mode (Default / Advanced / Web) -->
     <string name="ui_mode_label">Mode</string>
     <string name="ui_mode_default">Default</string>
     <string name="ui_mode_advanced">Advanced</string>
     <string name="ui_mode_web">Web</string>
-    <string name="ui_mode_simple">Simple mode</string>
-    <string name="ui_mode_full">Full mode</string>
     <string name="ui_mode_simple_desc">Clean Zhihu-style reading feed, folded review cards, and board in Me</string>
     <string name="ui_mode_full_desc">Complete workstation with map, graph, tasks, GPU &amp; all settings</string>
     <string name="ui_mode_web_desc">Full ARK Studio web interface inside the app</string>
@@ -617,17 +592,11 @@
     <string name="ui_mode_feed_layout">Simple feed layout</string>
     <string name="ui_mode_layout_waterfall">Xiaohongshu waterfall</string>
     <string name="ui_mode_layout_zhihu">Zhihu reading feed</string>
-    <string name="simple_layout_toggle_waterfall">Waterfall</string>
-    <string name="simple_layout_toggle_zhihu">Zhihu</string>
     <string name="simple_nav_feed">Home</string>
-    <string name="simple_nav_review">Map</string>
     <string name="simple_nav_map">Map</string>
     <string name="simple_map_full">Full Map</string>
-    <string name="simple_map_topics">Topics</string>
     <string name="simple_map_all_lines">All lines</string>
-    <string name="simple_map_lines_short">Lines</string>
     <string name="simple_map_pick_mode">Graph layout</string>
-    <string name="simple_map_pick_line">Research line</string>
     <string name="simple_map_scope_title">Topics &amp; Research Lines</string>
     <string name="simple_map_doc_short">Doc</string>
     <string name="simple_map_more_actions">Map options</string>
@@ -644,15 +613,12 @@
     <string name="simple_nav_me">Me</string>
     <string name="simple_search_hint">Search updates, tasks, projects…</string>
     <string name="simple_search_btn">Search</string>
-    <string name="simple_tab_following">Following</string>
     <string name="simple_tab_all">For You</string>
     <string name="simple_tab_hot">Hot</string>
     <string name="simple_tab_approval">Approval</string>
     <string name="simple_tab_acceptance">Acceptance</string>
     <string name="simple_tab_decision">Decision</string>
     <string name="simple_tab_assigned">Assigned</string>
-    <string name="simple_tab_question">Q&amp;A</string>
-    <string name="simple_topic_meta">%1$d pending · %2$d running</string>
     <string name="simple_topic_meta_pending">%1$d pending</string>
     <string name="simple_ticker_unread">Unread</string>
     <string name="simple_hot_comments">+%1$d notes</string>
@@ -661,6 +627,8 @@
     <string name="simple_hot_tag_new">NEW</string>
     <string name="simple_badge_important">Important</string>
     <string name="simple_badge_new">New</string>
+    <string name="feed_line_pill_desc">Research lines: %1$s</string>
+    <string name="feed_line_pill_all">Research lines\n%1$s</string>
     <string name="simple_media_new_badge">New</string>
     <string name="simple_video_tag">VIDEO</string>
     <string name="simple_play_video">▶ Play video</string>
@@ -673,14 +641,11 @@
     <string name="simple_comment_reply">Reply</string>
     <string name="simple_comment_reply_to">Reply to @%1$s</string>
     <string name="simple_comment_reply_inline">%1$s replied to %2$s</string>
-    <string name="simple_comment_expand_replies">View %1$d more replies</string>
     <string name="simple_comment_expand_resolved_replies">View %1$d replies</string>
     <string name="simple_comment_resolved_badge">Resolved</string>
     <string name="simple_comment_collapse_replies">Collapse replies</string>
     <string name="simple_comment_expand_body">Expand</string>
     <string name="simple_comment_collapse_body">Collapse</string>
-    <string name="simple_comment_folded_resolved">%1$d resolved comments folded</string>
-    <string name="simple_comment_hide_resolved">Hide resolved comments</string>
     <string name="simple_comment_resolve">Resolve</string>
     <string name="simple_comment_reopen">Reopen</string>
     <string name="simple_add_title">Quick create</string>
@@ -692,24 +657,9 @@
     <string name="simple_add_task_sub">Add an actionable item to current project</string>
     <string name="simple_add_session">Start agent session</string>
     <string name="simple_add_session_sub">Launch a coding or research agent</string>
-    <string name="simple_all_projects">All projects</string>
-    <string name="simple_projects_selected">%1$d projects</string>
-    <string name="simple_filter_projects_title">Filter projects</string>
-    <string name="simple_filter_all">All</string>
-    <string name="simple_filter_acceptance">Acceptance</string>
-    <string name="simple_filter_approval">Approval</string>
-    <string name="simple_filter_decision">Decision</string>
-    <string name="simple_filter_question">AI Question</string>
-    <string name="simple_filter_session">Sessions</string>
     <string name="simple_feed_empty">No items match the current filter</string>
     <string name="simple_feed_reset_filter">Show all</string>
-    <string name="simple_review_empty">All caught up — nothing waiting for your review</string>
-    <string name="simple_review_count">%1$d pending review</string>
-    <string name="simple_review_all_projects">All projects</string>
-    <string name="simple_review_current_project">Current project</string>
     <string name="simple_read_more">… Read more</string>
-    <string name="simple_tap_review">Review ›</string>
-    <string name="simple_tap_view">View ›</string>
     <string name="simple_kind_acceptance">Acceptance</string>
     <string name="simple_kind_approval">Approval</string>
     <string name="simple_kind_decision">Decision</string>
@@ -732,8 +682,6 @@
     <string name="simple_autogroup_commented_n">Commented on %1$d items</string>
     <string name="simple_autogroup_all_resolved">All items in this batch have been reviewed.</string>
     <string name="simple_kind_other">Update</string>
-    <string name="simple_media_count">%1$d media</string>
-    <string name="simple_comment_count">%1$d comments</string>
     <string name="simple_scroll_to_bottom">↓ Jump to bottom</string>
     <string name="simple_scroll_to_top">↑ Back to top</string>
     <string name="simple_review_focus_title">Review focus</string>
@@ -745,24 +693,12 @@
     <string name="simple_action_comment">%1$d</string>
     <string name="simple_action_comment_pill">Write a comment…</string>
     <string name="simple_action_comment_hint">Write a comment or review note…</string>
-    <string name="simple_detail_preview_only">Summary view</string>
     <string name="simple_detail_attachments">Attachments</string>
     <string name="simple_drawer_comments">Comments %1$d</string>
     <string name="simple_drawer_attachments">Files %1$d</string>
     <string name="simple_drawer_no_attachments">No attachments yet</string>
     <string name="simple_detail_members">Included items (%1$d)</string>
-    <string name="simple_me_tab_overview">Overview</string>
-    <string name="simple_me_tab_global_board">Global Board</string>
-    <string name="simple_me_tab_project_monitor">Monitor</string>
-    <string name="simple_me_metric_pending">Pending</string>
-    <string name="simple_me_metric_agents">Active Agents</string>
-    <string name="simple_me_metric_projects">Projects</string>
-    <string name="simple_me_board_heading">My Boards</string>
-    <string name="simple_me_board_desc">Global cross-project board and live project runtime monitor</string>
-    <string name="simple_me_open_global_board">Global Board</string>
-    <string name="simple_me_open_monitor">Project Monitor</string>
     <string name="simple_me_switch_project">Switch project</string>
-    <string name="simple_me_open_full_home">Switch to Full mode</string>
     <string name="simple_open_author_dialog">Open dialog with %1$s</string>
     <string name="simple_author_chat_pill">Chat ›</string>
     <string name="simple_unread_badge">Unread</string>
@@ -806,7 +742,6 @@
     <string name="widget_board_desc">Live needs, running agents, GPUs and devices — resizes smoothly from 1×4 / 2×2 to 4×4</string>
     <string name="widget_kpi_needs">Needs</string>
     <string name="widget_kpi_needs_short">Needs</string>
-    <string name="widget_kpi_needs_unread">%1$d unread</string>
     <string name="widget_kpi_agents">Agents</string>
     <string name="widget_kpi_agents_short">AI</string>
     <string name="widget_kpi_agents_running">Running</string>
@@ -814,11 +749,8 @@
     <string name="widget_kpi_gpu_short">GPU</string>
     <string name="widget_kpi_devices">Devices</string>
     <string name="widget_kpi_devices_short">Dev</string>
-    <string name="widget_section_agents">Active agents</string>
     <string name="widget_agents_idle">All agents idle</string>
     <string name="widget_tap_sign_in">Tap to sign in to ARK Studio</string>
-    <string name="widget_footer_agents">Running %1$d · Waiting %2$d · Error %3$d</string>
-    <string name="widget_footer_gpu">GPU %1$d running · %2$d queued</string>
     <string name="widget_tab_v1">Live</string>
     <string name="widget_tab_v5">Dense</string>
     <string name="widget_tab_v7">Queue</string>
@@ -841,7 +773,6 @@
     <string name="widget_swimlane_meta">15 cells</string>
     <string name="widget_sessions_meta">%1$dR·%2$dW</string>
     <string name="widget_total_pulse">Total</string>
-    <string name="widget_gpu_util_mem_short">U %1$d%% · M %2$d%%</string>
     <string name="widget_gpu_free_ratio">%1$d/%2$d free</string>
     <string name="widget_gpu_jobs_short">%1$dR · %2$dQ</string>
     <string name="widget_gpu_ours_short">%1$d ours</string>
@@ -849,15 +780,12 @@
     <string name="widget_gpu_occupied_meta">%1$d occ</string>
     <string name="widget_gpu_occupied_none">None occ</string>
     <string name="widget_gpu_free_word">Free</string>
-    <string name="widget_gpu_label_compute">Util</string>
-    <string name="widget_gpu_label_vram">VRAM</string>
     <string name="widget_devs_online_short">%1$s on</string>
     <string name="widget_dev_jobs">%1$d jobs</string>
     <string name="widget_dev_idle">Idle</string>
     <string name="widget_chip_approval">Appr %1$d</string>
     <string name="widget_chip_acceptance">Acc %1$d</string>
     <string name="widget_chip_decision">Dec %1$d</string>
-    <string name="widget_v5_needs_fmt">%1$d tot · %2$d new · A%3$d V%4$d D%5$d</string>
     <string name="widget_v5_pulse">Pulse</string>
     <string name="widget_v5_hint">Tap pulse to cycle · dots to switch</string>
     <string name="widget_queue_header">Action Queue (%1$d/%2$d)</string>
@@ -881,17 +809,12 @@
     <string name="widget_v5_lbl_sess">SESS</string>
     <string name="widget_v5_lbl_nodes">NODES</string>
     <string name="widget_v5_lbl_dev">DEV</string>
-    <string name="widget_v5_lbl_top">TOP</string>
     <string name="widget_v5_chip_reply">Rep %1$d</string>
     <string name="simple_composer_image_desc">Insert image</string>
     <string name="simple_composer_expand_desc">Expand editor</string>
     <string name="simple_composer_remove_image">Remove image</string>
     <string name="simple_composer_max_images">Up to %1$d images per comment</string>
     <string name="simple_me_simple_board">Board</string>
-    <string name="simple_me_board_todo">To-Do</string>
-    <string name="simple_me_board_monitor">Monitor</string>
-    <string name="simple_me_expand_board">Show full board ›</string>
-    <string name="simple_me_collapse_board">Collapse board ∧</string>
     <string name="simple_me_settings_heading">Settings</string>
     <string name="simple_me_appearance">Appearance &amp; Theme</string>
     <string name="font_size_label">Font size</string>
@@ -908,7 +831,6 @@
     <string name="simple_quick_menu_title">Quick menu &amp; scope</string>
     <string name="simple_scope_current_project">Active workspace</string>
     <string name="simple_scope_feed_projects">Home feed projects</string>
-    <string name="simple_scope_all_selected">All projects</string>
     <string name="simple_scope_select_all">Select all</string>
     <string name="simple_scope_clear_all">Clear all</string>
     <string name="simple_scope_projects_all_summary">All %1$d projects</string>
@@ -923,8 +845,6 @@
     <string name="simple_scope_assignee_count">%1$d items</string>
     <string name="simple_search_all_nodes_banner">All nodes · %1$d results</string>
     <string name="simple_search_all_nodes_loading">Searching all nodes…</string>
-    <string name="simple_scope_filtered_hint">Showing %1$d of %2$d projects</string>
-    <string name="simple_scope_manage">Manage ›</string>
     <string name="simple_quick_display">Display &amp; mode</string>
     <string name="simple_msg_replies">Replies</string>
     <string name="simple_msg_mentions">\@Mentions</string>
@@ -1024,4 +944,24 @@
     <string name="simple_unit_pick_project">Choose project for %1$s</string>
     <string name="run_standby">Standby</string>
     <string name="run_waiting">Waiting on you</string>
+    <string name="quick_capture_type_badge">Type: %1$s · Switch</string>
+    <string name="quick_capture_add_tags">+ Add tags (optional)</string>
+    <string name="quick_capture_dispatch_agent">Create &amp; hand off to agent</string>
+    <string name="quick_capture_dispatch_hint">Opens agent dispatch after saving so AI can plan and execute</string>
+    <string name="quick_capture_create_and_dispatch">Create &amp; dispatch</string>
+    <string name="offline_demo_entry">Explore offline demo review stream</string>
+    <string name="offline_demo_title">Offline Demo Stream</string>
+    <string name="offline_demo_banner">Offline demo · Pair with desktop to sync real projects</string>
+    <string name="offline_demo_pair_now">Pair now</string>
+    <string name="offline_demo_status">%1$d sample items pending</string>
+    <string name="offline_demo_done">All sample cards reviewed · Tap to reset</string>
+    <string name="offline_demo_card1" formatted="false">Wandering Earth FPS|Delivery · Acceptance|Planetary engine gravity shader stress test complete|60 FPS stable under 120k snowstorm particles on RTX 4090; frame-time P99 dropped from 21.4ms to 13.8ms.</string>
+    <string name="offline_demo_card2" formatted="false">Wandering Earth FPS|Plan · Approval|Heavy mech HUD offline asset sharding plan|Splits cockpit UI textures into 3 LOD tiers to cut cold-start memory by 38% before agent coding.</string>
+    <string name="offline_demo_card3" formatted="false">Research Workflow|Decision|Multi-agent eval baseline: accuracy or throughput first?|Option A uses 3-pass self-consistency (+6.2% pass@1); Option B runs 2.4x faster for nightly sweeps.</string>
+    <string name="undo_action">Undo</string>
+    <string name="simple_action_undone">Action undone</string>
+    <string name="graph_loading_stage_canvas">Preparing graph canvas…</string>
+    <string name="graph_loading_slow_hint">Taking longer · Tap to retry</string>
+    <string name="session_new_short">New</string>
+    <string name="session_history_short">History</string>
 </resources>

@@ -62,7 +62,7 @@ final class SimpleDetailLinkNavigator {
         String ref = value.matches("media:[0-9]{1,18}") ? value : MediaDownload.extractMediaRef(url);
         View imgHost = target.getParent() instanceof View ? (View) target.getParent() : target;
         Runnable openPreview = () -> host.startActivity(MediaActivity.intent(host, url, caption, kind, projScope));
-        Ui.clickable(imgHost, v -> openPreview.run());
+        Ui.clickable(imgHost, com.masteryip.arkstudio.ui.Async.click(openPreview));
         MediaMenu.attach(host, imgHost, url, caption, kind, ref, true, openPreview, null, projScope);
     }
 

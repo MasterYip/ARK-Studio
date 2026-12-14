@@ -1,10 +1,7 @@
 <resources>
     <string name="assistant_status">Status</string>
-    <string name="assistant_project_agent">Project agent</string>
-    <string name="assistant_clear">Clear</string>
     <string name="assistant_clear_history">Clear history</string>
     <string name="assistant_clear_confirm">Clear your Assistant history in this project? Other members keep theirs, and project nodes are not deleted.</string>
-    <string name="assistant_harness">Harness</string>
     <string name="assistant_tools">Tools</string>
     <string name="assistant_try">Try</string>
     <string name="assistant_empty_title">What should we move forward?</string>
@@ -18,13 +15,8 @@
     <string name="assistant_tool_search">Search the graph</string>
     <string name="assistant_tool_other_projects">Read your other projects</string>
     <string name="assistant_tool_dispatch">Build a dispatch contract</string>
-    <string name="assistant_scope">Current project · can read other projects you have access to</string>
-    <string name="assistant_thinking">Thinking...</string>
-    <string name="assistant_writing">Writing answer...</string>
-    <string name="assistant_finished">Completed</string>
     <string name="assistant_reasoning">Reasoning</string>
     <string name="assistant_tool_steps">%1$d tool steps</string>
-    <string name="assistant_interrupted">Interrupted</string>
     <string name="assistant_ready">Ready</string>
     <string name="assistant_offline">Offline</string>
     <string name="assistant_local_harness">Local ARK harness</string>

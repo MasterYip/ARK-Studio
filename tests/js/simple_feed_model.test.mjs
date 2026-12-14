@@ -35,6 +35,7 @@ import {
   unreadItemsInChannel,
   foldExcerpt,
   extractMediaRefs,
+  mediaThumbUrl,
   itemMediaCount,
   fileExtensionInfo,
   loadSimpleFeedFilters,
@@ -1663,4 +1664,31 @@ test("media attachments default to newest-first across Home strip, modal, inspec
   assert.match(hydrate, /FROM unit_media WHERE unit_id IN \(\{marks\}\) ORDER BY created_at DESC, id DESC/);
   assert.match(hydrate, /FROM unit_media WHERE unit_id IN \("\+live\+"\) ORDER BY unit_id, created_at DESC, id DESC/);
   assert.match(reviewrounds, /FROM unit_media WHERE unit_id=\? AND id>\? ORDER BY created_at DESC, id DESC/);
+});
+
+test("mediaThumbUrl derives bounded /thumb?w=... URLs for image cards while skipping SVG/WebP/project media", () => {
+  assert.equal(
+    mediaThumbUrl({ id: 12, isImage: true, thumb_url: "/api/media/12/thumb", raw_url: "/api/media/12/raw" }, { width: 480 }),
+    "/api/media/12/thumb?w=480",
+  );
+  assert.equal(
+    mediaThumbUrl({ id: 12, isImage: true, raw_url: "/api/media/12/raw?ark_project=prj_x" }, { width: 320 }),
+    "/api/media/12/thumb?ark_project=prj_x&w=320",
+  );
+  assert.equal(
+    mediaThumbUrl({ id: 12, isImage: true, sourceUrl: "diagram.svg", raw_url: "/api/media/12/raw" }, { width: 480 }),
+    "",
+  );
+  assert.equal(
+    mediaThumbUrl({ id: 12, isImage: true, sourceUrl: "shot.webp", raw_url: "/api/media/12/raw" }, { width: 480 }),
+    "",
+  );
+  assert.equal(
+    mediaThumbUrl({ id: 12, isImage: true, raw_url: "/api/media/project/12/raw" }, { width: 480 }),
+    "",
+  );
+  assert.equal(
+    mediaThumbUrl({ id: 12, isImage: false, isVideo: true, raw_url: "/api/media/12/raw" }, { width: 480 }),
+    "",
+  );
 });

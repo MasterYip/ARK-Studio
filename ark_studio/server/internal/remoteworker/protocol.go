@@ -182,12 +182,13 @@ type JobLaunchPayload struct {
 
 // JobLaunchedPayload acknowledges a detached compute job launch.
 type JobLaunchedPayload struct {
-	JobID   string `json:"job_id"`
-	Status  string `json:"status"`
-	PID     int    `json:"pid,omitempty"`
-	PGID    int    `json:"pgid,omitempty"`
-	LogPath string `json:"log_path,omitempty"`
-	Error   string `json:"error,omitempty"`
+	JobID     string `json:"job_id"`
+	Status    string `json:"status"`
+	PID       int    `json:"pid,omitempty"`
+	PGID      int    `json:"pgid,omitempty"`
+	LogPath   string `json:"log_path,omitempty"`
+	StartedAt string `json:"started_at,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 // JobPollPayload asks the worker for the live status of a detached job.

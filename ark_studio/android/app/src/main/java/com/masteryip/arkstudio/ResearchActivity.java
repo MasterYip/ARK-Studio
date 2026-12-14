@@ -226,7 +226,7 @@ public final class ResearchActivity extends BaseActivity {
                     switch (destination) {
                         case "idea":
                             if (!listIdeas)
-                                return result.put("data", api.get("/api/graph?types=idea&q=" + ArkClient.enc(needle)));
+                                return result.put("data", api.get("/api/graph?types=idea&limit=400&q=" + ArkClient.enc(needle)));
                             return result.put(
                                     "data",
                                     api.get(
@@ -522,7 +522,7 @@ public final class ResearchActivity extends BaseActivity {
     Button choice(LinearLayout bar, int text, boolean active, Runnable act) {
         Button b = Ui.segment(this, getString(text), active);
         b.setSelected(active);
-        b.setOnClickListener(v -> act.run());
+        b.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(act));
         bar.addView(b);
         return b;
     }
@@ -533,7 +533,7 @@ public final class ResearchActivity extends BaseActivity {
 
     Button button(LinearLayout bar, String text, Runnable act) {
         Button b = Ui.button(this, text, false, false);
-        b.setOnClickListener(v -> act.run());
+        b.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(act));
         bar.addView(b);
         return b;
     }
@@ -550,7 +550,7 @@ public final class ResearchActivity extends BaseActivity {
         more.setOnClickListener(v -> ActionSheet.with(this)
                 .title(R.string.nav_more)
                 .add(ActionSheet.Item.of("map", getString(R.string.web_map), 0, 0,
-                        () -> startActivity(GraphActivity.map(this).putExtra("type", "idea"))))
+                        com.masteryip.arkstudio.ui.Async.start(this, GraphActivity.map(this).putExtra("type", "idea"))))
                 .add(ActionSheet.Item.of("checks", getString(R.string.ri_checks), 0, 0,
                         () -> ResearchIdeas.checks(this)))
                 .show());
@@ -581,27 +581,9 @@ public final class ResearchActivity extends BaseActivity {
         Button b = Ui.button(this, getString(label), primary, false);
         b.setContentDescription(getString(description));
         b.setSingleLine();
-        b.setOnClickListener(v -> action.run());
+        b.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(action));
         tools.addView(b, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 5, 0));
         return b;
-    }
-
-    void nodeRow(JSONObject item, LinearLayout group) {
-        LinearLayout row = Ui.card(this);
-        row.addView(Ui.label(this, text(item, "title"), 16, Ui.text(this), true));
-        String ago = com.masteryip.arkstudio.ui.Fmt.updatedAgo(this, item);
-        row.addView(
-                Ui.small(
-                        this,
-                        text(item, "uid")
-                                + "  ·  "
-                                + Labels.of(this, text(item, "type"))
-                                + "  ·  "
-                                + Labels.of(this, text(item, "status"))
-                                + (ago.isEmpty() ? "" : ("  ·  " + ago))));
-        Ui.clickable(row, v -> unit(item));
-        NodeMenu.attach(this, row, item);
-        group.addView(row);
     }
 
     void unit(JSONObject item) {

@@ -64,3 +64,23 @@ func TestRecheckWaiting(t *testing.T) {
 		t.Errorf("second pass: changed %d, read %d", n, reads)
 	}
 }
+
+func TestManagerLastAssistantTextStopsAtUserBoundary(t *testing.T) {
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := makeTestSession(t, m, "s_recheckbound01", map[string]any{"platform": "opencode"})
+	if err := os.MkdirAll(s.Folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.appendEvent(s, "stdout", `{"type":"result","subtype":"success","result":"Old Claude reply. Should I proceed?"}`, "")
+	m.appendEvent(s, "stdout", "› 继续", "input")
+	m.appendEvent(s, "stdout", `{"type":"step_start","timestamp":1765620000100,"sessionID":"ses_1","part":{"id":"p1","type":"step-start"}}`, "")
+	m.appendEvent(s, "stdout", `{"type":"tool_use","timestamp":1765620000200,"sessionID":"ses_1","part":{"id":"c1","tool":"bash","type":"tool","state":{"status":"completed","output":"ok"}}}`, "")
+	m.appendEvent(s, "stdout", `{"type":"step_finish","timestamp":1765620000300,"sessionID":"ses_1","part":{"id":"p2","type":"step-finish","reason":"stop"}}`, "")
+
+	if got := m.lastAssistantText(s.ID); got != "" {
+		t.Fatalf("Manager.lastAssistantText = %q, want empty when newest turn has no assistant message", got)
+	}
+}

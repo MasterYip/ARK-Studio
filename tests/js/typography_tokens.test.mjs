@@ -11,6 +11,8 @@ const CSS_FILES = [
   "ark_studio/web/css/mobile.css",
   "ark_studio/web/css/login.css",
   "ark_studio/web/css/startup.css",
+  "ark_studio/web/css/quota-bar.css",
+  "ark_studio/web/css/auto-approval.css",
 ];
 
 function stripComments(css) {
@@ -123,4 +125,19 @@ test("Inspector links, media, activity, and inline .agent-name use unified seman
   assert.match(css, /\.unit-log\{[^}]*var\(--fs-sm\)/);
   assert.match(css, /(?:^|\n)\.agent-name\{[^}]*font-size:inherit/);
   assert.match(css, /\.agent-row>\.agent-name\{[^}]*min-width:150px/);
+});
+
+test("Settings enforces strictly monotonic heading-to-body type scale and hierarchical indentation (T-0652)", () => {
+  const css = stripComments(fs.readFileSync(path.join(ROOT, "ark_studio/web/css/app.css"), "utf8"));
+  assert.match(css, /\.settings-title\{[^}]*font-size:var\(--fs-page\)/);
+  assert.match(css, /\.settings-page \.settings-content \.panel-head h3\{[^}]*font-size:var\(--fs-heading\)/);
+  assert.match(css, /\.settings-page \.settings-content \.settings-sub[^{]*\{[^}]*font-size:var\(--fs-body\)/);
+  assert.match(css, /\.harness-accounts-title\{[^}]*font-size:var\(--fs-body\)/);
+  assert.match(css, /\.settings-page \.settings-content\{[^}]*font-size:var\(--fs-ui\)/);
+  assert.match(css, /\.settings-page \.settings-content \.settings-lead\{[^}]*font-size:var\(--fs-sm\)/);
+  assert.match(css, /\.settings-page \.settings-content \.field>label\{[^}]*font-size:var\(--fs-sm\)/);
+  assert.match(css, /--settings-indent-1:14px/);
+  assert.match(css, /--settings-indent-2:12px/);
+  assert.match(css, /\.harness-accounts-list\{[^}]*border-left:1px solid var\(--line-soft\)/);
+  assert.match(css, /\.settings-page \.settings-content \.settings-panel>\.panel-head[^{]*\{[^}]*border-bottom:0/);
 });

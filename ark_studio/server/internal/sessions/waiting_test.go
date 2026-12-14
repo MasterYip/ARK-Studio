@@ -160,6 +160,112 @@ func TestLastAssistantText(t *testing.T) {
 	}
 }
 
+func TestLastAssistantTextTurnBoundaryAndOpenCodeFallback(t *testing.T) {
+	writeStdout := func(t *testing.T, rows ...*pyjson.Object) *Session {
+		t.Helper()
+		dir := t.TempDir()
+		var b strings.Builder
+		for _, r := range rows {
+			b.WriteString(string(pyjson.Dumps(r)) + "\n")
+		}
+		if err := os.WriteFile(filepath.Join(dir, "stdout.jsonl"), []byte(b.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return &Session{Folder: dir, Meta: pyjson.NewObject()}
+	}
+	at := "2026-12-13T10:00:00Z"
+	claude429 := pyjson.NewObject("t", at, "line", `{"type":"result","subtype":"success","is_error":true,"result":"API Error: Request rejected (429) · gemini daily API key budget exhausted"}`)
+	userContinue := pyjson.NewObject("t", at, "kind", "input", "line", "› 继续")
+	sid := "ses_opencode_turn2"
+
+	t.Run("claude 429 then plain-text opencode reply", func(t *testing.T) {
+		s := writeStdout(t,
+			claude429,
+			userContinue,
+			pyjson.NewObject("t", at, "line", "## 检查结果"),
+			pyjson.NewObject("t", at, "line", "所有测试均已通过，构建正常。"),
+			pyjson.NewObject("t", at, "line", ""),
+			pyjson.NewObject("t", at, "line", "要不要现在合并到 main？"),
+		)
+		got := lastAssistantText(s)
+		want := "## 检查结果\n所有测试均已通过，构建正常。\n\n要不要现在合并到 main？"
+		if got != want {
+			t.Fatalf("lastAssistantText = %q, want %q", got, want)
+		}
+		w := WaitingOn(got)
+		if w == nil || len(w.Questions) != 1 || !strings.Contains(w.Questions[0], "要不要现在合并到 main？") {
+			t.Fatalf("WaitingOn(%q) = %+v, want trailing question detected", got, w)
+		}
+	})
+
+	t.Run("plain-text opencode preserves paragraph break for WaitingOn negative", func(t *testing.T) {
+		s := writeStdout(t,
+			claude429,
+			userContinue,
+			pyjson.NewObject("t", at, "line", "Should I bump the version? Checked policy and bumped it."),
+			pyjson.NewObject("t", at, "line", ""),
+			pyjson.NewObject("t", at, "line", "Done, everything passed."),
+		)
+		got := lastAssistantText(s)
+		if strings.Contains(got, "429") {
+			t.Fatalf("stale 429 leaked: %q", got)
+		}
+		if w := WaitingOn(got); w != nil {
+			t.Fatalf("expected non-waiting after paragraph break, got %+v (text=%q)", w, got)
+		}
+	})
+
+	t.Run("claude 429 then opencode json text", func(t *testing.T) {
+		s := writeStdout(t,
+			claude429,
+			userContinue,
+			pyjson.NewObject("t", at, "line", `{"type":"step_start","timestamp":1765620000100,"sessionID":"`+sid+`","part":{"id":"p1","type":"step-start"}}`),
+			pyjson.NewObject("t", at, "line", `{"type":"tool_use","timestamp":1765620000200,"sessionID":"`+sid+`","part":{"id":"c1","tool":"bash","type":"tool","state":{"status":"completed","output":"ok"}}}`),
+			pyjson.NewObject("t", at, "line", `{"type":"text","timestamp":1765620000300,"sessionID":"`+sid+`","part":{"id":"p2","type":"text","text":"OpenCode JSON reply completed cleanly."}}`),
+			pyjson.NewObject("t", at, "line", `{"type":"step_finish","timestamp":1765620000400,"sessionID":"`+sid+`","part":{"id":"p3","type":"step-finish","reason":"stop"}}`),
+		)
+		if got := lastAssistantText(s); got != "OpenCode JSON reply completed cleanly." {
+			t.Fatalf("lastAssistantText = %q, want OpenCode JSON text", got)
+		}
+	})
+
+	t.Run("claude 429 then opencode json without text", func(t *testing.T) {
+		s := writeStdout(t,
+			claude429,
+			userContinue,
+			pyjson.NewObject("t", at, "line", `{"type":"step_start","timestamp":1765620000100,"sessionID":"`+sid+`","part":{"id":"p1","type":"step-start"}}`),
+			pyjson.NewObject("t", at, "line", `{"type":"tool_use","timestamp":1765620000200,"sessionID":"`+sid+`","part":{"id":"c1","tool":"bash","type":"tool","state":{"status":"completed","output":"ok"}}}`),
+			pyjson.NewObject("t", at, "line", `{"type":"step_finish","timestamp":1765620000400,"sessionID":"`+sid+`","part":{"id":"p3","type":"step-finish","reason":"stop"}}`),
+		)
+		if got := lastAssistantText(s); got != "" {
+			t.Fatalf("lastAssistantText = %q, want empty (must not leak stale 429)", got)
+		}
+	})
+
+	t.Run("claude 429 directly followed by opencode json without input marker", func(t *testing.T) {
+		s := writeStdout(t,
+			claude429,
+			pyjson.NewObject("t", at, "line", `{"type":"step_start","timestamp":1765620000100,"sessionID":"`+sid+`","part":{"id":"p1","type":"step-start"}}`),
+			pyjson.NewObject("t", at, "line", `{"type":"tool_use","timestamp":1765620000200,"sessionID":"`+sid+`","part":{"id":"c1","tool":"bash","type":"tool","state":{"status":"completed","output":"ok"}}}`),
+			pyjson.NewObject("t", at, "line", `{"type":"step_finish","timestamp":1765620000400,"sessionID":"`+sid+`","part":{"id":"p3","type":"step-finish","reason":"stop"}}`),
+		)
+		if got := lastAssistantText(s); got != "" {
+			t.Fatalf("lastAssistantText = %q, want empty when OpenCode JSON starts without input row", got)
+		}
+	})
+
+	t.Run("lastFailureText resets across input turn boundary", func(t *testing.T) {
+		s := writeStdout(t,
+			claude429,
+			userContinue,
+			pyjson.NewObject("t", at, "line", "OpenCode plain stdout line"),
+		)
+		if got := lastFailureText(s); got != "" {
+			t.Fatalf("lastFailureText = %q, want empty across user input boundary", got)
+		}
+	})
+}
+
 func TestStreamTurnEndsWaiting(t *testing.T) {
 	m := streamManager(t)
 	s, err := m.Start(nil, pyjson.NewObject("platform", "claude", "prompt", "hello", "title", "WM-HOI"), "http://127.0.0.1:1", "alice")

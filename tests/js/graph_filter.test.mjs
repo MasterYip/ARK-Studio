@@ -29,10 +29,29 @@ test("relaxing a filter immediately restores nodes beyond the original 700", () 
 
 test("list ranking can request every match while canvas limits remain unchanged", () => {
   const index = new GraphFilterIndex({ nodes: Array.from({ length: 10050 }, (_, i) => node(i + 1, { tags: [`batch:${i % 2}`] })) });
+  assert.equal(index.filter({}).nodes.length, 10050);
+  assert.equal(index.filter({ limit: 0 }).nodes.length, 10050);
   assert.equal(index.filter({ limit: 10000 }).nodes.length, 10000);
   assert.equal(index.filter({ limit: 600 }, "", { all: true }).nodes.length, 10050);
   assert.equal(index.filter({ tags: ["batch:1"] }, "", { all: true }).nodes.length, 5025);
   assert.equal(index.filter({ limit: 600 }).nodes.length, 600);
+});
+
+test("explicit graph limit always selects newest nodes descending even under non-recency sort (T-0603 / D-0434)", () => {
+  const index = new GraphFilterIndex({
+    nodes: [
+      node(1, { title: "A-oldest", updated_at: "2026-01-01T00:00:00Z", created_at: "2026-01-01T00:00:00Z", importance: "p0" }),
+      node(2, { title: "B-middle", updated_at: "2026-06-01T00:00:00Z", created_at: "2026-06-01T00:00:00Z", importance: "p2" }),
+      node(3, { title: "Z-newest", updated_at: "2026-12-01T00:00:00Z", created_at: "2026-12-01T00:00:00Z", importance: "p3" }),
+      node(4, { title: "Y-tie-newer-id", updated_at: "2026-12-01T00:00:00Z", created_at: "2026-12-01T00:00:00Z", importance: "p3" }),
+    ],
+  });
+  assert.deepEqual(Array.from(index.filter({ limit: 2 }).nodes, (n) => n.id), [4, 3]);
+  assert.deepEqual(Array.from(index.filter({ limit: 2, sort: "title" }).nodes, (n) => n.id), [4, 3]);
+  assert.deepEqual(Array.from(index.filter({ limit: 2, sort: "importance" }).nodes, (n) => n.id), [4, 3]);
+  assert.deepEqual(Array.from(index.filter({ limit: 3, sort: "created" }).nodes, (n) => n.id), [4, 3, 2]);
+  assert.equal(index.filter({ sort: "title" }).nodes.length, 4);
+  assert.deepEqual(Array.from(index.filter({ sort: "title" }).nodes, (n) => n.id), [1, 2, 4, 3]);
 });
 
 test("context adds exactly one hop, even when edges are ordered as a chain", () => {

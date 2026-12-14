@@ -33,7 +33,6 @@
     <string name="ni_add_topic">添加到话题</string>
     <string name="ni_new_topic">从此节点创建话题</string>
     <string name="ni_source">来源</string>
-    <string name="ni_assigned">负责人：%1$s</string>
     <string name="ni_topic_title">话题标题</string>
     <string name="ni_topic_search">搜索话题</string>
     <string name="ni_save_draft">请先保存此节点的编辑草稿，再恢复版本或应用差异。</string>
@@ -57,7 +56,6 @@
     <string name="ni_outgoing">出链</string>
     <string name="ni_incoming">入链</string>
     <string name="ni_no_links">暂无</string>
-    <string name="ni_open_external">外部打开</string>
     <string name="ni_comment_reply">回复</string>
     <string name="ni_comment_reply_to">回复 %1$s</string>
     <string name="ni_comment_resolve">标记解决</string>

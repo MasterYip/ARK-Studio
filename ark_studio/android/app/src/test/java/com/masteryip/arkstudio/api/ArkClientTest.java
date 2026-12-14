@@ -214,12 +214,18 @@ public class ArkClientTest {
 
     @Test
     public void imageThumbUrlHelpersRewriteMediaRawUrls() {
-        assertEquals("https://ark.example/api/media/42/thumb",
+        assertEquals("https://ark.example/api/media/42/thumb?w=480",
                 Images.thumbCandidateUrl("https://ark.example/api/media/42/raw", 360));
-        assertEquals("https://ark.example/sub/api/media/42/thumb",
+        assertEquals("https://ark.example/sub/api/media/42/thumb?w=480",
                 Images.thumbCandidateUrl("https://ark.example/sub/api/media/42/raw?project=p1#t=2", 480));
-        assertEquals("/api/media/7/thumb",
+        assertEquals("/api/media/7/thumb?w=320",
                 Images.thumbCandidateUrl("/api/media/7/raw?v=1", 200));
+        assertEquals("/api/media/7/thumb?w=320",
+                Images.thumbCandidateUrl("/api/media/7/raw", 320));
+        assertEquals("/api/media/7/thumb?w=160",
+                Images.thumbCandidateUrl("/api/media/7/raw", 120));
+        assertEquals("/api/media/7/thumb?w=160",
+                Images.thumbCandidateUrl("/api/media/7/raw", 160));
         assertEquals("", Images.thumbCandidateUrl("https://ark.example/api/media/42/raw", 520));
         assertEquals("", Images.thumbCandidateUrl("https://ark.example/api/media/42/raw", 0));
         assertEquals("", Images.thumbCandidateUrl("https://ark.example/api/media/42/thumb", 360));

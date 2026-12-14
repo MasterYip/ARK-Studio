@@ -35,7 +35,6 @@
     <string name="sl_title_placeholder">留空自动使用任务标题或首条消息</string>
     <string name="sl_cwd_placeholder">相对子目录路径（可选）</string>
     <string name="sl_clear">清空</string>
-    <string name="sl_type_label">运行位置</string>
     <string name="sl_type_standard">标准服务器</string>
     <string name="sl_type_remote">远程电脑</string>
     <string name="sl_remote_mode_short">远程电脑工作区</string>

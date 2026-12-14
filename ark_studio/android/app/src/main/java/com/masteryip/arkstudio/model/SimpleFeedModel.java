@@ -8,6 +8,7 @@ package com.masteryip.arkstudio.model;
 import com.masteryip.arkstudio.model.feed.FeedAuthorResolver;
 import com.masteryip.arkstudio.model.feed.FeedExcerptParser;
 import com.masteryip.arkstudio.model.feed.FeedMediaExtractor;
+import com.masteryip.arkstudio.model.feed.FeedResearchLines;
 import com.masteryip.arkstudio.model.history.ReviewHistoryModel;
 import com.masteryip.arkstudio.model.messages.MessageQueueParser;
 import com.masteryip.arkstudio.model.search.FeedRankingAndSearch;
@@ -217,6 +218,7 @@ public final class SimpleFeedModel {
         public final String effectiveAssignee;
         public final JSONObject rawItem;
         public final JSONObject rawProject;
+        public final List<String> branches; // T-0583 research lines: rawItem.branches, else branch: tags
         /** T-0497 remote search metadata (set on copies from {@code /api/units?q=}). */
         public String remoteMatchedQuery = "";
         public boolean serverMatch;
@@ -249,8 +251,7 @@ public final class SimpleFeedModel {
             this(uid, targetKind, unitUid, sessionId, reviewGroupId,
                     projectId, projectName, title, reviewNote, bodyText, excerpt,
                     kind, rawBoardKind, unitType, status, unread, mediaUrls, authorLabel,
-                    updatedAt, commentCount, round, "", false, false, 0, "",
-                    rawItem, rawProject);
+                    updatedAt, commentCount, round, "", false, false, 0, "", rawItem, rawProject);
         }
 
         public FeedItem(
@@ -283,10 +284,9 @@ public final class SimpleFeedModel {
                 JSONObject rawItem,
                 JSONObject rawProject) {
             this(uid, targetKind, unitUid, sessionId, reviewGroupId,
-                    projectId, projectName, title, reviewNote, bodyText, excerpt,
-                    kind, rawBoardKind, unitType, status, unread, mediaUrls, authorLabel,
-                    updatedAt, commentCount, round, importance, blocked, overdue,
-                    pendingCount, reviewKind, "", rawItem, rawProject);
+                    projectId, projectName, title, reviewNote, bodyText, excerpt, kind, rawBoardKind,
+                    unitType, status, unread, mediaUrls, authorLabel, updatedAt, commentCount, round,
+                    importance, blocked, overdue, pendingCount, reviewKind, "", rawItem, rawProject);
         }
 
         public FeedItem(
@@ -381,6 +381,7 @@ public final class SimpleFeedModel {
             this.effectiveAssignee = resolvedAssignee;
             this.rawItem = rawItem;
             this.rawProject = rawProject;
+            this.branches = FeedResearchLines.fromItem(rawItem);
         }
 
         public boolean isCriticalImportance() {
@@ -1813,11 +1814,6 @@ public final class SimpleFeedModel {
             return;
         }
         dest.putIfAbsent(lower, label);
-    }
-
-    private static void addAssigneeValue(Set<String> dest, Object raw) {
-        String label = parseAssigneeLabel(raw);
-        if (!label.isEmpty()) dest.add(label.toLowerCase(Locale.ROOT));
     }
 
     private static void addAssigneeDisplay(Map<String, String> dest, Object raw) {

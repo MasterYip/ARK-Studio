@@ -15,24 +15,27 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 var defaultIgnoredDirs = map[string]bool{
-	".git":         true,
-	"node_modules": true,
-	"target":       true,
-	"__pycache__":  true,
-	".venv":        true,
-	"venv":         true,
-	".next":        true,
-	".nuxt":        true,
-	".cache":       true,
-	".pytest_cache": true,
-	".mypy_cache":  true,
-	".tox":         true,
-	"dist":         true,
-	"build":        true,
-	".ark-mirror":  true,
+	".git":           true,
+	"node_modules":   true,
+	"target":         true,
+	"__pycache__":    true,
+	".venv":          true,
+	"venv":           true,
+	".next":          true,
+	".nuxt":          true,
+	".cache":         true,
+	".pytest_cache":  true,
+	".mypy_cache":    true,
+	".tox":           true,
+	"dist":           true,
+	"build":          true,
+	".ark-mirror":    true,
+	".demo":          true,
+	".demo-template": true,
 }
 
 var defaultIgnoredFiles = map[string]bool{
@@ -133,12 +136,16 @@ type cachedHash struct {
 // MirrorEngine maintains incremental snapshot state for one workspace root with
 // hash-based echo suppression so bidirectional sync never ping-pongs.
 type MirrorEngine struct {
-	Root         string
-	MaxFileBytes int64
+	Root            string
+	MaxFileBytes    int64
+	MinScanInterval time.Duration // optional cooldown between WalkDir scans
 
+	scanMu       sync.Mutex
 	mu           sync.Mutex
 	hashCache    map[string]cachedHash
 	known        map[string]FileMeta // last known steady state (local or applied remote)
+	lastScanAt   time.Time
+	lastScan     map[string]FileMeta
 	skippedLarge int
 	ignoreRules  []string
 }
@@ -172,7 +179,7 @@ func (m *MirrorEngine) loadIgnorePatterns() []string {
 }
 
 func matchIgnore(rel, name string, isDir bool, rules []string) bool {
-	if isDir && defaultIgnoredDirs[name] {
+	if isDir && (defaultIgnoredDirs[name] || strings.HasPrefix(name, ".demo-build-")) {
 		return true
 	}
 	if !isDir && defaultIgnoredFiles[name] {
@@ -207,8 +214,61 @@ func matchIgnore(rel, name string, isDir bool, rules []string) bool {
 }
 
 // Scan inspects the workspace root and returns the full current manifest.
-// It uses (size, mtime) caching to avoid re-hashing unchanged files.
+// It uses (size, mtime) caching to avoid re-hashing unchanged files, and
+// honors MinScanInterval when configured to avoid WalkDir CPU storms.
 func (m *MirrorEngine) Scan() (map[string]FileMeta, int, error) {
+	return m.scan(false)
+}
+
+// ScanForce bypasses MinScanInterval and performs an immediate WalkDir scan.
+func (m *MirrorEngine) ScanForce() (map[string]FileMeta, int, error) {
+	return m.scan(true)
+}
+
+func cloneFileMetaMap(src map[string]FileMeta) map[string]FileMeta {
+	cp := make(map[string]FileMeta, len(src))
+	for k, v := range src {
+		cp[k] = v
+	}
+	return cp
+}
+
+func nextWatchInterval(base, cur time.Duration, hadChanges bool) time.Duration {
+	if base <= 0 {
+		base = 2 * time.Second
+	}
+	if hadChanges || base < 500*time.Millisecond {
+		return base
+	}
+	if cur < base {
+		cur = base
+	}
+	maxIdle := base * 4
+	if maxIdle > 10*time.Second {
+		maxIdle = 10 * time.Second
+	}
+	next := cur * 2
+	if next > maxIdle {
+		return maxIdle
+	}
+	return next
+}
+
+func (m *MirrorEngine) scan(force bool) (map[string]FileMeta, int, error) {
+	m.scanMu.Lock()
+	defer m.scanMu.Unlock()
+
+	if !force && m.MinScanInterval > 0 {
+		m.mu.Lock()
+		if !m.lastScanAt.IsZero() && m.lastScan != nil && time.Since(m.lastScanAt) < m.MinScanInterval {
+			cached := cloneFileMetaMap(m.lastScan)
+			skipped := m.skippedLarge
+			m.mu.Unlock()
+			return cached, skipped, nil
+		}
+		m.mu.Unlock()
+	}
+
 	if err := os.MkdirAll(m.Root, 0o755); err != nil {
 		return nil, 0, err
 	}
@@ -293,6 +353,8 @@ func (m *MirrorEngine) Scan() (map[string]FileMeta, int, error) {
 	m.hashCache = newCache
 	m.skippedLarge = skipped
 	m.ignoreRules = rules
+	m.lastScanAt = time.Now()
+	m.lastScan = cloneFileMetaMap(found)
 	m.mu.Unlock()
 	return found, skipped, nil
 }
@@ -310,7 +372,16 @@ func (m *MirrorEngine) Seed(files map[string]FileMeta) {
 // Diff scans the workspace and returns files added/modified and deleted since
 // the last known state, then updates the known baseline.
 func (m *MirrorEngine) Diff() (changed []FileMeta, deleted []string, err error) {
-	cur, _, err := m.Scan()
+	return m.diff(false)
+}
+
+// DiffForce bypasses MinScanInterval and computes an immediate diff.
+func (m *MirrorEngine) DiffForce() (changed []FileMeta, deleted []string, err error) {
+	return m.diff(true)
+}
+
+func (m *MirrorEngine) diff(force bool) (changed []FileMeta, deleted []string, err error) {
+	cur, _, err := m.scan(force)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -423,6 +494,8 @@ func (m *MirrorEngine) ApplyPut(p SyncPutPayload) error {
 		SHA256:  sum,
 	}
 	m.hashCache[cleanRel] = cachedHash{size: int64(len(data)), mtimeMS: mtimeMS, sha256: sum}
+	m.lastScanAt = time.Time{}
+	m.lastScan = nil
 	m.mu.Unlock()
 	return nil
 }
@@ -439,6 +512,8 @@ func (m *MirrorEngine) ApplyDelete(rel string) error {
 	m.mu.Lock()
 	delete(m.known, cleanRel)
 	delete(m.hashCache, cleanRel)
+	m.lastScanAt = time.Time{}
+	m.lastScan = nil
 	m.mu.Unlock()
 	return nil
 }

@@ -47,6 +47,8 @@ func parsePulseWindow(raw string) pulseWindowSpec {
 		return pulseWindowSpec{Label: "6h", WindowMin: 360, BucketMin: 5, BucketCnt: 72, BucketSpan: 5 * time.Minute}
 	case "24h":
 		return pulseWindowSpec{Label: "24h", WindowMin: 1440, BucketMin: 15, BucketCnt: 96, BucketSpan: 15 * time.Minute}
+	case "3d":
+		return pulseWindowSpec{Label: "3d", WindowMin: 4320, BucketMin: 60, BucketCnt: 72, BucketSpan: time.Hour}
 	case "7d":
 		return pulseWindowSpec{Label: "7d", WindowMin: 10080, BucketMin: 120, BucketCnt: 84, BucketSpan: 2 * time.Hour}
 	case "30d":
@@ -451,6 +453,16 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 
 	groups := make(map[string]*rootGroup, len(sessList))
 	rootOrder := make([]string, 0, len(sessList))
+	var batchedTokBuckets map[string][]sessions.TokenBucket
+	if c.app.Sessions != nil && len(sessList) > 1 {
+		ids := make([]string, 0, len(sessList))
+		for _, s := range sessList {
+			if sid := pyjson.Str(s.Value("id")); sid != "" {
+				ids = append(ids, sid)
+			}
+		}
+		batchedTokBuckets = c.app.Sessions.SessionTokenBucketsBatch(ids, bucketStart, bucketSpan, bucketCnt)
+	}
 	for _, s := range sessList {
 		sid := pyjson.Str(s.Value("id"))
 		st := strings.ToLower(pyjson.Str(s.Value("status")))
@@ -514,7 +526,12 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 		sb := make([]tokBucket, bucketCnt)
 		hasBucketData := false
 		if c.app.Sessions != nil && sid != "" {
-			tb := c.app.Sessions.SessionTokenBuckets(sid, bucketStart, bucketSpan, bucketCnt)
+			var tb []sessions.TokenBucket
+			if batchedTokBuckets != nil {
+				tb = batchedTokBuckets[sid]
+			} else {
+				tb = c.app.Sessions.SessionTokenBuckets(sid, bucketStart, bucketSpan, bucketCnt)
+			}
 			for i := 0; i < len(tb) && i < bucketCnt; i++ {
 				if tb[i].Total > 0 || tb[i].Events > 0 {
 					hasBucketData = true
@@ -732,8 +749,9 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 			"total", tot, "events", b.events,
 		))
 	}
-	// Per-session 60-min token curves: include every running main session plus
-	// top recent active sessions (at least 6, or all running sessions up to 12).
+	// Per-session token curves: rank strictly by selected-window consumption
+	// (all sessions: running + historical) so live sessions never crowd out
+	// high-volume completed/stopped sessions (T-0588).
 	curveCandidates := make([]int, 0, len(ranked))
 	runningCurveN := 0
 	for i := range ranked {
@@ -747,22 +765,19 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 	}
 	sort.SliceStable(curveCandidates, func(a, b int) bool {
 		ia, ib := curveCandidates[a], curveCandidates[b]
+		if ranked[ia].tokens1h != ranked[ib].tokens1h {
+			return ranked[ia].tokens1h > ranked[ib].tokens1h
+		}
 		ra, rb := ranked[ia].state == "running", ranked[ib].state == "running"
 		if ra != rb {
 			return ra
 		}
-		if ranked[ia].tokens1h != ranked[ib].tokens1h {
-			return ranked[ia].tokens1h > ranked[ib].tokens1h
+		if ranked[ia].tokens != ranked[ib].tokens {
+			return ranked[ia].tokens > ranked[ib].tokens
 		}
 		return ia < ib
 	})
-	curveLimit := 6
-	if runningCurveN > curveLimit {
-		curveLimit = runningCurveN
-	}
-	if curveLimit > 12 {
-		curveLimit = 12
-	}
+	curveLimit := pulseTokenSessionLimit
 	tokSessions := make([]any, 0, min(curveLimit, len(curveCandidates)))
 	for k := 0; k < len(curveCandidates) && k < curveLimit; k++ {
 		r := ranked[curveCandidates[k]]
@@ -776,9 +791,18 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 			bVals[i] = bt
 		}
 		prov := pulseSessionProvider(s)
+		pID, pName := projectID, ""
+		if pObj, ok := s.Value("project").(*pyjson.Object); ok && pObj != nil {
+			if v := pyjson.Str(pObj.Value("id")); v != "" {
+				pID = v
+			}
+			pName = pyjson.Str(pObj.Value("name"))
+		}
 		tokSessions = append(tokSessions, pyjson.NewObject(
 			"id", s.Value("id"),
 			"title", s.Value("title"),
+			"project_id", pID,
+			"project_name", pName,
 			"provider", prov,
 			"platform", pulseStrVal(s.Value("platform")),
 			"model", pulseStrVal(s.Value("model")),
@@ -1390,6 +1414,8 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 			"window_minutes", win.WindowMin,
 			"window_min", win.WindowMin,
 			"bucket_min", win.BucketMin,
+			"session_count", int64(len(curveCandidates)),
+			"running_count", int64(runningCurveN),
 			"buckets", tokSeries,
 			"sessions", tokSessions,
 		),

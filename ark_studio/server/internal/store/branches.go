@@ -638,18 +638,13 @@ func (s *Store) BranchTopics(ctx context.Context, names []string, full, exact bo
 	row := sqlitedb.Row{Cols: []string{"id", "meta_json"}, Vals: []any{int64(0), string(pyjson.Dumps(meta))}}
 	var out *pyjson.Object
 	err := s.read(ctx, func(q sqlitedb.Querier) error {
-		last := ""
 		ids, err := s.ruleIDs(ctx, q, rule, 0)
 		if err != nil {
 			return err
 		}
-		if len(ids) > 0 {
-			r, _, err := sqlitedb.QueryOne(ctx, q, "SELECT MAX(updated_at) m FROM units WHERE id IN ("+sqlitedb.Marks(min(len(ids), 400))+")",
-				sqlitedb.Args(ids[:min(len(ids), 400)])...)
-			if err != nil {
-				return err
-			}
-			last = r.Str("m")
+		last, err := maxUpdatedAt(ctx, q, ids)
+		if err != nil {
+			return err
 		}
 		var updated any
 		if last != "" {

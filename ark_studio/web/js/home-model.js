@@ -234,6 +234,8 @@ export function checklistItems({
   sessionsCount = 0,
   assistantReady = false,
   mobilePaired = false,
+  guidanceCompleted = false,
+  setupConfirmed = false,
 } = {}) {
   const byType = stats?.by_type || {};
   const byStatus = stats?.by_status || {};
@@ -244,6 +246,8 @@ export function checklistItems({
   const hasPlan = n("task") + n("claim") > 0;
   const approvedPlan = hasPlan && ((Number(byStatus.active) || 0) + (Number(byStatus.done) || 0) > 0);
   return [
+    { id: "guide_tour", done: Boolean(m.guide_tour || guidanceCompleted) },
+    { id: "project_setup", done: Boolean(m.project_setup || setupConfirmed) },
     { id: "idea_team", done: (hasIdea && connected) || hasPlan },
     { id: "review_first", done: approvedPlan || (Number(byStatus.done) || 0) > 0 },
     { id: "tutorial", done: Boolean(m.tutorial) },

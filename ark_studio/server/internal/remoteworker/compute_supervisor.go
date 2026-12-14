@@ -43,8 +43,15 @@ type ComputeSupervisor struct {
 	roots    []string
 	gpuAllow map[int]bool
 
+	// CancelGrace overrides the default 5s SIGTERM->SIGKILL grace period when graceSec <= 0 (tests).
+	CancelGrace time.Duration
+	// PostExitGrace overrides the default 1s post-exit PGID sweep grace period (tests).
+	PostExitGrace time.Duration
+
 	mu       sync.Mutex
 	onChange func(ManagedJobState)
+	jobLocks map[string]*sync.Mutex
+	waiters  map[string]*jobWaiter
 }
 
 // NewComputeSupervisor initializes state directories and canonicalizes work roots.
@@ -206,22 +213,6 @@ func (s *ComputeSupervisor) statusFile(jobID string) string {
 	return filepath.Join(s.jobDir(jobID), "status.json")
 }
 
-func (s *ComputeSupervisor) writeStatus(st ManagedJobState) error {
-	dir := s.jobDir(st.JobID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := s.statusFile(st.JobID) + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.statusFile(st.JobID))
-}
-
 func (s *ComputeSupervisor) readStatus(jobID string) (ManagedJobState, bool) {
 	raw, err := os.ReadFile(s.statusFile(jobID))
 	if err != nil {
@@ -261,6 +252,12 @@ func (s *ComputeSupervisor) Launch(req JobLaunchPayload) (JobLaunchedPayload, er
 	}
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
 		return JobLaunchedPayload{JobID: jobID, Status: "errored", Error: err.Error()}, err
+	}
+
+	unlock := s.lockJob(jobID)
+	defer unlock()
+	if existing, ok := s.existingRunningJobLocked(jobID); ok {
+		return existing, nil
 	}
 
 	dir := s.jobDir(jobID)
@@ -311,27 +308,7 @@ func (s *ComputeSupervisor) Launch(req JobLaunchPayload) (JobLaunchedPayload, er
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	detachProcessGroup(cmd)
-
-	env := os.Environ()
-	env = append(env, "ARK_GPU_JOB_ID="+jobID)
-	if strings.ToLower(strings.TrimSpace(req.Mode)) != "direct" && len(req.GPUIndices) > 0 {
-		parts := make([]string, len(req.GPUIndices))
-		for i, idx := range req.GPUIndices {
-			parts[i] = strconv.Itoa(idx)
-		}
-		env = append(env, "CUDA_VISIBLE_DEVICES="+strings.Join(parts, ","))
-	}
-	keys := make([]string, 0, len(req.Env))
-	for k := range req.Env {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		if k != "" {
-			env = append(env, k+"="+req.Env[k])
-		}
-	}
-	cmd.Env = env
+	cmd.Env = buildLaunchEnv(jobID, req)
 
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
@@ -349,140 +326,17 @@ func (s *ComputeSupervisor) Launch(req JobLaunchPayload) (JobLaunchedPayload, er
 	}
 	_ = s.writeStatus(st)
 
-	go func() {
-		defer logFile.Close()
-		var timer *time.Timer
-		if req.TimeoutMin > 0 {
-			timer = time.AfterFunc(time.Duration(req.TimeoutMin)*time.Minute, func() {
-				_ = terminateProcessGroup(pid)
-				time.AfterFunc(5*time.Second, func() { _ = killProcessGroup(pid) })
-			})
-		}
-		waitErr := cmd.Wait()
-		if timer != nil {
-			timer.Stop()
-		}
-		rc := 0
-		if waitErr != nil {
-			var exitErr *exec.ExitError
-			if errors.As(waitErr, &exitErr) {
-				rc = exitErr.ExitCode()
-			} else {
-				rc = -1
-			}
-		}
-		final, ok := s.readStatus(jobID)
-		if !ok {
-			final = st
-		}
-		if final.Status != "canceled" {
-			if rc == 0 {
-				final.Status = "completed"
-			} else {
-				final.Status = "errored"
-				if final.Error == "" {
-					final.Error = fmt.Sprintf("exited with code %d", rc)
-				}
-			}
-		}
-		final.ExitCode = &rc
-		final.EndedAt = time.Now().UTC().Format(time.RFC3339)
-		final.LogTail = readTailText(logPath, 40)
-		_ = s.writeStatus(final)
-
-		s.mu.Lock()
-		cb := s.onChange
-		s.mu.Unlock()
-		if cb != nil {
-			cb(final)
-		}
-	}()
+	waiter := s.registerJobWaiter(jobID, pid)
+	go s.waitManagedJob(cmd, logFile, st, req.TimeoutMin, waiter)
 
 	return JobLaunchedPayload{
-		JobID:   jobID,
-		Status:  "running",
-		PID:     pid,
-		PGID:    pid,
-		LogPath: logPath,
+		JobID:     jobID,
+		Status:    "running",
+		PID:       pid,
+		PGID:      pid,
+		LogPath:   logPath,
+		StartedAt: startedAt,
 	}, nil
-}
-
-// Poll returns the live reconciled state of a supervised detached job.
-func (s *ComputeSupervisor) Poll(jobID string) ManagedJobState {
-	st, ok := s.readStatus(jobID)
-	if !ok {
-		return ManagedJobState{JobID: jobID, Status: "unknown", Error: "job not found on worker"}
-	}
-	if st.Status == "running" {
-		// Check exit_code file written by wrapper.sh first (handles post-restart reconciliation).
-		exitPath := filepath.Join(s.jobDir(jobID), "exit_code")
-		if raw, err := os.ReadFile(exitPath); err == nil {
-			if rc, perr := strconv.Atoi(strings.TrimSpace(string(raw))); perr == nil {
-				st.ExitCode = &rc
-				if rc == 0 {
-					st.Status = "completed"
-				} else {
-					st.Status = "errored"
-					if st.Error == "" {
-						st.Error = fmt.Sprintf("exited with code %d", rc)
-					}
-				}
-				if st.EndedAt == "" {
-					st.EndedAt = time.Now().UTC().Format(time.RFC3339)
-				}
-				st.LogTail = readTailText(st.LogPath, 40)
-				_ = s.writeStatus(st)
-				return st
-			}
-		}
-		if st.PID > 0 && !processAlive(st.PID) {
-			st.Status = "errored"
-			if st.Error == "" {
-				st.Error = "process exited without status"
-			}
-			if st.EndedAt == "" {
-				st.EndedAt = time.Now().UTC().Format(time.RFC3339)
-			}
-			st.LogTail = readTailText(st.LogPath, 40)
-			_ = s.writeStatus(st)
-			return st
-		}
-	}
-	st.LogTail = readTailText(st.LogPath, 40)
-	return st
-}
-
-// Cancel terminates a detached job's entire process group (SIGTERM -> grace -> SIGKILL).
-func (s *ComputeSupervisor) Cancel(jobID string, graceSec int) error {
-	st, ok := s.readStatus(jobID)
-	if !ok {
-		return nil
-	}
-	if graceSec <= 0 {
-		graceSec = 5
-	}
-	st.Status = "canceled"
-	st.EndedAt = time.Now().UTC().Format(time.RFC3339)
-	_ = s.writeStatus(st)
-
-	pgid := st.PGID
-	if pgid <= 0 {
-		pgid = st.PID
-	}
-	if pgid > 0 && processAlive(st.PID) {
-		_ = terminateProcessGroup(pgid)
-		deadline := time.Now().Add(time.Duration(graceSec) * time.Second)
-		for time.Now().Before(deadline) {
-			if !processAlive(st.PID) {
-				break
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		if processAlive(st.PID) {
-			_ = killProcessGroup(pgid)
-		}
-	}
-	return nil
 }
 
 // Logs reads the trailing lines of a supervised job's log file.
@@ -502,26 +356,6 @@ func (s *ComputeSupervisor) Logs(jobID string, tail int) JobLogsRespPayload {
 		LogPath: st.LogPath,
 		Text:    readTailText(st.LogPath, tail),
 	}
-}
-
-// ReconcileJobs scans all jobs under stateDir/jobs and returns current states.
-func (s *ComputeSupervisor) ReconcileJobs() []ManagedJobState {
-	entries, err := os.ReadDir(filepath.Join(s.cfg.StateDir, "jobs"))
-	if err != nil {
-		return nil
-	}
-	var out []ManagedJobState
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		st := s.Poll(e.Name())
-		if st.Status != "unknown" {
-			out = append(out, st)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].JobID < out[j].JobID })
-	return out
 }
 
 // ProbeTelemetry collects live GPU, CPU, RAM, Disk, Env, and ManagedJob telemetry.

@@ -21,6 +21,8 @@ func TestForkArgvPerProvider(t *testing.T) {
 		{"claude", []string{"claude", "--resume", "X", "-p"}, "", "", false},
 		{"codex", []string{"codex", "exec", "--skip-git-repo-check", "go on"}, "go on", "codex exec --skip-git-repo-check fork N1 go on", true},
 		{"codex", []string{"codex", "exec", "resume", "X", "p"}, "p", "", false},
+		{"opencode", []string{"opencode", "run", "go on"}, "go on", "opencode run --session N1 --fork go on", true},
+		{"opencode", []string{"opencode", "run", "--session", "X", "go on"}, "go on", "", false},
 		{"dsh", []string{"dsh", "headless", "-"}, "", "", false},
 	}
 	for _, c := range cases {

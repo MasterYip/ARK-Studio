@@ -263,10 +263,10 @@ final class SessionProse {
         }
         String projScope = a.activeMediaProjectId();
         com.masteryip.arkstudio.ui.Images.loadForProject(a, a.api, a.session, projScope, url, 1024, preview);
-        Ui.clickable(figure, v -> a.startActivity(MediaActivity.intent(a, url, caption, "image", projScope)));
+        Ui.clickable(figure, com.masteryip.arkstudio.ui.Async.startClick(a, MediaActivity.intent(a, url, caption, "image", projScope)));
         String ref = href.matches("media:[0-9]{1,18}") ? href : MediaDownload.extractMediaRef(url);
         MediaMenu.attach(a, figure, url, caption, "image", ref, true,
-                () -> a.startActivity(MediaActivity.intent(a, url, caption, "image", projScope)), null, projScope);
+                com.masteryip.arkstudio.ui.Async.start(a, MediaActivity.intent(a, url, caption, "image", projScope)), null, projScope);
         return figure;
     }
 

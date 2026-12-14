@@ -13,6 +13,7 @@ export const PRESETS_ROUTE = "/api/agent-sessions/presets";
 export const SESSION_PRESETS_CHANGED = "ark:session-presets";
 
 let watching = null;
+let forceFreshPresets = false;
 
 function projectOf(S) {
   return String(S?.project?.id || "");
@@ -41,12 +42,15 @@ function watch(S) {
     if (detail.project && project && detail.project !== project) return;
     store(watching, project, detail.data);
   });
-  window.addEventListener("ark:project-switched", () => {
+  const invalidate = (fresh = false) => {
     watching.sessionPresetsCache = null;
     watching.sessionPresets = null;
     watching.sessionLaunch = null;
+    if (fresh) forceFreshPresets = true;
     announce(projectOf(watching));
-  });
+  };
+  window.addEventListener("ark:project-switched", () => invalidate(false));
+  window.addEventListener("ark:model-accounts-changed", () => invalidate(true));
 }
 
 /** The providers already read for the shown project, or null. */
@@ -67,7 +71,9 @@ export async function loadSessionPresets(S, { refresh = false } = {}) {
   if (refresh) {
     try { await api.refreshProviders(); } catch (err) { probeError = err; }
   }
-  const data = await api.sessionPresets(refresh ? { fresh: true } : {});
+  const fresh = refresh || forceFreshPresets;
+  forceFreshPresets = false;
+  const data = await api.sessionPresets(fresh ? { fresh: true } : {});
   if (projectOf(S) !== project) return null;
   store(S, project, data);
   if (probeError && !(data.presets || []).length) throw probeError;

@@ -73,7 +73,7 @@ final class HomeOverviewPanels {
             TextView go = Ui.label(a, a.getString(link), 12, Ui.accent(a), true);
             go.setGravity(Gravity.CENTER);
             go.setMinHeight(Ui.dp(a, 44));
-            Ui.clickable(go, v -> action.run());
+            Ui.clickable(go, com.masteryip.arkstudio.ui.Async.click(action));
             head.addView(go);
         }
         box.addView(head, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
@@ -94,7 +94,7 @@ final class HomeOverviewPanels {
             number.setMaxWidth(Ui.dp(a, 136));
             line.addView(number);
         }
-        if (action != null) Ui.clickable(line, v -> action.run());
+        if (action != null) Ui.clickable(line, com.masteryip.arkstudio.ui.Async.click(action));
         box.addView(line);
         return line;
     }
@@ -327,7 +327,7 @@ final class HomeOverviewPanels {
                     !uid.isEmpty()
                             ? () -> ReviewUi.openUnit(a, uid, "")
                             : !session.isEmpty()
-                                    ? () -> a.startActivity(RunActivity.intent(a, session, session))
+                                    ? com.masteryip.arkstudio.ui.Async.start(a, RunActivity.intent(a, session, session))
                                     : null);
             try {
                 if (!uid.isEmpty()) {
@@ -437,7 +437,7 @@ final class HomeOverviewPanels {
                     box,
                     label,
                     Labels.of(a, s.optString("status")),
-                    () -> a.startActivity(RunActivity.intent(a, id, label)));
+                    com.masteryip.arkstudio.ui.Async.start(a, RunActivity.intent(a, id, label)));
             SessionMenu.attach(a, line, s, null, true, a::refreshNow, a::refreshNow);
         }
         for (int i = 0; external != null && i < external.length() && shown < 4; i++) {
@@ -467,7 +467,7 @@ final class HomeOverviewPanels {
                 if (!id.isEmpty()) {
                     sheet.add(ActionSheet.Item.of("open_session", a.getString(R.string.cm_open_session),
                             R.drawable.ic_web_external, 1,
-                            () -> a.startActivity(RunActivity.intent(a, id, extLabel))));
+                            com.masteryip.arkstudio.ui.Async.start(a, RunActivity.intent(a, id, extLabel))));
                 }
                 if (!uid.isEmpty()) {
                     sheet.add(ActionSheet.Item.of("open_unit", a.getString(R.string.ni_details),

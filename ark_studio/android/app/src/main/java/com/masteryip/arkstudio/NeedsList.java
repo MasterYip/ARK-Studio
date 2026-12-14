@@ -106,7 +106,7 @@ final class NeedsList {
         if (!a.session.projectId.isEmpty()) loadMessages(fresh);
         int request = ++branchRequest;
         com.masteryip.arkstudio.api.ArkClient api = a.api;
-        Async.run(a, () -> api.get("/api/project/branches"), result -> {
+        Async.run(a, Async.get(api, "/api/project/branches"), result -> {
             if (request != branchRequest || !panel.isAttachedToWindow()) return;
             JSONArray next = result.optJSONArray("items");
             if (String.valueOf(metadata).equals(String.valueOf(next))) return;
@@ -183,7 +183,7 @@ final class NeedsList {
             dlp.setMargins(Ui.dp(a, 4), 0, 0, 0);
             button.addView(dot, dlp);
         }
-        button.setOnClickListener(v -> action.run());
+        button.setOnClickListener(Async.click(action));
         bar.addView(button, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 2, 4, 2));
     }
 
@@ -482,7 +482,7 @@ final class NeedsList {
         if (!loose) {
             String resolvedTag = resolveLineTag(n.path);
             LineMenu.attach(a, heading, n.path, resolvedTag,
-                    () -> a.startActivity(ResearchActivity.topic(a, resolvedTag)), null);
+                    Async.start(a, ResearchActivity.topic(a, resolvedTag)), null);
         }
         String actionLabel = a.getString(loose ? R.string.needs_sort_lines : R.string.needs_view_line);
         int actionIcon = loose ? R.drawable.ic_web_settings : R.drawable.ic_web_external;

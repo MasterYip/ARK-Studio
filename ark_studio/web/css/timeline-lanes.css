@@ -1,0 +1,144 @@
+/* Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * Timeline Graph lane-folding toolbar button and popover (T-0610).
+ */
+.graph-tools .graph-lanes-btn {
+  width: auto;
+  min-width: var(--graph-tool-height, 26px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 7px;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+.graph-tools .graph-lanes-btn.on {
+  background: var(--accent-soft);
+  color: var(--accent-2);
+}
+.graph-tools .graph-lanes-btn.hidden {
+  display: none;
+}
+.graph-tools .graph-lanes-badge {
+  font: 600 var(--fs-2xs) var(--mono);
+  font-style: normal;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-2);
+  line-height: 1.2;
+}
+.graph-tools .graph-lanes-badge.hidden {
+  display: none;
+}
+
+.graph-edge-filter.graph-lanes-menu {
+  width: 284px;
+}
+.graph-lanes-section {
+  margin: 6px 0 8px;
+}
+.graph-lanes-section-label {
+  display: block;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  color: var(--mute);
+  margin-bottom: 5px;
+}
+.graph-lanes-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.graph-lanes-pill {
+  flex: 1 1 auto;
+  min-width: 44px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--sub);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.graph-lanes-pill:hover {
+  background: var(--card);
+  color: var(--ink);
+}
+.graph-lanes-pill.on {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent-2);
+  font-weight: 600;
+}
+
+.graph-lanes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 2px 0;
+  border-top: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--line-soft);
+}
+.graph-lanes-item {
+  width: 100%;
+  min-height: 26px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.graph-lanes-item:hover:not(:disabled) {
+  background: var(--card);
+}
+.graph-lanes-item.collapsed {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent-2);
+}
+.graph-lanes-item.dimmed {
+  opacity: 0.5;
+  cursor: default;
+}
+.graph-lanes-caret {
+  width: 10px;
+  flex: 0 0 auto;
+  color: var(--mute);
+  font-size: var(--fs-2xs);
+  text-align: center;
+}
+.graph-lanes-item.collapsed .graph-lanes-caret {
+  color: var(--accent-2);
+}
+.graph-lanes-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  text-transform: none;
+}
+.graph-lanes-meta {
+  flex: 0 0 auto;
+  font: var(--fs-2xs) var(--mono);
+  font-style: normal;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.graph-lanes-item.collapsed .graph-lanes-meta {
+  color: var(--accent-2);
+}

@@ -22,6 +22,7 @@ import {
   stopAssistantRun,
   clearAssistantSession,
   renderAssistantMessage,
+  updateAssistantProposal,
   isAssistantUnconfigured,
   assistantModelLabel,
 } from "./assistant-store.js";
@@ -259,6 +260,7 @@ function mount(ctx) {
       onPaint: follow,
       ctx,
       onLocateUi,
+      onProposalUpdate: updateAssistantProposal,
     });
     const el = h("div", { class: "chat-msg assistant is-compact streaming" },
       h("div", { class: "chat-prose" }, response.el),

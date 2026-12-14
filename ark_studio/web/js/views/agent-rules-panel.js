@@ -17,7 +17,7 @@ import {
   listItems, toggleListItem, gitRepoOptions, ruleOutline,
 } from "../agent-rules-model.js";
 
-export function agentRulesPanel(ctx, scope) {
+export function agentRulesPanel(ctx, scope, { onDirtyChange = null } = {}) {
   const lang = getLang() === "zh" ? "zh" : "en";
   const panel = h("section", { class: "panel settings-panel agent-rules-panel", "data-agent-rules": scope });
   const body = h("div", { class: "stack" });
@@ -29,8 +29,18 @@ export function agentRulesPanel(ctx, scope) {
 
   let reply = null;
   let draft = null;
+  let savedSnap = "";
+  let dirty = false;
   let repoOptions = [];
   let previewTimer = 0;
+  const snapDraft = (value) => JSON.stringify(cleanDraft(value || { rules: {}, custom: [] }));
+  const syncDirty = () => {
+    const next = Boolean(reply) && snapDraft(draft) !== savedSnap;
+    if (next !== dirty) {
+      dirty = next;
+      onDirtyChange?.(dirty);
+    }
+  };
   // What agents receive, collapsed: version and size, which rules it holds,
   // and a button for the full text (monospace, scrollable, copyable).
   let fullText = "";
@@ -90,7 +100,7 @@ export function agentRulesPanel(ctx, scope) {
     const prefs = h("div", { class: "stack agent-rules-prefs" }, scopeRules(catalog, scope).map((rule) => {
       const box = h("input", { type: "checkbox", checked: ruleEnabled(draft, rule), disabled: disabled || rule.silent,
         "data-rule": rule.id,
-        onchange: () => { draft = setEnabled(draft, rule, box.checked); render(); refreshPreview(); } });
+        onchange: () => { draft = setEnabled(draft, rule, box.checked); syncDirty(); render(); refreshPreview(); } });
       const params = (rule.params || []).map((param) => {
         const value = ruleParam(draft, rule, param);
         if (param.multi) {
@@ -106,7 +116,7 @@ export function agentRulesPanel(ctx, scope) {
               "data-rule-param": `${rule.id}.${param.id}`, "data-list-item": option.id,
               onchange: (event) => {
                 draft = setParam(draft, rule, param, toggleListItem(ruleParam(draft, rule, param), option.id, event.target.checked));
-                render(); refreshPreview();
+                syncDirty(); render(); refreshPreview();
               } }),
             h("span", null, option.name)));
           return h("div", { class: "field" }, h("span", null, pickText(param.label, lang)),
@@ -117,7 +127,7 @@ export function agentRulesPanel(ctx, scope) {
             param.choices.map((choice) => h("option", { value: choice, selected: choice === value },
               t(`settings.agent_rules.choice.${choice}`))))
           : h("input", { class: "input", value, maxlength: param.max || 200, disabled, "data-rule-param": `${rule.id}.${param.id}` });
-        const commit = () => { draft = setParam(draft, rule, param, input.value); refreshPreview(); };
+        const commit = () => { draft = setParam(draft, rule, param, input.value); syncDirty(); refreshPreview(); };
         input.addEventListener(param.choices?.length ? "change" : "input", commit);
         return h("label", { class: "field" }, h("span", null, pickText(param.label, lang)), input);
       });
@@ -132,23 +142,25 @@ export function agentRulesPanel(ctx, scope) {
     }));
     const customList = h("div", { class: "stack agent-rules-custom" }, (draft.custom || []).map((item, index) => {
       const box = h("input", { type: "checkbox", checked: item.enabled !== false, disabled,
-        onchange: () => { draft = updateCustom(draft, index, { enabled: box.checked }); refreshPreview(); } });
+        onchange: () => { draft = updateCustom(draft, index, { enabled: box.checked }); syncDirty(); refreshPreview(); } });
       const area = h("textarea", { class: "textarea", disabled, maxlength: 600, "data-custom-rule": item.id,
-        oninput: () => { draft = updateCustom(draft, index, { text: { ...item.text, [lang]: area.value } }); refreshPreview(); } },
+        oninput: () => { draft = updateCustom(draft, index, { text: { ...item.text, [lang]: area.value } }); syncDirty(); refreshPreview(); } },
       item.text?.[lang] || item.text?.en || item.text?.zh || "");
       return h("div", { class: "agent-rule" },
         h("label", { class: "row tight" }, box, h("b", null, item.id)),
         area,
         disabled ? null : h("button", { class: "btn sm ghost", type: "button",
-          onclick: () => { draft = removeCustom(draft, index); render(); refreshPreview(); } }, t("settings.agent_rules.remove")));
+          onclick: () => { draft = removeCustom(draft, index); syncDirty(); render(); refreshPreview(); } }, t("settings.agent_rules.remove")));
     }));
     const add = disabled ? null : h("button", { class: "btn sm ghost", type: "button", "data-add-custom-rule": "",
-      onclick: () => { draft = addCustom(draft); render(); } }, t("settings.agent_rules.add_custom"));
+      onclick: () => { draft = addCustom(draft); syncDirty(); render(); } }, t("settings.agent_rules.add_custom"));
     const save = disabled ? null : h("button", { class: "btn sm primary", type: "button", "data-save-agent-rules": "",
       onclick: async () => {
         try {
           reply = await api.saveAgentRules(scope, cleanDraft(draft));
           draft = draftFrom(reply, scope);
+          savedSnap = snapDraft(draft);
+          syncDirty();
           setComposedRules(ctx.S.project?.id || "", reply.effective);
           status.textContent = t("settings.agent_rules.saved", { version: reply.effective?.version || "" });
           render();
@@ -172,13 +184,17 @@ export function agentRulesPanel(ctx, scope) {
         fullButton)]);
   };
 
-  api.setupState().then((state) => {
-    repoOptions = gitRepoOptions(state);
-    if (reply) render();
-  }).catch(() => {});
+  if (ctx.S?.project?.id) {
+    api.setupState().then((state) => {
+      repoOptions = gitRepoOptions(state);
+      if (reply) render();
+    }).catch(() => {});
+  }
   api.agentRules().then((data) => {
     reply = data;
     draft = draftFrom(reply, scope);
+    savedSnap = snapDraft(draft);
+    syncDirty();
     render();
     showPreview(reply.effective);
   }).catch((err) => { body.append(h("p", { class: "muted" }, err.message)); });

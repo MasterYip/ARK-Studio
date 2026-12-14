@@ -105,7 +105,7 @@ final class SessionAttachments {
 
     private void files() {
         a.call(
-                () -> a.api.get(path + "/media"),
+                com.masteryip.arkstudio.ui.Async.get(a.api, path + "/media"),
                 data -> {
                     List<SessionDialogs.Choice> options = new ArrayList<>();
                     for (String group : new String[] {"documents", "media", "other"}) {

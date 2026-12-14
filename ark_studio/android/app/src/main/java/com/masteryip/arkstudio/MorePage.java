@@ -74,21 +74,21 @@ final class MorePage extends ShellActivity.Page {
         addRow(a.getString(R.string.web_output), "",
                 v -> WorkspaceMenu.open(a, WebRoutes.OUTPUT));
         addAssistantRow();
-        addRow(a.getString(R.string.web_files), "", v -> a.startActivity(WorkspaceFilesActivity.intent(a)));
-        addRow(a.getString(R.string.web_settings), "", v -> a.startActivity(WorkspaceSettingsActivity.intent(a, "#/settings")));
+        addRow(a.getString(R.string.web_files), "", Async.startClick(a, WorkspaceFilesActivity.intent(a)));
+        addRow(a.getString(R.string.web_settings), "", Async.startClick(a, WorkspaceSettingsActivity.intent(a, "#/settings")));
 
         content.addView(Ui.heading(a, a.getString(R.string.notifications)));
         boolean on = Accounts.notificationsEnabled(a) && Notifications.permitted(a);
         addRow(a.getString(R.string.web_settings_notify_title), "",
-                v -> a.startActivity(WorkspaceSettingsActivity.intent(a, "#/settings/notifications")));
+                Async.startClick(a, WorkspaceSettingsActivity.intent(a, "#/settings/notifications")));
         addRow(a.getString(R.string.notify_settings), a.getString(on ? R.string.notify_state_on : R.string.notify_state_off),
-                v -> a.startActivity(NotifySettingsActivity.intent(a)));
+                Async.startClick(a, NotifySettingsActivity.intent(a)));
         String pendingUpdate = com.masteryip.arkstudio.update.Updater.pendingVersionLabel(a);
         addRow(a.getString(R.string.update_title),
                 pendingUpdate.isEmpty()
                         ? a.getString(R.string.version_short, BuildConfig.VERSION_NAME)
                         : a.getString(R.string.update_badge_new, pendingUpdate),
-                v -> a.startActivity(new Intent(a, com.masteryip.arkstudio.update.UpdateActivity.class)));
+                Async.startClick(a, new Intent(a, com.masteryip.arkstudio.update.UpdateActivity.class)));
 
         content.addView(Ui.heading(a, a.getString(R.string.app_mode_heading)));
         addRow(a.getString(R.string.ui_mode_label),
@@ -101,7 +101,7 @@ final class MorePage extends ShellActivity.Page {
                 UiModeStore.fontSizeLabel(a, UiModeStore.getFontSize(a)),
                 v -> UiModeStore.showFontSizePicker(a));
         addRow(a.getString(R.string.web_settings_tab_display), "",
-                v -> a.startActivity(WorkspaceSettingsActivity.intent(a, "#/settings/appearance")));
+                Async.startClick(a, WorkspaceSettingsActivity.intent(a, "#/settings/appearance")));
 
         content.addView(Ui.heading(a, a.getString(R.string.account)));
         LinearLayout buttons = Ui.column(a);
@@ -109,10 +109,7 @@ final class MorePage extends ShellActivity.Page {
         switchAccount.setOnClickListener(v -> AccountSwitcher.show(a));
         buttons.addView(switchAccount, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
         android.widget.Button servers = Ui.button(a, a.getString(R.string.switch_server), false, false);
-        servers.setOnClickListener(v -> {
-            Intent intent = new Intent(a, MainActivity.class).setAction(MainActivity.ACTION_SETUP);
-            a.startActivity(intent);
-        });
+        servers.setOnClickListener(Async.startClick(a, new Intent(a, MainActivity.class).setAction(MainActivity.ACTION_SETUP)));
         buttons.addView(servers, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
         android.widget.Button out = Ui.button(a, a.getString(R.string.sign_out), false, true);
         out.setOnClickListener(v -> confirmSignOut());
@@ -135,7 +132,7 @@ final class MorePage extends ShellActivity.Page {
         assistantRowDot = dot;
         syncAssistantDot(BadgeStore.get().assistant());
         row.addView(Ui.label(a, "  ›", 20, Ui.faint(a), false));
-        Ui.clickable(row, v -> a.startActivity(new Intent(a, AssistantActivity.class)));
+        Ui.clickable(row, Async.startClick(a, new Intent(a, AssistantActivity.class)));
         content.addView(row);
         content.addView(Ui.divider(a));
     }
@@ -171,14 +168,6 @@ final class MorePage extends ShellActivity.Page {
         if (mode == AppCompatDelegate.MODE_NIGHT_NO) return a.getString(R.string.prefs_light);
         if (mode == AppCompatDelegate.MODE_NIGHT_YES) return a.getString(R.string.prefs_dark);
         return a.getString(R.string.prefs_system);
-    }
-
-    static void chooseUiMode(BaseActivity a) {
-        UiModeStore.showExperienceModePicker(a);
-    }
-
-    static void chooseAppMode(BaseActivity a, Runnable refresh) {
-        UiModeStore.showExperienceModePicker(a);
     }
 
     private void confirmSignOut() {

@@ -218,8 +218,8 @@ export const ARK_CONFIG_PROMPT = {
         zh: "2. 修改任何东西之前，列出 fix_by: \"agent\" 的未通过项以及你打算运行的确切命令（官方安装程序或系统包管理器），等我同意。然后逐条运行。",
       },
       {
-        en: "3. Checks with fix_by: \"person\" need me: CLI sign-ins (you start the CLI's login, I finish it in the browser), the proxy in the ARK app window (Settings › Proxy), an update, the Assistant key (Settings › Personal › Assistant). For each, tell me in one line what to do and where, then wait. Never ask me to paste a key or password into this chat, and never write keys into files, units or prompts.",
-        zh: "3. fix_by: \"person\" 的项需要我来做：CLI 登录（你启动 CLI 的登录流程，我在浏览器里完成）、ARK 应用窗口里的代理（设置 › 代理）、更新、Assistant 密钥（设置 › 个人 › Assistant）。每一项用一句话告诉我做什么、在哪里做，然后等待。绝不要让我把密钥或密码贴进这个对话，也绝不要把密钥写进文件、节点或提示词。",
+        en: "3. Checks with fix_by: \"person\" need me: CLI sign-ins (you start the CLI's login, I finish it in the browser), the proxy in the ARK app window (Settings › Proxy), an update, the Assistant key (Settings › Personal › My coding agents › My Assistant). For each, tell me in one line what to do and where, then wait. Never ask me to paste a key or password into this chat, and never write keys into files, units or prompts.",
+        zh: "3. fix_by: \"person\" 的项需要我来做：CLI 登录（你启动 CLI 的登录流程，我在浏览器里完成）、ARK 应用窗口里的代理（设置 › 代理）、更新、Assistant 密钥（设置 › 个人 › 我的编码智能体 › 我的助手）。每一项用一句话告诉我做什么、在哪里做，然后等待。绝不要让我把密钥或密码贴进这个对话，也绝不要把密钥写进文件、节点或提示词。",
       },
       {
         en: "4. After each fix, GET /api/agent/v1/setup/status?refresh=1 (it probes the agent CLIs again) and confirm that the check now has ok: true. A CLI installed while ARK runs may appear only after ARK restarts, because ARK uses the PATH of its own process: say so instead of retrying. A check that still fails after two attempts goes into the summary with what you tried.",

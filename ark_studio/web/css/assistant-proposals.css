@@ -1,0 +1,288 @@
+/* Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * Tier 2 Assistant confirmation proposal cards (T-0582 / D-0384). */
+
+.chat-action-proposals-slot{margin-top:8px}
+.chat-action-proposals-slot[hidden]{display:none}
+.chat-action-proposals{display:flex;flex-direction:column;gap:8px}
+
+.chat-proposal-card{
+  display:flex;
+  flex-direction:column;
+  gap:7px;
+  padding:10px 12px;
+  border-radius:var(--r-md,10px);
+  border:1px solid color-mix(in srgb,var(--amber) 42%,var(--line));
+  background:color-mix(in srgb,var(--amber) 6%,var(--bg2));
+  color:var(--ink);
+  font-size:var(--fs-sm);
+}
+.chat-proposal-card.is-danger.is-pending{
+  border-color:color-mix(in srgb,var(--red) 44%,var(--line));
+  background:color-mix(in srgb,var(--red) 5%,var(--bg2));
+}
+.chat-proposal-card.is-executed{
+  border-color:color-mix(in srgb,var(--green) 40%,var(--line));
+  background:color-mix(in srgb,var(--green) 5%,var(--bg2));
+}
+.chat-proposal-card.is-executed.is-exec-error{
+  border-color:color-mix(in srgb,var(--red) 40%,var(--line));
+  background:color-mix(in srgb,var(--red) 5%,var(--bg2));
+}
+.chat-proposal-card.is-cancelled,
+.chat-proposal-card.is-expired{
+  border-color:var(--line);
+  background:var(--bg3);
+  opacity:.88;
+}
+
+.chat-proposal-head{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px;
+  min-width:0;
+}
+.chat-proposal-tier{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  font-size:var(--fs-2xs);
+  font-weight:600;
+  color:var(--amber);
+  white-space:nowrap;
+}
+.chat-proposal-card.is-danger.is-pending .chat-proposal-tier{color:var(--red)}
+.chat-proposal-card.is-executed .chat-proposal-tier{color:var(--green)}
+.chat-proposal-card.is-executed.is-exec-error .chat-proposal-tier{color:var(--red)}
+.chat-proposal-card.is-cancelled .chat-proposal-tier,
+.chat-proposal-card.is-expired .chat-proposal-tier{color:var(--mute)}
+
+.chat-proposal-method{
+  display:inline-flex;
+  align-items:center;
+  padding:1px 6px;
+  border-radius:4px;
+  font:600 var(--fs-2xs) var(--mono);
+  letter-spacing:.03em;
+  border:1px solid var(--line);
+  background:var(--bg3);
+  color:var(--ink);
+}
+.chat-proposal-method.is-delete{
+  border-color:color-mix(in srgb,var(--red) 45%,var(--line));
+  background:color-mix(in srgb,var(--red) 12%,var(--bg2));
+  color:var(--red);
+}
+.chat-proposal-method.is-post,
+.chat-proposal-method.is-patch,
+.chat-proposal-method.is-put{
+  border-color:color-mix(in srgb,var(--amber) 45%,var(--line));
+  background:color-mix(in srgb,var(--amber) 12%,var(--bg2));
+  color:var(--amber);
+}
+.chat-proposal-method.is-shell{
+  border-color:color-mix(in srgb,var(--accent) 45%,var(--line));
+  background:color-mix(in srgb,var(--accent) 12%,var(--bg2));
+  color:var(--accent);
+}
+.chat-proposal-pty-badge{
+  display:inline-flex;
+  align-items:center;
+  padding:1px 6px;
+  border-radius:4px;
+  font:600 var(--fs-2xs) var(--mono);
+  letter-spacing:.03em;
+  border:1px solid color-mix(in srgb,var(--amber) 50%,var(--line));
+  background:color-mix(in srgb,var(--amber) 14%,var(--bg2));
+  color:var(--amber);
+  white-space:nowrap;
+}
+.chat-proposal-shell-timeout{
+  font:var(--fs-2xs) var(--mono);
+  color:var(--sub);
+  padding:1px 6px;
+  border-radius:999px;
+  border:1px solid var(--line);
+  background:var(--bg3);
+  white-space:nowrap;
+}
+.chat-proposal-shell-block{
+  display:flex;
+  flex-direction:column;
+  gap:5px;
+}
+.chat-proposal-shell-meta-row{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px;
+  font-size:var(--fs-2xs);
+  color:var(--mute);
+}
+.chat-proposal-shell-cwd-label{
+  font-weight:500;
+  color:var(--sub);
+  white-space:nowrap;
+}
+.chat-proposal-shell-cwd{
+  font:var(--fs-2xs) var(--mono);
+  color:var(--ink);
+  overflow-wrap:anywhere;
+}
+.chat-proposal-shell-cmd{
+  margin:0;
+  padding:8px 10px;
+  border-radius:6px;
+  border:1px solid var(--line-soft,var(--line));
+  background:var(--bg3);
+  color:var(--ink);
+  font:var(--fs-xs) var(--mono);
+  line-height:1.45;
+  max-height:180px;
+  overflow:auto;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+}
+.chat-proposal-shell-cmd>code{
+  font:inherit;
+  background:none;
+  padding:0;
+}
+
+.chat-proposal-path{
+  font:var(--fs-xs) var(--mono);
+  color:var(--ink);
+  overflow-wrap:anywhere;
+  min-width:0;
+}
+.chat-proposal-project{
+  font-size:var(--fs-2xs);
+  color:var(--sub);
+  padding:1px 6px;
+  border-radius:999px;
+  border:1px solid var(--line);
+  background:var(--bg3);
+  white-space:nowrap;
+}
+.chat-proposal-status{
+  margin-left:auto;
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  padding:1px 7px;
+  border-radius:999px;
+  font-size:var(--fs-2xs);
+  font-weight:500;
+  border:1px solid var(--line);
+  background:var(--bg3);
+  color:var(--sub);
+  white-space:nowrap;
+}
+.chat-proposal-status.is-pending{
+  border-color:color-mix(in srgb,var(--amber) 45%,var(--line));
+  color:var(--amber);
+}
+.chat-proposal-status.is-executed{
+  border-color:color-mix(in srgb,var(--green) 45%,var(--line));
+  color:var(--green);
+}
+
+.chat-proposal-summary{
+  color:var(--sub);
+  font-size:var(--fs-xs);
+  line-height:1.45;
+  overflow-wrap:anywhere;
+}
+.chat-proposal-details{
+  font-size:var(--fs-xs);
+  color:var(--sub);
+}
+.chat-proposal-details>summary{
+  cursor:pointer;
+  color:var(--mute);
+  user-select:none;
+}
+.chat-proposal-details>summary:hover{color:var(--ink)}
+.chat-proposal-code{
+  margin:5px 0 0;
+  padding:8px 10px;
+  border-radius:6px;
+  border:1px solid var(--line-soft,var(--line));
+  background:var(--bg3);
+  color:var(--ink);
+  font:var(--fs-2xs) var(--mono);
+  line-height:1.45;
+  max-height:180px;
+  overflow:auto;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+}
+
+.chat-proposal-result{
+  display:flex;
+  align-items:center;
+  gap:5px;
+  font-size:var(--fs-xs);
+  color:var(--green);
+}
+.chat-proposal-result.is-error{color:var(--red)}
+.chat-proposal-feedback{
+  display:flex;
+  align-items:flex-start;
+  gap:6px;
+  padding:6px 8px;
+  border-radius:6px;
+  border:1px solid color-mix(in srgb,var(--red) 38%,var(--line));
+  background:color-mix(in srgb,var(--red) 8%,var(--bg2));
+  color:var(--red);
+  font-size:var(--fs-xs);
+  line-height:1.4;
+}
+.chat-proposal-feedback svg{flex-shrink:0;margin-top:1px}
+
+.chat-proposal-actions{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+  padding-top:2px;
+}
+.chat-proposal-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:5px 11px;
+  border-radius:var(--r-sm,6px);
+  font:500 var(--fs-xs) inherit;
+  line-height:1.3;
+  cursor:pointer;
+  border:1px solid var(--line);
+  background:var(--bg3);
+  color:var(--ink);
+  transition:background .14s ease,border-color .14s ease,opacity .14s ease;
+}
+.chat-proposal-btn:disabled{opacity:.58;cursor:not-allowed}
+.chat-proposal-btn.is-confirm{
+  border-color:color-mix(in srgb,var(--accent) 55%,var(--line));
+  background:var(--accent);
+  color:#fff;
+}
+.chat-proposal-btn.is-confirm:hover:not(:disabled){
+  filter:brightness(1.06);
+}
+.chat-proposal-btn.is-confirm.is-danger{
+  border-color:color-mix(in srgb,var(--red) 60%,var(--line));
+  background:var(--red);
+  color:#fff;
+}
+.chat-proposal-btn.is-cancel:hover:not(:disabled){
+  border-color:var(--sub);
+  background:var(--bg2);
+}
+.chat-proposal-ttl{
+  margin-left:auto;
+  font:var(--fs-2xs) var(--mono);
+  color:var(--mute);
+  white-space:nowrap;
+}

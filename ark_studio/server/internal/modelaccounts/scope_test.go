@@ -103,9 +103,10 @@ func TestResolveDefaultPrecedence(t *testing.T) {
 	if got := d.ResolveDefault("u_bob", "prj_1", HarnessCodex); got != "ma_prj001" {
 		t.Fatalf("project default should win over server default: got %q", got)
 	}
-	// Another user in a project without project default gets server default.
-	if got := d.ResolveDefault("u_bob", "prj_2", HarnessCodex); got != "ma_srv001" {
-		t.Fatalf("server default fallback: got %q", got)
+	// Another user in a project without project default gets none: the
+	// legacy server-wide default is not a level any more (D-0390).
+	if got := d.ResolveDefault("u_bob", "prj_2", HarnessCodex); got != "" {
+		t.Fatalf("no server default fallback: got %q", got)
 	}
 	// When user sets prefer_personal=false, project default wins over personal default,
 	// while personal default still wins over server default in projects without a default.

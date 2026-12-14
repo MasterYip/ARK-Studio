@@ -94,6 +94,19 @@ func CodexRateLimits(raw any, at string) *pyjson.Object {
 	return out
 }
 
+// claudeWindowMinutes maps Claude rateLimitType names to window lengths.
+func claudeWindowMinutes(name string) int64 {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "five_hour", "5h":
+		return 300
+	case "seven_day", "seven_day_sonnet", "seven_day_opus", "seven_day_oauth_apps", "7d", "weekly":
+		return 7 * 24 * 60
+	case "daily", "24h":
+		return 24 * 60
+	}
+	return 0
+}
+
 // ClaudeRateLimit normalizes a Claude Code rate_limit_event seen at `at`.
 func ClaudeRateLimit(event *pyjson.Object, at string) *pyjson.Object {
 	info, ok := asObject(event.Value("rate_limit_info"))
@@ -102,17 +115,113 @@ func ClaudeRateLimit(event *pyjson.Object, at string) *pyjson.Object {
 	}
 	name := cleanField(info.Value("rateLimitType"), 40)
 	w := pyjson.NewObject("name", name)
+	if mins := claudeWindowMinutes(name); mins > 0 {
+		w.Set("window_minutes", mins)
+	}
 	if u, ok := numberOf(info.Value("utilization")); ok {
 		if u <= 1 {
 			u *= 100
 		}
-		w.Set("used_percent", math.Round(u*10)/10)
+		used := math.Round(math.Max(0, math.Min(100, u))*10) / 10
+		rem := math.Round(math.Max(0, math.Min(100, 100-used))*10) / 10
+		w.Set("used_percent", used)
+		w.Set("remaining_percent", rem)
 	}
 	if r, ok := numberOf(info.Value("resetsAt")); ok {
 		w.Set("resets_at", isoAt(r))
 	}
 	return pyjson.NewObject("source", "claude", "at", at, "status", cleanField(info.Value("status"), 40),
 		"windows", []any{w})
+}
+
+func rateLimitWindowKey(w *pyjson.Object) string {
+	if w == nil {
+		return ""
+	}
+	name := strings.ToLower(strStrip(w.Value("name")))
+	group := strings.ToLower(strStrip(w.Value("group")))
+	bucket := strings.ToLower(strStrip(w.Value("bucket")))
+	if group != "" && bucket != "" {
+		return group + "|" + bucket
+	}
+	return name
+}
+
+// MergeRateLimits merges two rate-limit snapshots of the same source (notably
+// Claude Code stream events where five_hour and seven_day arrive separately)
+// instead of overwriting one window with another.
+func MergeRateLimits(existing, incoming *pyjson.Object) *pyjson.Object {
+	if existing == nil && incoming == nil {
+		return nil
+	}
+	if existing == nil {
+		return incoming.Copy()
+	}
+	if incoming == nil {
+		return existing.Copy()
+	}
+	srcOld := strings.ToLower(strStrip(existing.Value("source")))
+	srcNew := strings.ToLower(strStrip(incoming.Value("source")))
+	atOld := strStrip(existing.Value("at"))
+	atNew := strStrip(incoming.Value("at"))
+	if srcOld != "" && srcNew != "" && srcOld != srcNew {
+		if atNew >= atOld {
+			return incoming.Copy()
+		}
+		return existing.Copy()
+	}
+	newer, older := incoming, existing
+	if atOld > atNew {
+		newer, older = existing, incoming
+	}
+	merged := newer.Copy()
+	var order []string
+	byKey := map[string]*pyjson.Object{}
+	add := func(src *pyjson.Object, overwrite bool) {
+		list, _ := src.Value("windows").([]any)
+		for _, raw := range list {
+			w, ok := raw.(*pyjson.Object)
+			if !ok || w == nil {
+				continue
+			}
+			k := rateLimitWindowKey(w)
+			if k == "" {
+				continue
+			}
+			if _, exists := byKey[k]; !exists {
+				order = append(order, k)
+				byKey[k] = w.Copy()
+			} else if overwrite {
+				byKey[k] = w.Copy()
+			}
+		}
+	}
+	// Preserve existing window order, update with newer windows, then append new ones.
+	add(older, false)
+	add(newer, true)
+	windows := make([]any, 0, len(order))
+	exhausted := strings.EqualFold(strStrip(newer.Value("status")), "rejected")
+	warning := strings.EqualFold(strStrip(newer.Value("status")), "allowed_warning")
+	for _, k := range order {
+		w := byKey[k]
+		windows = append(windows, w)
+		if rem, ok := w.Value("remaining_percent").(float64); ok && rem <= 0 {
+			exhausted = true
+		} else if used, ok := w.Value("used_percent").(float64); ok {
+			if used >= 100 {
+				exhausted = true
+			} else if used >= 80 {
+				warning = true
+			}
+		}
+	}
+	merged.Set("windows", windows)
+	if exhausted {
+		merged.Set("status", "rejected")
+	} else if warning && strStrip(merged.Value("status")) == "" {
+		merged.Set("status", "allowed_warning")
+	}
+	return merged
 }
 
 // rateLimitsIn finds a rate_limits object in a Codex event (top level,

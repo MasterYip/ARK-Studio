@@ -67,7 +67,10 @@ export const S = {
   facets: { types: {}, statuses: {}, importance: {}, namespaces: {} },
   graph: { nodes: [], edges: [] },
   graphIndex: null,
-  graphLimit: Math.max(1, Math.min(Number(new URLSearchParams(location.search).get("graphLimit")) || 700, 10000)),
+  graphLimit: (() => {
+    const raw = Number(new URLSearchParams(location.search).get("graphLimit"));
+    return Number.isFinite(raw) && raw > 0 ? Math.min(Math.floor(raw), 100000) : 0;
+  })(),
   graphBase: null,
   graphBaseKey: "",
   unitsBase: null,
@@ -77,8 +80,8 @@ export const S = {
   detail: null,
   drawerOpen: false,
   drawerAnchor: null,
-  filtersVisible: localStorage.getItem("ark.filtersVisible") !== "0",
-  inspectorPane: localStorage.getItem("ark.inspectorPane") !== "0",
+  filtersVisible: localStorage.getItem("ark.filtersVisible") === "1",
+  inspectorPane: localStorage.getItem("ark.inspectorPane") === "1",
   sessionDock: localStorage.getItem("ark.sessionDock") === "1",
   railWidth: Number(localStorage.getItem("ark.railWidth")) || 288,
   inspectorWidth: Number(localStorage.getItem("ark.inspectorWidth")) || 430,

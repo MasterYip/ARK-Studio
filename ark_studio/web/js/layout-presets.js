@@ -27,22 +27,24 @@ function readLocal() {
 
 export function initLayoutPresets(profile) {
   persist = Boolean(profile && !profile.permissions?.read_only);
-  const saved = persist && profile.prefs?.workbench ? profile.prefs.workbench : readLocal();
+  const saved = persist ? (profile.prefs?.workbench || null) : readLocal();
   const clean = normalizePresetStore(saved);
   setPresetStore(clean);
   // The arrangement follows the account.  Another account's layout left in
   // this browser is never inherited: an account without a saved layout
   // starts from its default preset (built-in Default unless it chose one).
   const user = String(profile?.username || "");
-  const otherOwner = user && localLayoutOwner() !== user;
+  const ownerKey = profile?.id ? `${user}:${profile.id}` : user;
+  const otherOwner = Boolean(ownerKey && localLayoutOwner() !== ownerKey);
   if (persist && clean.layout && (otherOwner || accountLayoutIsNewer(clean, localLayoutAt()))) {
     applyAccountLayout(clean.layout);
     setLocalLayoutAt(clean.layout_at || Date.now());
   } else if (persist && !clean.layout && otherOwner) {
+    try { localStorage.removeItem(PRESET_STORE_KEY); } catch { /* storage disabled */ }
     applyAccountLayout(defaultLayout(clean));
     setLocalLayoutAt(0);
   }
-  if (user) setLocalLayoutOwner(user);
+  if (ownerKey) setLocalLayoutOwner(ownerKey);
   setLayoutSync(persist ? queueLayoutSync : null);
 }
 

@@ -191,6 +191,58 @@ public class UnreadBadgesTest {
     }
 
     @Test
+    public void needsBadgeExcludesSessionUnreadWhileOtherProjectsAndLauncherAvoidDoubleCount() throws Exception {
+        JSONObject projectsResp = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject()
+                        .put("id", "cur")
+                        .put("review_total", 7)
+                        .put("review_new", 5)
+                        .put("session_unread", 2))
+                .put(new JSONObject()
+                        .put("id", "other1")
+                        .put("review_total", 4)
+                        .put("review_new", 3)
+                        .put("session_unread", 2)));
+
+        // NeedsBadge for current project subtracts session_unread (7-2=5 total, 5-2=3 unseen).
+        UnreadBadges.NeedsBadge curNeeds = UnreadBadges.projectNeedsFromList(projectsResp, "cur");
+        assertNotNull(curNeeds);
+        assertEquals(5, curNeeds.total);
+        assertEquals(3, curNeeds.unseen);
+
+        // otherProjectsNew keeps full review_new so project picker surfaces waiting/errored sessions in other projects.
+        assertEquals(3, UnreadBadges.otherProjectsNew(projectsResp, "cur"));
+
+        // POST /api/needs/seen response also subtracts session_unread and clamps at >= 0.
+        JSONObject seenResp = new JSONObject()
+                .put("review_total", 4)
+                .put("review_new", 2)
+                .put("session_unread", 2);
+        UnreadBadges.NeedsBadge afterSeen = UnreadBadges.NeedsBadge.fromReviewCounts(seenResp, 7, 5);
+        assertEquals(2, afterSeen.total);
+        assertEquals(0, afterSeen.unseen);
+        assertEquals(UnreadBadges.NeedsBadge.State.SEEN, afterSeen.state);
+
+        JSONObject clampedResp = new JSONObject()
+                .put("review_total", 1)
+                .put("review_new", 1)
+                .put("session_unread", 3);
+        UnreadBadges.NeedsBadge clamped = UnreadBadges.NeedsBadge.fromReviewCounts(clampedResp, 0, 0);
+        assertEquals(0, clamped.total);
+        assertEquals(0, clamped.unseen);
+        assertEquals(UnreadBadges.NeedsBadge.State.NONE, clamped.state);
+
+        // Fallback launcherBadgeCount (when BoardBadge is absent) does not double-count session_unread.
+        UnreadBadges.SessionBadge sessions = UnreadBadges.SessionBadge.fromNotices(
+                new JSONObject().put("waiting", 1).put("errors", 1).put("done", 0));
+        UnreadBadges.InboxBadge inbox = UnreadBadges.InboxBadge.fromCount(
+                new JSONObject().put("open", 1).put("unseen", 1));
+        int other = UnreadBadges.otherProjectsNew(projectsResp, "cur");
+        // curNeeds.unseen (3) + sessions.count (2) + inbox.unseen (1) + otherProjectsNew (3) = 9 (NOT 11)
+        assertEquals(9, UnreadBadges.launcherBadgeCount(null, curNeeds, sessions, inbox, other));
+    }
+
+    @Test
     public void boardBadgeRespectsDoneUnreadAndDeduplicatesReviewGroupBatchReplies() throws Exception {
         JSONObject groups = new JSONObject()
                 .put("session", new JSONArray()

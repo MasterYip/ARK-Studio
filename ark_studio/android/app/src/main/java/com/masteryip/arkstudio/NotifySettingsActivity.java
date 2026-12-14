@@ -167,7 +167,7 @@ public final class NotifySettingsActivity extends BaseActivity {
         system.setOnClickListener(v -> openSystemSettings());
         content.addView(system, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 12, 0, 4));
         android.widget.Button about = Ui.button(this, getString(R.string.update_title), false, false);
-        about.setOnClickListener(v -> startActivity(new Intent(this, UpdateActivity.class)));
+        about.setOnClickListener(com.masteryip.arkstudio.ui.Async.startClick(this, new Intent(this, UpdateActivity.class)));
         content.addView(about, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
     }
 

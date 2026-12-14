@@ -16,8 +16,9 @@ import { loadActivityData } from "./activity-data.js";
 import { currentUsername } from "./users.js";
 import { presenceStore } from "./presence-ui.js";
 import {
-  DAY_SLIDER_STEPS, MIN_OPACITY, computeActivityAlphas, edgeActivityAlpha, focusAlpha, loadActivitySettings,
-  daysToSlider, mixAlpha, normalizeActivitySettings, quantizeAlpha, saveActivitySettings, sliderToDays,
+  DAY_SLIDER_STEPS, DEFAULT_IGNORED_TAG_PREFIXES, MIN_OPACITY, activityIgnoreTagsParam, computeActivityAlphas,
+  edgeActivityAlpha, focusAlpha, loadActivitySettings, daysToSlider, mixAlpha, normalizeActivitySettings,
+  quantizeAlpha, saveActivitySettings, sliderToDays,
 } from "./graph-activity-model.js";
 
 const FADE_MS = 280;
@@ -66,14 +67,14 @@ export function attachActivity(view) {
     gen += 1;
   };
 
-  // A new node, link or timestamp (live sync, an edit) asks the server again.
+  // A new node, link, timestamp or tag-exclusion filter asks the server again.
   const fetchKey = () => {
     let latest = "";
     for (const node of view.nodes || []) {
       const at = String(node.updated_at || "");
       if (at > latest) latest = at;
     }
-    return `${settings.days}|${view._dataGen || 0}|${(view.nodes || []).length}|${latest}`;
+    return `${settings.days}|${activityIgnoreTagsParam(settings)}|${view._dataGen || 0}|${(view.nodes || []).length}|${latest}`;
   };
 
   const scheduleFetch = (delay = FETCH_DELAY_MS) => {
@@ -88,7 +89,10 @@ export function attachActivity(view) {
         // the first reply may come from that cache, later ones (the nodes
         // changed) are fresh.
         const load = view.opts.loadActivityData || loadActivityData;
-        const reply = await load(settings.days, { fresh: Boolean(fetchedFor) && fetchedFor.split("|")[0] === String(settings.days) });
+        const ignoreTags = activityIgnoreTagsParam(settings);
+        const prevParts = fetchedFor ? fetchedFor.split("|") : [];
+        const sameQuery = prevParts[0] === String(settings.days) && prevParts[1] === ignoreTags;
+        const reply = await load(settings.days, { fresh: Boolean(fetchedFor) && sameQuery, ignoreTags });
         if (destroyed) return;
         data = reply && typeof reply === "object" ? reply : null;
         fetchedFor = key;
@@ -154,7 +158,7 @@ export function attachActivity(view) {
     const minValue = h("em", null, `${Math.round(settings.min * 100)}%`);
     const daysLabel = t(exp ? "graph.activity.days_exp" : "graph.activity.days_window");
     const daysValue = h("em", { class: "graph-activity-days" }, dayText(settings.days));
-    menu.append(
+    menu.append(...[
       h("div", { class: "graph-edge-filter-head" },
         h("b", null, t("graph.activity.button")),
         h("button", { class: "icon-btn", type: "button", title: t("action.close"), onclick: () => toggleMenu(false) }, icon("x", "sm"))),
@@ -204,7 +208,26 @@ export function attachActivity(view) {
       h("label", { class: "graph-edge-filter-row" },
         h("input", { type: "checkbox", checked: settings.live ? true : undefined, onchange: (event) => update({ live: event.target.checked }) }),
         h("span", { class: "graph-activity-live" }, t("graph.activity.live"))),
-      h("div", { class: "graph-edge-filter-note" }, t("graph.activity.note")));
+      h("label", { class: "graph-edge-filter-row" },
+        h("input", {
+          type: "checkbox", checked: settings.ignoreMetaTags ? true : undefined,
+          "data-activity-ignore-meta": "",
+          onchange: (event) => update({ ignoreMetaTags: event.target.checked }),
+        }),
+        h("span", { class: "graph-activity-live" }, t("graph.activity.ignore_meta_tags"))),
+      settings.ignoreMetaTags ? h("label", { class: "graph-edge-filter-primary graph-activity-field" },
+        h("span", null, t("graph.activity.ignore_prefixes")),
+        h("input", {
+          type: "text", class: "input graph-activity-input",
+          value: settings.ignoredTagPrefixes || "",
+          placeholder: DEFAULT_IGNORED_TAG_PREFIXES,
+          "aria-label": t("graph.activity.ignore_prefixes"),
+          "data-activity-ignore-prefixes": "",
+          onchange: (event) => update({ ignoredTagPrefixes: event.target.value }),
+          onkeydown: (event) => { if (event.key === "Enter") { event.preventDefault(); update({ ignoredTagPrefixes: event.target.value }); } },
+        })) : null,
+      h("div", { class: "graph-edge-filter-note" }, t("graph.activity.note")),
+    ].filter(Boolean));
   }
 
   function toggleMenu(force = null) {

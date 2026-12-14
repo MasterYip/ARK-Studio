@@ -22,7 +22,31 @@ const (
 	DefaultModel           = "deepseek-v4.1-flash-1017"
 	DefaultReasoningEffort = "high"
 	DefaultTimeout         = int64(300)
+
+	PermissionReadOnly    = "read_only"
+	PermissionReadWrite   = "read_write"
+	PermissionFullAccess  = "full_access"
+	DefaultPermissionMode = PermissionReadWrite
 )
+
+// ValidPermissionMode reports whether v is an accepted Assistant permission_mode.
+func ValidPermissionMode(v string) bool {
+	switch pytext.Lower(strip(v)) {
+	case PermissionReadOnly, PermissionReadWrite, PermissionFullAccess:
+		return true
+	}
+	return false
+}
+
+// NormalizePermissionMode canonicalizes an Assistant permission_mode value,
+// defaulting to read_write when empty or unrecognized.
+func NormalizePermissionMode(v string) string {
+	s := pytext.Lower(strip(v))
+	if ValidPermissionMode(s) {
+		return s
+	}
+	return DefaultPermissionMode
+}
 
 func strip(s string) string { return pytext.Strip(s) }
 
@@ -124,6 +148,7 @@ func Load() (*pyjson.Object, error) {
 	base := strings.TrimRight(orStr(fv.Value("base_url"), orStr(EnvValue("DEEPSEEK_BASE_URL"), DefaultBaseURL)), "/")
 	model := orStr(fv.Value("model"), orStr(EnvValue("DEEPSEEK_MODEL"), DefaultModel))
 	effort := pytext.Lower(orStr(fv.Value("reasoning_effort"), orStr(EnvValue("DEEPSEEK_REASONING_EFFORT"), DefaultReasoningEffort)))
+	permMode := NormalizePermissionMode(orStr(fv.Value("permission_mode"), orStr(EnvValue("ARK_ASSISTANT_PERMISSION_MODE"), DefaultPermissionMode)))
 	var timeoutV any = DefaultTimeout
 	if t := fv.Value("timeout"); pyjson.Truthy(t) {
 		timeoutV = t
@@ -135,7 +160,7 @@ func Load() (*pyjson.Object, error) {
 		return nil, err
 	}
 	return pyjson.NewObject("api_key", apiKey, "base_url", base, "model", model,
-		"reasoning_effort", effort, "timeout", timeout), nil
+		"reasoning_effort", effort, "timeout", timeout, "permission_mode", permMode), nil
 }
 
 // Layer describes where each value of the global Assistant layer comes from,
@@ -153,7 +178,8 @@ type Layer struct {
 }
 
 var layerEnv = map[string]string{"base_url": "DEEPSEEK_BASE_URL", "model": "DEEPSEEK_MODEL",
-	"reasoning_effort": "DEEPSEEK_REASONING_EFFORT", "timeout": "DEEPSEEK_TIMEOUT"}
+	"reasoning_effort": "DEEPSEEK_REASONING_EFFORT", "timeout": "DEEPSEEK_TIMEOUT",
+	"permission_mode": "ARK_ASSISTANT_PERMISSION_MODE"}
 
 // Describe reports the global layer as Load resolves it.
 func Describe() (Layer, error) {
@@ -165,7 +191,7 @@ func Describe() (Layer, error) {
 	_, statErr := os.Stat(ConfigPath())
 	out := Layer{Values: pyjson.NewObject(), Sources: map[string]string{}, EnvNames: map[string]string{},
 		File: ConfigPath(), FilePresent: statErr == nil, KeySource: "none"}
-	for _, key := range []string{"base_url", "model", "reasoning_effort", "timeout"} {
+	for _, key := range []string{"base_url", "model", "reasoning_effort", "timeout", "permission_mode"} {
 		out.Values.Set(key, loaded.Value(key))
 		out.EnvNames[key] = layerEnv[key]
 		switch {
@@ -233,6 +259,21 @@ func Save(patch *pyjson.Object) error {
 				return &Error{"ValueError", fmt.Sprintf("invalid reasoning_effort %q", v)}
 			}
 			cur.Set("reasoning_effort", v)
+		}
+	}
+	if patch.Has("permission_mode") {
+		raw := patch.Value("permission_mode")
+		v := ""
+		if raw != nil {
+			v = pytext.Lower(strip(pyjson.Str(raw)))
+		}
+		if v == "" {
+			cur.Delete("permission_mode")
+		} else {
+			if !ValidPermissionMode(v) {
+				return &Error{"ValueError", fmt.Sprintf("invalid permission_mode %q (must be read_only, read_write, or full_access)", v)}
+			}
+			cur.Set("permission_mode", v)
 		}
 	}
 	if patch.Has("timeout") {

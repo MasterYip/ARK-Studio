@@ -217,7 +217,7 @@ public class RunActivity extends BaseActivity {
         view.setImageDrawable(new SessionIcons(this, shape, Ui.muted(this), size));
         view.setScaleType(ImageView.ScaleType.CENTER);
         view.setContentDescription(label);
-        Ui.clickable(view, v -> click.run());
+        Ui.clickable(view, Async.click(click));
         return view;
     }
 
@@ -692,7 +692,7 @@ public class RunActivity extends BaseActivity {
         if (!primary || !active || !polling || loadingChildren || now < nextChildRefresh) return;
         loadingChildren = true;
         nextChildRefresh = now + 15000;
-        Async.run(this, () -> api.get("/api/agent-sessions"), result -> {
+        Async.run(this, Async.get(api, "/api/agent-sessions"), result -> {
             loadingChildren = false;
             latestSessions = SessionThread.objects(result.optJSONArray("sessions"));
             if (run != null && polling) updateChildActivity(thread.agent().isEmpty());
@@ -750,7 +750,7 @@ public class RunActivity extends BaseActivity {
                 if(shape==SEND){
                     TextView now=Ui.label(this,action.label,10.5f,Ui.muted(this),true);
                     now.setPadding(dp(4),0,dp(4),0);now.setGravity(Gravity.CENTER);now.setBackground(Ui.rounded(Ui.cardColor(this),Ui.border(this),this,5));
-                    now.setContentDescription(action.label+" · "+item.optString("text"));Ui.clickable(now,v->action.open.run());
+                    now.setContentDescription(action.label+" · "+item.optString("text"));Ui.clickable(now,Async.click(action.open));
                     line.addView(now,Ui.lp(Ui.WRAP,dp(30)));
                 }else{
                     ImageView control=icon(shape,action.label+" · "+item.optString("text"),15,action.open);
@@ -831,8 +831,9 @@ public class RunActivity extends BaseActivity {
                 LinearLayout wrap = Ui.row(this);
                 wrap.setGravity(Gravity.CENTER);
                 wrap.setPadding(0, dp(3), 0, dp(3));
-                TextView notice = Ui.label(this, block.item.optString("text"), 11.5f, Ui.muted(this), false);
-                notice.setBackground(Ui.rounded(Ui.color(this, R.color.ark_secondary_bg), Ui.border(this), this, 8));
+                boolean warn = "warning".equals(block.item.optString("level"));
+                TextView notice = Ui.label(this, block.item.optString("text"), 11.5f, warn ? Ui.warn(this) : Ui.muted(this), warn);
+                notice.setBackground(Ui.rounded(warn ? Ui.warnSoft(this) : Ui.color(this, R.color.ark_secondary_bg), warn ? Ui.warn(this) : Ui.border(this), this, 8));
                 notice.setPadding(dp(10), dp(4), dp(10), dp(4));
                 wrap.addView(notice);
                 return wrap;
@@ -1259,7 +1260,7 @@ public class RunActivity extends BaseActivity {
 
     private void action(int label, Runnable listener) {
         Button button = Ui.button(this, getString(label), false, false);
-        button.setOnClickListener(v -> listener.run());
+        button.setOnClickListener(Async.click(listener));
         content.addView(button);
     }
 
@@ -1410,7 +1411,7 @@ public class RunActivity extends BaseActivity {
                 .setMessage(R.string.stop_run_message)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.stop, (d, w) -> call(
-                        () -> api.post("/api/agent-sessions/" + ArkClient.enc(id) + "/stop", new JSONObject()),
+                        Async.post(api, "/api/agent-sessions/" + ArkClient.enc(id) + "/stop", null),
                         result -> {
                             toast(getString(R.string.stopping));
                             reloadSoon();

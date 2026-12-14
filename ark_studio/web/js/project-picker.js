@@ -93,14 +93,34 @@ function personAvatar(person) {
   return el;
 }
 
-/** "3 new · 7 to review": Needs you cards new for the person, and all (none: nothing waits). */
+/** "3 new · 7 to review": Needs you cards + unread waiting/errored sessions (none: nothing waits). */
 export function reviewPill(project) {
-  const { fresh, total } = reviewBadge(project);
+  const { fresh, total, sessionWaiting, sessionError, sessionUnread } = reviewBadge(project);
   if (!total) return null;
+  const baseTitle = fresh
+    ? t("project.picker.review_title", { n: fresh, total })
+    : t("project.picker.review_seen_title", { total });
+  const detail = sessionWaiting && sessionError
+    ? t("project.picker.review_session_both", { waiting: sessionWaiting, errors: sessionError })
+    : sessionWaiting
+      ? t("project.picker.review_session_waiting", { n: sessionWaiting })
+      : sessionError
+        ? t("project.picker.review_session_error", { n: sessionError })
+        : "";
+  const title = detail ? t("project.picker.review_title_with_detail", { base: baseTitle, detail }) : baseTitle;
+  const dataset = { reviewNew: String(fresh), reviewTotal: String(total) };
+  if (sessionWaiting) dataset.sessionWaiting = String(sessionWaiting);
+  if (sessionError) dataset.sessionError = String(sessionError);
+  if (sessionUnread) dataset.sessionUnread = String(sessionUnread);
   return h("span", {
-    class: `project-card-review ${fresh ? "has-new" : ""}`.trim(),
-    dataset: { reviewNew: String(fresh), reviewTotal: String(total) },
-    title: fresh ? t("project.picker.review_title", { n: fresh, total }) : t("project.picker.review_seen_title", { total }),
+    class: [
+      "project-card-review",
+      fresh ? "has-new" : "",
+      sessionError ? "has-session-error" : "",
+      sessionWaiting ? "has-session-waiting" : "",
+    ].filter(Boolean).join(" "),
+    dataset,
+    title,
   },
   fresh ? h("span", { class: "project-card-new" }, t("project.picker.review_new", { n: fresh })) : null,
   h("span", { class: "project-card-total" }, t("project.picker.review_total", { n: total })));
@@ -310,6 +330,16 @@ export function projectPicker(ctx, { beforeOpen = null, label = "" } = {}) {
 export function liveProjectPicker(ctx, options = {}) {
   const picker = projectPicker(ctx, options);
   picker.fill(ctx.S.projects || []);
+  let seenConnected = false;
+  const onListed = () => {
+    if (picker.el.isConnected) {
+      seenConnected = true;
+      if (Array.isArray(ctx.S.projects)) picker.refresh(ctx.S.projects);
+    } else if (seenConnected) {
+      window.removeEventListener(PROJECTS_LISTED, onListed);
+    }
+  };
+  if (typeof window !== "undefined") window.addEventListener(PROJECTS_LISTED, onListed);
   api.projects().then((data) => {
     if (!Array.isArray(data?.projects)) return;
     ctx.S.projects = data.projects;

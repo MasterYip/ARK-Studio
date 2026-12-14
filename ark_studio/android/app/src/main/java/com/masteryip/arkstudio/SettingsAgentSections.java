@@ -7,7 +7,6 @@ package com.masteryip.arkstudio;
 
 import android.app.AlertDialog;
 import android.text.InputType;
-import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -24,14 +23,17 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Project -> Agents (both "Project" and "Just me" views): Project agents, Model accounts,
- * interactive Agent rules (project & personal), Project/Personal assistant, Skills, Worktrees.
+ * Project -> Agents (Project agents, 3-pool Model accounts, project Agent rules, Project
+ * assistant, Skills, Worktrees) and Personal -> My coding agents (Personal model accounts,
+ * Personal assistant, custom CLI commands, personal Agent rules).
  */
 final class SettingsAgentSections {
     private static final String[] PROVIDERS = {
@@ -44,10 +46,15 @@ final class SettingsAgentSections {
         this.a = activity;
     }
 
-    // ------------------------------------------------------------- Unified Agents Tab
+    private void resetTabContent() {
+        a.content.removeAllViews();
+        a.settingsHeading(a.tab);
+        a.doneRefreshing();
+    }
 
-    void renderAgentsTab(String view) {
-        boolean mine = "mine".equals(view);
+    // ------------------------------------------------------------- Project Agents Tab
+
+    void renderAgentsTab() {
         int current = a.generation;
         Async.run(
                 a,
@@ -58,91 +65,103 @@ final class SettingsAgentSections {
                     } catch (Exception e) {
                         bundle.put("rules_error", e.getMessage());
                     }
-                    if (!mine) {
-                        try {
-                            bundle.put("settings", a.api.get("/api/project/settings"));
-                        } catch (Exception ignored) {
+                    try {
+                        bundle.put("settings", a.api.get("/api/project/settings"));
+                    } catch (Exception ignored) {
+                    }
+                    try {
+                        bundle.put("model_accounts", a.api.get("/api/project/model-accounts"));
+                    } catch (Exception ignored) {
+                    }
+                    try {
+                        bundle.put("skills", a.api.get("/api/skills"));
+                    } catch (Exception ignored) {
+                    }
+                    try {
+                        bundle.put("worktrees", a.api.get("/api/worktrees"));
+                    } catch (Exception ignored) {
+                    }
+                    return bundle;
+                },
+                bundle -> {
+                    if (current != a.generation) return;
+                    resetTabContent();
+
+                    JSONObject projSettingsResp = bundle.optJSONObject("settings");
+                    JSONObject settings =
+                            projSettingsResp == null
+                                    ? null
+                                    : projSettingsResp.optJSONObject("settings");
+                    renderProjectAgentsCard(settings);
+                    renderModelAccountsCard(bundle.optJSONObject("model_accounts"));
+                    renderAgentRulesCard(bundle.optJSONObject("rules"), "project");
+                    renderProjectAssistantCard(settings);
+                    if (!UiModeStore.isSimpleMode(a, a.session)) {
+                        new SettingsAutoApprovalSection(a).renderCard();
+                    }
+                    renderSkillsCard(bundle.optJSONObject("skills"));
+                    renderWorktreesCard(bundle.optJSONObject("worktrees"));
+                },
+                err -> {
+                    if (current == a.generation) a.showError(err);
+                });
+    }
+
+    // ------------------------------------------------------------- Personal Coding Agents Tab
+
+    void renderPersonalAgentsTab() {
+        int current = a.generation;
+        Async.run(
+                a,
+                () -> {
+                    JSONObject bundle = new JSONObject();
+                    try {
+                        String pmaPath = "/api/personal/model-accounts";
+                        if (!a.session.projectId.isEmpty()) {
+                            pmaPath += "?project=" + ArkClient.enc(a.session.projectId);
                         }
+                        bundle.put("personal_model_accounts", a.api.get(pmaPath));
+                    } catch (ApiException e) {
+                        bundle.put("pma_mobile_scope", SettingsUi.isMobileScopeError(e));
+                        bundle.put("pma_error", e.getMessage());
+                    } catch (Exception e) {
+                        bundle.put("pma_error", e.getMessage());
+                    }
+                    try {
+                        bundle.put("personal_assistant", a.api.get("/api/assistant/config"));
+                    } catch (ApiException e) {
+                        bundle.put("pa_mobile_scope", SettingsUi.isMobileScopeError(e));
+                        bundle.put("pa_error", e.getMessage());
+                    } catch (Exception e) {
+                        bundle.put("pa_error", e.getMessage());
+                    }
+                    try {
+                        bundle.put(
+                                "personal_agents",
+                                a.api.get("/api/personal/settings?scope=agents"));
+                    } catch (ApiException e) {
+                        bundle.put("pagents_mobile_scope", SettingsUi.isMobileScopeError(e));
+                        bundle.put("pagents_error", e.getMessage());
+                    } catch (Exception e) {
+                        bundle.put("pagents_error", e.getMessage());
+                    }
+                    if (!a.session.projectId.isEmpty()) {
                         try {
-                            bundle.put("model_accounts", a.api.get("/api/project/model-accounts"));
-                        } catch (Exception ignored) {
-                        }
-                        try {
-                            bundle.put("skills", a.api.get("/api/skills"));
-                        } catch (Exception ignored) {
-                        }
-                        try {
-                            bundle.put("worktrees", a.api.get("/api/worktrees"));
-                        } catch (Exception ignored) {
-                        }
-                    } else {
-                        try {
-                            bundle.put("personal_assistant", a.api.get("/api/assistant/config"));
-                        } catch (ApiException e) {
-                            bundle.put(
-                                    "pa_mobile_scope", SettingsUi.isMobileScopeError(e));
-                            bundle.put("pa_error", e.getMessage());
+                            bundle.put("rules", a.api.get("/api/agent-rules"));
                         } catch (Exception e) {
-                            bundle.put("pa_error", e.getMessage());
-                        }
-                        try {
-                            bundle.put(
-                                    "personal_agents",
-                                    a.api.get("/api/personal/settings?scope=agents"));
-                        } catch (ApiException e) {
-                            bundle.put(
-                                    "pagents_mobile_scope", SettingsUi.isMobileScopeError(e));
-                            bundle.put("pagents_error", e.getMessage());
-                        } catch (Exception e) {
-                            bundle.put("pagents_error", e.getMessage());
+                            bundle.put("rules_error", e.getMessage());
                         }
                     }
                     return bundle;
                 },
                 bundle -> {
                     if (current != a.generation) return;
-                    a.content.removeAllViews();
-                    a.settingsHeading(a.tab);
-                    a.doneRefreshing();
+                    resetTabContent();
 
-                    // Project / Just me view switcher
-                    LinearLayout viewSwitch = Ui.row(a);
-                    viewSwitch.setPadding(0, 0, 0, Ui.dp(a, 8));
-                    Button projBtn =
-                            Ui.segment(a, a.getString(R.string.setp_agents_view_project), !mine);
-                    Button mineBtn =
-                            Ui.segment(a, a.getString(R.string.setp_agents_view_mine), mine);
-                    projBtn.setOnClickListener(
-                            v -> {
-                                a.agentsView = "project";
-                                a.reload();
-                            });
-                    mineBtn.setOnClickListener(
-                            v -> {
-                                a.agentsView = "mine";
-                                a.reload();
-                            });
-                    LinearLayout.LayoutParams lp1 = Ui.margins(a, 0, Ui.WRAP, 0, 0, 6, 0);
-                    lp1.weight = 1;
-                    viewSwitch.addView(projBtn, lp1);
-                    viewSwitch.addView(mineBtn, Ui.lp(0, Ui.WRAP, 1));
-                    a.content.addView(viewSwitch);
-
-                    if (!mine) {
-                        JSONObject projSettingsResp = bundle.optJSONObject("settings");
-                        JSONObject settings =
-                                projSettingsResp == null
-                                        ? null
-                                        : projSettingsResp.optJSONObject("settings");
-                        renderProjectAgentsCard(settings);
-                        renderModelAccountsCard(bundle.optJSONObject("model_accounts"));
-                        renderAgentRulesCard(bundle.optJSONObject("rules"), "project");
-                        renderProjectAssistantCard(settings);
-                        renderSkillsCard(bundle.optJSONObject("skills"));
-                        renderWorktreesCard(bundle.optJSONObject("worktrees"));
-                    } else {
-                        renderPersonalAssistantCard(bundle);
-                        renderPersonalAgentsCard(bundle);
+                    new SettingsModelAccountsSection(a).renderPersonalModelAccountsCard(bundle);
+                    renderPersonalAssistantCard(bundle);
+                    renderPersonalAgentsCard(bundle);
+                    if (!a.session.projectId.isEmpty()) {
                         renderAgentRulesCard(bundle.optJSONObject("rules"), "personal");
                     }
                 },
@@ -156,10 +175,7 @@ final class SettingsAgentSections {
     void renderProjectAgentsCard(JSONObject settings) {
         LinearLayout card =
                 SettingsUi.sectionCard(a, a.getString(R.string.prefs_project_agents), null);
-        boolean admin =
-                !a.session.isReadOnly()
-                        && "admin".equals(a.session.projectAccess)
-                        && !"ark-demo".equals(a.session.projectId);
+        boolean admin = a.caps.canManageProject() && !"ark-demo".equals(a.session.projectId);
         JSONObject agents = settings == null ? null : settings.optJSONObject("agents");
         JSONObject providers = agents == null ? null : agents.optJSONObject("providers");
         for (String id : PROVIDERS) {
@@ -199,103 +215,44 @@ final class SettingsAgentSections {
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(
                         R.string.prefs_save,
-                        (d, w) ->
-                                a.call(
-                                        () -> {
-                                            JSONObject entry =
-                                                    old == null
-                                                            ? new JSONObject()
-                                                            : new JSONObject(old.toString());
-                                            entry.put("enabled", toggle.isChecked());
-                                            JSONArray envs = new JSONArray();
-                                            for (String tok :
-                                                    envInput.getText()
-                                                            .toString()
-                                                            .trim()
-                                                            .split("[,，\\s]+")) {
-                                                if (!tok.isEmpty()) envs.put(tok);
-                                            }
-                                            if (envs.length() > 0) entry.put("env_names", envs);
-                                            else entry.remove("env_names");
-                                            return a.api.patch(
-                                                    "/api/project/settings",
-                                                    new JSONObject()
-                                                            .put(
-                                                                    "agents",
-                                                                    new JSONObject()
-                                                                            .put(
-                                                                                    "providers",
-                                                                                    new JSONObject()
-                                                                                            .put(
-                                                                                                    id,
-                                                                                                    entry))));
-                                        },
-                                        ok -> a.reload()))
+                        (d, w) -> {
+                            boolean isEnabled = toggle.isChecked();
+                            String envText = envInput.getText().toString().trim();
+                            a.call(
+                                    () -> {
+                                        JSONObject entry =
+                                                old == null
+                                                        ? new JSONObject()
+                                                        : new JSONObject(old.toString());
+                                        entry.put("enabled", isEnabled);
+                                        JSONArray envs = new JSONArray();
+                                        for (String tok : envText.split("[,，\\s]+")) {
+                                            if (!tok.isEmpty()) envs.put(tok);
+                                        }
+                                        if (envs.length() > 0) entry.put("env_names", envs);
+                                        else entry.remove("env_names");
+                                        return a.api.patch(
+                                                "/api/project/settings",
+                                                new JSONObject()
+                                                        .put(
+                                                                "agents",
+                                                                new JSONObject()
+                                                                        .put(
+                                                                                "providers",
+                                                                                new JSONObject()
+                                                                                        .put(
+                                                                                                id,
+                                                                                                entry))));
+                                    },
+                                    SettingsUi.reloadDone(a));
+                        })
                 .show();
     }
 
-    // ------------------------------------------------------------- Project Model Accounts
+    // ------------------------------------------------------------- Project Model Accounts (3-Pool)
 
     void renderModelAccountsCard(JSONObject data) {
-        LinearLayout card =
-                SettingsUi.sectionCard(a, a.getString(R.string.prefs_model_accounts), null);
-        if (data == null) {
-            card.addView(Ui.small(a, a.getString(R.string.session_empty)));
-            return;
-        }
-        for (JSONObject account : SessionThread.objects(data.optJSONArray("accounts"))) {
-            SettingsUi.factRow(
-                    a,
-                    card,
-                    account.optString("label", account.optString("id")),
-                    account.optString("harness"));
-        }
-        JSONObject available = data.optJSONObject("server_defaults");
-        JSONObject defaults = data.optJSONObject("defaults");
-        if (available == null || available.length() == 0) {
-            card.addView(Ui.small(a, a.getString(R.string.session_empty)));
-            return;
-        }
-        boolean canEdit = !a.session.isReadOnly() && data.optBoolean("can_edit");
-        for (Iterator<String> it = available.keys(); it.hasNext(); ) {
-            String harness = it.next();
-            List<SessionDialogs.Choice> choices = new ArrayList<>();
-            java.util.function.BiConsumer<String, String> add =
-                    (id, label) ->
-                            choices.add(
-                                    new SessionDialogs.Choice(
-                                            label,
-                                            () ->
-                                                    a.call(
-                                                            () ->
-                                                                    a.api.post(
-                                                                            "/api/project/model-accounts",
-                                                                            new JSONObject()
-                                                                                    .put(
-                                                                                            "defaults",
-                                                                                            new JSONObject()
-                                                                                                    .put(
-                                                                                                            harness,
-                                                                                                            id))),
-                                                            ok -> a.reload())));
-            add.accept("", a.getString(R.string.prefs_inherit));
-            add.accept("server", a.getString(R.string.prefs_server));
-            String selected = defaults == null ? "" : defaults.optString(harness);
-            String display = selected.isEmpty() ? a.getString(R.string.prefs_inherit) : selected;
-            for (JSONObject c : SessionThread.objects(data.optJSONArray("choices"))) {
-                if (harness.equals(c.optString("harness"))) {
-                    add.accept(c.optString("id"), c.optString("label"));
-                    if (selected.equals(c.optString("id"))) display = c.optString("label");
-                }
-            }
-            SettingsUi.selectRow(
-                    a,
-                    card,
-                    harness,
-                    display,
-                    canEdit,
-                    () -> a.dialogs.choices(R.string.prefs_model_accounts, choices, false));
-        }
+        new SettingsModelAccountsSection(a).renderProjectModelAccountsCard(data);
     }
 
     // ------------------------------------------------------------- Interactive Agent Rules Editor
@@ -319,7 +276,11 @@ final class SettingsAgentSections {
                         ? "zh"
                         : "en";
         boolean editable =
-                !a.session.isReadOnly() && (isPersonal || reply.optBoolean("can_edit_project"));
+                !a.caps.isDeviceReadOnly()
+                        && (isPersonal
+                                || (reply.has("can_edit_project")
+                                        ? reply.optBoolean("can_edit_project")
+                                        : a.caps.canManageProject()));
 
         JSONObject catalog = reply.optJSONObject("catalog");
         JSONArray allRules = catalog == null ? null : catalog.optJSONArray("rules");
@@ -360,14 +321,14 @@ final class SettingsAgentSections {
                     a.getString(R.string.setp_agents_rules_preview),
                     false,
                     false,
-                    () -> a.dialogs.message(a.getString(R.string.setp_agents_rules_preview), fullStr));
+                    SettingsUi.messageRun(a, a.getString(R.string.setp_agents_rules_preview), fullStr));
             SettingsUi.actionButton(
                     a,
                     previewRow,
                     a.getString(R.string.setp_copy),
                     false,
                     false,
-                    () -> SettingsUi.copyToClipboard(a, "ARK Agent Rules", fullStr));
+                    SettingsUi.copyRun(a, "ARK Agent Rules", fullStr));
             card.addView(previewRow);
         }
 
@@ -599,7 +560,13 @@ final class SettingsAgentSections {
                                     "",
                                     text -> {
                                         if (text.isEmpty()) return;
-                                        int nextId = custom.length() + 1;
+                                        Set<String> usedIds = new HashSet<>();
+                                        for (int j = 0; j < custom.length(); j++) {
+                                            JSONObject it = custom.optJSONObject(j);
+                                            if (it != null) usedIds.add(it.optString("id"));
+                                        }
+                                        int nextId = 1;
+                                        while (usedIds.contains("custom-" + nextId)) nextId++;
                                         JSONObject obj = new JSONObject();
                                         putSafe(obj, "id", "custom-" + nextId);
                                         putSafe(obj, "enabled", true);
@@ -617,18 +584,13 @@ final class SettingsAgentSections {
                     a.getString(R.string.prefs_save),
                     true,
                     false,
-                    () ->
-                            a.call(
-                                    () ->
-                                            a.api.post(
-                                                    "/api/agent-rules",
-                                                    new JSONObject()
-                                                            .put("scope", scope)
-                                                            .put("settings", draft)),
-                                    ok -> {
-                                        a.toast(a.getString(R.string.setp_saved));
-                                        a.reload();
-                                    }));
+                    SettingsUi.apiRun(
+                            a,
+                            "POST",
+                            "/api/agent-rules",
+                            SettingsUi.obj("scope", scope, "settings", draft),
+                            R.string.setp_saved,
+                            true));
             host.addView(actions);
         }
     }
@@ -669,7 +631,7 @@ final class SettingsAgentSections {
     // ------------------------------------------------------------- Project Assistant
 
     void renderProjectAssistantCard(JSONObject settings) {
-        boolean admin = !a.session.isReadOnly() && "admin".equals(a.session.projectAccess);
+        boolean admin = a.caps.canManageProject();
         JSONObject options = settings == null ? null : settings.optJSONObject("assistant");
         LinearLayout card =
                 SettingsUi.sectionCard(a, a.getString(R.string.prefs_project_assistant), null);
@@ -705,7 +667,7 @@ final class SettingsAgentSections {
         }
     }
 
-    // ------------------------------------------------------------- Personal Assistant & Agents ("Just me")
+    // ------------------------------------------------------------- Personal Coding Agents & Assistant
 
     private void renderPersonalAssistantCard(JSONObject bundle) {
         LinearLayout card =
@@ -724,18 +686,35 @@ final class SettingsAgentSections {
             }
             return;
         }
-        JSONObject cfg = pa.optJSONObject("config");
-        if (cfg == null) cfg = new JSONObject();
-        EditText base = a.field(card, R.string.prefs_base_url, cfg.optString("base_url"), 2048);
-        EditText model = a.field(card, R.string.prefs_model, cfg.optString("model"), 256);
-        EditText effort =
-                a.field(card, R.string.prefs_effort, cfg.optString("reasoning_effort", "high"), 32);
+        SettingsContractHelpers.PersonalAssistantState st =
+                SettingsContractHelpers.parsePersonalAssistant(pa);
+        boolean editable = !a.caps.isDeviceReadOnly();
+        EditText base = a.field(card, R.string.prefs_base_url, st.baseUrl.ownValue, 2048);
+        base.setHint(assistantInheritHint(st.baseUrl));
+        base.setEnabled(editable);
+        EditText model = a.field(card, R.string.prefs_model, st.model.ownValue, 256);
+        model.setHint(assistantInheritHint(st.model));
+        model.setEnabled(editable);
+        EditText effort = a.field(card, R.string.prefs_effort, st.reasoningEffort.ownValue, 32);
+        effort.setHint(assistantInheritHint(st.reasoningEffort));
+        effort.setEnabled(editable);
         EditText apiKey = a.field(card, R.string.setp_agents_api_key, "", 512);
         apiKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        if (cfg.optBoolean("has_key")) {
-            apiKey.setHint(cfg.optString("key_hint", "••••••••"));
+        apiKey.setEnabled(editable);
+        if (st.ownHasKey) {
+            apiKey.setHint(
+                    a.getString(
+                            R.string.setp_agents_key_personal_saved,
+                            st.ownKeyHint.isEmpty() ? "••••" : st.ownKeyHint));
+        } else if (st.inheritedHasKey) {
+            String src = assistantSourceLabel(st.inheritedKeySource);
+            apiKey.setHint(
+                    st.inheritedKeyHint.isEmpty()
+                            ? a.getString(R.string.setp_agents_key_inherited_no_hint, src)
+                            : a.getString(
+                                    R.string.setp_agents_key_inherited, src, st.inheritedKeyHint));
         }
-        if (!a.session.isReadOnly()) {
+        if (editable) {
             LinearLayout actions = Ui.row(a);
             SettingsUi.actionButton(
                     a,
@@ -743,24 +722,23 @@ final class SettingsAgentSections {
                     a.getString(R.string.prefs_save),
                     true,
                     false,
-                    () ->
-                            a.call(
-                                    () -> {
-                                        JSONObject body =
-                                                new JSONObject()
-                                                        .put("base_url", base.getText().toString().trim())
-                                                        .put("model", model.getText().toString().trim())
-                                                        .put(
-                                                                "reasoning_effort",
-                                                                effort.getText().toString().trim());
-                                        String keyVal = apiKey.getText().toString().trim();
-                                        if (!keyVal.isEmpty()) body.put("api_key", keyVal);
-                                        return a.api.post("/api/assistant/config", body);
-                                    },
-                                    ok -> {
-                                        a.toast(a.getString(R.string.setp_saved));
-                                        a.reload();
-                                    }));
+                    () -> {
+                        try {
+                            SettingsUi.callApi(
+                                    a,
+                                    "POST",
+                                    "/api/assistant/config",
+                                    SettingsContractHelpers.buildPersonalAssistantSaveBody(
+                                            base.getText().toString(),
+                                            model.getText().toString(),
+                                            effort.getText().toString(),
+                                            apiKey.getText().toString()),
+                                    R.string.setp_saved,
+                                    true);
+                        } catch (Exception err) {
+                            a.toast(err.getMessage());
+                        }
+                    });
             SettingsUi.actionButton(
                     a,
                     actions,
@@ -768,10 +746,11 @@ final class SettingsAgentSections {
                     false,
                     false,
                     () ->
-                            a.call(
-                                    () ->
-                                            a.api.post(
-                                                    "/api/assistant/config/test", new JSONObject()),
+                            SettingsUi.callApi(
+                                    a,
+                                    "POST",
+                                    "/api/assistant/config/test",
+                                    null,
                                     ok ->
                                             a.toast(
                                                     "OK · "
@@ -779,23 +758,36 @@ final class SettingsAgentSections {
                                                             + " · "
                                                             + ok.optInt("latency_ms")
                                                             + " ms")));
-            if (cfg.optBoolean("has_key")) {
+            if (st.ownHasKey) {
                 SettingsUi.actionButton(
                         a,
                         actions,
                         a.getString(R.string.setp_agents_clear_key),
                         false,
                         true,
-                        () ->
-                                a.call(
-                                        () ->
-                                                a.api.post(
-                                                        "/api/assistant/config",
-                                                        new JSONObject().put("clear_key", true)),
-                                        ok -> a.reload()));
+                        SettingsUi.apiRun(
+                                a,
+                                "POST",
+                                "/api/assistant/config",
+                                SettingsUi.obj("clear_key", true),
+                                0,
+                                true));
             }
             card.addView(actions);
         }
+    }
+
+    private String assistantSourceLabel(String src) {
+        if ("project".equals(src)) return a.getString(R.string.setp_agents_source_project);
+        if ("global".equals(src)) return a.getString(R.string.setp_agents_source_global);
+        return a.getString(R.string.setp_agents_source_default);
+    }
+
+    private String assistantInheritHint(SettingsContractHelpers.AssistantFieldState field) {
+        return a.getString(
+                R.string.setp_agents_inherit_hint,
+                assistantSourceLabel(field.inheritedSource),
+                field.inheritedValue);
     }
 
     private void renderPersonalAgentsCard(JSONObject bundle) {
@@ -859,7 +851,7 @@ final class SettingsAgentSections {
                                                             "agent_prompt",
                                                             data.optString("description", name)))));
             for (JSONObject template : SessionThread.objects(skill.optJSONArray("templates"))) {
-                if (!a.session.isReadOnly()) {
+                if (!a.caps.isDeviceReadOnly()) {
                     SettingsUi.selectRow(
                             a,
                             card,
@@ -905,34 +897,36 @@ final class SettingsAgentSections {
                                             "reason", a.getString(R.string.session_empty))));
             return;
         }
-        boolean admin = !a.session.isReadOnly() && "admin".equals(a.session.projectAccess);
+        boolean admin = a.caps.canManageProject();
         JSONObject repository = payload.optJSONObject("repository");
         if (repository != null) {
             SettingsUi.factRow(
                     a, card, repository.optString("main_branch", "repo"), repository.optString("root"));
         }
         for (JSONObject tree : SessionThread.objects(payload.optJSONArray("worktrees"))) {
-            String branch = tree.optString("branch", tree.optString("head"));
+            String branch = SettingsContractHelpers.worktreeBranchName(tree);
+            String label = SettingsContractHelpers.worktreeDisplayLabel(tree);
             String path = tree.optString("path");
-            boolean isMain = tree.optBoolean("is_main", false);
+            boolean removable = SettingsContractHelpers.isRemovableWorktree(tree);
+            JSONObject rmBody = null;
+            try {
+                rmBody = SettingsContractHelpers.buildWorktreeRemoveBody(path);
+            } catch (Exception ignored) {
+            }
             SettingsUi.selectRow(
                     a,
                     card,
-                    branch + (isMain ? " (main)" : ""),
+                    label,
                     path,
-                    admin && !isMain,
-                    () ->
-                            a.dialogs.confirm(
-                                    R.string.setp_worktrees_remove,
-                                    a.getString(R.string.setp_worktrees_remove_confirm, branch),
-                                    () ->
-                                            a.call(
-                                                    () ->
-                                                            a.api.post(
-                                                                    "/api/worktrees/remove",
-                                                                    new JSONObject()
-                                                                            .put("path", path)),
-                                                    ok -> a.reload())));
+                    admin && removable,
+                    SettingsUi.confirmApi(
+                            a,
+                            R.string.setp_worktrees_remove,
+                            a.getString(R.string.setp_worktrees_remove_confirm, branch),
+                            "POST",
+                            "/api/worktrees/remove",
+                            rmBody,
+                            true));
         }
         if (admin) {
             SettingsUi.actionButton(
@@ -971,15 +965,13 @@ final class SettingsAgentSections {
                                 branch.setError(a.getString(R.string.setp_worktrees_branch));
                                 return;
                             }
+                            String ref = base.getText().toString().trim();
                             dialog.dismiss();
-                            a.call(
-                                    () -> {
-                                        JSONObject body = new JSONObject().put("branch", b);
-                                        String ref = base.getText().toString().trim();
-                                        if (!ref.isEmpty()) body.put("base", ref);
-                                        return a.api.post("/api/worktrees/create", body);
-                                    },
-                                    ok -> a.reload());
+                            JSONObject body = SettingsUi.obj("branch", b);
+                            if (!ref.isEmpty()) {
+                                try { body.put("base", ref); } catch (Exception ignored) {}
+                            }
+                            SettingsUi.callApi(a, "POST", "/api/worktrees/create", body, 0, true);
                         });
     }
 

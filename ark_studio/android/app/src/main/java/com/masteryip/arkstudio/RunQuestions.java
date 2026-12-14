@@ -36,7 +36,7 @@ final class RunQuestions {
                 head.addView(Ui.unreadDot(a, Ui.unreadBadge(a), false));
             }
             TextView name = Ui.label(a, title, 16, Ui.accent(a), true);
-            name.setOnClickListener(v -> a.startActivity(RunActivity.intent(a, id, title)));
+            name.setOnClickListener(Async.startClick(a, RunActivity.intent(a, id, title)));
             head.addView(name, Ui.lp(0, Ui.WRAP, 1));
             card.addView(head);
             if (!decisionLinks(a, card, item.optJSONArray("decisions"))) {
@@ -80,7 +80,7 @@ final class RunQuestions {
             String uid = d.optString("uid");
             TextView link = Ui.label(a, uid + " · " + d.optString("title"), 14, Ui.accent(a), false);
             link.setMinHeight(Ui.dp(a, 44));
-            Ui.clickable(link, v -> a.startActivity(NodeActivity.intent(a, uid)));
+            Ui.clickable(link, Async.startClick(a, NodeActivity.intent(a, uid)));
             NodeMenu.attach(a, link, d);
             card.addView(link);
             added = true;

@@ -24,7 +24,7 @@ import {
   paintArrowheads, arrowResolver, normalizeArrowSettings, ARROW_HEADS, graphDeleteTarget,
 } from "./graph-core.js";
 import {
-  layeredLayout, placeNewNodes, routeNodeEdges, cubicAt, timelineLayout, NODE_W, NODE_H, TIMELINE_COL_GAP,
+  layeredLayout, placeNewNodes, routeNodeEdges, cubicAt, timelineLayout, NODE_W, NODE_H,
 } from "./node-graph-layout.js";
 import { cardMetrics, applyCardMetrics, cleanCardWidth, CARD_KINDS, THUMB } from "./node-card.js";
 import { SpriteCache, spriteBucket } from "./graph-sprites.js";
@@ -621,6 +621,22 @@ export class GraphView {
     }).catch((err) => this.opts.onError?.(err));
   }
 
+  _loadTimelineLanes(openAfter = false) {
+    if (this._timelineLanes) { if (openAfter) this._timelineLanes.toggleMenu(true); return; }
+    if (this._timelineLanesLoading) { if (openAfter) this._timelineLanesOpenAfter = true; return; }
+    this._timelineLanesLoading = true;
+    this._timelineLanesOpenAfter = Boolean(openAfter);
+    import("./timeline-lanes.js").then(({ attachTimelineLanes }) => {
+      this._timelineLanesLoading = false;
+      if (this._destroyed || this._timelineLanes) return;
+      this._timelineLanes = attachTimelineLanes(this);
+      this._timelineLanes.layoutChanged();
+      if (this.layout === "timeline" && this.nodes.length) this._layoutTimeline(!this._userInteracted);
+      else this._draw();
+      if (this._timelineLanesOpenAfter) { this._timelineLanesOpenAfter = false; this._timelineLanes.toggleMenu(true); }
+    }).catch((err) => { this._timelineLanesLoading = false; this.opts.onError?.(err); });
+  }
+
   _build() {
     clear(this.host);
     this.host.classList.add("graph-host-inner");
@@ -680,6 +696,12 @@ export class GraphView {
         class: "graph-edge-filter-btn hidden", title: t("graph.visible_connections"),
         "aria-label": t("graph.visible_connections"), onclick: () => this._toggleEdgeFilter(),
       }, icon("link", "sm")),
+      this.timelineLanesBtn = !this.opts.backdrop
+        ? h("button", {
+          class: "graph-lanes-btn hidden", type: "button", "aria-pressed": "false", "aria-expanded": "false",
+          title: t("graph.lanes.title"), "aria-label": t("graph.lanes.title"),
+          onclick: () => (this._timelineLanes ? this._timelineLanes.toggleMenu() : this._loadTimelineLanes(true)),
+        }, icon("layers", "sm"), h("span", { class: "graph-lanes-label" }, t("graph.lanes.button")), h("em", { class: "graph-lanes-badge hidden" })) : null,
       this.activityBtn = this.opts.activity && !this.opts.backdrop
         ? h("button", {
           class: "graph-activity-btn hidden", type: "button", "aria-pressed": "false", "aria-expanded": "false",
@@ -965,6 +987,7 @@ export class GraphView {
     }
     const node = this._hit(event);
     const edge = node || this.readOnly || !this.opts.onDeleteEdge ? null : this._hitEdge(event);
+    if (!node && !edge && this.layout === "timeline" && this._timelineLanes?.openContextMenu(event)) return;
     if (edge) {
       this._setSelection([], false);
       this.selectedEdge = edge;
@@ -1154,6 +1177,7 @@ export class GraphView {
     const show = force === null ? this.edgeFilterEl.classList.contains("hidden") : Boolean(force);
     if (show) this._renderEdgeFilter();
     if (show) this._activity?.toggleMenu(false);
+    if (show) this._timelineLanes?.toggleMenu(false);
     this.edgeFilterEl.classList.toggle("hidden", !show);
     this.tools?.querySelector(".graph-edge-filter-btn")?.setAttribute("aria-expanded", String(show));
   }
@@ -1262,6 +1286,10 @@ export class GraphView {
     if (this.forceRelayoutBtn) this.forceRelayoutBtn.hidden = !isForce;
     if (this.zoomInBtn) this.zoomInBtn.hidden = isForce;
     if (this.zoomOutBtn) this.zoomOutBtn.hidden = isForce;
+    const isTimeline = this.layout === "timeline";
+    this.timelineLanesBtn?.classList.toggle("hidden", !isTimeline);
+    if (isTimeline && this.timelineLanesBtn && !this._timelineLanes) this._loadTimelineLanes();
+    this._timelineLanes?.layoutChanged();
     const auto = this.tools?.querySelector(".graph-node-auto");
     if (auto) {
       auto.classList.toggle("hidden", this.layout !== "node" && this.layout !== "mind");
@@ -1398,6 +1426,7 @@ export class GraphView {
    * widths are shared with the node graph.
    */
   _layoutTimeline(fit, { animate = false, onSettled = null, anchor = null } = {}) {
+    if (this._nodeAnimation) { cancelAnimationFrame(this._nodeAnimation.frame); this._nodeAnimation = null; }
     const state = this._loadNodeGraphState();
     const before = animate ? new Map(this.nodes.map((node) => [node.id, { x: node.x, y: node.y }])) : null;
     for (const node of this.nodes) {
@@ -1410,7 +1439,11 @@ export class GraphView {
     const result = timelineLayout(
       this.nodes.map((node) => ({ id: node.id, w: node.w || NODE_W, h: node.h || NODE_H, tags: node.tags,
         start_at: node.start_at, created_at: node.created_at, updated_at: node.updated_at })),
-      this._shownEdges(), { linePrefix: this._linePrefix(), lines: this.opts.timelineLines?.() || null });
+      this._shownEdges(), {
+        linePrefix: this._linePrefix(),
+        lines: this.opts.timelineLines?.() || null,
+        foldLines: this._timelineLanes ? (raw) => this._timelineLanes.foldLines(raw) : null,
+      });
     // Centred on the Force gravity centre, like the other layouts.
     const box = layoutBox(this.nodes.map((node) => ({ ...result.positions.get(node.id), w: node.w || NODE_W, h: node.h || NODE_H })));
     let dx = box ? -box.cx : 0, dy = box ? -box.cy : 0;
@@ -1432,7 +1465,10 @@ export class GraphView {
     this._timeline = {
       lanes: result.lanes.map((lane) => ({ ...lane, y0: lane.y0 + dy, y1: lane.y1 + dy })),
       columns: result.columns.map((column) => ({ ...column, x0: column.x0 + dx, x1: column.x1 + dx })),
+      maxLineDepth: result.maxLineDepth || 0,
+      collapsible: result.collapsible || [],
     };
+    this._timelineLanes?.refreshMenu();
     this._nodeWaypoints = null;
     this._nodeRouteCache = null;
     if (fit) this.fit();
@@ -3993,65 +4029,9 @@ export class GraphView {
     this._positionEditor();
   }
 
-  // Timeline graph backdrop: one band per lane with its line name (kept on
-  // screen while panning), and a dashed rule with the date where the day
-  // changes between columns.
+  // Timeline graph backdrop and interactive lane headers (timeline-lanes.js).
   _drawTimelineLanes(ctx, tr, pal) {
-    const timeline = this._timeline;
-    if (!timeline?.lanes.length || !timeline.columns.length) return;
-    const w = this.width, hgt = this.height;
-    const sx = (x) => x * tr.z + tr.x, sy = (y) => y * tr.z + tr.y;
-    const margin = 60;
-    const x0 = sx(timeline.columns[0].x0 - margin), x1 = sx(timeline.columns.at(-1).x1 + margin);
-    const top = sy(timeline.lanes[0].y0), bottom = sy(timeline.lanes.at(-1).y1);
-    if (x1 < 0 || x0 > w || bottom < 0 || top > hgt) return;
-    ctx.save();
-    const font = Math.max(10, Math.min(14, 13 * tr.z));
-    timeline.lanes.forEach((lane, i) => {
-      const y0 = sy(lane.y0), y1 = sy(lane.y1);
-      if (y1 < 0 || y0 > hgt) return;
-      ctx.fillStyle = withAlpha(pal.sub, i % 2 ? 0.035 : 0.075);
-      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-      ctx.fillStyle = withAlpha(pal.sub, 0.28);
-      ctx.fillRect(x0, y1 - 1, x1 - x0, 1);
-      const label = lane.kind === "line" ? lane.name.split("/").join(" › ")
-        : lane.kind === "group" ? (this.byId.get(lane.root)?.title || String(lane.root)) : t("graph.timeline.loose");
-      ctx.font = `${lane.kind === "line" ? 650 : 500} ${font}px system-ui, sans-serif`;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = lane.kind === "loose" ? pal.sub : pal.ink;
-      const lx = Math.max(x0 + 10 + lane.depth * 14, 10);
-      ctx.fillText(`${label}  ·  ${lane.count}`, lx, y0 + Math.min(17 * tr.z, (y1 - y0) / 2));
-    });
-    // Dates where the latest day reached so far changes (links can pull a
-    // node before older ones; labels at least ~80 px apart).
-    ctx.font = `500 ${Math.max(10, Math.min(12, 12 * tr.z))}px system-ui, sans-serif`;
-    ctx.textBaseline = "bottom";
-    ctx.setLineDash([3, 4]);
-    let lastDay = "", lastYear = "", lastX = -Infinity, reached = -Infinity;
-    const gap = TIMELINE_COL_GAP / 2;
-    for (const column of timeline.columns) {
-      if (!(column.time > reached)) continue;
-      reached = column.time;
-      const date = new Date(reached);
-      const year = String(date.getFullYear());
-      const day = `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-      if (`${year}-${day}` === lastDay) continue;
-      const x = sx(column.x0 - gap);
-      lastDay = `${year}-${day}`;
-      if (x - lastX < 80) continue;
-      lastX = x;
-      if (x < -40 || x > w + 40) { lastYear = year; continue; }
-      ctx.strokeStyle = withAlpha(pal.sub, 0.3);
-      ctx.beginPath();
-      ctx.moveTo(x + 0.5, Math.max(top, 0));
-      ctx.lineTo(x + 0.5, Math.min(bottom, hgt));
-      ctx.stroke();
-      ctx.fillStyle = pal.sub;
-      ctx.fillText(year !== lastYear ? `${year}-${day}` : day, x + 4, top - 4);
-      lastYear = year;
-    }
-    ctx.restore();
+    this._timelineLanes?.draw(ctx, tr, pal);
   }
 
   // ---- Cards: one picture per card, uniformly scaled ------------------
@@ -4997,6 +4977,7 @@ export class GraphView {
       }
     }
     const node = this._hit(event);
+    if (!node && this.layout === "timeline" && this._timelineLanes?.handlePointerDown(event)) return;
     if (node) this._lastNodeDown = { node, at: performance.now() };
     const rect = this.canvas.getBoundingClientRect();
     const px = event.clientX - rect.left, py = event.clientY - rect.top;
@@ -5420,10 +5401,15 @@ export class GraphView {
     }
     if (this.pinnedTip || this._tooltipPinOnly) return;
     if (node) {
+      this._timelineLanes?.clearHover?.();
       this._showTooltip(node, px, py);
     } else if (edge) {
+      this._timelineLanes?.clearHover?.();
       this._showEdgeTooltip(edge, px, py);
+    } else if (this.layout === "timeline" && this._timelineLanes?.handleHover(event, px, py)) {
+      return;
     } else {
+      if (this.layout === "timeline") this.canvas.style.cursor = "grab";
       this._hideTooltip();
     }
   }
@@ -6890,6 +6876,8 @@ export class GraphView {
     }
     this._activity?.destroy();
     this._activity = null;
+    this._timelineLanes?.destroy();
+    this._timelineLanes = null;
     this._view3d?.destroy();
     this._view3d = null;
     if (this._resumeCanvas) {
@@ -6972,7 +6960,7 @@ function wrap(ctx, text, maxWidth, maxLines = 2) {
 }
 
 function roundRect(ctx, x, y, w, hgt, r) {
-  const rr = Math.min(r, w / 2, hgt / 2);
+  const rr = Math.max(0, Math.min(r, w / 2, hgt / 2));
   ctx.beginPath();
   ctx.moveTo(x + rr, y);
   ctx.arcTo(x + w, y, x + w, y + hgt, rr);

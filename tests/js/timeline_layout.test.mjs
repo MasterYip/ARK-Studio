@@ -157,3 +157,140 @@ test("combined view of several lines: each picked line keeps its own lane", () =
   assert.equal(lane(picked, 5), "line:misc", "a node on no picked line keeps its own");
   same(picked.lanes.map((item) => item.key), ["line:hoi", "line:hoi/pilot", "line:robot", "line:misc"]);
 });
+
+test("lane folding merges child lines into their folded parent lane and exposes lane metadata", async () => {
+  const { applyTimelineLaneFolding } = await import("../../ark_studio/web/js/timeline-lanes-model.js");
+  const nodes = [
+    node("c0", day(1), ["branch:misc/chair-traverse"]),
+    node("c1", day(2), ["branch:misc/chair-traverse/dex3-partymimic"]),
+    node("c2", day(3), ["branch:misc/chair-traverse/rp1-rphand"]),
+    node("r1", day(4), ["branch:rua/sandbox/infra"]),
+    node("r2", day(5), ["branch:rua/sandbox/agent-native"]),
+    node("r3", day(6), ["branch:rua/sandbox/repo"]),
+    node("r4", day(7), ["branch:rua/rl-finetune"]),
+    node("u1", day(8)),
+  ];
+  const edges = [link("u1", "r1", "part_of")];
+
+  // Global fold to depth 2: 3rd-level lines roll into 2nd-level (including inherited u1!),
+  // with compact virtual parent headers above top-level families.
+  const depth2 = layout(nodes, edges, {
+    foldLines: (raw) => applyTimelineLaneFolding(raw, { maxDepth: 2 }),
+  });
+  assert.equal(depth2.maxLineDepth, 3);
+  same(depth2.lanes.map((item) => item.key), [
+    "header:misc",
+    "line:misc/chair-traverse",
+    "header:rua",
+    "line:rua/sandbox",
+    "line:rua/rl-finetune",
+  ]);
+  assert.equal(lane(depth2, "c1"), "line:misc/chair-traverse");
+  assert.equal(lane(depth2, "u1"), "line:rua/sandbox");
+  const miscHeader = depth2.lanes.find((item) => item.key === "header:misc");
+  const ruaHeader = depth2.lanes.find((item) => item.key === "header:rua");
+  const chairLane = depth2.lanes.find((item) => item.key === "line:misc/chair-traverse");
+  const sandboxLane = depth2.lanes.find((item) => item.key === "line:rua/sandbox");
+  assert.equal(miscHeader.kind, "line_header");
+  assert.equal(miscHeader.count, 3);
+  assert.equal(miscHeader.y1 - miscHeader.y0, 36);
+  assert.equal(miscHeader.hasChildren, true);
+  assert.equal(miscHeader.collapsed, false);
+  assert.equal(miscHeader.parentVisible, false);
+  assert.equal(ruaHeader.kind, "line_header");
+  assert.equal(ruaHeader.count, 5);
+  assert.equal(chairLane.count, 3);
+  assert.equal(chairLane.foldedChildren, 2);
+  assert.equal(chairLane.collapsed, true);
+  assert.equal(chairLane.parentVisible, true);
+  assert.equal(chairLane.shortName, "chair-traverse");
+  assert.equal(sandboxLane.count, 4);
+  assert.equal(sandboxLane.foldedChildren, 3);
+  assert.equal(sandboxLane.collapsed, true);
+  assert.equal(sandboxLane.parentVisible, true);
+  assert.equal(sandboxLane.shortName, "sandbox");
+  assert.equal(sandboxLane.rootLine, "rua");
+  // Every node still sits inside its folded lane bounds without overlap.
+  for (let i = 1; i < depth2.lanes.length; i++) assert.equal(depth2.lanes[i].y0, depth2.lanes[i - 1].y1);
+  for (const item of nodes) {
+    const band = depth2.lanes.find((entry) => entry.key === lane(depth2, item.id));
+    const y = depth2.positions.get(item.id).y;
+    assert.ok(y > band.y0 && y < band.y1, `${item.id} inside folded lane ${band.key}`);
+  }
+
+  // Fully expanded with foldLines: emits nested virtual headers header:rua -> header:rua/sandbox
+  // above rua/sandbox/* with deduped shortName and parentVisible = true.
+  const expanded = layout(nodes, edges, {
+    foldLines: (raw) => applyTimelineLaneFolding(raw, { maxDepth: 0 }),
+  });
+  same(expanded.lanes.map((item) => item.key), [
+    "header:misc",
+    "line:misc/chair-traverse",
+    "line:misc/chair-traverse/dex3-partymimic",
+    "line:misc/chair-traverse/rp1-rphand",
+    "header:rua",
+    "header:rua/sandbox",
+    "line:rua/sandbox/infra",
+    "line:rua/sandbox/agent-native",
+    "line:rua/sandbox/repo",
+    "line:rua/rl-finetune",
+  ]);
+  const expRuaHdr = expanded.lanes.find((item) => item.key === "header:rua");
+  const expSandboxHdr = expanded.lanes.find((item) => item.key === "header:rua/sandbox");
+  const expInfra = expanded.lanes.find((item) => item.key === "line:rua/sandbox/infra");
+  assert.equal(expRuaHdr.depth, 0);
+  assert.equal(expRuaHdr.shortName, "rua");
+  assert.equal(expRuaHdr.parentVisible, false);
+  assert.equal(expRuaHdr.count, 5);
+  assert.equal(expSandboxHdr.kind, "line_header");
+  assert.equal(expSandboxHdr.depth, 1);
+  assert.equal(expSandboxHdr.shortName, "sandbox");
+  assert.equal(expSandboxHdr.rootLine, "rua");
+  assert.equal(expSandboxHdr.parentVisible, true);
+  assert.equal(expSandboxHdr.count, 4);
+  assert.equal(expInfra.depth, 2);
+  assert.equal(expInfra.shortName, "infra");
+  assert.equal(expInfra.rootLine, "rua");
+  assert.equal(expInfra.parentVisible, true);
+
+  // Single-line collapse on rua/sandbox only: removes header:rua/sandbox while keeping header:rua.
+  const single = layout(nodes, edges, {
+    foldLines: (raw) => applyTimelineLaneFolding(raw, { maxDepth: 0, collapsed: ["rua/sandbox"] }),
+  });
+  same(single.lanes.map((item) => item.key), [
+    "header:misc",
+    "line:misc/chair-traverse",
+    "line:misc/chair-traverse/dex3-partymimic",
+    "line:misc/chair-traverse/rp1-rphand",
+    "header:rua",
+    "line:rua/sandbox",
+    "line:rua/rl-finetune",
+  ]);
+  const singleChair = single.lanes.find((item) => item.key === "line:misc/chair-traverse");
+  const singleSandbox = single.lanes.find((item) => item.key === "line:rua/sandbox");
+  assert.equal(singleChair.hasChildren, true);
+  assert.equal(singleChair.collapsed, false);
+  assert.equal(singleSandbox.collapsed, true);
+  assert.equal(singleSandbox.foldedChildren, 3);
+  assert.equal(singleSandbox.parentVisible, true);
+
+  // Collapsing top-level rua removes both header:rua and header:rua/sandbox into one line:rua lane.
+  const foldRoot = layout(nodes, edges, {
+    foldLines: (raw) => applyTimelineLaneFolding(raw, { maxDepth: 0, collapsed: ["rua"] }),
+  });
+  same(foldRoot.lanes.map((item) => item.key), [
+    "header:misc",
+    "line:misc/chair-traverse",
+    "line:misc/chair-traverse/dex3-partymimic",
+    "line:misc/chair-traverse/rp1-rphand",
+    "line:rua",
+  ]);
+  const ruaFolded = foldRoot.lanes.find((item) => item.key === "line:rua");
+  assert.equal(ruaFolded.kind, "line");
+  assert.equal(ruaFolded.depth, 0);
+  assert.equal(ruaFolded.shortName, "rua");
+  assert.equal(ruaFolded.parentVisible, false);
+  assert.equal(ruaFolded.collapsed, true);
+  assert.equal(ruaFolded.foldedChildren, 4);
+  assert.equal(ruaFolded.count, 5);
+});

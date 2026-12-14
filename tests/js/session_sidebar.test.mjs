@@ -645,6 +645,9 @@ test("sidebar and session composer read providers per project, never a stale sha
     assert.match(code, /composerProviders\(/, "the launch dialog's list");
   }
   assert.match(shared, /ark:project-switched/);
+  assert.match(shared, /ark:model-accounts-changed/);
   assert.match(shared, /ark:cache-updated/);
   assert.match(shared, /presetsForProject\(/);
+  const tasks = await src("views/tasks.js");
+  assert.match(tasks, /projectApi\(prefillProject\)/, "cross-project launch dialog reads target project's presets");
 });

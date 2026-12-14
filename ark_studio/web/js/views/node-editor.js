@@ -24,14 +24,13 @@ import { hashText } from "../rich-model.js";
 import { openImageLightbox } from "../image-viewer.js";
 import { attachInlineVideoAutoplay } from "../video-preview.js";
 import { attachImageContextMenu, delegateImageContextMenu } from "../image-copy.js";
-import {
-  UNIT_SAVED_EVENT, saveUnitDraft, uploadUnitFile, addUnitMediaUrl, openMediaExternal,
-} from "../unit-edit.js";
+import { UNIT_SAVED_EVENT, UNIT_RESTORE_CHECK_EVENT, saveUnitDraft, uploadUnitFile, addUnitMediaUrl, openMediaExternal } from "../unit-edit.js";
 import { mediaSource } from "../editor-media.js";
 import { assigneePicker } from "../assignee.js";
 import { commentsSection } from "../comments.js";
 import { openNodeHistory } from "../node-history.js";
-import { UNIT_RESTORE_CHECK_EVENT } from "../unit-edit.js";
+import { registerNodeState, unregisterNodeState, registerNodeView } from "./node-outline-bridge.js";
+import { renderNodeBanners, applySnapshotReadOnly, snapshotDisplay, clearNodeRevision, dropNodeRevision } from "./node-revision-view.js";
 import { takeNodeReveal, lineRange } from "../node-reveal.js";
 import { registerSurface, caretLine, caretLineOf, previewAnchors, textareaAnchors } from "../scroll-sync.js";
 import { loadSplitComments, saveSplitComments, isSplitCommentsActive } from "../inspector-width.js";
@@ -55,13 +54,13 @@ function storedMode() {
   try { return localStorage.getItem(MODE_KEY) || ""; } catch { return ""; }
 }
 
-export function dropNodeTab(key) { nodes.delete(key); }
+export function dropNodeTab(key) { dropNodeRevision(key); nodes.delete(key); unregisterNodeState(key); }
 
 function stateFor(tab) {
   let state = nodes.get(tab.key);
   if (!state) {
     state = { key: tab.key, uid: tab.uid, projectId: host?.ctx?.S?.project?.id, status: "loading", mode: "" };
-    nodes.set(tab.key, state);
+    nodes.set(tab.key, state); registerNodeState(tab.key, state, () => repaintIf(state));
     load(state);
   }
   return state;
@@ -121,6 +120,7 @@ window.addEventListener(UNIT_SAVED_EVENT, (event) => {
       repaintIf(state);
       continue;
     }
+    if (origin === "history") clearNodeRevision(state.key, { silent: true });
     if (isDirty(state)) {
       state.conflict = true;
       state.remote = unit;
@@ -145,7 +145,7 @@ window.addEventListener("ark:units-touched", (event) => {
 // ------------------------------------------------------------------ saving
 export async function saveNodeTab(key, { force = false } = {}) {
   const state = nodes.get(key);
-  if (!state || state.status !== "ready" || state.saving) return false;
+  if (!state || state.status !== "ready" || state.saving || state.viewingRev) return false;
   const errors = validateDraft(state.draft);
   if (errors.length) {
     state.errors = errors;
@@ -189,7 +189,7 @@ export async function saveNodeTab(key, { force = false } = {}) {
 async function resolveConflict(state, action) {
   if (action === "reload") {
     if (isDirty(state) && !(await confirmDialog(t("node.reload_confirm"), { danger: true, confirmLabel: t("node.reload") }))) return;
-    state.draft = null;
+    clearNodeRevision(state.key, { silent: true }); state.draft = null;
     await load(state);
     return;
   }
@@ -213,6 +213,7 @@ function liveViews(state) {
 }
 
 function paintSaveState(state) {
+  if (state.viewingRev) return;
   const dirty = isDirty(state);
   for (const view of liveViews(state)) {
     view.saveBtn.disabled = !dirty || Boolean(state.saving);
@@ -256,6 +257,7 @@ export function renderNodeTab(main, tab, editorHost) {
   const unit = state.unit;
   if (unit.title && tab.title !== unit.title) host.rename(tab.key, unit.title);
   const draft = state.draft;
+  const snap = snapshotDisplay(state);
   const ctx = host.ctx;
 
   // ---- toolbar
@@ -300,7 +302,7 @@ export function renderNodeTab(main, tab, editorHost) {
     modeSeg,
     splitCommentsBtn,
     h("button", { class: "icon-btn", type: "button", title: t("history.title"), "aria-label": t("history.title"),
-      onclick: () => openNodeHistory(unit, ctx) }, icon("clock", "sm")),
+      dataset: { nodeHistoryBtn: unit.uid }, onclick: () => openNodeHistory(unit, ctx) }, icon("clock", "sm")),
     h("button", {
       class: "icon-btn", type: "button", title: t("node.open_details"), "aria-label": t("node.open_details"),
       onclick: () => ctx.openUnit?.(unit.uid),
@@ -311,22 +313,16 @@ export function renderNodeTab(main, tab, editorHost) {
     }, icon("refresh", "sm")),
     saveBtn);
   main.appendChild(toolbar);
-
-  if (state.conflict) {
-    main.appendChild(h("div", { class: "ed-banners" }, h("div", { class: "ed-banner warn nd-conflict" },
-      icon("alert", "sm"), t("node.conflict"),
-      h("button", { class: "btn sm", type: "button", onclick: () => resolveConflict(state, "reload") }, t("node.reload")),
-      h("button", { class: "btn sm danger", type: "button", onclick: () => resolveConflict(state, "overwrite") }, t("node.overwrite")))));
-  }
+  renderNodeBanners(main, state, ctx, resolveConflict);
   const errorFor = (field) => (state.errors || []).find((item) => item.field === field);
 
   // ---- header
   const title = h("textarea", {
-    class: `nd-title ${errorFor("title") ? "invalid" : ""}`.trim(), rows: "1", value: draft.title,
+    class: `nd-title ${errorFor("title") ? "invalid" : ""}`.trim(), rows: "1", value: snap.title,
     placeholder: t("common.title"), "aria-label": t("common.title"), maxlength: "240",
   });
   const grow = () => { title.style.height = "auto"; title.style.height = `${Math.min(160, title.scrollHeight)}px`; };
-  title.addEventListener("input", () => { draft.title = title.value; grow(); edited(state); });
+  title.addEventListener("input", () => { if (snap.isSnapshot) return; draft.title = title.value; grow(); edited(state); });
   title.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); source.focus(); } });
 
   const select = (field, items, label) => {
@@ -408,7 +404,7 @@ export function renderNodeTab(main, tab, editorHost) {
 
   // ---- body: source / split / preview
   const source = h("textarea", {
-    class: "nd-source-input", value: draft.body, spellcheck: "false",
+    class: "nd-source-input", value: snap.body, spellcheck: "false",
     placeholder: t("node.body_placeholder"), "aria-label": t("node.body"),
   });
   const previewPane = h("div", { class: "nd-preview", "aria-live": "off" });
@@ -417,17 +413,17 @@ export function renderNodeTab(main, tab, editorHost) {
     h("div", { class: "nd-pane nd-pane-preview" }, previewPane));
   const kinds = mediaKinds(unit.media);
   const paintPreview = () => {
-    const fresh = richText(draft.body, { mediaKinds: kinds, vizScope: state.key, sourceLines: true });
-    if (!draft.body.trim()) fresh.appendChild(h("p", { class: "muted nd-empty" }, t("node.empty_preview")));
+    const fresh = richText(snap.body, { mediaKinds: kinds, vizScope: snap.vizScope, sourceLines: true });
+    if (!snap.body.trim()) fresh.appendChild(h("p", { class: "muted nd-empty" }, t("node.empty_preview")));
     patchPreview(previewPane, fresh);
     previewSync?.observe(previewPane.firstElementChild);
   };
   let previewSync = null;
   const schedulePreview = debounce(() => { if (previewPane.isConnected) paintPreview(); }, PREVIEW_DELAY);
-  source.addEventListener("input", () => { draft.body = source.value; edited(state); schedulePreview(); });
-  source.addEventListener("paste", (event) => pasteImage(state, source, event));
+  source.addEventListener("input", () => { if (snap.isSnapshot) return; draft.body = source.value; edited(state); schedulePreview(); });
+  source.addEventListener("paste", (event) => { if (!snap.isSnapshot) pasteImage(state, source, event); });
   source.addEventListener("keydown", (event) => {
-    if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.altKey) {
+    if (!snap.isSnapshot && event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.altKey) {
       event.preventDefault();
       source.setRangeText("  ", source.selectionStart, source.selectionEnd, "end");
       source.dispatchEvent(new Event("input"));
@@ -525,7 +521,7 @@ export function renderNodeTab(main, tab, editorHost) {
   const status = h("div", { class: "ed-statusbar" },
     h("span", null, t("editor.viewer.node")),
     h("span", null, unit.uid),
-    h("span", { class: "nd-status-chars" }, t("node.chars", { n: draft.body.length.toLocaleString() })),
+    h("span", { class: "nd-status-chars" }, t("node.chars", { n: snap.body.length.toLocaleString() })),
     h("span", { class: "spacer" }),
     h("span", null, shortcutLabel(getShortcut("editorSave"))));
   main.appendChild(status);
@@ -542,10 +538,12 @@ export function renderNodeTab(main, tab, editorHost) {
     doc: state.key, group, kind: "preview",
     scrollEl: () => (pane.mode === "preview" ? scroller : previewPane), listen: [scroller, previewPane],
     watch: previewPane.firstElementChild || previewPane, active: () => pane.mode !== "source",
-    anchors: () => previewAnchors(pane.mode === "preview" ? scroller : previewPane, previewPane, draft.body.split(/\r\n|\r|\n/).length),
+    anchors: () => previewAnchors(pane.mode === "preview" ? scroller : previewPane, previewPane, snap.body.split(/\r\n|\r|\n/).length),
   });
-  for (const name of ["keyup", "click"]) source.addEventListener(name, () => caretLine(state.key, caretLineOf(source)));
-  paintSaveState(state);
+  for (const name of ["keyup", "click"]) source.addEventListener(name, () => { const ln = caretLineOf(source); caretLine(state.key, ln); host?.setLine?.(group, state.key, ln); });
+  registerNodeView({ state, group, pane, scroller, previewPane, bodyWrap, source, sourceSync, previewSync });
+  if (snap.isSnapshot) applySnapshotReadOnly({ page, header, title, source, saveBtn, saveState, revView: snap.revView });
+  else paintSaveState(state);
   if (pane.mode !== "source") paintPreview();
   if (state.scrollTop) scroller.scrollTop = state.scrollTop;
   scroller.addEventListener("scroll", () => { state.scrollTop = scroller.scrollTop; }, { passive: true });

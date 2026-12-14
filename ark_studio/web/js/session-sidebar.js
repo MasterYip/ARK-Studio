@@ -46,6 +46,7 @@ import {
   mergeAddedDir, normalizeWorkerDirs, patchBridgeDirs, removeDirAt, renderLocalWorkerCard, runWorkerBridgeOp,
 } from "./remote-worker-card.js";
 import { createActivityChips } from "./session-activity.js";
+import { createSessionJumpPill } from "./session-jump-pill.js";
 import { blockKeyFor } from "./session-activity-model.js";
 import { fmtDuration, renderToolGroup as renderToolGroupRow, inlineRename } from "./session-thread-parts.js";
 import {
@@ -105,7 +106,6 @@ export function createSessionSidebar(ctx) {
   let transcriptError = "";
   let limit = BLOCK_WINDOW;
   let drawn = 0;
-  let stickToBottom = true;
   let presets = null;
   let presetsLoading = false;
   let busy = false;
@@ -215,6 +215,8 @@ export function createSessionSidebar(ctx) {
   const earlier = h("button", { class: "ssb-earlier", type: "button", hidden: true, onclick: showEarlier });
   const liveRow = h("div", { class: "ssb-live", role: "status", hidden: true });
   const thread = h("div", { class: "ssb-thread", role: "log", "aria-live": "polite" }, earlier, column, liveRow);
+  const jumpPill = createSessionJumpPill({ thread, className: "ssb-jump" });
+  const threadWrap = h("div", { class: "ssb-thread-wrap" }, thread, jumpPill.el);
   const chips = h("div", { class: "ssb-chips" });
   const queueHost = h("div", { class: "ssb-queue" });
   const tray = h("div", { class: "ssb-tray" });
@@ -239,7 +241,7 @@ export function createSessionSidebar(ctx) {
   // On Execute › Runs the view shows the session list (the page's own list,
   // moved here); elsewhere the conversation.
   const listSlot = h("div", { class: "ssb-list", hidden: true, dataset: { sessionList: "" } });
-  const el = h("div", { class: "ssb", dataset: { sessionSidebar: "" } }, listSlot, head, thread, activityChips.el, composer);
+  const el = h("div", { class: "ssb", dataset: { sessionSidebar: "" } }, listSlot, head, threadWrap, activityChips.el, composer);
   let listOwner = null;   // the element shown in the list slot
   const onRunsPage = () => ctx.S.tab === "tasks" && ctx.S.taskView === "sessions";
   function syncListMode() {
@@ -248,7 +250,7 @@ export function createSessionSidebar(ctx) {
     el.classList.toggle("list-mode", list);
     if (changed) window.dispatchEvent(new CustomEvent("ark:view-actions"));
     listSlot.hidden = !list;
-    for (const part of [head, thread, activityChips.el, composer, external.el]) part.classList.toggle("ssb-off", list);
+    for (const part of [head, threadWrap, activityChips.el, composer, external.el]) part.classList.toggle("ssb-off", list);
   }
   window.addEventListener("ark:selection", syncListMode);
   window.addEventListener("ark:workbench-changed", syncListMode);
@@ -261,7 +263,7 @@ export function createSessionSidebar(ctx) {
     candidates: () => candidates(), visible,
     onList: () => { headSignature = ""; paintHead(); },
   });
-  el.insertBefore(external.el, thread);
+  el.insertBefore(external.el, threadWrap);
   function setExternal(target, options = {}) {
     if (target) {
       if (!external.target) drafts.set(selectedId, input.value);
@@ -317,7 +319,7 @@ export function createSessionSidebar(ctx) {
     if (fromScope === SCOPE_PROJECT || external.target) external.tick();
     paintHead();
     paintComposer();
-    if (first || (current() && !isActiveSession(current()))) scheduler.request();   // first paint; the live row ends
+    if (first || (current() && !turnRunning(current()))) scheduler.request();   // first paint; the live row ends
   }
 
   sessionStream.subscribeSessions((data) => handleSessions(data, SCOPE_PROJECT), {
@@ -445,7 +447,7 @@ export function createSessionSidebar(ctx) {
     transcript = activeStream().cachedTranscript(viewKey());
     transcriptFor = transcript ? selectedId : "";
     limit = BLOCK_WINDOW;
-    stickToBottom = true;
+    jumpPill.reset();
     openTools.clear();
     blockNodes.clear();
     clear(column);
@@ -506,7 +508,7 @@ export function createSessionSidebar(ctx) {
     paintTabs();
     transcriptError = "";
     limit = BLOCK_WINDOW;
-    stickToBottom = true;
+    jumpPill.reset();
     pickerOpen = false;
     openTools.clear();
     blockNodes.clear();
@@ -888,12 +890,6 @@ export function createSessionSidebar(ctx) {
   });
 
   // ---------------------------------------------------------------- thread
-  function nearBottom() {
-    return thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60;
-  }
-
-  thread.addEventListener("scroll", () => { stickToBottom = nearBottom(); }, { passive: true });
-
   function showEarlier() {
     const before = thread.scrollHeight;
     const blocks = threadBlocks(transcript?.items || []);
@@ -901,9 +897,10 @@ export function createSessionSidebar(ctx) {
       activeStream().setTail(viewKey(), (transcript.items?.length || 0) + 400).catch(() => {});
     }
     limit += BLOCK_WINDOW;
-    stickToBottom = false;
+    jumpPill.setStickToBottom(false);
     paintThread();
     thread.scrollTop += thread.scrollHeight - before;
+    jumpPill.sync();
   }
 
   function stateNode(node) {
@@ -913,6 +910,7 @@ export function createSessionSidebar(ctx) {
     liveRow.hidden = true;
     stopLive();
     column.appendChild(node);
+    jumpPill.setDisabled(true);
   }
 
   function paintThread() {
@@ -940,7 +938,7 @@ export function createSessionSidebar(ctx) {
       const height = thread.scrollHeight;
       requestAnimationFrame(() => {
         const top = thread.scrollTop;
-        const bottom = stickToBottom;
+        const bottom = jumpPill.stickToBottom;
         paintThread();
         if (!bottom) thread.scrollTop = top + (thread.scrollHeight - height);
       });
@@ -954,12 +952,12 @@ export function createSessionSidebar(ctx) {
       return;
     }
     if (column.firstChild && !blockNodes.size) clear(column);   // a loading or empty state
-    const follow = stickToBottom;
+    const follow = jumpPill.stickToBottom;
     const desired = [];
     const seen = new Set();
     for (const block of blocks) {
       seen.add(block.key);
-      const signature = `${blockSignature(block)}#${block.kind === "tools" && openTools.has(block.key) ? "open" : ""}`;
+      const signature = `${blockSignature(block)}#${block.kind === "tools" ? `${openTools.has(block.key) ? "open" : ""}:${isActiveSession(session) ? 1 : 0}:${turnRunning(session) ? 1 : 0}` : ""}`;
       let entry = blockNodes.get(block.key);
       if (!entry || entry.signature !== signature) {
         const node = renderBlock(block);
@@ -981,7 +979,8 @@ export function createSessionSidebar(ctx) {
       ref = next;
     }
     paintLive(session, activeTab() ? null : liveActivity(items, session));
-    if (follow) thread.scrollTop = thread.scrollHeight;
+    const last = blocks[blocks.length - 1];
+    jumpPill.observeTail(last ? `${last.key}:${blockSignature(last)}` : "", { follow, disabled: false });
   }
 
   // A sub-agent or background task chosen in the activity list.
@@ -994,7 +993,7 @@ export function createSessionSidebar(ctx) {
     if (index >= 0 && all.length - index > limit) limit = all.length - index;
     if (key.startsWith("tools-")) openTools.add(key);
     blockNodes.delete(key);
-    stickToBottom = false;
+    jumpPill.setStickToBottom(false);
     paintThread();
     const node = blockNodes.get(key)?.node;
     if (!node) return;
@@ -1071,14 +1070,13 @@ export function createSessionSidebar(ctx) {
   // Tool and terminal output: one collapsed row per run of tool calls (the
   // Sessions page draws the same rows).
   function renderTools(block) {
-    const pid = sessionProjectId(current());
+    const cur = current(), pid = sessionProjectId(cur);
+    const opts = { sessionEnded: !isActiveSession(cur), turnActive: turnRunning(cur) };
     return renderToolGroupRow(block, {
-      openSet: openTools,
-      summary: toolGroupSummary(block.items),
-      extraClass: "ssb-act",
+      openSet: openTools, summary: toolGroupSummary(block.items, opts), ...opts, extraClass: "ssb-act",
       onToggle: (open) => {
         const entry = blockNodes.get(block.key);
-        if (entry) entry.signature = `${blockSignature(block)}#${open ? "open" : ""}`;
+        if (entry) entry.signature = `${blockSignature(block)}#${open ? "open" : ""}:${opts.sessionEnded ? 0 : 1}:${opts.turnActive ? 1 : 0}`;
       },
       onFull: (itemId) => fullToolItem(selectedId, itemId, activeTab(), { project: pid }),
       onImage: (itemId, n) => toolImage(selectedId, itemId, n, activeTab(), { project: pid }),
@@ -1268,7 +1266,7 @@ export function createSessionSidebar(ctx) {
   }
 
   onSessionPresetsChanged(ctx.S, () => {
-    presets = cachedSessionPresets(ctx.S);
+    presets = cachedSessionPresets(ctx.S); if (!presets) projectPresetsCache.clear();
     paintComposer(true);
   });
 
@@ -1793,7 +1791,7 @@ export function createSessionSidebar(ctx) {
             try {
               const data = await sendQueuedNow(session.id, item.id, { project: sessionProjectId(session) });
               ctx.toast?.(t(data.mode === "interrupt" ? "session.toast.sent_now_interrupt" : "session.toast.sent_now"), "ok");
-              stickToBottom = true;
+              jumpPill.jumpToBottom(false);
             } catch (err) { ctx.toast?.(err.message, "err"); }
           },
         }, t(item.status === "failed" ? "session.steer.retry" : interrupt ? "session.steer.send_now_interrupt_short" : "session.steer.send_now")),
@@ -1873,7 +1871,7 @@ export function createSessionSidebar(ctx) {
         const created = await startAgentSession({
           platform: preset.id, model: choice.model,
           access_mode: accessMode,
-          ...(choice.model_account ? { model_account: choice.model_account } : {}),
+          ...(choice.model_account || (preset.project_enabled === false && preset.default_account) ? { model_account: choice.model_account || preset.default_account } : {}),
           ...(selectedWorkerId ? { worker_id: selectedWorkerId, session_type: "remote_worker" } : {}),
           title: newSessionTitle(text) || newSessionTitle(newContext[0]?.label || ""),
           prompt: text, context: [...newContext.map((item) => item.attachment), ...imageContext(images())],
@@ -1924,7 +1922,7 @@ export function createSessionSidebar(ctx) {
         clearSessionContext(session.id);
         drafts.delete(session.id);
         input.value = "";
-        stickToBottom = true;
+        jumpPill.jumpToBottom(false);
         activeStream().transcript(viewKey()).catch(() => {});
       }
     } catch (err) {
@@ -2011,6 +2009,7 @@ export function createSessionSidebar(ctx) {
     relocalize() {
       activityChips.relocalize();
       external.relocalize();
+      jumpPill.sync();
       headSignature = "";
       statusSignature = "";
       blockNodes.clear();

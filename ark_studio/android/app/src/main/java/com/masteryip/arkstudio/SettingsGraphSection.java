@@ -166,7 +166,7 @@ final class SettingsGraphSection {
         }
 
         Button open = Ui.button(a, a.getString(R.string.web_map), false, false);
-        open.setOnClickListener(v -> a.startActivity(WorkspaceMapActivity.open(a)));
+        open.setOnClickListener(Async.startClick(a, WorkspaceMapActivity.open(a)));
         a.content.addView(open, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 6, 0, 6));
     }
 
@@ -827,7 +827,7 @@ final class SettingsGraphSection {
                     null,
                     trans,
                     editable,
-                    on -> putSafe(tabValues, "transitions", on));
+                    SettingsUi.putField(tabValues, "transitions"));
             SettingsUi.checkRow(
                     a,
                     card,
@@ -835,7 +835,7 @@ final class SettingsGraphSection {
                     null,
                     presence,
                     editable,
-                    on -> putSafe(tabValues, "agent_presence", on));
+                    SettingsUi.putField(tabValues, "agent_presence"));
         } else if ("force".equals(subtab)) {
             addNumberSlider(
                     card,
@@ -845,7 +845,7 @@ final class SettingsGraphSection {
                     2.5,
                     0.05,
                     editable,
-                    v -> putSafe(tabValues, "marker_scale", v));
+                    SettingsUi.putDouble(tabValues, "marker_scale"));
             addNumberSlider(
                     card,
                     R.string.setp_gd_marker_gap,
@@ -854,7 +854,7 @@ final class SettingsGraphSection {
                     2.0,
                     0.05,
                     editable,
-                    v -> putSafe(tabValues, "marker_gap", v));
+                    SettingsUi.putDouble(tabValues, "marker_gap"));
             addNumberSlider(
                     card,
                     R.string.setp_gd_marker_arc,
@@ -863,7 +863,7 @@ final class SettingsGraphSection {
                     1.0,
                     0.01,
                     editable,
-                    v -> putSafe(tabValues, "marker_arc", v));
+                    SettingsUi.putDouble(tabValues, "marker_arc"));
         } else if ("mind".equals(subtab)) {
             String align = resolveStr(mine, proj, "align", "left");
             final TextView[] alignValRef = new TextView[1];
@@ -908,7 +908,7 @@ final class SettingsGraphSection {
                     null,
                     resolveBool(mine, proj, "auto_layout", true),
                     editable,
-                    on -> putSafe(tabValues, "auto_layout", on));
+                    SettingsUi.putField(tabValues, "auto_layout"));
             addNumberSlider(
                     card,
                     R.string.setp_gd_marker_scale,
@@ -917,7 +917,7 @@ final class SettingsGraphSection {
                     2.0,
                     0.05,
                     editable,
-                    v -> putSafe(tabValues, "marker_scale", v));
+                    SettingsUi.putDouble(tabValues, "marker_scale"));
             SettingsUi.checkRow(
                     a,
                     card,
@@ -925,7 +925,7 @@ final class SettingsGraphSection {
                     null,
                     resolveBool(mine, proj, "show_images", true),
                     editable,
-                    on -> putSafe(tabValues, "show_images", on));
+                    SettingsUi.putField(tabValues, "show_images"));
             int imgSize = resolveInt(mine, proj, "image_size", 260);
             TextView imgLbl =
                     Ui.label(
@@ -995,7 +995,7 @@ final class SettingsGraphSection {
                     null,
                     resolveBool(mine, proj, "rings", true),
                     editable,
-                    on -> putSafe(tabValues, "rings", on));
+                    SettingsUi.putField(tabValues, "rings"));
         }
 
         if (editable) {

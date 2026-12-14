@@ -159,3 +159,132 @@ func TestAddUsageObjCacheOnlyDoesNotFabricateSplit(t *testing.T) {
 		t.Fatalf("unexpected sample: %+v", c.samples)
 	}
 }
+
+func TestTokenBucketsNo8MBTruncationDiskIndexAndIncrementalTail(t *testing.T) {
+	root := t.TempDir()
+	base := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	dir := filepath.Join(root, "s_biglog0001")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meta := map[string]any{
+		"id":               "s_biglog0001",
+		"title":            "Large 10MB+ Session",
+		"platform":         "claude",
+		"status":           "stopped",
+		"created_at":       base.Format(time.RFC3339),
+		"last_activity_at": base.Add(48 * time.Hour).Format(time.RFC3339),
+	}
+	mb, _ := json.Marshal(meta)
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), mb, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a >10MB stdout.jsonl with an early usage record at +1h (more than 10MB
+	// before EOF) and a recent usage record at +47h, separated by ~10.2MB of plain
+	// non-usage stdout lines. Old 8MB tail scan truncated the +1h event completely.
+	logPath := filepath.Join(dir, "stdout.jsonl")
+	fh, err := os.Create(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlyT := base.Add(1 * time.Hour).Format(time.RFC3339)
+	midT := base.Add(24 * time.Hour).Format(time.RFC3339)
+	lateT := base.Add(47 * time.Hour).Format(time.RFC3339)
+	_, _ = fh.WriteString(`{"t":"` + earlyT + `","kind":"output","line":"{\"type\":\"result\",\"usage\":{\"input_tokens\":10000,\"output_tokens\":2000}}"}` + "\n")
+	// Write ~10.2MB of plain filler lines (no usage keywords -> fast byte-prefilter path).
+	fillerPayload := make([]byte, 900)
+	for i := range fillerPayload {
+		fillerPayload[i] = 'a' + byte(i%26)
+	}
+	fillerRow := `{"t":"` + midT + `","kind":"output","line":"` + string(fillerPayload) + `"}` + "\n"
+	for written := 0; written < 10_200_000; written += len(fillerRow) {
+		_, _ = fh.WriteString(fillerRow)
+	}
+	// Also write an input line (must be ignored) and a late reported usage event.
+	_, _ = fh.WriteString(`{"t":"` + lateT + `","kind":"input","line":"user prompt ignored"}` + "\n")
+	_, _ = fh.WriteString(`{"t":"` + lateT + `","kind":"output","line":"{\"type\":\"result\",\"usage\":{\"input_tokens\":5000,\"output_tokens\":1000}}"}` + "\n")
+	_ = fh.Close()
+
+	// 1. Cold scan via Manager #1 must capture BOTH early (+1h) and late (+47h) usage and write token_buckets.v1.json.
+	mgr1, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1 := mgr1.SessionTokenBuckets("s_biglog0001", base, time.Hour, 48)
+	if b1[1].Total != 12000 {
+		t.Fatalf("early bucket[1] (>10MB before EOF) got %+v, want total=12000", b1[1])
+	}
+	if b1[24].Total <= 0 {
+		t.Fatalf("mid bucket[24] byte-estimate fallback should be >0, got %+v", b1[24])
+	}
+	if b1[47].Total != 6000 {
+		t.Fatalf("late bucket[47] got %+v, want total=6000", b1[47])
+	}
+	idxPath := filepath.Join(dir, tokenBucketIndexFile)
+	if _, err := os.Stat(idxPath); err != nil {
+		t.Fatalf("expected persisted disk index %s: %v", idxPath, err)
+	}
+
+	// 2. Fresh Manager #2 (simulating process restart) loads disk index and gets exact same buckets.
+	mgr2, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	multi := mgr2.SessionTokenBucketsMultiWindow([]string{"s_biglog0001"}, []TokenWindowReq{
+		{BucketStart: base, Span: time.Hour, Count: 48},
+		{BucketStart: base.Add(42 * time.Hour), Span: time.Hour, Count: 6},
+	})
+	b2 := multi["s_biglog0001"][0]
+	if b2[1].Total != 12000 || b2[47].Total != 6000 || b2[24].Total != b1[24].Total {
+		t.Fatalf("disk-indexed reload mismatch: got [1]=%v [24]=%v [47]=%v, want 12000/%v/6000",
+			b2[1].Total, b2[24].Total, b2[47].Total, b1[24].Total)
+	}
+	if multi["s_biglog0001"][1][5].Total != 6000 {
+		t.Fatalf("6h multi-window projection mismatch: %+v", multi["s_biglog0001"][1])
+	}
+
+	// 3. Append incremental tail usage -> only delta added without double counting.
+	fh, err = os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fh.WriteString(`{"t":"` + lateT + `","kind":"output","line":"{\"type\":\"result\",\"usage\":{\"input_tokens\":300,\"output_tokens\":200}}"}` + "\n")
+	_ = fh.Close()
+	b3 := mgr2.SessionTokenBuckets("s_biglog0001", base, time.Hour, 48)
+	if b3[1].Total != 12000 || b3[47].Total != 6500 {
+		t.Fatalf("incremental tail mismatch: [1]=%v [47]=%v, want 12000/6500", b3[1].Total, b3[47].Total)
+	}
+}
+
+func TestTokenBucketsFastPrefilterMatchesFullParse(t *testing.T) {
+	base := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	lines := []string{
+		`{"t": "2026-12-12T10:05:00Z", "kind": "stdout", "line": "{\"type\":\"item.completed\",\"item\":{\"text\":\"code mentioning usage and tokens and stats\"}}"}`,
+		`{"t": "2026-12-12T10:06:00Z", "kind": "stdout", "line": "{\"type\":\"assistant\",\"parent_tool_use_id\":null,\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":100,\"output_tokens\":50}}}"}`,
+		`{"t": "2026-12-12T10:07:00Z", "kind": "stdout", "line": "{\"type\":\"user\",\"tool_use_result\":{\"stdout\":\"tokens in bash output\"}}"}`,
+		`{"t": "2026-12-12T10:08:00Z", "kind": "stdout", "line": "{\"type\":\"user\",\"tool_use_result\":{\"totalTokens\":4200,\"task_id\":\"sub1\"}}"}`,
+		`{"t": "2026-12-12T10:09:00Z", "kind": "stdout", "line": "{\"type\":\"result\",\"usage\":{\"input_tokens\":5000,\"output_tokens\":1000}}"}`,
+		`{"t": "2026-12-12T10:15:00Z", "kind": "stdout", "line": "{\"type\":\"result\",\"stats\":{\"input_tokens\":700,\"output_tokens\":300}}"}`,
+	}
+	fast := &sessionTokenCache{}
+	slow := &sessionTokenCache{}
+	for _, raw := range lines {
+		fast.ingestRawLine([]byte(raw), "claude")
+		entry, ok := parseObject(raw)
+		if !ok {
+			t.Fatalf("parseObject failed: %s", raw)
+		}
+		at, _ := parseTokenTime(entry.Value("t"))
+		slow.ingestLine(at, strOr(entry.Value("line")), strOr(entry.Value("kind")), "claude")
+	}
+	fb := projectTokenBuckets(fast.samples, base, 10*time.Minute, 2)
+	sb := projectTokenBuckets(slow.samples, base, 10*time.Minute, 2)
+	if fb[0].Total != sb[0].Total || fb[1].Total != sb[1].Total {
+		t.Fatalf("fast vs slow bucket mismatch: fast=%+v slow=%+v", fb, sb)
+	}
+	if fb[0].Total != 10200 || fb[1].Total != 1000 {
+		t.Fatalf("unexpected totals: [0]=%d [1]=%d, want 10200 and 1000", fb[0].Total, fb[1].Total)
+	}
+}
+

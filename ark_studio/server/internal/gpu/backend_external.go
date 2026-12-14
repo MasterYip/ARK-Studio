@@ -10,6 +10,7 @@ package gpu
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -306,7 +307,14 @@ func (b *externalScriptBackend) Cancel(ctx context.Context, server, job, _ *pyjs
 		"job_id", job.Value("id"),
 		"external_id", extID,
 	)
-	b.invoke(ctx, server, "cancel", req, 15)
+	obj, res := b.invoke(ctx, server, "cancel", req, 15)
+	if obj == nil {
+		msg := res.Message
+		if msg == "" {
+			msg = "external_script cancel failed"
+		}
+		return errors.New(msg)
+	}
 	return nil
 }
 

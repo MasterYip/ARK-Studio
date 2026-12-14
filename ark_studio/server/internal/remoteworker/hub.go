@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	defaultSyncInterval = 250 * time.Millisecond
+	defaultSyncInterval = 2 * time.Second
 	maxJobOutputBytes   = 2 << 20 // 2 MiB bounded output log per job
 	maxJobsPerWorker    = 100
 )
@@ -331,6 +331,8 @@ func (w *workerState) enqueue(typ, id string, payload any) error {
 type Hub struct {
 	mirrorRoot   string
 	syncInterval time.Duration
+	PingInterval time.Duration // WebSocket keepalive ping interval (default 20s)
+	ReadTimeout  time.Duration // WebSocket read watchdog timeout (default 65s)
 	OnTelemetry  func(workerID, owner string, report TelemetryReportPayload)
 
 	mu      sync.RWMutex
@@ -358,6 +360,7 @@ func (h *Hub) SetSyncInterval(d time.Duration) {
 // and cleans up on disconnect.
 func (h *Hub) ServeConn(ctx context.Context, conn *wsock.Conn, owner string) error {
 	conn.MaxSize = MaxMessageBytes
+	h.configureConnWatchdog(conn)
 	defer conn.Close(wsock.CloseNormal, "") //nolint:errcheck
 
 	// First frame must be MsgHello.
@@ -418,17 +421,8 @@ func (h *Hub) ServeConn(ctx context.Context, conn *wsock.Conn, owner string) err
 	stopCh := w.stopCh
 	w.mu.Unlock()
 
-	// Send welcome immediately.
-	welcomeBytes, err := encodeEnvelope(MsgWelcome, env.ID, WelcomePayload{
-		WorkerID:  workerID,
-		MirrorDir: mirrorDir,
-		Owner:     safeOwner,
-	})
-	if err != nil {
-		return err
-	}
-	if err := conn.WriteMessage(wsock.OpText, welcomeBytes); err != nil {
-		h.detachWorker(w, conn)
+	// Send welcome immediately; always detach worker on encode or write error.
+	if err := h.sendWelcome(w, conn, env.ID, workerID, mirrorDir, safeOwner); err != nil {
 		return err
 	}
 
@@ -436,7 +430,7 @@ func (h *Hub) ServeConn(ctx context.Context, conn *wsock.Conn, owner string) err
 	writeDone := make(chan struct{})
 	go func() {
 		defer close(writeDone)
-		pingTick := time.NewTicker(20 * time.Second)
+		pingTick := time.NewTicker(h.pingInterval())
 		defer pingTick.Stop()
 		for {
 			select {
@@ -464,47 +458,41 @@ func (h *Hub) ServeConn(ctx context.Context, conn *wsock.Conn, owner string) err
 	if w.mirror != nil {
 		go func() {
 			defer close(watchDone)
-			ticker := time.NewTicker(h.syncInterval)
-			defer ticker.Stop()
+			interval := h.syncInterval
+			timer := time.NewTimer(interval)
+			defer timer.Stop()
 			for {
 				select {
 				case <-ctx.Done():
 					return
 				case <-stopCh:
 					return
-				case <-ticker.C:
+				case <-timer.C:
 					w.mu.Lock()
-					ready := w.reconciled
-					ro := w.readOnly
-					m := w.mirror
+					ready, ro, m := w.reconciled, w.readOnly, w.mirror
 					w.mu.Unlock()
-					if !ready || ro || m == nil {
-						continue
-					}
-					changed, deleted, err := m.Diff()
-					if err != nil {
-						continue
-					}
 					pushed := false
-					for _, meta := range changed {
-						put, err := m.ReadForPut(meta.Path)
-						if err != nil {
-							continue
-						}
-						if w.enqueue(MsgSyncPut, "", put) == nil {
-							pushed = true
+					if ready && !ro && m != nil {
+						if changed, deleted, err := m.Diff(); err == nil {
+							for _, meta := range changed {
+								if put, err := m.ReadForPut(meta.Path); err == nil && w.enqueue(MsgSyncPut, "", put) == nil {
+									pushed = true
+								}
+							}
+							for _, rel := range deleted {
+								if w.enqueue(MsgSyncDelete, "", SyncDeletePayload{Path: rel}) == nil {
+									pushed = true
+								}
+							}
+							if pushed {
+								w.mu.Lock()
+								w.lastSyncAt = time.Now()
+								w.mu.Unlock()
+							}
 						}
 					}
-					for _, rel := range deleted {
-						if w.enqueue(MsgSyncDelete, "", SyncDeletePayload{Path: rel}) == nil {
-							pushed = true
-						}
-					}
-					if pushed {
-						w.mu.Lock()
-						w.lastSyncAt = time.Now()
-						w.mu.Unlock()
-					}
+					interval = nextWatchInterval(h.syncInterval, interval, pushed)
+					timer.Reset(interval)
 				}
 			}
 		}()
@@ -577,6 +565,9 @@ func (h *Hub) attachWorker(id, owner, mirrorDir string, hello HelloPayload, conn
 			if existing.mirror == nil || existing.mirror.Root != mirrorDir {
 				existing.mirror = NewMirrorEngine(mirrorDir)
 			}
+			if h.syncInterval >= 500*time.Millisecond {
+				existing.mirror.MinScanInterval = h.syncInterval
+			}
 		} else {
 			existing.mirror = nil
 		}
@@ -594,6 +585,9 @@ func (h *Hub) attachWorker(id, owner, mirrorDir string, hello HelloPayload, conn
 	var mirror *MirrorEngine
 	if mirrorDir != "" {
 		mirror = NewMirrorEngine(mirrorDir)
+		if h.syncInterval >= 500*time.Millisecond {
+			mirror.MinScanInterval = h.syncInterval
+		}
 	}
 	w := &workerState{
 		id:            id,
@@ -818,7 +812,7 @@ func (h *Hub) callRPC(ctx context.Context, w *workerState, reqType string, paylo
 }
 
 func (h *Hub) reconcileFromClientManifest(w *workerState, clientManifest ManifestPayload) {
-	serverFiles, _, err := w.mirror.Scan()
+	serverFiles, _, err := w.mirror.ScanForce()
 	if err != nil {
 		return
 	}
@@ -926,7 +920,7 @@ func (h *Hub) TriggerSync(owner, workerID string) (int, int, error) {
 	if ro || mirror == nil {
 		return 0, 0, nil
 	}
-	changed, deleted, err := mirror.Diff()
+	changed, deleted, err := mirror.DiffForce()
 	if err != nil {
 		return 0, 0, err
 	}
@@ -1097,9 +1091,6 @@ func (h *Hub) ListComputeWorkers() []ComputeWorkerSnapshot {
 		w.mu.Unlock()
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Info.Online != out[j].Info.Online {
-			return out[i].Info.Online
-		}
 		return out[i].Info.ID < out[j].Info.ID
 	})
 	return out

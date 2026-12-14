@@ -66,7 +66,7 @@ final class AssistantMessageViews {
         view.setImageDrawable(new SessionIcons(a, shape, Ui.muted(a), size));
         view.setScaleType(ImageView.ScaleType.CENTER);
         view.setContentDescription(label);
-        Ui.clickable(view, v -> click.run());
+        Ui.clickable(view, com.masteryip.arkstudio.ui.Async.click(click));
         return view;
     }
 
@@ -357,7 +357,7 @@ final class AssistantMessageViews {
                 thumb.setClipToOutline(true);
                 thumb.setContentDescription(item.name);
                 Images.load(a, a.api, a.session, fullUrl, dp(a, 160), thumb);
-                Ui.clickable(thumb, v -> a.startActivity(MediaActivity.intent(a, fullUrl, item.name, "image")));
+                Ui.clickable(thumb, com.masteryip.arkstudio.ui.Async.startClick(a, MediaActivity.intent(a, fullUrl, item.name, "image")));
                 row.addView(thumb, Ui.margins(a, dp(a, 84), dp(a, 60), 0, 0, 6, 0));
             } else {
                 LinearLayout chip = Ui.row(a);

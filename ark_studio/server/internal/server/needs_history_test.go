@@ -100,4 +100,40 @@ func TestNeedsHistory(t *testing.T) {
 	if got := history(owner)["a:"+done]; got["state"] != "done" {
 		t.Fatalf("done assignment: %v", got)
 	}
+	// T-0653: read mentions report action_at = reply time (since), not mark-read time;
+	// answered replies report action_at = user's reply time (at).
+	if h[mKey]["action_at"] != h[mKey]["since"] {
+		t.Fatalf("read mention action_at should match reply since: got %v want %v", h[mKey]["action_at"], h[mKey]["since"])
+	}
+	if h[rKey]["action_at"] != h[rKey]["at"] {
+		t.Fatalf("answered reply action_at should match user answer at: got %v want %v", h[rKey]["action_at"], h[rKey]["at"])
+	}
+
+	// T-0653: accepted/decided units expose outcome_at pinned to the user's decision/acceptance
+	// timestamp even when a subsequent edit changes updated_at.
+	revUID := unit(ana, map[string]any{"type": "task", "title": "Accept timing", "body": "v1", "status": "review"})
+	mustOK(t, gpuCall(t, app, "PATCH", "/api/units/"+revUID, map[string]any{"status": "done"}, owner), "accept")
+	list1 := mustOK(t, gpuCall(t, app, "GET", "/api/units?tags=needs:accepted&slim=1", nil, owner), "list accepted 1")
+	var firstOutcome string
+	for _, raw := range list1.body["items"].([]any) {
+		m := raw.(map[string]any)
+		if m["uid"] == revUID {
+			firstOutcome, _ = m["outcome_at"].(string)
+		}
+	}
+	if firstOutcome == "" {
+		t.Fatalf("accepted unit missing outcome_at: %v", list1.body["items"])
+	}
+	mustOK(t, gpuCall(t, app, "PATCH", "/api/units/"+revUID, map[string]any{"body": "v2 post-accept edit"}, ana), "post-accept edit")
+	list2 := mustOK(t, gpuCall(t, app, "GET", "/api/units?tags=needs:accepted&slim=1", nil, owner), "list accepted 2")
+	var secondOutcome string
+	for _, raw := range list2.body["items"].([]any) {
+		m := raw.(map[string]any)
+		if m["uid"] == revUID {
+			secondOutcome, _ = m["outcome_at"].(string)
+		}
+	}
+	if secondOutcome != firstOutcome {
+		t.Fatalf("outcome_at drifted after non-outcome body edit: %q -> %q", firstOutcome, secondOutcome)
+	}
 }

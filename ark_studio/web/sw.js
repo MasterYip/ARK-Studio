@@ -7,7 +7,7 @@
 // The shell list is intentionally explicit.  A Python test compares it with the
 // files under web/js so a new module cannot silently be missing from offline
 // mode.  Bump CACHE_VERSION whenever the shell changes.
-const CACHE_VERSION = "ark-shell-v705";
+const CACHE_VERSION = "ark-shell-v735";
 const SHELL_ASSETS = [
   "./vendor/dompurify/purify.es.js",
   "./vendor/marked/marked.esm.js",
@@ -52,6 +52,12 @@ const SHELL_ASSETS = [
   "./css/bookmarks.css",
   "./css/dsbot-features.css",
   "./css/notifications.css",
+  "./css/assistant-proposals.css",
+  "./css/auto-approval.css",
+  "./css/node-history-inline.css",
+  "./css/timeline-lanes.css",
+  "./css/quota-bar.css",
+  "./css/demo-preview.css",
   "./css/login.css",
   "./css/startup.css",
   "./css/mobile.css",
@@ -104,6 +110,11 @@ const SHELL_ASSETS = [
   "./js/agent-names.js",
   "./js/support-panel.js",
   "./js/assistant-response.js",
+  "./js/assistant-proposals.js",
+  "./js/auto-approval-model.js",
+  "./js/auto-approval-api.js",
+  "./js/auto-approval-ui.js",
+  "./js/views/auto-approval-panel.js",
   "./js/assistant-history-model.js",
   "./js/assistant-scope-model.js",
   "./js/boot.js",
@@ -112,6 +123,8 @@ const SHELL_ASSETS = [
   "./js/startup-force.js",
   "./js/graph-core.js",
   "./js/node-graph-layout.js",
+  "./js/timeline-lanes-model.js",
+  "./js/timeline-lanes.js",
   "./js/node-card.js",
   "./js/graph-sprites.js",
   "./js/mind-layout.js",
@@ -142,6 +155,7 @@ const SHELL_ASSETS = [
   "./js/widgets/widget-curves.js",
   "./js/widgets/widget-agents.js",
   "./js/widgets/widget-gpu-devices.js",
+  "./js/token-series-store.js",
   "./js/usage-telemetry-model.js",
   "./js/usage-telemetry.js",
   "./js/usage-telemetry-panel.js",
@@ -173,6 +187,7 @@ const SHELL_ASSETS = [
   "./js/editor-layout.js",
   "./js/breadcrumb-model.js",
   "./js/outline-model.js",
+  "./js/editor-node-panels-model.js",
   "./js/explorer-sections-model.js",
   "./js/files-model.js",
   "./js/filter-store.js",
@@ -181,6 +196,8 @@ const SHELL_ASSETS = [
   "./js/graph.js",
   "./js/guidance.js",
   "./js/guidance-model.js",
+  "./js/checklist-tours-model.js",
+  "./js/demo-preview-guard.js",
   "./js/onboarding-flow-model.js",
   "./js/home-model.js",
   "./js/home-filter-model.js",
@@ -249,6 +266,7 @@ const SHELL_ASSETS = [
   "./js/remote-access-model.js",
   "./js/needs-model.js",
   "./js/needs-ui.js",
+  "./js/line-fold-scroll.js",
   "./js/review-claims.js",
   "./js/acp-engines-panel.js",
   "./js/agent-messages.js",
@@ -295,7 +313,11 @@ const SHELL_ASSETS = [
   "./js/session-sidebar-model.js",
   "./js/launch-dialog-model.js",
   "./js/single-flight.js",
+  "./js/model-accounts-host.js",
   "./js/model-accounts-model.js",
+  "./js/model-account-manager.js",
+  "./js/quota-bar-model.js",
+  "./js/quota-bar.js",
   "./js/model-accounts-panel.js",
   "./js/personal-model-accounts-panel.js",
   "./js/prompt-run-model.js",
@@ -304,6 +326,8 @@ const SHELL_ASSETS = [
   "./js/session-thread-parts.js",
   "./js/session-activity.js",
   "./js/session-activity-model.js",
+  "./js/session-jump-pill.js",
+  "./js/session-jump-pill-model.js",
   "./js/session-images.js",
   "./js/session-menu.js",
   "./js/session-list-dom.js",
@@ -391,7 +415,11 @@ const SHELL_ASSETS = [
   "./js/views/map-page.js",
   "./js/views/map.js",
   "./js/views/node-editor.js",
+  "./js/views/node-outline-bridge.js",
+  "./js/views/node-revision-view.js",
   "./js/views/onboarding.js",
+  "./js/views/onboarding-showcase-model.js",
+  "./js/views/onboarding-showcase.js",
   "./js/views/onboarding-walkthrough.js",
   "./js/views/prompt-library.js",
   "./js/views/overview.js",
@@ -401,6 +429,7 @@ const SHELL_ASSETS = [
   "./js/views/production.js",
   "./js/views/review.js",
   "./js/views/settings-markers.js", "./js/views/settings-lines.js",
+  "./js/views/settings-layout-model.js",
   "./js/views/settings.js",
   "./js/views/mobile-tunnel-panel.js",
   "./js/views/remote-access-panel.js",
@@ -471,24 +500,25 @@ self.addEventListener("activate", (event) => {
 });
 
 // ------------------------------------------------------------------ media
-// Project images (GET /api/media/<id>/raw requested as an image) are served
-// cache-first and revalidated in the background.  The cache belongs to one
-// account: the page sends the server's opaque cache_id ("ark-media-identity")
-// after sign-in and "ark-media-clear" on sign-out; images of any other
-// account are deleted then.  Without a known account nothing is cached.  A
-// revalidation answered 401/403/404 (signed out, grant revoked) deletes the
-// entry.  Bounded to MEDIA_MAX_ENTRIES / MEDIA_MAX_BYTES (oldest first).
+// Project images (GET /api/media/<id>/raw, /thumb, /project/<id>/raw requested
+// as an image) are served cache-first and revalidated in the background.  The
+// cache belongs to one account: the page sends the server's opaque cache_id
+// ("ark-media-identity") after sign-in and "ark-media-clear" on sign-out;
+// images of any other account are deleted then.  Without a known account
+// nothing is cached.  A revalidation answered 401/403/404 (signed out, grant
+// revoked) deletes the entry.  Bounded to MEDIA_MAX_ENTRIES / MEDIA_MAX_BYTES
+// (oldest first).
 const MEDIA_PREFIX = "ark-media-";
 const MEDIA_META = "ark-media-meta";
-const MEDIA_MAX_ENTRIES = 400;
-const MEDIA_MAX_BYTES = 80 * 1024 * 1024;
+const MEDIA_MAX_ENTRIES = 800;
+const MEDIA_MAX_BYTES = 256 * 1024 * 1024;
 const MEDIA_MAX_ITEM = 6 * 1024 * 1024;
 // A cached image is shown without a request; it is revalidated in the
 // background at most this often (a page full of thumbnails must not occupy
 // every connection with revalidations on a slow link).
 const MEDIA_RECHECK_MS = 30 * 60 * 1000;
 let trimTimer = 0;
-const MEDIA_RE = /\/api\/media\/\d+\/raw$/;
+const MEDIA_RE = /\/api\/media\/(?:project\/)?\d+\/(?:raw|thumb)$/;
 let mediaIdentity = null;
 
 async function mediaId() {
@@ -639,7 +669,7 @@ async function networkFirstNavigation(request, event) {
     }
     if (response.ok && !response.redirected && response.headers.get("Content-Type")?.includes("text/html")) {
       const html = await response.clone().text();
-      if (html.includes('name="ark-build"') && !html.includes('class="login-form"')) {
+      if (html.includes('name="ark-build"') && html.includes('id="app"') && !html.includes('class="login-form"')) {
         await cache.put(INDEX, response.clone());
       }
     }
@@ -715,6 +745,7 @@ self.addEventListener("fetch", (event) => {
   // showed the "belongs to the desktop app" page.
   if (url.pathname.startsWith("/__ark_desktop/")) return;
   if (request.mode === "navigate") {
+    if (request.destination === "iframe" || url.pathname.startsWith(new URL("./onboarding-showcase/", BASE).pathname) || url.pathname.endsWith("/plugin-frame.html") || url.pathname.endsWith("/viz-frame.html")) return;
     event.respondWith(networkFirstNavigation(request, event));
     return;
   }

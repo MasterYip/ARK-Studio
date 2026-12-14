@@ -10,7 +10,6 @@
     <string name="sw_today">今天</string>
     <string name="sw_yesterday">昨天</string>
     <string name="sw_command">运行了一条命令</string>
-    <string name="sw_locked">当前轮次使用这些设置。</string>
     <string name="sw_queued">排队消息（%1$d）</string>
     <string name="sw_model_name">模型</string>
     <string name="sw_effort">推理强度</string>

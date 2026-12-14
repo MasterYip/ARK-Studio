@@ -36,20 +36,11 @@ final class SettingsDeviceSections {
     // ------------------------------------------------------------- App (This device)
 
     void renderApp() {
-        int expMode = UiModeStore.getExperienceMode(a, a.session);
         LinearLayout modeCard =
                 SettingsUi.sectionCard(
                         a,
                         a.getString(R.string.prefs_device),
                         a.getString(R.string.setp_tab_app_hint));
-        SettingsUi.selectRow(
-                a,
-                modeCard,
-                a.getString(R.string.ui_mode_label),
-                UiModeStore.experienceModeLabel(a, expMode),
-                true,
-                () -> UiModeStore.showExperienceModePicker(a));
-        modeCard.addView(Ui.divider(a));
         SettingsUi.factRow(a, modeCard, a.getString(R.string.account), a.session.user);
         SettingsUi.factRow(a, modeCard, a.getString(R.string.setp_account_server), a.session.serverUrl);
         SettingsUi.factRow(
@@ -78,7 +69,7 @@ final class SettingsDeviceSections {
                 R.drawable.ic_web_smartphone,
                 a.getString(R.string.prefs_mobile_panel),
                 a.session.user,
-                () -> a.startActivity(ShellActivity.intent(a, ShellActivity.TAB_MORE)));
+                SettingsUi.startActivityRun(a, ShellActivity.intent(a, ShellActivity.TAB_MORE)));
         a.settingsLink(
                 links,
                 R.drawable.ic_web_inbox,
@@ -87,28 +78,26 @@ final class SettingsDeviceSections {
                         Accounts.notificationsEnabled(a) && Notifications.permitted(a)
                                 ? R.string.notify_state_on
                                 : R.string.notify_state_off),
-                () -> a.startActivity(NotifySettingsActivity.intent(a)));
+                SettingsUi.startActivityRun(a, NotifySettingsActivity.intent(a)));
         a.settingsLink(
                 links,
                 R.drawable.ic_web_sun,
                 a.getString(R.string.prefs_display),
                 a.getString(R.string.web_settings_tab_display_hint),
-                () -> a.show("display"));
+                SettingsUi.showTab(a, "display"));
         a.settingsLink(
                 links,
                 R.drawable.ic_web_settings,
                 a.getString(R.string.setp_tab_browser),
                 a.getString(R.string.setp_tab_browser_hint),
-                () -> a.show("browser"));
+                SettingsUi.showTab(a, "browser"));
         a.settingsLink(
                 links,
                 R.drawable.ic_web_download,
                 a.getString(R.string.update_title),
                 a.getString(R.string.version_short, BuildConfig.VERSION_NAME),
-                () ->
-                        a.startActivity(
-                                new Intent(
-                                        a, com.masteryip.arkstudio.update.UpdateActivity.class)));
+                SettingsUi.startActivityRun(
+                        a, new Intent(a, com.masteryip.arkstudio.update.UpdateActivity.class)));
 
         LinearLayout accountActions = Ui.row(a);
         accountActions.setPadding(0, Ui.dp(a, 6), 0, Ui.dp(a, 6));
@@ -118,17 +107,15 @@ final class SettingsDeviceSections {
                 a.getString(R.string.switch_server),
                 false,
                 false,
-                () ->
-                        a.startActivity(
-                                new Intent(a, MainActivity.class)
-                                        .setAction(MainActivity.ACTION_SETUP)));
+                SettingsUi.startActivityRun(
+                        a, new Intent(a, MainActivity.class).setAction(MainActivity.ACTION_SETUP)));
         SettingsUi.actionButton(
                 a,
                 accountActions,
                 a.getString(R.string.sign_out),
                 false,
                 true,
-                () -> new SettingsPersonalSections(a).confirmSignOut());
+                SettingsUi.signOutRun(a));
         a.content.addView(accountActions);
     }
 
@@ -152,7 +139,7 @@ final class SettingsDeviceSections {
                 a.getString(R.string.notify_settings),
                 true,
                 false,
-                () -> a.startActivity(NotifySettingsActivity.intent(a)));
+                SettingsUi.startActivityRun(a, NotifySettingsActivity.intent(a)));
         SettingsUi.actionButton(
                 a,
                 notifyActions,
@@ -224,7 +211,7 @@ final class SettingsDeviceSections {
                     long start = System.currentTimeMillis();
                     Async.run(
                             a,
-                            () -> a.api.getFresh("/api/health"),
+                            Async.getFresh(a.api, "/api/health"),
                             data -> {
                                 long ms = Math.max(1L, System.currentTimeMillis() - start);
                                 String ver = data.optString("version", "ok");
@@ -325,10 +312,8 @@ final class SettingsDeviceSections {
                 a.getString(R.string.update_title),
                 true,
                 false,
-                () ->
-                        a.startActivity(
-                                new Intent(
-                                        a, com.masteryip.arkstudio.update.UpdateActivity.class)));
+                SettingsUi.startActivityRun(
+                        a, new Intent(a, com.masteryip.arkstudio.update.UpdateActivity.class)));
 
         LinearLayout linksCard =
                 SettingsUi.sectionCard(a, a.getString(R.string.setp_about_links), null);
@@ -338,49 +323,49 @@ final class SettingsDeviceSections {
                 a.getString(R.string.setp_about_website),
                 WEBSITE,
                 true,
-                () -> SettingsUi.openExternalUrl(a, WEBSITE));
+                SettingsUi.openUrlRun(a, WEBSITE));
         SettingsUi.selectRow(
                 a,
                 linksCard,
                 a.getString(R.string.setp_about_repo),
                 GITHUB,
                 true,
-                () -> SettingsUi.openExternalUrl(a, GITHUB));
+                SettingsUi.openUrlRun(a, GITHUB));
         SettingsUi.selectRow(
                 a,
                 linksCard,
                 a.getString(R.string.setp_about_release),
                 GITHUB + "/releases/latest",
                 true,
-                () -> SettingsUi.openExternalUrl(a, GITHUB + "/releases/latest"));
+                SettingsUi.openUrlRun(a, GITHUB + "/releases/latest"));
         SettingsUi.selectRow(
                 a,
                 linksCard,
                 a.getString(R.string.setp_about_docs),
                 GITHUB + "/blob/main/docs/README.md",
                 true,
-                () -> SettingsUi.openExternalUrl(a, GITHUB + "/blob/main/docs/README.md"));
+                SettingsUi.openUrlRun(a, GITHUB + "/blob/main/docs/README.md"));
         SettingsUi.selectRow(
                 a,
                 linksCard,
                 a.getString(R.string.setp_about_issues),
                 GITHUB + "/issues",
                 true,
-                () -> SettingsUi.openExternalUrl(a, GITHUB + "/issues"));
+                SettingsUi.openUrlRun(a, GITHUB + "/issues"));
         SettingsUi.selectRow(
                 a,
                 linksCard,
                 a.getString(R.string.about_privacy_policy),
                 BuildConfig.PRIVACY_POLICY_URL,
                 true,
-                () -> SettingsUi.openExternalUrl(a, BuildConfig.PRIVACY_POLICY_URL));
+                SettingsUi.openUrlRun(a, BuildConfig.PRIVACY_POLICY_URL));
         SettingsUi.selectRow(
                 a,
                 linksCard,
                 a.getString(R.string.about_terms_of_service),
                 BuildConfig.TERMS_URL,
                 true,
-                () -> SettingsUi.openExternalUrl(a, BuildConfig.TERMS_URL));
+                SettingsUi.openUrlRun(a, BuildConfig.TERMS_URL));
         if (BuildConfig.ICP_FILING_NUMBER != null && !BuildConfig.ICP_FILING_NUMBER.trim().isEmpty()) {
             String icp = BuildConfig.ICP_FILING_NUMBER.trim();
             SettingsUi.selectRow(
@@ -389,7 +374,7 @@ final class SettingsDeviceSections {
                     a.getString(R.string.about_icp_filing),
                     icp,
                     true,
-                    () -> SettingsUi.openExternalUrl(a, "https://beian.miit.gov.cn/"));
+                    SettingsUi.openUrlRun(a, "https://beian.miit.gov.cn/"));
         }
 
         LinearLayout affilCard =
@@ -400,21 +385,21 @@ final class SettingsDeviceSections {
                 "RoboParty",
                 "lab.roboparty.com",
                 true,
-                () -> SettingsUi.openExternalUrl(a, "https://lab.roboparty.com/"));
+                SettingsUi.openUrlRun(a, "https://lab.roboparty.com/"));
         SettingsUi.selectRow(
                 a,
                 affilCard,
                 "Harbin Institute of Technology (HIT)",
                 "hit.edu.cn",
                 true,
-                () -> SettingsUi.openExternalUrl(a, "https://www.hit.edu.cn/"));
+                SettingsUi.openUrlRun(a, "https://www.hit.edu.cn/"));
         SettingsUi.selectRow(
                 a,
                 affilCard,
                 "Shanghai Innovation Institute (SII)",
                 "sii.edu.cn",
                 true,
-                () -> SettingsUi.openExternalUrl(a, "https://www.sii.edu.cn/"));
+                SettingsUi.openUrlRun(a, "https://www.sii.edu.cn/"));
         affilCard.addView(Ui.small(a, "SFTR"));
     }
 

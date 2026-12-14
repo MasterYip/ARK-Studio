@@ -20,6 +20,7 @@ import { assistantRichText } from "./assistant-response.js";
 import { MESSAGE_MAX } from "./agent-messages-model.js";
 import { agentNameEl, tWho } from "./components.js";
 import { attachImagePaste, textWithImages } from "./image-paste.js";
+import { createSessionJumpPill } from "./session-jump-pill.js";
 import {
   THREAD_POLL_MS, LIST_POLL_MS, MAX_REFS, CONVERSATION_READ, targetLabel, threadBlocks, blockSignature, prependPage,
   conversationList, sendProblem, sendPayload, agentName, refLabel, hostNames, conversationPresence,
@@ -76,7 +77,6 @@ export function createAgentConversation(ctx, { candidates = () => [], visible = 
   let fetchedAt = 0;
   let busy = false;
   let pickerOpen = false;
-  let stick = true;
   const refs = new Map();     // target -> [uid]
   const drafts = new Map();   // target -> text
   const nodes = new Map();    // block key -> { signature, node }
@@ -85,7 +85,8 @@ export function createAgentConversation(ctx, { candidates = () => [], visible = 
   const column = h("div", { class: "ssb-column" });
   const earlier = h("button", { class: "ssb-earlier", type: "button", hidden: true, onclick: () => loadOlder() });
   const thread = h("div", { class: "ssb-thread", role: "log", "aria-live": "polite", dataset: { extThread: "" } }, earlier, column);
-  thread.addEventListener("scroll", () => { stick = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60; }, { passive: true });
+  const jumpPill = createSessionJumpPill({ thread, className: "ssb-jump" });
+  const threadWrap = h("div", { class: "ssb-thread-wrap" }, thread, jumpPill.el);
   const chips = h("div", { class: "ssb-chips" });
   const picker = h("div", { class: "ssb-picker", hidden: true });
   const input = h("textarea", { class: "ssb-input", rows: "2", maxlength: String(MESSAGE_MAX), "aria-label": t("conv.composer_label"),
@@ -95,7 +96,7 @@ export function createAgentConversation(ctx, { candidates = () => [], visible = 
   const hint = h("span", { class: "ssb-muted ssb-mode" });
   const composer = h("div", { class: "ssb-composer", dataset: { extComposer: "" } }, picker, chips, input,
     h("div", { class: "ssb-foot" }, hint, h("span", { class: "spacer" }), sendButton));
-  const el = h("div", { class: "ssb-ext", hidden: true, dataset: { agentConversation: "" } }, thread, composer);
+  const el = h("div", { class: "ssb-ext", hidden: true, dataset: { agentConversation: "" } }, threadWrap, composer);
 
   // ------------------------------------------------------------ the list
   function labelOf(value) {
@@ -166,9 +167,10 @@ export function createAgentConversation(ctx, { candidates = () => [], visible = 
       older = prependPage(older, data.items || []);
       more = Boolean(data.more);
       before = data.before || 0;
-      stick = false;
+      jumpPill.setStickToBottom(false);
       paint();
       thread.scrollTop += thread.scrollHeight - height;
+      jumpPill.sync();
     } catch (err) { ctx.toast?.(err.message, "err"); }
   }
 
@@ -231,7 +233,7 @@ export function createAgentConversation(ctx, { candidates = () => [], visible = 
 
   function paint() {
     if (el.hidden) return;
-    const follow = stick;
+    const follow = jumpPill.stickToBottom;
     if (loadedFor !== target) {
       nodes.clear();
       clear(column);
@@ -239,6 +241,7 @@ export function createAgentConversation(ctx, { candidates = () => [], visible = 
       column.appendChild(error
         ? h("div", { class: "ssb-note err", role: "alert" }, icon("alert", "sm"), h("span", null, error))
         : h("div", { class: "ssb-empty" }, h("span", { class: "spinner" }), t("tasks.thread.loading")));
+      jumpPill.setDisabled(true);
       return;
     }
     earlier.hidden = !more;
@@ -249,6 +252,7 @@ export function createAgentConversation(ctx, { candidates = () => [], visible = 
       clear(column);
       column.appendChild(h("div", { class: "ssb-empty" }, icon("message", "lg"), h("b", null, t("conv.empty_title", { name: labelOf(target) })),
         h("div", null, t("conv.empty_hint"))));
+      jumpPill.setDisabled(true);
       return;
     }
     if (column.firstChild && !nodes.size) clear(column);
@@ -273,7 +277,8 @@ export function createAgentConversation(ctx, { candidates = () => [], visible = 
       else column.insertBefore(node, ref);
     }
     while (ref) { const next = ref.nextSibling; column.removeChild(ref); ref = next; }
-    if (follow) thread.scrollTop = thread.scrollHeight;
+    const last = blocks[blocks.length - 1];
+    jumpPill.observeTail(last ? `${last.key}:${blockSignature(last)}` : "", { follow, disabled: false });
   }
 
   // ------------------------------------------------------------ composer
@@ -374,7 +379,7 @@ export function createAgentConversation(ctx, { candidates = () => [], visible = 
       const data = await api.sendAgentMessage(sendPayload(want, input.value, attached()));
       if (data.message && want === target) {
         latest = [...latest, { ...data.message, kind: "message", key: `m${data.message.id}`, at: data.message.created_at }];
-        stick = true;
+        jumpPill.setStickToBottom(true);
         paint();
       }
       refs.delete(want);
@@ -410,7 +415,7 @@ export function createAgentConversation(ctx, { candidates = () => [], visible = 
       more = false;
       before = 0;
       error = "";
-      stick = true;
+      jumpPill.reset();
       nodes.clear();
       clear(column);
       pickerOpen = false;
@@ -450,6 +455,7 @@ export function createAgentConversation(ctx, { candidates = () => [], visible = 
     /** The owner is gone: drop the window listener that keeps this view in memory. */
     destroy() {
       close();
+      jumpPill.destroy();
       if (typeof window !== "undefined") window.removeEventListener("ark:agents-changed", onAgents);
     },
     tick,

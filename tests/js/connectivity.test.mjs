@@ -94,3 +94,54 @@ test("SSE errors: browser retries, CLOSED streams reconnect, never-opened stream
   assert.equal(sseNextStep({ readyState: 2, opened: false, failures: 1 }), "reconnect");
   assert.equal(sseNextStep({ readyState: 2, opened: false, failures: 3 }), "poll");
 });
+
+test("confirm:true transient failure stays online when /api/health answers (no false-offline flash)", async () => {
+  const h = harness([{ status: 200, data: { ok: true } }]);
+  h.net.failure("offline", { confirm: true });
+  // Still online immediately while confirmation probe is in flight.
+  assert.equal(h.net.state, "online");
+  assert.equal(h.net.offline, false);
+  // Concurrent transient failures deduplicate onto the same health probe.
+  h.net.failure("offline", { confirm: true });
+  assert.equal(await h.net.check(), true);
+  assert.equal(h.probes, 1);
+  assert.equal(h.net.state, "online");
+  assert.deepEqual(h.changes, []);
+});
+
+test("confirm:true flips offline or unreachable only after health probe confirms the failure", async () => {
+  const h = harness([new Error("still down"), { status: 200, data: { ok: true } }]);
+  h.net.failure("offline", { confirm: true });
+  assert.equal(h.net.state, "online");
+  assert.equal(await h.net.check(), false);
+  assert.equal(h.net.state, "offline");
+  assert.deepEqual(h.changes, ["offline"]);
+  assert.equal(h.timers[0].ms, PROBE_MIN_MS);
+  await h.fire();
+  assert.equal(h.net.state, "online");
+  assert.deepEqual(h.changes, ["offline", "online"]);
+
+  const hProxy = harness([{ status: 502, data: null }]);
+  hProxy.net.failure("offline", { confirm: true });
+  assert.equal(await hProxy.net.check(), false);
+  assert.equal(hProxy.net.state, "unreachable");
+});
+
+test("a fresher request success cancels an in-flight confirming probe failure", async () => {
+  let rejectProbe;
+  const changes = [];
+  const net = createConnectivity({
+    probe: () => new Promise((_, reject) => { rejectProbe = reject; }),
+    onChange: (c) => changes.push(c.state),
+    setTimer: () => 1,
+    clearTimer: () => {},
+  });
+  net.failure("offline", { confirm: true });
+  const pending = net.check();
+  // Another API call succeeds before the slow probe rejects.
+  net.success();
+  rejectProbe(new Error("stale timeout"));
+  assert.equal(await pending, true);
+  assert.equal(net.state, "online");
+  assert.deepEqual(changes, []);
+});

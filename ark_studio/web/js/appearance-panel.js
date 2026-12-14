@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip).
 // SPDX-License-Identifier: AGPL-3.0-only
 import { h } from "./dom.js";
-import { t } from "./i18n.js";
+import { t, getLang } from "./i18n.js";
 import { icon } from "./icons.js";
 import { displayPrefs, setDisplayPrefs } from "./appearance.js";
 import { applyThemePref, themePref } from "./profile.js";
@@ -11,7 +11,7 @@ import { getUiMode, setUiMode } from "./ui-mode.js";
 const THEME_MODES = ["system", "light", "dark"];
 const UI_MODE_OPTIONS = ["simple", "full"]; // i18n-ignore: mode ids, labels from t()
 
-export function appearancePanel(user = "local") {
+export function appearancePanel(user = "local", { onChangeLanguage = null } = {}) {
   const prefs = displayPrefs();
   let currentUiMode = getUiMode(user);
   const modeButtons = [];
@@ -24,7 +24,14 @@ export function appearancePanel(user = "local") {
   };
   const modePicker = h("div", { class: "ui-mode-settings", "data-ui-mode-settings": "", "data-ui-target": "settings.personal.ui_mode" },
     h("div", { class: "ui-mode-settings-head" },
-      h("span", { class: "physics-name" }, t("ui_mode.pick_title")),
+      h("span", { class: "row tight" },
+        h("span", { class: "physics-name" }, t("ui_mode.pick_title")),
+        h("span", {
+          class: "pill scope-badge local-only",
+          "data-on-device": "",
+          "data-ui-mode-device-badge": "1",
+          title: t("ui_mode.device_only_hint"),
+        }, icon("monitor", "sm"), t("settings.on_device.saved"))),
       h("span", { class: "muted small" }, t("ui_mode.settings_hint"))),
     h("div", { class: "ui-mode-settings-grid", role: "group", "aria-label": t("ui_mode.pick_title") },
       ...UI_MODE_OPTIONS.map((mode) => {
@@ -46,6 +53,13 @@ export function appearancePanel(user = "local") {
         modeButtons.push(btn);
         return btn;
       })));
+  const lang = h("select", { class: "input", "data-display-lang": "", "aria-label": t("profile.language") },
+    h("option", { value: "en", selected: getLang() === "en" }, t("profile.lang_en")),
+    h("option", { value: "zh", selected: getLang() === "zh" }, t("profile.lang_zh")));
+  lang.addEventListener("change", () => {
+    window.dispatchEvent(new CustomEvent("ark:pref-change", { detail: { lang: lang.value } }));
+    onChangeLanguage?.(lang.value);
+  });
   const theme = h("select", { class: "input", "data-theme-pref": "", "aria-label": t("profile.theme") },
     ...THEME_MODES.map(mode => h("option", {
       value: mode, selected: themePref() === mode,
@@ -78,6 +92,10 @@ export function appearancePanel(user = "local") {
       h("div", { class: "panel-head-actions" }, reset)),
     modePicker,
     h("div", { class: "settings-list" },
+      h("div", { class: "settings-row" },
+        h("div", { class: "settings-row-main" },
+          h("label", { class: "settings-row-title" }, t("profile.language"))),
+        h("div", { class: "settings-row-control" }, lang)),
       h("div", { class: "settings-row" },
         h("div", { class: "settings-row-main" },
           h("label", { class: "settings-row-title" }, t("profile.theme"))),

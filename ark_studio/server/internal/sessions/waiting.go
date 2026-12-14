@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/compat/pyurl"
 )
@@ -230,9 +231,21 @@ func endsWithQuestion(s string) bool {
 	return strings.HasSuffix(s, "?") || strings.HasSuffix(s, "？")
 }
 
+func isBrokenProtocolJSONLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if !strings.HasPrefix(trimmed, "{") {
+		return false
+	}
+	if opencodeBrokenRe.MatchString(trimmed) {
+		return true
+	}
+	return strings.HasPrefix(trimmed, `{"type":`) || strings.HasPrefix(trimmed, `{ "type":`) || strings.HasSuffix(trimmed, "…[truncated]")
+}
+
 // lastAssistantText is the main conversation's last assistant message in
 // the session's stdout log (the last kilobytes only): a Claude `result`
-// text when there is one, else the trailing assistant messages.
+// text when there is one, else the trailing structured assistant messages,
+// else the current turn's plain-text stdout lines.
 func lastAssistantText(s *Session) string {
 	path := filepath.Join(s.Folder, "stdout.jsonl")
 	s.logMu.Lock()
@@ -243,47 +256,117 @@ func lastAssistantText(s *Session) string {
 	}
 	text := strings.ReplaceAll(pyurl.DecodeReplace(raw), "\r\n", "\n")
 	var parts []string
+	var plainParts []string
 	result := ""
+	resetTurn := func() {
+		result = ""
+		parts = nil
+		plainParts = nil
+	}
+	handleEvents := func(events []*pyjson.Object) {
+		for _, ev := range events {
+			switch {
+			case ev.Value("event") == "message" && ev.Value("role") == "user":
+				resetTurn()
+			case ev.Value("event") == "message" && ev.Value("role") == "assistant":
+				parts = append(parts, strOr(ev.Value("text")))
+				result = ""
+				plainParts = nil
+			case ev.Value("event") == "usage" || ev.Value("event") == "reasoning" || ev.Value("event") == "notice":
+			default:
+				parts = nil
+				plainParts = nil
+			}
+		}
+	}
 	for _, row := range pytext.SplitLines(text, false) {
 		entry, ok := parseObject(row)
 		if !ok {
 			continue
 		}
+		kind := strOr(entry.Value("kind"))
 		line := strOr(entry.Value("line"))
-		if line == "" || strings.Contains(line, `"parent_tool_use_id":"`) || strings.Contains(line, `"parent_tool_use_id": "`) {
+		if kind == "media" {
+			continue
+		}
+		if kind == "input" || strings.HasPrefix(line, "› ") {
+			resetTurn()
+			continue
+		}
+		if strings.Contains(line, `"parent_tool_use_id":"`) || strings.Contains(line, `"parent_tool_use_id": "`) {
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			if len(plainParts) > 0 && plainParts[len(plainParts)-1] != "" {
+				plainParts = append(plainParts, "")
+			}
 			continue
 		}
 		if obj, ok := jsonLineObject(line); ok {
+			if obj.Has("sessionID") {
+				result = ""
+				plainParts = nil
+				switch obj.Value("type") {
+				case "text":
+					if part, ok := obj.Value("part").(*pyjson.Object); ok {
+						if txt := pytext.Strip(strOr(part.Value("text"))); txt != "" {
+							parts = append(parts, txt)
+						}
+					}
+				case "step_start", "step_finish", "reasoning", "retry", "background_wait":
+				default:
+					parts = nil
+				}
+				continue
+			}
 			switch obj.Value("type") {
 			case "result":
 				if r, ok := obj.Value("result").(string); ok {
 					result = r
 				}
 				parts = nil
+				plainParts = nil
 				continue
 			case "final":
 				if r, ok := obj.Value("text").(string); ok && obj.Has("sessionId") {
 					result = r
 					parts = nil
+					plainParts = nil
 					continue
 				}
 			}
+			handleEvents(eventsFromLine(line))
+			continue
 		}
-		for _, ev := range eventsFromLine(line) {
-			switch {
-			case ev.Value("event") == "message" && ev.Value("role") == "assistant":
-				parts = append(parts, strOr(ev.Value("text")))
-				result = ""
-			case ev.Value("event") == "usage" || ev.Value("event") == "reasoning":
-			default:
+		if strings.HasPrefix(trimmed, arkEventPrefix) {
+			handleEvents(eventsFromLine(line))
+			continue
+		}
+		if opencodeBrokenRe.MatchString(trimmed) && opencodeBrokenSIDRe.MatchString(trimmed) {
+			result = ""
+			plainParts = nil
+			if strings.Contains(trimmed, `"type":"tool_use"`) || strings.Contains(trimmed, `"type": "tool_use"`) ||
+				strings.Contains(trimmed, `"type":"error"`) || strings.Contains(trimmed, `"type": "error"`) {
 				parts = nil
 			}
+			continue
+		}
+		if isBrokenProtocolJSONLine(trimmed) {
+			continue
+		}
+		if cleaned := cleanLine(line); strings.TrimSpace(cleaned) != "" {
+			plainParts = append(plainParts, cleaned)
+			result = ""
 		}
 	}
 	if result != "" {
 		return result
 	}
-	return strings.Join(parts, "\n\n")
+	if len(parts) > 0 {
+		return strings.Join(parts, "\n\n")
+	}
+	return strings.TrimSpace(strings.Join(plainParts, "\n"))
 }
 
 // readTail reads the last n bytes of a file (from a whole line).

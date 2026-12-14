@@ -210,40 +210,59 @@ func (d Data) FirstPersonalFor(ownerUserID, harness string) string {
 	return ""
 }
 
+// Default resolution reasons reported by ResolveDefaultReason.
+const (
+	ReasonPersonalDefault  = "personal_default"
+	ReasonProjectDefault   = "project_default"
+	ReasonPersonalFallback = "personal_fallback"
+	ReasonAutoPick         = "auto_pick"
+	ReasonServerEnv        = "server_env"
+	ReasonNone             = "none"
+)
+
 // ResolveDefault implements the unified 2-tier default precedence when no
 // explicit session selection was passed:
 //
 //	personal default (when user prefers personal, or matching personal account)
 //	  > project shared default
 //	  > personal default / matching personal account (fallback when project has none)
-//	  > server default
+//
+// There is no server level (D-0390): "" when neither tier names one.
 func (d Data) ResolveDefault(ownerUserID, projectID, harness string) string {
+	id, _ := d.ResolveDefaultReason(ownerUserID, projectID, harness)
+	return id
+}
+
+// ResolveDefaultReason returns the same account id as ResolveDefault along with
+// which tier resolved it ("personal_default", "project_default",
+// "personal_fallback", or "" when neither tier names one).
+func (d Data) ResolveDefaultReason(ownerUserID, projectID, harness string) (string, string) {
 	personalDef := d.PersonalDefault(ownerUserID, harness)
 	explicitPrefer, hasPrefer := d.PersonalPrefer[ownerUserID]
 	prefersPersonal := !hasPrefer || explicitPrefer
 
 	if prefersPersonal {
 		if personalDef != "" && personalDef != AccountServer {
-			return personalDef
+			return personalDef, ReasonPersonalDefault
 		}
 		if hasPrefer && explicitPrefer {
 			if id := d.FirstPersonalFor(ownerUserID, harness); id != "" {
-				return id
+				return id, ReasonPersonalFallback
 			}
 		}
 	}
 	if projectID != "" {
 		if id := d.Default(projectID, harness); id != "" {
-			return id
+			return id, ReasonProjectDefault
 		}
 	}
 	if personalDef != "" && personalDef != AccountServer {
-		return personalDef
+		return personalDef, ReasonPersonalFallback
 	}
 	if id := d.FirstPersonalFor(ownerUserID, harness); id != "" {
-		return id
+		return id, ReasonPersonalFallback
 	}
-	return d.ServerDefaults[harness]
+	return "", ""
 }
 
 func (d *Data) forgetPersonal(id string) {

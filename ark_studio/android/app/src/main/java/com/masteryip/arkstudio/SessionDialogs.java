@@ -467,7 +467,7 @@ final class SessionDialogs {
 
     void history() {
         a.call(
-                () -> a.api.get("/api/session-contexts"),
+                com.masteryip.arkstudio.ui.Async.get(a.api, "/api/session-contexts"),
                 result -> {
                     List<Choice> rows = new ArrayList<>();
                     for (JSONObject s : SessionThread.objects(result.optJSONArray("sessions"))) {
@@ -493,7 +493,7 @@ final class SessionDialogs {
                         R.string.session_transcript,
                         () ->
                                 a.call(
-                                        () -> a.api.get(path + "/transcript"),
+                                        com.masteryip.arkstudio.ui.Async.get(a.api, path + "/transcript"),
                                         data -> {
                                             StringBuilder thread = new StringBuilder();
                                             for (JSONObject item :
@@ -527,7 +527,7 @@ final class SessionDialogs {
                         R.string.session_summary,
                         () ->
                                 a.call(
-                                        () -> a.api.get(path + "/context"),
+                                        com.masteryip.arkstudio.ui.Async.get(a.api, path + "/context"),
                                         data -> message(title(s), data.optString("summary")))));
         if (!a.session.isReadOnly() && !s.optBoolean("active")) {
             JSONObject resume = s.optJSONObject("resume");
@@ -574,7 +574,7 @@ final class SessionDialogs {
                                                 title(s),
                                                 () ->
                                                         a.call(
-                                                                () -> a.api.delete(path),
+                                                                com.masteryip.arkstudio.ui.Async.delete(a.api, path),
                                                                 ok -> history()))));
         }
         choices(R.string.session_history, items, false);
@@ -598,7 +598,7 @@ final class SessionDialogs {
 
     private void provider(Consumer<String> next) {
         a.call(
-                () -> a.api.get("/api/agent-sessions/presets"),
+                com.masteryip.arkstudio.ui.Async.get(a.api, "/api/agent-sessions/presets"),
                 data -> {
                     List<Choice> choices = new ArrayList<>();
                     for (JSONObject preset : SessionThread.objects(data.optJSONArray("presets"))) {
@@ -638,7 +638,7 @@ final class SessionDialogs {
                                                                                     .put(
                                                                                             "closed",
                                                                                             true)),
-                                                            ok -> afterClose.run()))));
+                                                            com.masteryip.arkstudio.ui.Async.then(afterClose)))));
         }
         sheet.add(
                 ActionSheet.Item.danger(
@@ -671,14 +671,14 @@ final class SessionDialogs {
                                                                                         .put(
                                                                                                 "end",
                                                                                                 true)),
-                                                        ok -> afterDelete.run());
+                                                        com.masteryip.arkstudio.ui.Async.then(afterDelete));
                                             })
                                     .show();
                         }));
     }
 
     void sideChat(JSONObject run, String path) {
-        a.call(() -> a.api.get("/api/agent-sessions/presets"), result -> {
+        a.call(com.masteryip.arkstudio.ui.Async.get(a.api, "/api/agent-sessions/presets"), result -> {
             JSONObject preset = null;
             for (JSONObject entry : SessionThread.objects(result.optJSONArray("presets"))) {
                 if (entry.optString("id").equals(run.optString("platform"))) preset = entry;

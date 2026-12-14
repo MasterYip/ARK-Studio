@@ -3,11 +3,9 @@
 package chat
 
 import (
-	"sort"
 	"strings"
 
 	"arkstudio/go/internal/compat/pyjson"
-	"arkstudio/go/internal/compat/pytext"
 )
 
 // UITarget is one whitelisted UI destination the Assistant can search and
@@ -282,9 +280,9 @@ var UITargets = []UITarget{
 	},
 	{
 		ID:            "settings.personal.appearance",
-		LabelEN:       "Appearance & Display",
+		LabelEN:       "Display",
 		LabelZH:       "外观与显示",
-		BreadcrumbEN:  "Settings › Personal › Appearance",
+		BreadcrumbEN:  "Settings › Personal › Display",
 		BreadcrumbZH:  "设置 › 个人 › 外观与显示",
 		SummaryEN:     "Light/Dark/System theme, high contrast, soft dark mode, font scale and Simple/Full UI mode.",
 		SummaryZH:     "切换浅色/深色/跟随系统主题、高对比度、柔和暗色、字体缩放及简单/完整模式。",
@@ -298,7 +296,7 @@ var UITargets = []UITarget{
 		ID:            "settings.personal.ui_mode",
 		LabelEN:       "Simple / Full UI Mode",
 		LabelZH:       "简单模式 / 完整模式",
-		BreadcrumbEN:  "Settings › Personal › Appearance › Interface Mode",
+		BreadcrumbEN:  "Settings › Personal › Display › Interface Mode",
 		BreadcrumbZH:  "设置 › 个人 › 外观与显示 › 界面模式",
 		SummaryEN:     "Switch between Simple Mode (streamlined 3-tab workflow) and Full Mode (all workspaces and advanced settings).",
 		SummaryZH:     "在简单模式（精简三栏工作流）与完整模式（全部工作区和高级设置）之间切换。",
@@ -312,7 +310,7 @@ var UITargets = []UITarget{
 		ID:            "settings.personal.theme",
 		LabelEN:       "UI Theme & Palette",
 		LabelZH:       "界面配色主题",
-		BreadcrumbEN:  "Settings › Personal › Appearance › Theme",
+		BreadcrumbEN:  "Settings › Personal › Display › Theme",
 		BreadcrumbZH:  "设置 › 个人 › 外观与显示 › 界面配色",
 		SummaryEN:     "Personal accent color, node type colors and visual palette customization.",
 		SummaryZH:     "自定义个人界面主题色、节点类型配色方案。",
@@ -370,14 +368,14 @@ var UITargets = []UITarget{
 		ID:            "settings.personal.plugins",
 		LabelEN:       "View Plugins",
 		LabelZH:       "视图插件",
-		BreadcrumbEN:  "Settings › Personal › Plugins",
-		BreadcrumbZH:  "设置 › 个人 › 插件",
-		SummaryEN:     "Install, enable or manage ARK Studio view plugins.",
-		SummaryZH:     "安装、启用和管理 ARK Studio 视图插件。",
+		BreadcrumbEN:  "Settings › This Device › Plugins",
+		BreadcrumbZH:  "设置 › 本机 › 插件",
+		SummaryEN:     "Install, enable or manage ARK Studio view plugins stored locally in this browser.",
+		SummaryZH:     "安装、启用和管理保存在当前浏览器本地的 ARK Studio 视图插件。",
 		Keywords:      []string{"plugins", "plugin", "extensions", "插件", "扩展", "视图插件"},
 		Kind:          "settings",
 		SettingsTab:   "plugins",
-		SettingsScope: "personal",
+		SettingsScope: "device",
 		Selector:      `[data-ui-target="settings.personal.plugins"]`,
 		FullModeOnly:  true,
 	},
@@ -416,8 +414,8 @@ var UITargets = []UITarget{
 		LabelZH:       "手机配对与移动端",
 		BreadcrumbEN:  "Settings › Personal › Mobile",
 		BreadcrumbZH:  "设置 › 个人 › 手机配对",
-		SummaryEN:     "Generate QR code / pairing code to connect your phone, manage paired devices and quick phone tunnel.",
-		SummaryZH:     "生成二维码或配对码连接手机端、管理已配对设备以及本地一键手机隧道。",
+		SummaryEN:     "Generate QR code / pairing code to connect your phone, manage paired devices and view tunnel status.",
+		SummaryZH:     "生成二维码或配对码连接手机端、管理已配对设备以及查看隧道状态。",
 		Keywords:      []string{"mobile", "phone", "pair", "pairing", "qr", "qrcode", "android", "ios", "手机", "配对", "二维码", "扫码", "移动端", "手机端"},
 		Kind:          "settings",
 		SettingsTab:   "mobile",
@@ -425,7 +423,36 @@ var UITargets = []UITarget{
 		Selector:      `[data-ui-target="settings.personal.mobile"]`,
 	},
 
+	{
+		ID:            "settings.personal.assistant",
+		LabelEN:       "Personal Assistant API",
+		LabelZH:       "个人助手 API 配置",
+		BreadcrumbEN:  "Settings › Personal › My coding agents › My Assistant",
+		BreadcrumbZH:  "设置 › 个人 › 我的编码智能体 › 我的 Assistant",
+		SummaryEN:     "Set your own OpenAI-compatible / DeepSeek API key, base URL and model for the built-in Assistant.",
+		SummaryZH:     "配置内置助手使用的个人 DeepSeek / OpenAI 兼容 API Key、接口地址和模型。",
+		Keywords:      []string{"assistant", "api key", "deepseek", "model", "llm", "personal assistant", "my coding agents", "助手", "助手配置", "api密钥", "模型配置", "deepseek key"},
+		Kind:          "settings",
+		SettingsTab:   "assistant",
+		SettingsScope: "personal",
+		Selector:      `[data-ui-target="settings.personal.assistant"]`,
+	},
+
 	// --- Settings: Project ---
+	{
+		ID:            "settings.project.info",
+		LabelEN:       "Project Info",
+		LabelZH:       "项目信息",
+		BreadcrumbEN:  "Settings › Project › Project Info",
+		BreadcrumbZH:  "设置 › 项目 › 项目信息",
+		SummaryEN:     "Edit project name and description, or archive and delete the current project.",
+		SummaryZH:     "编辑项目名称与简介，以及归档或删除当前项目。",
+		Keywords:      []string{"project info", "projectInfo", "name", "description", "rename project", "archive", "delete project", "项目信息", "项目名称", "简介", "归档", "删除项目"},
+		Kind:          "settings",
+		SettingsTab:   "projectInfo",
+		SettingsScope: "project",
+		Selector:      `[data-ui-target="settings.project.info"]`,
+	},
 	{
 		ID:            "settings.project.setup",
 		LabelEN:       "Project Setup & Resources",
@@ -439,20 +466,6 @@ var UITargets = []UITarget{
 		SettingsTab:   "setupResources",
 		SettingsScope: "project",
 		Selector:      `[data-ui-target="settings.project.setup"]`,
-	},
-	{
-		ID:            "settings.personal.assistant",
-		LabelEN:       "Personal Assistant API",
-		LabelZH:       "个人助手 API 配置",
-		BreadcrumbEN:  "Settings › Project › Agents › Just me › Assistant API",
-		BreadcrumbZH:  "设置 › 项目 › 智能体 › 仅我生效 › 助手 API",
-		SummaryEN:     "Set your own OpenAI-compatible / DeepSeek API key, base URL and model for the built-in Assistant.",
-		SummaryZH:     "配置内置助手使用的个人 DeepSeek / OpenAI 兼容 API Key、接口地址和模型。",
-		Keywords:      []string{"assistant", "api key", "deepseek", "model", "llm", "personal assistant", "助手", "助手配置", "api密钥", "模型配置", "deepseek key"},
-		Kind:          "settings",
-		SettingsTab:   "assistant",
-		SettingsScope: "project",
-		Selector:      `[data-ui-target="settings.personal.assistant"]`,
 	},
 	{
 		ID:            "settings.project.agents",
@@ -514,13 +527,13 @@ var UITargets = []UITarget{
 	},
 	{
 		ID:            "settings.project.data",
-		LabelEN:       "Export, Backup & Archive",
-		LabelZH:       "导出、备份与归档",
+		LabelEN:       "Export, Backups & Snapshots",
+		LabelZH:       "导出、备份与快照",
 		BreadcrumbEN:  "Settings › Project › Data",
 		BreadcrumbZH:  "设置 › 项目 › 数据与导出",
-		SummaryEN:     "Export project archive/Markdown bundle, manage session uploads, archive or delete the project.",
-		SummaryZH:     "导出项目归档包或 Markdown 文档包、管理会话上传、归档或删除项目。",
-		Keywords:      []string{"data", "export", "backup", "archive", "delete project", "markdown bundle", "导出", "备份", "归档", "删除项目", "数据"},
+		SummaryEN:     "Export project JSON/Markdown bundle, manage session uploads and blackbox snapshots.",
+		SummaryZH:     "导出项目数据包或 Markdown 文档包、管理会话上传与黑盒快照。",
+		Keywords:      []string{"data", "export", "backup", "snapshots", "blackbox", "session uploads", "markdown bundle", "导出", "备份", "快照", "黑盒", "数据"},
 		Kind:          "settings",
 		SettingsTab:   "data",
 		SettingsScope: "project",
@@ -644,13 +657,13 @@ var UITargets = []UITarget{
 		ID:            "settings.admin.tunnel",
 		LabelEN:       "Cloudflare Tunnel",
 		LabelZH:       "Cloudflare 隧道",
-		BreadcrumbEN:  "Settings › Admin › Tunnel",
-		BreadcrumbZH:  "设置 › 管理 › 隧道",
+		BreadcrumbEN:  "Settings › Admin › Remote Access › Cloudflare Tunnel",
+		BreadcrumbZH:  "设置 › 管理 › 远程访问 › Cloudflare 隧道",
 		SummaryEN:     "Configure and monitor Cloudflare Tunnel for HTTPS access from phones and remote browsers.",
 		SummaryZH:     "配置和监控 Cloudflare 隧道，为手机与远程浏览器提供 HTTPS 访问。",
 		Keywords:      []string{"tunnel", "cloudflare", "cloudflared", "https", "隧道", "内网穿透", "公网隧道"},
 		Kind:          "settings",
-		SettingsTab:   "tunnel",
+		SettingsTab:   "remoteAccess",
 		SettingsScope: "admin",
 		Selector:      `[data-ui-target="settings.admin.tunnel"]`,
 		FullModeOnly:  true,
@@ -753,191 +766,4 @@ func uiActionObj(t UITarget, reason string) *pyjson.Object {
 		o.Set("reason", reason)
 	}
 	return o
-}
-
-func scoreUITarget(t UITarget, lowerQuery string, direct, expanded []string) int {
-	score := 0
-	idL := strings.ToLower(t.ID)
-	enL := strings.ToLower(t.LabelEN + " " + t.BreadcrumbEN)
-	zhL := strings.ToLower(t.LabelZH + " " + t.BreadcrumbZH)
-	sumL := strings.ToLower(t.SummaryEN + " " + t.SummaryZH)
-	kwJoined := strings.ToLower(strings.Join(t.Keywords, " "))
-
-	if idL == lowerQuery {
-		return 1000
-	}
-	if len(lowerQuery) >= 2 {
-		if strings.Contains(idL, lowerQuery) {
-			score += 50
-		}
-		if strings.Contains(enL, lowerQuery) || strings.Contains(zhL, lowerQuery) {
-			score += 45
-		}
-		if strings.Contains(kwJoined, lowerQuery) {
-			score += 35
-		}
-		if strings.Contains(sumL, lowerQuery) {
-			score += 20
-		}
-	}
-
-	for _, kw := range t.Keywords {
-		kwL := strings.ToLower(kw)
-		if kwL == lowerQuery {
-			score += 40
-		} else if len(kwL) >= 2 && strings.Contains(lowerQuery, kwL) {
-			score += 24
-		}
-	}
-
-	for _, tok := range direct {
-		if strings.Contains(idL, tok) {
-			score += 18
-		}
-		if strings.Contains(enL, tok) || strings.Contains(zhL, tok) {
-			score += 16
-		}
-		if strings.Contains(kwJoined, tok) {
-			score += 14
-		}
-		if strings.Contains(sumL, tok) {
-			score += 8
-		}
-	}
-	for _, tok := range expanded {
-		if strings.Contains(idL, tok) {
-			score += 10
-		}
-		if strings.Contains(enL, tok) || strings.Contains(zhL, tok) {
-			score += 9
-		}
-		if strings.Contains(kwJoined, tok) {
-			score += 8
-		}
-		if strings.Contains(sumL, tok) {
-			score += 4
-		}
-	}
-	return score
-}
-
-func (e *Env) searchUITargets(args *pyjson.Object) (*pyjson.Object, error) {
-	query := pytext.Strip(orEmpty(args.Value("query")))
-	if query == "" {
-		views := []any{}
-		personal := []any{}
-		project := []any{}
-		admin := []any{}
-		device := []any{}
-		for _, t := range UITargets {
-			item := pyjson.NewObject(
-				"id", t.ID,
-				"label_en", t.LabelEN,
-				"label_zh", t.LabelZH,
-				"breadcrumb_en", t.BreadcrumbEN,
-				"breadcrumb_zh", t.BreadcrumbZH,
-				"full_mode_only", t.FullModeOnly,
-				"requires_admin", t.RequiresAdmin,
-			)
-			switch {
-			case t.Kind != "settings":
-				views = append(views, item)
-			case t.SettingsScope == "personal" || t.SettingsScope == "home":
-				personal = append(personal, item)
-			case t.SettingsScope == "project":
-				project = append(project, item)
-			case t.SettingsScope == "admin":
-				admin = append(admin, item)
-			default:
-				device = append(device, item)
-			}
-		}
-		return pyjson.NewObject(
-			"total", int64(len(UITargets)),
-			"groups", pyjson.NewObject(
-				"views", views,
-				"settings_personal", personal,
-				"settings_project", project,
-				"settings_admin", admin,
-				"settings_device_and_about", device,
-			),
-		), nil
-	}
-
-	limit, err := intArg(args.Value("limit"), 8)
-	if err != nil {
-		return nil, err
-	}
-	limit = clampInt(limit, 1, 20)
-
-	lower := strings.ToLower(query)
-	direct, expanded := extractQueryTerms(query)
-
-	type scored struct {
-		target UITarget
-		score  int
-	}
-	var matches []scored
-	for _, t := range UITargets {
-		if s := scoreUITarget(t, lower, direct, expanded); s > 0 {
-			matches = append(matches, scored{target: t, score: s})
-		}
-	}
-	sort.Slice(matches, func(i, j int) bool {
-		if matches[i].score != matches[j].score {
-			return matches[i].score > matches[j].score
-		}
-		return matches[i].target.ID < matches[j].target.ID
-	})
-	total := len(matches)
-	if len(matches) > int(limit) {
-		matches = matches[:limit]
-	}
-	out := make([]any, 0, len(matches))
-	for _, m := range matches {
-		out = append(out, uiTargetSummaryObj(m.target))
-	}
-	return pyjson.NewObject("query", query, "total", int64(total), "targets", out), nil
-}
-
-func (e *Env) locateUI(args *pyjson.Object) (*pyjson.Object, error) {
-	targetID := pytext.Strip(orEmpty(args.Value("target_id")))
-	if targetID == "" {
-		return nil, valueErr("target_id is required")
-	}
-	target, ok := LookupUITarget(targetID)
-	if !ok {
-		// Suggest closest valid target IDs so the model can self-correct.
-		lower := strings.ToLower(targetID)
-		direct, expanded := extractQueryTerms(targetID)
-		type cand struct {
-			id    string
-			score int
-		}
-		var cands []cand
-		for _, t := range UITargets {
-			if s := scoreUITarget(t, lower, direct, expanded); s > 0 {
-				cands = append(cands, cand{id: t.ID, score: s})
-			}
-		}
-		sort.Slice(cands, func(i, j int) bool {
-			if cands[i].score != cands[j].score {
-				return cands[i].score > cands[j].score
-			}
-			return cands[i].id < cands[j].id
-		})
-		var sug []string
-		for i := 0; i < len(cands) && i < 5; i++ {
-			sug = append(sug, cands[i].id)
-		}
-		msg := "Unknown UI target_id: " + targetID + ". Use search_ui_targets to find valid whitelisted target IDs."
-		if len(sug) > 0 {
-			msg += " Closest matches: " + strings.Join(sug, ", ")
-		}
-		return pyjson.NewObject("error", msg), nil
-	}
-	reason := pytext.Strip(orEmpty(args.Value("reason")))
-	reason, _ = truncateRunes(reason, 200)
-	action := uiActionObj(target, reason)
-	return pyjson.NewObject("ok", true, "ui_action", action), nil
 }

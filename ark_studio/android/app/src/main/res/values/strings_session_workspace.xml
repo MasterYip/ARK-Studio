@@ -20,7 +20,6 @@
     <string name="session_provider">Choose a provider</string>
     <string name="session_new">New session</string>
     <string name="session_approvals">Permissions and approvals</string>
-    <string name="session_logs">Process logs</string>
     <string name="session_rename">Rename session</string>
     <string name="session_fork">Fork conversation</string>
     <string name="session_relaunch">Relaunch session</string>
@@ -31,14 +30,12 @@
     <string name="session_down">Move down</string>
     <string name="session_remove">Remove message</string>
     <string name="session_always">Always allow this rule</string>
-    <string name="session_next">Next page</string>
     <string name="session_attach_unit">Attach node by ID</string>
     <string name="session_attach_file">Attach a session file</string>
     <string name="session_attach_text">Attach a text excerpt</string>
     <string name="session_image">Choose image from device</string>
     <string name="session_image_limit">Choose up to six supported images, each at most 8 MiB.</string>
     <string name="session_attach_invalid">The attachment could not be read.</string>
-    <string name="session_info">Session details</string>
     <string name="session_private">Make private</string>
     <string name="session_share">Share with project</string>
     <string name="session_delete_history">Delete saved session</string>

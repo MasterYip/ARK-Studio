@@ -47,13 +47,13 @@ import (
 var version = "2.0-go"
 
 type options struct {
-	config, root, host, sessionsRoot, publicURL, publicIP, webRoot string
-	authUser, authPassword, authPasswordFile, authPasswordHash     string
-	port, authSessionTTL                                           int
-	requireAuth, noDemo, expose, detectPublicIP, trustProxy        bool
-	mediaRoots                                                     []string
-	readPool, heavyLimit, maxSubprocesses, maxInFlight             int
-	requestTimeout                                                 time.Duration
+	config, root, host, sessionsRoot, publicURL, publicIP, webRoot    string
+	authUser, authPassword, authPasswordFile, authPasswordHash        string
+	port, authSessionTTL                                              int
+	requireAuth, noDemo, noGPUQueue, expose, detectPublicIP, trustProxy bool
+	mediaRoots                                                        []string
+	readPool, heavyLimit, maxSubprocesses, maxInFlight                int
+	requestTimeout                                                    time.Duration
 }
 
 func defaultRoot() string {
@@ -91,7 +91,7 @@ func serveOptions(ns pyargparse.Namespace) *options {
 		authUser: ns.Str("auth_user"), authPassword: ns.Str("auth_password"),
 		authPasswordFile: ns.Str("auth_password_file"), authPasswordHash: ns.Str("auth_password_hash"),
 		port: int(ns.Int("port")), authSessionTTL: int(ns.Int("auth_session_ttl")),
-		requireAuth: ns.Bool("require_auth"), noDemo: ns.Bool("no_demo"), expose: ns.Bool("expose"),
+		requireAuth: ns.Bool("require_auth"), noDemo: ns.Bool("no_demo"), noGPUQueue: ns.Bool("no_gpu_queue"), expose: ns.Bool("expose"),
 		detectPublicIP: ns.Bool("detect_public_ip"), trustProxy: ns.Bool("trust_proxy"),
 		mediaRoots: ns.List("media_root"), readPool: int(ns.Int("read_pool")), heavyLimit: int(ns.Int("heavy_limit")),
 		maxSubprocesses: int(ns.Int("max_subprocesses")), maxInFlight: int(ns.Int("max_in_flight")),
@@ -200,7 +200,9 @@ func serve(o *options) (int, error) {
 		// A standby leaves the GPU queue, the tunnel and agent sessions to the primary.
 		eprintln("Standby mode: read-only (ARK_READ_ONLY); API writes are refused.")
 	} else {
-		app.StartGPUQueue()                                         // serve(): app.gpu.start_configured_queue()
+		if !gpuQueueDisabled(o) {
+			app.StartGPUQueue() // serve(): app.gpu.start_configured_queue()
+		}
 		app.StartMobileTunnel()                                     // Go only: Settings › Mobile › Cloudflare Tunnel
 		app.StartSessionNudge(context.Background(), 30*time.Second) // Go only: wake idle ARK-launched agents (T-0053)
 		app.StartSchedules(context.Background(), time.Minute)       // Go only: scheduled Assistant tasks
@@ -280,6 +282,10 @@ func printBanner(app *server.App, host string, port int, authMgr *auth.Manager) 
 		pyprintf("Mobile public URL: %s\n", app.PublicURL())
 	}
 	pyprint("Press Ctrl+C to stop.")
+}
+
+func gpuQueueDisabled(o *options) bool {
+	return (o != nil && o.noGPUQueue) || envBool("ARK_GPU_QUEUE_DISABLED")
 }
 
 func loopbackAddr(addr string) bool {

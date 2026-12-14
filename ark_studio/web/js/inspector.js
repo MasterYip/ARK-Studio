@@ -616,17 +616,22 @@ function renderInspector(ctx, unit, {
       const label = item.caption || String(item.url || "").split("/").pop() || item.kind || t("inspector.media");
       const rawSrc = mediaUrl(item);
       const posterSrc = item.poster_url ? mediaUrl({ ...item, raw_url: item.poster_url, url: item.poster_url }) : "";
-      const fallbackThumb = item.thumb_url ? mediaUrl({ ...item, raw_url: item.thumb_url, url: item.thumb_url }) : "";
+      const thumbPath = item.thumb_url
+        || (isImg && item.id != null && !/\.(?:svg|webp)(?:[?#]|$)/i.test(String(item.url || "")) ? `/api/media/${item.id}/thumb` : "");
+      const sizedThumbPath = thumbPath && /\/api\/media\/\d+\/thumb(?:\?|$)/.test(thumbPath) && !/[?&]w=/.test(thumbPath)
+        ? `${thumbPath}${thumbPath.includes("?") ? "&" : "?"}w=320` : thumbPath;
+      const thumbSrc = sizedThumbPath ? mediaUrl({ ...item, raw_url: sizedThumbPath, url: sizedThumbPath }) : "";
       const makeFileStage = () => h("span", { class: `inspector-carousel-file is-ext-${extInfo.kind}`, "data-file-ext": extInfo.label },
         h("span", { class: "sf-file-ext-badge" }, extInfo.label));
       let stage;
       if (isImg) {
-        const img = h("img", { src: rawSrc || fallbackThumb, alt: label, loading: "lazy", decoding: "async" });
-        let triedFallback = !fallbackThumb || (rawSrc || fallbackThumb) === fallbackThumb;
+        const imgSrc = thumbSrc || rawSrc;
+        const img = h("img", { src: imgSrc, alt: label, loading: "lazy", decoding: "async", fetchpriority: "low" });
+        let triedFallback = !rawSrc || imgSrc === rawSrc;
         img.addEventListener("error", () => {
           if (!triedFallback) {
             triedFallback = true;
-            img.src = fallbackThumb;
+            img.src = rawSrc;
             return;
           }
           img.replaceWith(makeFileStage());

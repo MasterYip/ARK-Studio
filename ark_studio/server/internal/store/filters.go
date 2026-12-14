@@ -32,6 +32,7 @@ type Filters struct {
 	Sort                                           string
 	Me                                             string
 	Limit, Offset                                  int64
+	NoLimit                                        bool
 }
 
 // Iter is Python iteration over a decoded JSON value used as `f.get(k) or []`.
@@ -407,10 +408,19 @@ func (s *Store) listUnits(ctx context.Context, q sqlitedb.Querier, f Filters, in
 		return nil, err
 	}
 	limit := f.Limit
-	if limit == 0 {
-		limit = 200
+	unlimited := f.NoLimit && limit <= 0
+	if !unlimited {
+		if f.NoLimit {
+			limit = max(int64(1), limit)
+		} else {
+			if limit == 0 {
+				limit = 200
+			}
+			limit = clamp(limit, 1, 1000)
+		}
+	} else {
+		limit = 0
 	}
-	limit = clamp(limit, 1, 1000)
 	offset := max(0, f.Offset)
 
 	var totalVal any
@@ -443,7 +453,10 @@ func (s *Store) listUnits(ctx context.Context, q sqlitedb.Querier, f Filters, in
 		totalVal = int64(len(ranked))
 		start := int(offset)
 		if start < len(ranked) {
-			end := min(len(ranked), start+int(limit))
+			end := len(ranked)
+			if !unlimited {
+				end = min(len(ranked), start+int(limit))
+			}
 			pageIDs := make([]int64, end-start)
 			for i, r := range ranked[start:end] {
 				pageIDs[i] = r.id
@@ -471,8 +484,17 @@ func (s *Store) listUnits(ctx context.Context, q sqlitedb.Querier, f Filters, in
 			return nil, err
 		}
 		totalVal = totalRow.Get("n")
-		rows, err = sqlitedb.Query(ctx, q, "SELECT u.* FROM units u WHERE "+where+" ORDER BY "+order(f.Sort)+" LIMIT ? OFFSET ?",
-			append(append([]any{}, args...), limit, offset)...)
+		if unlimited {
+			if offset > 0 {
+				rows, err = sqlitedb.Query(ctx, q, "SELECT u.* FROM units u WHERE "+where+" ORDER BY "+order(f.Sort)+" LIMIT -1 OFFSET ?",
+					append(append([]any{}, args...), offset)...)
+			} else {
+				rows, err = sqlitedb.Query(ctx, q, "SELECT u.* FROM units u WHERE "+where+" ORDER BY "+order(f.Sort), args...)
+			}
+		} else {
+			rows, err = sqlitedb.Query(ctx, q, "SELECT u.* FROM units u WHERE "+where+" ORDER BY "+order(f.Sort)+" LIMIT ? OFFSET ?",
+				append(append([]any{}, args...), limit, offset)...)
+		}
 		if err != nil {
 			return nil, err
 		}

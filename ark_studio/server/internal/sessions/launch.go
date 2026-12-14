@@ -541,6 +541,12 @@ func resumeArgv(argv []string, platform, nativeID, prompt string) []string {
 		}
 		return argv
 	}
+	if platform == "opencode" {
+		if at := indexOf(argv, "run"); at >= 0 && !hasFlag(argv, "--session", "-s", "--continue", "-c") {
+			argv = insertAt(argv, at+1, "--session", nativeID)
+		}
+		return argv
+	}
 	if platform == "codex" && contains(argv, "exec") && !contains(argv, "resume") {
 		at := len(argv)
 		if prompt != "" && contains(argv, prompt) {
@@ -644,9 +650,9 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		start = m.resumeStart(h, s, actor)
 	}
 	preamble := m.sessionPreamble(h, s, preset, projectRef, env, actor, start)
-	// Any non-Claude run without --resume / --conversation / --session-id starts
-	// a fresh provider conversation and needs the full session block + rules.
-	if preamble != "" && presetID != "claude" && (firstTurn || freshProvider || presetID == "codex" || presetID == "gemini" || presetID == PlatformAntigravity || presetID == "dsh") &&
+	// Any non-Claude run without --resume / --conversation / --session-id / --session
+	// starts a fresh provider conversation and needs the full session block + rules.
+	if preamble != "" && presetID != "claude" && (firstTurn || freshProvider || presetID == "codex" || presetID == "gemini" || presetID == PlatformAntigravity || presetID == "dsh" || presetID == "opencode") &&
 		resumeID == "" && forkID == "" && prompt != "" {
 		prompt = preamble + "\n\n---\n\n" + prompt
 	}
@@ -746,6 +752,9 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 			argv = withCodexDirs(argv, codexWritableDirs(taskFolder)) // the registered places, writable too
 		}
 		argv = codexJSONArgv(argv)
+	}
+	if presetID == "opencode" {
+		argv = opencodeJSONArgv(argv)
 	}
 	if presetID == "gemini" {
 		m.mu.Lock()

@@ -15,11 +15,12 @@ import (
 	"arkstudio/go/internal/platform/clock"
 )
 
-// Go-only Assistant stream control & attach routes (T-0397 / T-0415).
+// Go-only Assistant stream control, attach & Tier 2 proposal routes (T-0397 / T-0415 / T-0582).
 const (
-	ChatStopPath   = "/api/chat/stop"
-	ChatSteerPath  = "/api/chat/steer"
-	ChatAttachPath = "/api/chat/stream"
+	ChatStopPath        = "/api/chat/stop"
+	ChatSteerPath       = "/api/chat/steer"
+	ChatAttachPath      = "/api/chat/stream"
+	ChatProposalsPrefix = "/api/chat/proposals/"
 )
 
 // ActiveRun represents one live detached /api/chat/stream turn owned by Actor.
