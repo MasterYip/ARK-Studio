@@ -1859,7 +1859,9 @@ final class SimpleFeedPage extends ShellActivity.Page {
         markFeedItemReadAsync(a, item);
         if (item.isSession()) { openSessionDirectly(a, item.projectId, item.projectName, item.sessionId, item.title); return; }
         if (MapScopeRequest.openRoadmapProposal(a, item.rawItem, item.projectId, item.projectName)) return;
-        a.startActivity(SimpleFeedDetailActivity.intent(a, item));
+        Intent detail = SimpleFeedDetailActivity.intent(a, item);
+        if (a instanceof ShellActivity && ((ShellActivity) a).openRightPane("detail:" + item.uid, detail)) return;
+        a.startActivity(detail);
     }
 
     /** Optimistically marks a tapped Home feed item read (0ms) and syncs /api/needs/seen asynchronously. */
@@ -2020,6 +2022,8 @@ final class SimpleFeedPage extends ShellActivity.Page {
     static void openSessionDirectly(BaseActivity a, String projectId, String projectName,
                                     String sessionId, String title) {
         if (a == null || sessionId == null || sessionId.isEmpty()) return;
-        a.startActivity(RunActivity.intent(a, sessionId, title, projectId));
+        Intent run = RunActivity.intent(a, sessionId, title, projectId);
+        if (a instanceof ShellActivity && ((ShellActivity) a).openRightPane("session:" + sessionId, run)) return;
+        a.startActivity(run);
     }
 }

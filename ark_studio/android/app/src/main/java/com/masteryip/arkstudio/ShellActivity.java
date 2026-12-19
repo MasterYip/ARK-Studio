@@ -4,9 +4,7 @@
  */
 
 package com.masteryip.arkstudio;
-
 import com.masteryip.arkstudio.api.ArkClient;
-
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
@@ -16,15 +14,12 @@ import android.widget.FrameLayout;
 import com.masteryip.arkstudio.model.WebRoutes;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.widget.NestedScrollView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
-
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
-
 /** Signed-in Home, Execute and Settings pages share the Web mobile workspace navigation. */
 public class ShellActivity extends BaseActivity {
     public static final int TAB_HOME = 0;
@@ -32,21 +27,18 @@ public class ShellActivity extends BaseActivity {
     public static final int TAB_RUNS = 2;
     public static final int TAB_GPU = 3;
     public static final int TAB_MORE = 4;
-
     public static final int SIMPLE_TAB_FEED = 0;
     public static final int SIMPLE_TAB_MAP = 1;
     public static final int SIMPLE_TAB_REVIEW = SIMPLE_TAB_MAP;
     public static final int SIMPLE_TAB_SESSIONS = 2;
     public static final int SIMPLE_TAB_ME = 3;
-
     static final String EXTRA_TAB = "tab";
-
     private static final String EXTRA_SWITCH_PROJECT = "switch_project";
     private static final int[] EXECUTE_TABS = {R.string.nav_runs, R.string.nav_tasks,
             R.string.nav_gpu, R.string.shell_resources, R.string.web_editor};
-
     private Page[] pages = new Page[5];
     private boolean simpleMode;
+    private TabletSplitController tabletSplit;
     private boolean pendingProjectSwitcher, pendingProjectManager;
     private static final long FOREGROUND_BADGE_SYNC_MS = 15_000L;
     private static final int REQ_POST_NOTIFICATIONS = 4091;
@@ -90,23 +82,19 @@ public class ShellActivity extends BaseActivity {
             Async.main().postDelayed(this, FOREGROUND_BADGE_SYNC_MS);
         }
     };
-
     static final int CLEAR_TAB_FLAGS =
             Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP;
     static final int WORKSPACE_TAB_FLAGS =
             Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
                     | Intent.FLAG_ACTIVITY_SINGLE_TOP
                     | Intent.FLAG_ACTIVITY_NO_ANIMATION;
-
     public static Intent intent(Context c, int tab) {
         return new Intent(c, ShellActivity.class).putExtra(EXTRA_TAB, tab)
                 .addFlags(CLEAR_TAB_FLAGS);
     }
-
     static Intent workspaceTab(Context context, int tab) {
         return intent(context, tab).setFlags(WORKSPACE_TAB_FLAGS);
     }
-
     /** One native page within a workspace. */
     public abstract static class Page {
         protected final ShellActivity a;
@@ -119,7 +107,6 @@ public class ShellActivity extends BaseActivity {
         private boolean fetching;
         private int restoreScroll;
         private final Runnable ticker = this::tick;
-
         Page(ShellActivity activity) {
             a = activity;
             refresher = new SwipeRefreshLayout(a);
@@ -137,25 +124,19 @@ public class ShellActivity extends BaseActivity {
             scroll.addView(content, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
             refresher.addView(scroll);
         }
-
         View view() {
             return refresher;
         }
-
         abstract CharSequence title();
-
         /** Fetch and render; {@code user} is true for pull-to-refresh/Retry. */
         abstract void load(boolean user);
-
         // A project switch invalidates even a request already in the HTTP client.
         final <T> void fetch(Async.Work<T> work, Async.Done<T> done, Async.Failed failed) {
             fetch(work, done, failed, true);
         }
-
         final <T> void fetch(Async.Work<T> work, Async.Done<T> done, Async.Failed failed, boolean showSpinner) {
             fetch(work, done, failed, showSpinner, false);
         }
-
         final <T> void fetch(Async.Work<T> work, Async.Done<T> done, Async.Failed failed,
                              boolean showSpinner, boolean supersede) {
             if (fetching) {
@@ -336,6 +317,7 @@ public class ShellActivity extends BaseActivity {
             page.view().setVisibility(View.GONE);
             stage.addView(page.view(), new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         }
+        if (simpleMode) tabletSplit = TabletSplitController.attach(this, stage, savedInstanceState);
         updateSubtitle();
         boolean restore = savedInstanceState != null
                 && simpleMode == savedInstanceState.getBoolean("simple_mode", false)
@@ -351,6 +333,7 @@ public class ShellActivity extends BaseActivity {
         int rawTab = restore ? savedInstanceState.getInt(EXTRA_TAB, TAB_HOME)
                 : getIntent().getIntExtra(EXTRA_TAB, TAB_HOME);
         select(UiModeStore.mapTabForMode(rawTab, simpleMode));
+        if (tabletSplit != null) tabletSplit.restoreRight();
     }
 
     @Override
@@ -362,6 +345,7 @@ public class ShellActivity extends BaseActivity {
         state.putString("server", session.serverUrl);
         state.putString("project", session.projectId);
         state.putString("user", session.user);
+        if (tabletSplit != null) tabletSplit.save(state);
         for (int i = 0; i < pages.length; i++) {
             Bundle page = new Bundle();
             pages[i].saveState(page);
@@ -667,6 +651,7 @@ public class ShellActivity extends BaseActivity {
         Async.main().removeCallbacks(resumeDeferredTask);
         Async.main().removeCallbacks(badgeSyncTicker);
         resetSimplePreload();
+        if (tabletSplit != null) tabletSplit.release();
         if (pages != null) {
             for (Page page : pages) {
                 if (page != null) page.release();
@@ -923,6 +908,7 @@ public class ShellActivity extends BaseActivity {
         Page prev = (current >= 0 && current < pages.length) ? pages[current] : null;
         resetServerListBackGate();
         current = index;
+        if (tabletSplit != null) tabletSplit.onTabSelected(index);
         final int target = index;
         final Page page = pages[index];
         if (simpleMode) {
@@ -979,6 +965,13 @@ public class ShellActivity extends BaseActivity {
      * mode-aware hint; a second back within 2.5 s goes to the server list, still signed in.
      */
     private void handleShellBack() {
+        if (tabletSplit != null && tabletSplit.closeOnBack()) return;
         handleBackToServerList();
+    }
+
+    /** Opens a detail/session activity in the tablet right pane; false on phones or non-split tabs. */
+    boolean openRightPane(String key, Intent intent) {
+        if (tabletSplit == null || current != SIMPLE_TAB_FEED && current != SIMPLE_TAB_SESSIONS) return false;
+        return tabletSplit.open(key, intent);
     }
 }

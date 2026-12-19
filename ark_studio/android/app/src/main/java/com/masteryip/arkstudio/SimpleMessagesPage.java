@@ -659,7 +659,11 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                 R.drawable.ic_web_bulb,
                 a.getString(R.string.simple_msg_assistant),
                 BadgeStore.get().assistant(),
-                com.masteryip.arkstudio.ui.Async.start(a, new Intent(a, AssistantActivity.class))),
+                () -> {
+                    Intent assistant = new Intent(a, AssistantActivity.class);
+                    if (a instanceof ShellActivity && ((ShellActivity) a).openRightPane("assistant", assistant)) return;
+                    a.startActivity(assistant);
+                }),
                 Ui.lp(0, Ui.WRAP, 1f));
 
         return bar;
@@ -1232,7 +1236,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
 
         Runnable openRun = crossProject
                 ? () -> SimpleFeedPage.openSessionDirectly(a, sessProjId, sessProjName, sessionId, title)
-                : com.masteryip.arkstudio.ui.Async.start(a, RunActivity.intent(a, sessionId, title));
+                : () -> SimpleFeedPage.openSessionDirectly(a, a.session.projectId, a.session.projectName, sessionId, title);
         Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(openRun));
         ActionSheet.bindLongPress(row, () -> {
             if (crossProject) {

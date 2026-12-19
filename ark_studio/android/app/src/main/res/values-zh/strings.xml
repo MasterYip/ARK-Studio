@@ -966,4 +966,6 @@
     <string name="pdf_jump_title">跳转到指定页</string>
     <string name="pdf_jump_hint">输入页码（1–%1$d）</string>
     <string name="pdf_zoom_reset">%1$d%% · 重置</string>
+    <string name="tablet_split_placeholder">选择内容或会话</string>
+    <string name="tablet_split_placeholder_hint">左侧保留列表，右侧显示详情或会话。</string>
 </resources>

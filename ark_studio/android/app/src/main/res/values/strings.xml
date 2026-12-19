@@ -980,4 +980,6 @@
     <string name="pdf_jump_title">Go to page</string>
     <string name="pdf_jump_hint">Page number (1–%1$d)</string>
     <string name="pdf_zoom_reset">%1$d%% · Reset</string>
+    <string name="tablet_split_placeholder">Select a post or conversation</string>
+    <string name="tablet_split_placeholder_hint">The list stays on the left; the detail opens here.</string>
 </resources>
