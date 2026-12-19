@@ -142,9 +142,9 @@ func (c *reqCtx) agentWatchGet(path string, p *project.Project) (bool, error) {
 		return true, c.agentUpdates(p)
 	case path == agentMessagesPath:
 		v := c.watchViewer()
-	v.TaskSessions = func(uid string) []string { return c.app.taskBoundSessions(p.ID(), c.actor(), uid) }
-	v.MultiSession = c.app.projectHasMultiSessions(p.ID(), c.actor())
-	v.CanMentionSession = func(author, sid string) bool { return c.app.canUserSeeSession(c.ctx, p.ID(), author, sid) }
+		v.TaskSessions = func(uid string) []string { return c.app.taskBoundSessions(p.ID(), c.actor(), uid) }
+		v.MultiSession = c.app.projectHasMultiSessions(p.ID(), c.actor())
+		v.CanMentionSession = func(author, sid string) bool { return c.app.canUserSeeSession(c.ctx, p.ID(), author, sid) }
 		if err := p.Store.MarkMessagesSeen(c.ctx, v.AgentActor); err != nil {
 			return true, err
 		}

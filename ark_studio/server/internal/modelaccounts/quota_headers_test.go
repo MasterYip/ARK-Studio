@@ -283,3 +283,37 @@ func TestSummarizeQuotaHandlesIntegerPercentagesFromPyjson(t *testing.T) {
 		t.Fatalf("expected warn/24%% from int64 used_percent, got %+v", sum2)
 	}
 }
+
+// T-0740: show_remaining only with a real remaining value; WithRemainingNote
+// marks API-type rows without one and leaves other rows untouched.
+func TestQuotaSummaryShowRemainingAndNote(t *testing.T) {
+	rem := 4.0
+	cases := []struct {
+		name string
+		q    Quota
+		cool time.Time
+		want bool
+	}{
+		{"unsupported", Quota{Kind: QuotaKindUnsupported, ProbeState: ProbeStateUnsupported}, time.Time{}, false},
+		{"error no data", Quota{ProbeState: ProbeStateError, Error: "HTTP 502"}, time.Time{}, false},
+		{"bare cooldown", Quota{}, time.Now().Add(time.Hour), false},
+		{"credit", Quota{Kind: QuotaKindCredit, Credit: &CreditQuota{Remaining: &rem}}, time.Time{}, true},
+		{"window", Quota{Kind: QuotaKindWindow, Limits: pyjson.NewObject("windows", []any{pyjson.NewObject("used_percent", 30.0)})}, time.Time{}, true},
+	}
+	for _, c := range cases {
+		if got := SummarizeQuota(c.q, c.cool).ShowRemaining; got != c.want {
+			t.Fatalf("%s: show_remaining=%v want %v", c.name, got, c.want)
+		}
+	}
+	if WithRemainingNote(nil, false, time.Time{}) != nil {
+		t.Fatal("non-API row without summary must stay nil")
+	}
+	obj, _ := WithRemainingNote(nil, true, time.Time{}).(*pyjson.Object)
+	if obj == nil || obj.Value("remaining_note") != RemainingNoteNotReported || obj.Value("show_remaining") != false {
+		t.Fatalf("API row without data: %v", obj)
+	}
+	shown := SummarizeQuota(cases[3].q, time.Time{}).Public()
+	if WithRemainingNote(shown, true, time.Time{}).(*pyjson.Object).Value("remaining_note") != nil {
+		t.Fatal("API row with credit must not carry a note")
+	}
+}

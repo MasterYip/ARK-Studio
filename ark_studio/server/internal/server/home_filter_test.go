@@ -13,6 +13,7 @@ import (
 )
 
 func TestOverviewFollowsHomeFilter(t *testing.T) {
+	t.Parallel()
 	app, p := chatScopeApp(t)
 	for i := 0; i < 6; i++ {
 		if r := gpuCall(t, app, "POST", "/api/units", map[string]any{"type": "task", "title": fmt.Sprintf("t%d", i)}, nil); r.code != 200 {
@@ -75,6 +76,7 @@ func TestOverviewFollowsHomeFilter(t *testing.T) {
 }
 
 func TestOverviewReadsOldHomeFilterMap(t *testing.T) {
+	t.Parallel()
 	app, p := chatScopeApp(t)
 	for i := 0; i < 4; i++ {
 		if r := gpuCall(t, app, "POST", "/api/units", map[string]any{"type": "task", "title": fmt.Sprintf("t%d", i)}, nil); r.code != 200 {

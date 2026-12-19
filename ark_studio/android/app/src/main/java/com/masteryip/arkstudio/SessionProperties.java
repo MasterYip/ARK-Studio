@@ -151,7 +151,7 @@ final class SessionProperties {
             Async.run(a,Async.get(a.api, "/api/units/"+ArkClient.enc(task)),data -> {
                 JSONObject record=data.optJSONObject("unit");
                 if (record!=null && link.isAttachedToWindow()) link.setText(task+" · "+Labels.of(a,record.optString("status"))+"\n"+record.optString("title"));
-            },error -> { });
+            }, Async.ignoreErr());
         }
         heading(R.string.sp_progress);
         field(R.string.run_created,valueOrDash(run,"created_at"));

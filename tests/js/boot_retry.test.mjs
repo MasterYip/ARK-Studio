@@ -187,13 +187,13 @@ test("boot redirects cleanly to /login when auth expired causes 'Importing a mod
   assert.equal(env.swUpdated, 1);
 });
 
-test("boot auto-recovers up to 2 times with cache clear, SW update, and skipPreload before showing error", async () => {
-  // Attempt 1 (fresh boot): auto-reloads after 400ms, clears cache, sets skipPreload=1.
+test("boot auto-recovers up to 3 times with cache clear, SW update, and skipPreload before showing error", async () => {
+  // Attempt 1 (fresh boot): auto-reloads after 500ms, clears cache, sets skipPreload=1.
   const b1 = runBoot();
   assert.equal(b1.appendedHead.filter((e) => e.rel === "modulepreload").length, 3); // i18n-en + 2 ark-modules
   b1.windowObj.ARKBoot.fail("TypeError: Importing a module script failed.");
   await b1.flushMicrotasks();
-  await b1.runDueTimers(500);
+  await b1.runDueTimers(600);
   assert.equal(b1.reloaded, 1);
   assert.equal(b1.sessionStorage.getItem("ark.boot.retryCount"), "1");
   assert.equal(b1.sessionStorage.getItem("ark.boot.skipPreload"), "1");
@@ -216,24 +216,37 @@ test("boot auto-recovers up to 2 times with cache clear, SW update, and skipPrel
   assert.equal(b2.reloaded, 1);
   assert.equal(b2.sessionStorage.getItem("ark.boot.retryCount"), "2");
 
-  // Attempt 3 (retries exhausted within 30s): shows error & manual Retry resets counters and reloads.
+  // Attempt 3 (recovery reload): still allows 3rd backoff retry (3000ms) for a deploy restart window.
   const b3 = runBoot({
     sessionInit: {
       "ark.boot.retriedAt": String(Date.now()),
       "ark.boot.retryCount": "2",
     },
   });
-  b3.windowObj.ARKBoot.fail("TypeError: Importing a module script failed.");
+  b3.windowObj.ARKBoot.fail("Stylesheet unavailable");
   await b3.flushMicrotasks();
-  assert.equal(b3.reloaded, 0);
-  assert.equal(b3.classes.has("has-error"), true);
-  assert.equal(b3.stage.textContent, "TypeError: Importing a module script failed.");
-
-  b3.retryClick();
-  await b3.flushMicrotasks();
+  await b3.runDueTimers(3100);
   assert.equal(b3.reloaded, 1);
-  assert.equal(b3.sessionStorage.getItem("ark.boot.retryCount"), null);
-  assert.equal(b3.sessionStorage.getItem("ark.boot.skipPreload"), "1");
+  assert.equal(b3.sessionStorage.getItem("ark.boot.retryCount"), "3");
+
+  // Attempt 4 (retries exhausted within 30s): shows error & manual Retry resets counters and reloads.
+  const b4 = runBoot({
+    sessionInit: {
+      "ark.boot.retriedAt": String(Date.now()),
+      "ark.boot.retryCount": "3",
+    },
+  });
+  b4.windowObj.ARKBoot.fail("TypeError: Importing a module script failed.");
+  await b4.flushMicrotasks();
+  assert.equal(b4.reloaded, 0);
+  assert.equal(b4.classes.has("has-error"), true);
+  assert.equal(b4.stage.textContent, "TypeError: Importing a module script failed.");
+
+  b4.retryClick();
+  await b4.flushMicrotasks();
+  assert.equal(b4.reloaded, 1);
+  assert.equal(b4.sessionStorage.getItem("ark.boot.retryCount"), null);
+  assert.equal(b4.sessionStorage.getItem("ark.boot.skipPreload"), "1");
 });
 
 test("boot finish() clears retry timestamps, counters, and skipPreload flag", () => {

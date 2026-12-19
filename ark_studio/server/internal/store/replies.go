@@ -45,6 +45,9 @@ type ReplyCard struct {
 	// NoComment is true when the action was status-only (no unit_comments row).
 	Action    string
 	NoComment bool
+	// ReviewKind: what the person's Assistant accepted ("approval" |
+	// "acceptance"); "" for anything else.
+	ReviewKind string
 	// Agent: an agent's reply to To's message (agent_messages, agentconv.go):
 	// ID is the message id, ParentBody the message, Target its conversation.
 	Agent  bool

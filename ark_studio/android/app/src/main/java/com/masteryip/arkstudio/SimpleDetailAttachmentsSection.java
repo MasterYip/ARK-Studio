@@ -328,7 +328,7 @@ final class SimpleDetailAttachmentsSection {
 
             FrameLayout thumbBox = new FrameLayout(host);
             thumbBox.setClipToOutline(true);
-            if (info.isImage && !"SVG".equals(info.ext)) {
+            if (info.isImage) {
                 thumbBox.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(host), 0, host, 6));
                 ImageView thumb = new ImageView(host);
                 thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -414,7 +414,9 @@ final class SimpleDetailAttachmentsSection {
                             host, info.absUrl, info.displayTitle,
                             info.isImage ? "image" : "video", projScope));
                 } else {
-                    MediaDownload.openWith(host, info.absUrl, info.downloadCaption, info.resolvedKind, projScope);
+                    FeedReadStateResolver.openNonMediaAttachment(
+                            host, info.absUrl, info.displayTitle, info.downloadCaption,
+                            info.resolvedKind, info.ext, projScope);
                 }
             };
 

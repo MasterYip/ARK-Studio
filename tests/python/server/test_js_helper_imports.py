@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Shared UI helpers that a web module calls must be imported or defined there.
 
 Regression: app.js called openModal() without importing it, so the Export

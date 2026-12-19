@@ -108,16 +108,18 @@ test("Needs you's requests go through the view's project (apiFor) and run per pr
 test("My Board shows each project's Needs you as Home does", async () => {
   const board = await read("js/board-ui.js");
   const global = board.slice(board.indexOf("export function globalBoard"), board.indexOf("// ------------------------------------------------------------- entry points"));
-  assert.match(global, /homeCenterPanel\(p, \{\}\)/);
+  assert.match(global, /homeCenterPanel\(p, \{\s*onlyUnread\s*\}\)/);
   assert.match(global, /api: projectApi\(id\)/);
   assert.match(global, /ark\.globalBoardFold:/);
-  assert.doesNotMatch(global, /messageCard\(/);
+  const slotFn = global.slice(global.indexOf("function projectSlot"));
+  assert.match(slotFn, /homeCenterPanel\(p, \{\s*onlyUnread\s*\}\)/);
+  assert.doesNotMatch(slotFn, /messageCard\(/);
   const home = await read("js/home-center.js");
   assert.match(home, /hcProject: panelKey/);
   assert.match(home, /const panels = new Map\(\)/);
   // Home's change listener leaves other views' panels alone.
   const overview = await read("js/views/overview.js");
-  assert.match(overview, /document\.querySelector\("\.ov-grid > \.needs-panel"\)/);
+  assert.match(overview, /document\.querySelector\("\.ov-grid > \.needs-panel, \.sf-body > \.needs-panel"\)/);
   assert.match(overview, /if \(!panel \|\| !ctx \|\| ctx\.base\) return;/);
 });
 
@@ -199,12 +201,72 @@ test("History sorts by user action time (outcome_at, reply time, epoch ms across
 test("History view reads both lists and labels every state", async () => {
   const src = await read("js/views/review.js");
   assert.match(src, /api\.needsHistory\(\)\.catch\(/);
-  assert.match(src, /mergeHistory\(units, notices\?\.items \|\| \[\]\)/);
+  assert.match(src, /mergeHistory\(units, notices\?\.items \|\| \[\], notices\?\.review_groups \|\| \[\]\)/);
+  assert.match(src, /sort:\s*"outcome"/);
   assert.match(src, /kindChip\(k, counts, kind,/);
+  const feedHist = await read("js/feed/feed-history-view.js");
+  assert.match(feedHist, /sort:\s*"outcome"/);
+  assert.match(feedHist, /noticeRes\?\.review_groups/);
+  assert.match(feedHist, /invalidate,/);
+  const simpleHome = await read("js/views/simple-home.js");
+  assert.match(simpleHome, /historyPanel\.invalidate\(\)/);
   for (const file of ["js/i18n-zh.js", "js/i18n-en.js"]) {
     const text = await read(file);
-    for (const state of ["answered", "resolved", "done", "read", "cleared"]) assert.match(text, new RegExp(`"review\.hstate\.${state}"`));
+    for (const state of ["answered", "resolved", "done", "read", "cleared", "partial"]) assert.match(text, new RegExp(`"review\.hstate\.${state}"`));
+    for (const key of ["history.kind.review_group", "history.outcome.partial", "history.group_members_count", "history.group_more_members", "history.group_collapse_members"]) {
+      assert.ok(text.includes(`"${key}"`), `${file} missing ${key}`);
+    }
   }
+});
+
+test("History merges review groups, folds same-decision members, and keeps later standalone reviews & decisions (T-0703)", async () => {
+  const { historyFromReviewGroup, mergeHistory: mergeHistoryWithGroups } = await import("../../ark_studio/web/js/history-model.js");
+  const rg = historyFromReviewGroup({
+    key: "rg:RG-202:99",
+    id: "RG-202",
+    title: "Delivery acceptance",
+    review_kind: "acceptance",
+    state: "accepted",
+    action_at: "2026-12-15T06:05:05+00:00",
+    members: [
+      { uid: "T-0694", title: "Adapter", outcome: "accepted" },
+      { uid: "F-0206", title: "Report", outcome: "accepted" },
+    ],
+    lines: ["GPU"],
+  });
+  assert.equal(rg.kind, "review");
+  assert.equal(rg.sub, "review_group");
+  assert.equal(rg.reviewGroupId, "RG-202");
+  assert.equal(rg.members.length, 2);
+
+  const merged = mergeHistoryWithGroups(
+    [
+      // Same timestamp as RG-202 -> folded into RG-202 card
+      { uid: "T-0694", type: "task", title: "Adapter", tags: ["needs:accepted"], outcome_at: "2026-12-15T06:05:05+00:00" },
+      // Later standalone review -> NOT folded
+      { uid: "F-0206", type: "artifact", title: "Report", tags: ["needs:accepted"], outcome_at: "2026-12-15T07:00:00+00:00" },
+      // Decision unit at same timestamp -> NEVER folded
+      { uid: "D-0536", type: "decision", title: "Choice", tags: ["needs:decided"], outcome_at: "2026-12-15T06:05:05+00:00" },
+    ],
+    [],
+    [
+      {
+        key: "rg:RG-202:99",
+        id: "RG-202",
+        title: "Delivery acceptance",
+        review_kind: "acceptance",
+        state: "accepted",
+        action_at: "2026-12-15T06:05:05+00:00",
+        members: [
+          { uid: "T-0694", outcome: "accepted" },
+          { uid: "F-0206", outcome: "accepted" },
+          { uid: "D-0536", outcome: "accepted" },
+        ],
+      },
+    ],
+  );
+  assert.deepEqual(merged.map((e) => e.key), ["u:F-0206", "u:D-0536", "rg:RG-202:99"]);
+  assert.equal(merged.find((e) => e.key === "rg:RG-202:99").members[0].title, "Adapter");
 });
 
 // ------------------------------------------------------------ Bulk read

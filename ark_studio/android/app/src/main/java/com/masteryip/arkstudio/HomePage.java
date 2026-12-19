@@ -88,7 +88,13 @@ final class HomePage extends ShellActivity.Page {
         return fields.toString();
     }
 
+    @Override void hide() {
+        com.masteryip.arkstudio.model.AssistantNoticesModel.clearAll();
+        super.hide();
+    }
+
     @Override void invalidate() {
+        com.masteryip.arkstudio.model.AssistantNoticesModel.clearAll();
         super.invalidate();
         previous = null;
         inboxList = null;
@@ -99,6 +105,7 @@ final class HomePage extends ShellActivity.Page {
     }
 
     @Override void load(boolean user) {
+        if (user) com.masteryip.arkstudio.model.AssistantNoticesModel.clearAll();
         if (pendingFull != null) {
             if (!user) return;
             pendingFull = null;
@@ -388,7 +395,7 @@ final class HomePage extends ShellActivity.Page {
         if (a.getResources().getConfiguration().screenWidthDp > 760 && !a.session.isReadOnly()) {
             LinearLayout actions = Ui.row(a);
             addHeroAction(actions, R.string.home_edit_project, () -> editProject(name, description));
-            addHeroAction(actions, R.string.rs_capture, () -> WorkspaceForms.create(a, "idea", a::refreshNow));
+            addHeroAction(actions, R.string.rs_capture, () -> WorkspaceForms.create(a, "idea", Links.refreshRun(a)));
             card.addView(actions);
         }
         frame.addView(card);
@@ -423,7 +430,7 @@ final class HomePage extends ShellActivity.Page {
                 + Fmt.ago(a, item.optString("at")))));
         String uid = ReviewUi.str(item, "unit_uid");
         if (!uid.isEmpty()) {
-            Ui.clickable(row, v -> ReviewUi.openUnit(a, uid, item.optString("unit_type")));
+            Ui.clickable(row, ReviewUi.openUnitClick(a, uid, item.optString("unit_type")));
             try {
                 JSONObject unitStub = new JSONObject()
                         .put("uid", uid)

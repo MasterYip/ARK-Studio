@@ -62,23 +62,37 @@ public class FeedAutoSyncPolicyTest {
     }
 
     @Test
-    public void resubmittedSameReviewGroupDetectedByRoundAndAutoAppliesOnResume() throws Exception {
+    public void resubmittedSameReviewGroupPreservesMidScrollOnResumeAndAutoAppliesAtTop() throws Exception {
         SimpleFeedModel.FeedItem round1 = makeGroup("RG-12", 1, "2026-12-11T04:00:00Z", false);
         SimpleFeedModel.FeedItem round2 = makeGroup("RG-12", 2, "2026-12-11T05:20:00Z", true);
         List<SimpleFeedModel.FeedItem> cur = Collections.singletonList(round1);
         List<SimpleFeedModel.FeedItem> fresh = Collections.singletonList(round2);
         Map<String, String> fps = FeedAutoSyncPolicy.snapshotFingerprints(cur);
 
-        FeedAutoSyncPolicy.Decision onResume = FeedAutoSyncPolicy.evaluate(
+        FeedAutoSyncPolicy.Decision onResumeMidScroll = FeedAutoSyncPolicy.evaluate(
                 fps, cur, fresh, 0, 300, 48, true, false);
-        assertEquals(1, onResume.newOrUpdatedCount);
-        assertTrue(onResume.autoApply);
-        assertFalse(onResume.showNewItemsBanner);
+        assertEquals(1, onResumeMidScroll.newOrUpdatedCount);
+        assertFalse(onResumeMidScroll.autoApply);
+        assertTrue(onResumeMidScroll.showNewItemsBanner);
+
+        FeedAutoSyncPolicy.Decision onResumeAtTop = FeedAutoSyncPolicy.evaluate(
+                fps, cur, fresh, 0, 0, 48, true, false);
+        assertEquals(1, onResumeAtTop.newOrUpdatedCount);
+        assertTrue(onResumeAtTop.autoApply);
+        assertFalse(onResumeAtTop.showNewItemsBanner);
 
         FeedAutoSyncPolicy.Decision whileSearching = FeedAutoSyncPolicy.evaluate(
                 fps, cur, fresh, 0, 0, 48, true, true);
         assertFalse(whileSearching.autoApply);
         assertFalse(whileSearching.showNewItemsBanner);
+    }
+
+    @Test
+    public void preserveRenderTargetMaintainsLazyLoadedDepthOnPreserveScrollRepaint() {
+        assertEquals(12, FeedAutoSyncPolicy.preserveRenderTarget(36, 12, 100, false));
+        assertEquals(36, FeedAutoSyncPolicy.preserveRenderTarget(36, 12, 100, true));
+        assertEquals(12, FeedAutoSyncPolicy.preserveRenderTarget(5, 12, 100, true));
+        assertEquals(100, FeedAutoSyncPolicy.preserveRenderTarget(140, 12, 100, true));
     }
 
     @Test

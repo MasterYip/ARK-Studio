@@ -11,10 +11,10 @@
 //
 // Copies: ark_studio/desktop/package.json, ark_studio/desktop/src-tauri/Cargo.toml,
 // ark_studio/desktop/src-tauri/tauri.conf.json, ark_studio/server/cmd/ark-server/release.go
-// (Settings > About on server pages), and the frozen Python server's
-// ark_studio/python/pyproject.toml and arkstudio/__init__.py when that folder is
-// present (it is not in the public export). ark-server gets it at build time:
-// go build -ldflags "-X main.version=<VERSION>".
+// (Settings > About on server pages), ark_studio/android/app/build.gradle (versionName),
+// and the frozen Python server's ark_studio/python/pyproject.toml and
+// arkstudio/__init__.py when that folder is present (it is not in the public export).
+// ark-server gets it at build time: go build -ldflags "-X main.version=<VERSION>".
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +30,7 @@ export const TARGETS = [
   ["ark_studio/desktop/src-tauri/Cargo.toml", /^version = "([^"]*)"/m, (v) => `version = "${v}"`],
   ["ark_studio/desktop/src-tauri/tauri.conf.json", /^ {2}"version": "([^"]*)"/m, (v) => `  "version": "${v}"`],
   ["ark_studio/server/cmd/ark-server/release.go", /^const release = "([^"]*)"/m, (v) => `const release = "${v}"`],
+  ["ark_studio/android/app/build.gradle", /^ {8}versionName '([^']*)'/m, (v) => `        versionName '${v}'`],
 ];
 
 export function readVersion(base = root) {

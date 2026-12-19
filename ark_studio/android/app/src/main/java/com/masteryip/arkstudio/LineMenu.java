@@ -152,10 +152,7 @@ public final class LineMenu {
                                     .withLabel(a.getString(R.string.cm_copy_line_name))
                                     .withSubtitle(name)
                                     .withAction(
-                                            () -> {
-                                                ActionSheet.copyToClipboard(a, "Line", name);
-                                                a.toast(a.getString(R.string.cm_copied, name));
-                                            }));
+                                            ActionSheet.copyAction(a, "Line", name, a.getString(R.string.cm_copied, name))));
                     break;
                 case ID_COPY_TAG:
                     hydrated.add(
@@ -163,10 +160,7 @@ public final class LineMenu {
                                     .withLabel(a.getString(R.string.cm_copy_branch_tag))
                                     .withSubtitle(fullTag)
                                     .withAction(
-                                            () -> {
-                                                ActionSheet.copyToClipboard(a, "Tag", fullTag);
-                                                a.toast(a.getString(R.string.cm_copied, fullTag));
-                                            }));
+                                            ActionSheet.copyAction(a, "Tag", fullTag, a.getString(R.string.cm_copied, fullTag))));
                     break;
                 case ID_RENAME:
                     hydrated.add(

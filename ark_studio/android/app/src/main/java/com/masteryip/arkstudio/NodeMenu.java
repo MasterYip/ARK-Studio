@@ -231,7 +231,8 @@ public final class NodeMenu {
             Runnable onOpen,
             Runnable onChanged) {
         if (a == null || view == null || item == null) return;
-        ActionSheet.bindLongPress(view, () -> showForFeedItem(a, item, onOpen, onChanged));
+        ActionSheet.bindLongPress(view, () -> showForFeedItem(
+                a, FeedReadStateResolver.liveItemForView(view, item), onOpen, onChanged));
     }
 
     /**
@@ -270,9 +271,11 @@ public final class NodeMenu {
             }
             return;
         }
+        boolean liveUnread = FeedReadStateResolver.resolveEffectiveUnread(a.session, item);
         if (item.isReviewGroup()) {
             JSONObject rg = buildUnitJsonFromFeedItem(item);
             try {
+                rg.put("new", liveUnread);
                 if (!item.reviewGroupId.isEmpty()) {
                     rg.put("id", item.reviewGroupId);
                     rg.put("uid", item.reviewGroupId);
@@ -282,16 +285,19 @@ public final class NodeMenu {
             return;
         }
         if (item.isAutoGroup()) {
-            showForAutoGroup(a, item, onOpen, refresh);
+            showForAutoGroup(a, item, liveUnread, onOpen, refresh);
             return;
         }
+        if (com.masteryip.arkstudio.model.AssistantNoticesModel.isByAssistant(item)) { AssistantNoticesUi.showContextMenu(a, item, onOpen, refresh); return; }
         JSONObject unit = buildUnitJsonFromFeedItem(item);
+        try { unit.put("new", liveUnread); } catch (org.json.JSONException ignored) {}
         showForProject(a, item.projectId, item.projectName, unit, true, onOpen, AutoApprovalDialogs.feedMenuItems(a, item, refresh), refresh);
     }
 
     private static void showForAutoGroup(
             BaseActivity a,
             SimpleFeedModel.FeedItem item,
+            boolean liveUnread,
             Runnable onOpen,
             Runnable refresh) {
         if (a == null || item == null) return;
@@ -310,7 +316,7 @@ public final class NodeMenu {
                     R.drawable.ic_web_overview, 1, onOpen));
         }
         if (!"read_only".equals(a.session.permission)) {
-            final boolean unread = item.unread;
+            final boolean unread = liveUnread;
             final List<String> seenKeys = SimpleFeedCache.collectSeenKeys(item);
             if (!seenKeys.isEmpty()) {
                 sheet.add(ActionSheet.Item.of(
@@ -351,10 +357,8 @@ public final class NodeMenu {
         if (!item.groupMemberUids.isEmpty()) {
             String joined = android.text.TextUtils.join(", ", item.groupMemberUids);
             sheet.add(ActionSheet.Item.of("copy_uid", a.getString(R.string.ni_copy),
-                    R.drawable.ic_web_copy, 3, () -> {
-                        ActionSheet.copyToClipboard(a, "UIDs", joined);
-                        a.toast(a.getString(R.string.ni_copied_uid, count + " items"));
-                    }));
+                    R.drawable.ic_web_copy, 3,
+                    ActionSheet.copyAction(a, "UIDs", joined, a.getString(R.string.ni_copied_uid, count + " items"))));
         }
         sheet.show();
     }
@@ -432,7 +436,7 @@ public final class NodeMenu {
                 ? (isSameProject(a, projectId) && a.session != null ? a.session.projectName : targetProjId)
                 : projectName.trim();
         final boolean sameProject = isSameProject(a, targetProjId);
-        final Runnable done = onChanged != null ? onChanged : a::reload;
+        final Runnable done = onChanged != null ? onChanged : Links.reloadRun(a);
 
         boolean readOnly = a.session.isReadOnly();
         boolean canToggleUnread = !"read_only".equals(a.session.permission);
@@ -592,10 +596,7 @@ public final class NodeMenu {
                             spec.withIcon(R.drawable.ic_web_copy)
                                     .withLabel(a.getString(R.string.ni_copy))
                                     .withAction(
-                                            () -> {
-                                                ActionSheet.copyToClipboard(a, "UID", uid);
-                                                a.toast(a.getString(R.string.ni_copied_uid, uid));
-                                            }));
+                                            ActionSheet.copyAction(a, "UID", uid, a.getString(R.string.ni_copied_uid, uid))));
                     if (!title.isEmpty() && !title.equals(uid)) {
                         final String copyTitle = title;
                         hydrated.add(
@@ -604,10 +605,7 @@ public final class NodeMenu {
                                         a.getString(R.string.cm_copy_title),
                                         R.drawable.ic_web_copy,
                                         3,
-                                        () -> {
-                                            ActionSheet.copyToClipboard(a, "Title", copyTitle);
-                                            a.toast(a.getString(R.string.cm_copied_plain));
-                                        }));
+                                        ActionSheet.copyAction(a, "Title", copyTitle, a.getString(R.string.cm_copied_plain))));
                     }
                     break;
                 case ID_TRASH:
@@ -753,7 +751,7 @@ public final class NodeMenu {
         if (seenKey.isEmpty()) seenKey = "rg:" + id;
         final String targetKey = seenKey;
         final boolean sameProject = isSameProject(a, projectId);
-        final Runnable done = onChanged != null ? onChanged : a::reload;
+        final Runnable done = onChanged != null ? onChanged : Links.reloadRun(a);
 
         List<ActionSheet.Item> specs = buildReviewGroupItems(group, canToggleUnread);
         List<ActionSheet.Item> hydrated = new ArrayList<>(specs.size());
@@ -789,10 +787,7 @@ public final class NodeMenu {
                             spec.withIcon(R.drawable.ic_web_copy)
                                     .withLabel(a.getString(R.string.cm_copy_group_id))
                                     .withAction(
-                                            () -> {
-                                                ActionSheet.copyToClipboard(a, "Review Group", id);
-                                                a.toast(a.getString(R.string.cm_copied, id));
-                                            }));
+                                            ActionSheet.copyAction(a, "Review Group", id, a.getString(R.string.cm_copied, id))));
                     if (!title.isEmpty() && !title.equals(id)) {
                         final String copyTitle = title;
                         hydrated.add(
@@ -801,10 +796,7 @@ public final class NodeMenu {
                                         a.getString(R.string.cm_copy_title),
                                         R.drawable.ic_web_copy,
                                         2,
-                                        () -> {
-                                            ActionSheet.copyToClipboard(a, "Title", copyTitle);
-                                            a.toast(a.getString(R.string.cm_copied_plain));
-                                        }));
+                                        ActionSheet.copyAction(a, "Title", copyTitle, a.getString(R.string.cm_copied_plain))));
                     }
                     break;
                 default:
@@ -896,27 +888,21 @@ public final class NodeMenu {
                                                                     : projectId,
                                                             onChanged != null
                                                                     ? onChanged
-                                                                    : a::reload)));
+                                                                    : Links.reloadRun(a))));
                     break;
                 case ID_COPY_UID:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_copy)
                                     .withLabel(a.getString(R.string.ni_copy))
                                     .withAction(
-                                            () -> {
-                                                ActionSheet.copyToClipboard(a, "UID", uid);
-                                                a.toast(a.getString(R.string.ni_copied_uid, uid));
-                                            }));
+                                            ActionSheet.copyAction(a, "UID", uid, a.getString(R.string.ni_copied_uid, uid))));
                     break;
                 case ID_COPY_TITLE:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_copy)
                                     .withLabel(a.getString(R.string.cm_copy_title))
                                     .withAction(
-                                            () -> {
-                                                ActionSheet.copyToClipboard(a, "Title", title);
-                                                a.toast(a.getString(R.string.cm_copied_plain));
-                                            }));
+                                            ActionSheet.copyAction(a, "Title", title, a.getString(R.string.cm_copied_plain))));
                     break;
                 default:
                     hydrated.add(spec);

@@ -1,14 +1,17 @@
 # Skills and protocol layer
 
 ARK ships an internal, dependency-free skills layer. Setup binds a project to
-its environment; the other three were previously external vendor skills:
+its environment, `auto-research` runs bounded scientific loops on top of `rrsi`,
+and the other three were previously external vendor skills:
 
 | Skill | Purpose | Status |
 |---|---|---|
 | `setup` | first-run binding to repositories, task spaces, compute, commands and authority; human-confirmed | ARK-native, adapted from the agent-team setup gate |
 | `agent-team` | bounded task planning, execution shape, context budgets, gates, independent verification | adapted into ARK task units (interface v2) |
 | `rrsi` | regularized harness improvement: budget, history, cost rule, leakage screen | adapted core algorithm |
+| `auto-research` | object-level scientific loop: higher/lower-is-better RRSI selection, readonly-path redlines, compute budgets and `ark-metrics` | ARK-native (built on `rrsi` kernel) |
 | `design` | theme-first academic design, asset rules, artifact verification | adapted schema + verification |
+| `repo-maintenance` | TDD discipline, 4-step root-cause debugging, multi-perspective diff review, and deterministic preflight-report validation | ARK-native + MIT / Apache-2.0 adapted principles |
 
 The code lives in `ark_studio/server/internal/skillkit/` (templates, render, validate) and
 `ark_studio/server/internal/skillbrief/`; the discoverable catalog is built from it.
@@ -125,6 +128,8 @@ Read endpoints are available to the Settings UI. Agent-token holders also get
 | POST | `/api/skills/rrsi/round` | apply RRSI selection to a round |
 | POST | `/api/skills/rrsi/history` | stall/exploration/prune snapshot |
 | POST | `/api/skills/rrsi/leakage` | leakage scan of a diff |
+| POST | `/api/skills/auto-research/decide` | evaluate a round (Keep / Discard / Escalate) with redlines and budgets |
+| POST | `/api/skills/repo-maintenance/validate` | validate a preflight report or maintenance checklist (also `/api/agent/v1/skills/repo-maintenance/validate`) |
 | POST | `/api/skills/design/verify` | verify an artifact inside the project |
 | POST | `/api/skills/design/asset` | validate a project-relative asset path |
 
@@ -286,6 +291,49 @@ The domain descriptor is the dependency-light part of the vendor's
 `domains/<name>/adapter.py`: it names the evolvable harness path, the
 `evolve`/`heldout`/`smoke` task splits, the metric and non-compensatory guards.
 Validate it with `POST /api/skills/rrsi/validate` and `kind: "domain"`.
+
+## Auto-Research contract
+
+`auto-research` builds an object-level scientific optimization loop on top of
+the `rrsi` kernel, ARK's distributed GPU queue and Git worktrees:
+
+- **Four contract elements** (`experiment_spec.json`, validated via
+  `POST /api/skills/auto-research/validate` with `kind: "spec"`): metric and
+  direction (`higher_is_better` or `lower_is_better`), read-only `eval_command`,
+  hard safety redlines (`readonly_paths` disjoint from `editable_paths`), and
+  hard budgets (`max_rounds`, `max_gpu_hours`, `max_tokens`).
+- **One-step round decision**: `POST /api/skills/auto-research/decide` (and
+  `/api/agent/v1/skills/auto-research/decide`) returns `verdict`
+  (`keep` / `discard` / `escalate`), `next_action`, and `escalate_human`.
+- **Server-managed loop controls**: `/api/units/{uid}/auto-research` (and
+  `/api/agent/v1/units/{uid}/auto-research`) expose start/configure, `rounds`,
+  `pause`, `resume`, `stop`, `screen`, `advance` and `rollback`.
+- **Verified metrics**: record each round in a fenced `ark-metrics` JSON block
+  with its `gpu_job_id` and artifact path so `claimcheck` verifies outcomes
+  deterministically.
+
+Templates: `program.md`, `experiment_spec.json`.
+
+## Repo-Maintenance contract
+
+`repo-maintenance` encodes ARK's four-stage repository engineering discipline
+(pre-change baseline & TDD -> cheapest-first incremental gates -> four-step
+root-cause debugging -> verification-before-completion & branch finish):
+
+- **Deterministic preflight validation**: `POST /api/skills/repo-maintenance/validate`
+  and `POST /api/agent/v1/skills/repo-maintenance/validate` (plus MCP tool
+  `ark_repo_maintenance_validate`) verify that a report carries a valid 7-40
+  char hex `head_sha`, non-empty `branch`, `exit_code == 0`, executed commands
+  for every passed gate, zero silent-skipped mandatory gates, and
+  domain-matched gate coverage for `changed_paths`.
+- **Claimcheck integration**: embed a fenced `ark-preflight` JSON block in a
+  delivery artifact or review report so `claimcheck` deterministically verifies
+  `head_sha`, `exit_code == 0`, and non-zero passed gates.
+- **Reference guides**: `SKILL.md` (with `agentskills` YAML frontmatter),
+  `tdd-and-debugging.md`, and `preflight-and-review.md`.
+
+Templates: `preflight_report.md`, `bug_triage_report.md`,
+`maintenance_checklist.json`.
 
 ## Design contract
 

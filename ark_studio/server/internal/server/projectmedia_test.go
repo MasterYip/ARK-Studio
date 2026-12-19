@@ -15,6 +15,7 @@ import (
 const dotPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
 func TestProjectMediaPermissions(t *testing.T) {
+	t.Parallel()
 	app, teamID, _ := peopleApp(t) // ana: read on Team
 	owner := asIn(app, "owner", teamID)
 	ana := asIn(app, "ana", teamID)
@@ -44,6 +45,7 @@ func TestProjectMediaPermissions(t *testing.T) {
 }
 
 func TestProjectMediaLimits(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "Limits", "")
 	big := base64.StdEncoding.EncodeToString(make([]byte, 12*1024*1024+1))
@@ -73,6 +75,7 @@ func TestProjectMediaLimits(t *testing.T) {
 }
 
 func TestAttachmentsInUpdatesAndMessages(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "Attach", "")
 	created := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/units",

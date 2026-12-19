@@ -120,6 +120,23 @@ test("createClaimChecksCompact renders concise status pill and toggles detail on
   assert.equal(errW.detail.hidden, true);
 });
 
+test("createClaimChecksCompact caps expanded rows and shows the remaining count", () => {
+  const items = Array.from({ length: 10 }, (_, i) => ({
+    kind: "file_path", severity: "warning", target: `/tmp/missing-${i}`, message: "Local file path does not exist",
+  }));
+  const w = createClaimChecksCompact({
+    ok: false,
+    summary: { total: 26, passed: 16, errors: 0, warnings: 10, info: 0 },
+    items,
+  }, { compact: true });
+  assert.equal(w.pill.dataset.claimChecks, "warn");
+  assert.match(w.pill.textContent, /10/);
+  assert.equal(w.detail.hidden, true);
+  const rows = w.detail.children[1].children;
+  assert.equal(rows.length, 6);
+  assert.match(rows[5].textContent, /\+5/);
+});
+
 test("parseBoardFeed propagates claim_checks from board and needsLookup", () => {
   const cc = { ok: false, summary: { total: 2, passed: 1, errors: 1, warnings: 0 }, items: [] };
   const items = parseBoardFeed({

@@ -163,4 +163,10 @@ public class GraphModelTest {
         assertEquals(1, s.boxes.size());
         assertTrue(s.byUid.containsKey("T-522"));
     }
+
+    @Test
+    public void mapsRoadmapWebLayoutToNativeMode() {
+        assertEquals(GraphModel.Mode.ROADMAP, GraphModel.fromWebLayout("roadmap"));
+        assertEquals(null, GraphModel.webLayout(GraphModel.Mode.ROADMAP));
+    }
 }

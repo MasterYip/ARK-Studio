@@ -1,0 +1,235 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+/*
+ * ARK Style System — 6 Curated Light + Dark Presets (T-0723, D-0562)
+ * Presets: ark-classic, linear-precision, soft-glass, editorial-paper,
+ * terminal-mono, nordic-minimal.
+ *
+ * WebKitGTK performance guard: backdrop-filter blur is strictly scoped to
+ * soft-glass with [data-surface-blur="on"], excluded on WebKitGTK
+ * (data-root-overscroll="auto") and prefers-reduced-transparency, and never
+ * applied to full-screen scrolling canvases or graphs.
+ */
+
+/* ------------------------------------------------------ 1. Linear Precision */
+:root[data-style-preset="linear-precision"] {
+  --glass-highlight: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+:root[data-style-preset="linear-precision"] .topbar {
+  letter-spacing: -0.015em;
+  border-bottom: 1px solid var(--line);
+}
+:root[data-style-preset="linear-precision"] .page-title,
+:root[data-style-preset="linear-precision"] .settings-title,
+:root[data-style-preset="linear-precision"] .sf-card-title {
+  letter-spacing: -0.025em;
+  font-weight: var(--fw-semibold);
+}
+:root[data-style-preset="linear-precision"] .panel,
+:root[data-style-preset="linear-precision"] .settings-panel,
+:root[data-style-preset="linear-precision"] .sf-card,
+:root[data-style-preset="linear-precision"] .unit-card,
+:root[data-style-preset="linear-precision"] .project-card {
+  border-color: var(--line);
+  box-shadow: var(--shadow-xs);
+}
+:root[data-style-preset="linear-precision"] .sf-card:hover,
+:root[data-style-preset="linear-precision"] .project-card:hover {
+  border-color: var(--accent-border);
+}
+:root[data-style-preset="linear-precision"] .tab.active,
+:root[data-style-preset="linear-precision"] .primary-btn,
+:root[data-style-preset="linear-precision"] .btn.primary {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 18%, transparent), var(--shadow-xs);
+}
+:root[data-style-preset="linear-precision"] .wb-activity {
+  border-right: 1px solid var(--line);
+}
+
+/* --------------------------------------------------- 2. Soft Glass / Frosted */
+:root[data-style-preset="soft-glass"] {
+  --glass-highlight: rgba(255, 255, 255, .45);
+}
+:root[data-theme="dark"][data-style-preset="soft-glass"] {
+  --glass-highlight: rgba(255, 255, 255, .1);
+}
+:root[data-style-preset="soft-glass"] body {
+  background-image:
+    radial-gradient(ellipse 70% 45% at 14% -10%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 65%),
+    radial-gradient(ellipse 60% 40% at 88% 8%, color-mix(in srgb, var(--accent-2) 9%, transparent), transparent 60%);
+  background-attachment: fixed;
+}
+:root[data-style-preset="soft-glass"] .panel,
+:root[data-style-preset="soft-glass"] .settings-panel,
+:root[data-style-preset="soft-glass"] .sf-card,
+:root[data-style-preset="soft-glass"] .unit-card,
+:root[data-style-preset="soft-glass"] .project-card,
+:root[data-style-preset="soft-glass"] .modal,
+:root[data-style-preset="soft-glass"] .popover {
+  background: color-mix(in srgb, var(--card) 88%, var(--bg));
+  border-color: color-mix(in srgb, var(--line) 80%, var(--glass-highlight));
+  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--glass-highlight);
+}
+:root[data-style-preset="soft-glass"] .topbar {
+  background: color-mix(in srgb, var(--card) 86%, var(--bg));
+  border-bottom-color: color-mix(in srgb, var(--line) 80%, transparent);
+}
+:root[data-style-preset="soft-glass"] .mobile-tabbar {
+  background: color-mix(in srgb, var(--card) 90%, var(--bg));
+}
+
+/* True frosted backdrop blur: strictly soft-glass + blur on + non-WebKitGTK */
+:root:not([data-root-overscroll="auto"])[data-style-preset="soft-glass"][data-surface-blur="on"] .panel,
+:root:not([data-root-overscroll="auto"])[data-style-preset="soft-glass"][data-surface-blur="on"] .settings-panel,
+:root:not([data-root-overscroll="auto"])[data-style-preset="soft-glass"][data-surface-blur="on"] .sf-card,
+:root:not([data-root-overscroll="auto"])[data-style-preset="soft-glass"][data-surface-blur="on"] .modal,
+:root:not([data-root-overscroll="auto"])[data-style-preset="soft-glass"][data-surface-blur="on"] .popover,
+:root:not([data-root-overscroll="auto"])[data-style-preset="soft-glass"][data-surface-blur="on"] .ctx-menu {
+  background: color-mix(in srgb, var(--card) 78%, transparent);
+  backdrop-filter: blur(var(--surface-blur, 14px));
+  -webkit-backdrop-filter: blur(var(--surface-blur, 14px));
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-style-preset="soft-glass"][data-surface-blur="on"] .panel,
+  :root[data-style-preset="soft-glass"][data-surface-blur="on"] .settings-panel,
+  :root[data-style-preset="soft-glass"][data-surface-blur="on"] .sf-card,
+  :root[data-style-preset="soft-glass"][data-surface-blur="on"] .modal,
+  :root[data-style-preset="soft-glass"][data-surface-blur="on"] .popover,
+  :root[data-style-preset="soft-glass"][data-surface-blur="on"] .ctx-menu {
+    background: var(--card);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+/* -------------------------------------------- 3. Editorial Paper / Warm Ink */
+:root[data-style-preset="editorial-paper"] {
+  --lh-relaxed: 1.62;
+  --lh-normal: 1.5;
+}
+:root[data-style-preset="editorial-paper"] .page-title,
+:root[data-style-preset="editorial-paper"] .settings-title,
+:root[data-style-preset="editorial-paper"] .sf-card-title,
+:root[data-style-preset="editorial-paper"] .home-hero-title,
+:root[data-style-preset="editorial-paper"] .panel-head h3,
+:root[data-style-preset="editorial-paper"] .md h1,
+:root[data-style-preset="editorial-paper"] .md h2,
+:root[data-style-preset="editorial-paper"] .md h3 {
+  font-family: var(--font-display, var(--font-serif));
+  letter-spacing: -0.015em;
+}
+:root[data-style-preset="editorial-paper"] .panel-head h3 {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: var(--fs-heading);
+  color: var(--ink);
+}
+:root[data-style-preset="editorial-paper"] .panel,
+:root[data-style-preset="editorial-paper"] .settings-panel,
+:root[data-style-preset="editorial-paper"] .sf-card {
+  background: var(--card);
+  border-color: var(--line);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 6%, transparent);
+}
+:root[data-style-preset="editorial-paper"] .sf-card {
+  border-left: 3px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+}
+:root[data-style-preset="editorial-paper"] .topbar {
+  border-bottom: 1px solid var(--line);
+}
+
+/* ------------------------------------------- 4. Terminal / Brutalist Mono */
+:root[data-style-preset="terminal-mono"] .topbar,
+:root[data-style-preset="terminal-mono"] .tab,
+:root[data-style-preset="terminal-mono"] .subtab,
+:root[data-style-preset="terminal-mono"] .btn,
+:root[data-style-preset="terminal-mono"] .primary-btn,
+:root[data-style-preset="terminal-mono"] .ghost-btn,
+:root[data-style-preset="terminal-mono"] .pill,
+:root[data-style-preset="terminal-mono"] .chip,
+:root[data-style-preset="terminal-mono"] .page-title,
+:root[data-style-preset="terminal-mono"] .settings-title,
+:root[data-style-preset="terminal-mono"] .panel-head h3,
+:root[data-style-preset="terminal-mono"] .sf-card-title {
+  font-family: var(--font-mono);
+}
+:root[data-style-preset="terminal-mono"] .panel,
+:root[data-style-preset="terminal-mono"] .settings-panel,
+:root[data-style-preset="terminal-mono"] .sf-card,
+:root[data-style-preset="terminal-mono"] .unit-card,
+:root[data-style-preset="terminal-mono"] .project-card,
+:root[data-style-preset="terminal-mono"] .modal,
+:root[data-style-preset="terminal-mono"] .popover {
+  border: var(--border-width, 1.5px) solid var(--line);
+  box-shadow: var(--shadow-sm);
+}
+:root[data-style-preset="terminal-mono"] .primary-btn,
+:root[data-style-preset="terminal-mono"] .btn.primary,
+:root[data-style-preset="terminal-mono"] .tab.active {
+  border: var(--border-width, 1.5px) solid var(--ink);
+  box-shadow: var(--shadow-glow);
+}
+:root[data-style-preset="terminal-mono"] .ghost-btn,
+:root[data-style-preset="terminal-mono"] .input,
+:root[data-style-preset="terminal-mono"] select.input {
+  border-width: var(--border-width, 1.5px);
+}
+:root[data-style-preset="terminal-mono"] .topbar {
+  border-bottom: var(--border-width, 1.5px) solid var(--line);
+}
+
+/* ------------------------------------------------------- 5. Nordic Minimal */
+:root[data-style-preset="nordic-minimal"] .panel,
+:root[data-style-preset="nordic-minimal"] .settings-panel,
+:root[data-style-preset="nordic-minimal"] .sf-card,
+:root[data-style-preset="nordic-minimal"] .unit-card,
+:root[data-style-preset="nordic-minimal"] .project-card {
+  box-shadow: none;
+  border-color: var(--line-soft);
+}
+:root[data-style-preset="nordic-minimal"] .topbar {
+  box-shadow: none;
+  border-bottom: 1px solid var(--line-soft);
+}
+:root[data-style-preset="nordic-minimal"] .primary-btn,
+:root[data-style-preset="nordic-minimal"] .btn.primary,
+:root[data-style-preset="nordic-minimal"] .tab.active {
+  box-shadow: none;
+}
+:root[data-style-preset="nordic-minimal"] .sf-card:hover,
+:root[data-style-preset="nordic-minimal"] .project-card:hover {
+  background: var(--card2);
+  border-color: var(--line);
+}
+
+/* -------------------------------------------------- Card bg mode overrides */
+:root[data-card-mode="flat"] .panel,
+:root[data-card-mode="flat"] .settings-panel,
+:root[data-card-mode="flat"] .sf-card {
+  box-shadow: none;
+}
+:root[data-card-mode="tinted"] .panel,
+:root[data-card-mode="tinted"] .settings-panel,
+:root[data-card-mode="tinted"] .sf-card {
+  background: color-mix(in srgb, var(--card) 94%, var(--accent));
+}
+:root[data-card-mode="elevated"] .panel,
+:root[data-card-mode="elevated"] .settings-panel,
+:root[data-card-mode="elevated"] .sf-card {
+  box-shadow: var(--shadow-sm);
+}
+
+/* ------------------------------------------- Type scale modulation (headings) */
+:root[data-type-scale="custom"] .page-title,
+:root[data-type-scale="custom"] .settings-title,
+:root[data-type-scale="custom"] .t-page {
+  font-size: calc(var(--fs-page) * var(--type-scale, 1));
+}
+:root[data-type-scale="custom"] .t-heading,
+:root[data-type-scale="custom"] .sf-card-title {
+  font-size: calc(var(--fs-heading) * var(--type-scale, 1));
+}

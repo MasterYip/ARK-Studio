@@ -23,6 +23,7 @@ import (
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/infohub"
 	"arkstudio/go/internal/org"
+	"arkstudio/go/internal/platform/procx"
 	"arkstudio/go/internal/platform/pyerr"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/store"
@@ -45,12 +46,9 @@ type Handlers struct {
 	EffectivePublic func(c api.Ctx) (*pyjson.Object, error)
 	// AgentToken is the server's agent API token (chat tools call back).
 	AgentToken func() string
-	// LocalMode is a server without accounts: the local user's thread also
-	// holds the pre-v10 rows with an empty user (store.ChatHistory legacy).
-	LocalMode bool
-	// Scope is the viewer's other projects for the Assistant's tools, at
-	// their own access there (nil: the current project only). ctx is the
-	// execution context (detached runCtx for streaming runs).
+	LocalMode  bool        // single-user server: thread includes legacy empty-user rows
+	Subprocess *procx.Pool // bounds DSH harness subprocess executions (App.Subprocess)
+	// Scope is the viewer's other projects for the Assistant's tools (detached runCtx).
 	Scope func(ctx context.Context, c api.Ctx, p *project.Project) *chat.Scope
 	// Docs returns the server's loaded product documentation set (optional).
 	Docs func() *agentdocs.Set
@@ -250,7 +248,7 @@ func (h *Handlers) chatEnv(runCtx context.Context, c api.Ctx, p *project.Project
 		HistoryLoader: func(ctx context.Context, limit int) ([]*pyjson.Object, error) {
 			return h.loadChatHistory(ctx, p, who, limit)
 		},
-		Who: whoResolver, Scope: scope, Docs: docs, Sessions: sess, API: apiBridge}
+		Who: whoResolver, Scope: scope, Docs: docs, Sessions: sess, API: apiBridge, Subprocess: h.Subprocess}
 }
 
 func toolsOf(result *pyjson.Object) []any {
@@ -270,7 +268,7 @@ func (h *Handlers) chatSend(c api.Ctx, body *pyjson.Object) error {
 	if err != nil {
 		return err
 	}
-	config, err := h.Effective(c)
+	config, err := h.effectiveWithModel(c, body)
 	if err != nil {
 		return err
 	}
@@ -505,7 +503,7 @@ func (h *Handlers) Stream(c api.Ctx) error {
 	if err != nil {
 		return writeStreamError(c, err)
 	}
-	config, err := h.Effective(c)
+	config, err := h.effectiveWithModel(c, body)
 	if err != nil {
 		return writeStreamError(c, err)
 	}
@@ -607,7 +605,7 @@ func (h *Handlers) chatEphemeralStream(c api.Ctx, body *pyjson.Object, baseURL s
 	if err != nil {
 		return err
 	}
-	config, err := h.Effective(c)
+	config, err := h.effectiveWithModel(c, body)
 	if err != nil {
 		return err
 	}

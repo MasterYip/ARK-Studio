@@ -171,6 +171,8 @@ public final class Async {
         }
     }
 
+    public static final Runnable NOOP = new Runnable() { @Override public void run() {} };
+
     public static View.OnClickListener dismiss(android.app.Dialog dialog) {
         return new SimpleClick(dialog);
     }

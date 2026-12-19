@@ -580,13 +580,7 @@ final class SessionDialogs {
                 "",
                 text ->
                         a.call(
-                                () ->
-                                        a.api.post(
-                                                path + "/continue",
-                                                new JSONObject()
-                                                        .put("mode", mode)
-                                                        .put("text", text)
-                                                        .put("platform", platform)),
+                                com.masteryip.arkstudio.ui.Async.postKv(a.api, path + "/continue", "mode", mode, "text", text, "platform", platform),
                                 result -> open(result.optJSONObject("session"))));
     }
 
@@ -625,13 +619,7 @@ final class SessionDialogs {
                                             title(run),
                                             () ->
                                                     a.call(
-                                                            () ->
-                                                                    a.api.patch(
-                                                                            path,
-                                                                            new JSONObject()
-                                                                                    .put(
-                                                                                            "closed",
-                                                                                            true)),
+                                                            com.masteryip.arkstudio.ui.Async.patchKv(a.api, path, "closed", true),
                                                             com.masteryip.arkstudio.ui.Async.then(afterClose)))));
         }
         sheet.add(

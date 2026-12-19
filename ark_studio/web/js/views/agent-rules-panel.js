@@ -13,6 +13,7 @@ import { api } from "../api.js";
 import { setComposedRules } from "./onboarding.js";
 import {
   scopeRules, requiredRules, draftFrom, setEnabled, setParam, ruleEnabled, ruleParam,
+  hasRuleEntry, ruleOrigin, resetRule,
   addCustom, updateCustom, removeCustom, cleanDraft, estimateTokens, pickText,
   listItems, toggleListItem, gitRepoOptions, ruleOutline,
 } from "../agent-rules-model.js";
@@ -97,12 +98,35 @@ export function agentRulesPanel(ctx, scope, { onDirtyChange = null } = {}) {
       h("p", { class: "muted" }, t("settings.agent_rules.required_hint")),
       h("ol", null, requiredRules(catalog).map((rule) => h("li", null, h("b", null, pickText(rule.title, lang)), " ",
         h("span", { class: "muted" }, pickText(rule.text, lang))))));
+    const base = scope === "personal" ? (reply?.project || null) : null;
+    const inheritNote = h("p", { class: "muted", "data-agent-rules-inherit-note": scope },
+      t(`settings.agent_rules.inherit_note_${scope}`));
     const prefs = h("div", { class: "stack agent-rules-prefs" }, scopeRules(catalog, scope).map((rule) => {
-      const box = h("input", { type: "checkbox", checked: ruleEnabled(draft, rule), disabled: disabled || rule.silent,
+      const box = h("input", { type: "checkbox", checked: ruleEnabled(draft, rule, base), disabled: disabled || rule.silent,
         "data-rule": rule.id,
-        onchange: () => { draft = setEnabled(draft, rule, box.checked); syncDirty(); render(); refreshPreview(); } });
+        onchange: () => { draft = setEnabled(draft, rule, box.checked, base); syncDirty(); render(); refreshPreview(); } });
+      const originBadge = scope === "personal" ? h("span") : null;
+      const resetSlot = scope === "personal" ? h("span") : null;
+      const syncMeta = () => {
+        if (scope !== "personal") return;
+        const origin = ruleOrigin(draft, rule, base);
+        originBadge.className = origin === "personal" ? "pill warn" : origin === "project" ? "pill ok" : "pill";
+        originBadge.setAttribute("data-rule-origin", origin);
+        originBadge.textContent = t(`settings.agent_rules.origin_${origin}`);
+        clear(resetSlot);
+        if (origin === "personal" && !disabled) {
+          const labelKey = hasRuleEntry(base, rule)
+            ? "settings.agent_rules.reset_to_project"
+            : "settings.agent_rules.reset_to_default";
+          resetSlot.append(h("button", { class: "btn sm ghost", type: "button",
+            "data-rule-reset": rule.id,
+            onclick: () => { draft = resetRule(draft, rule); syncDirty(); render(); refreshPreview(); } },
+          t(labelKey)));
+        }
+      };
+      syncMeta();
       const params = (rule.params || []).map((param) => {
-        const value = ruleParam(draft, rule, param);
+        const value = ruleParam(draft, rule, param, base);
         if (param.multi) {
           // Multi-select from the project's registered repositories and task spaces.
           const options = [{ id: "all", name: t("settings.agent_rules.all_repos") },
@@ -115,7 +139,7 @@ export function agentRulesPanel(ctx, scope, { onDirtyChange = null } = {}) {
             h("input", { type: "checkbox", disabled, checked: chosen.has(option.id),
               "data-rule-param": `${rule.id}.${param.id}`, "data-list-item": option.id,
               onchange: (event) => {
-                draft = setParam(draft, rule, param, toggleListItem(ruleParam(draft, rule, param), option.id, event.target.checked));
+                draft = setParam(draft, rule, param, toggleListItem(ruleParam(draft, rule, param, base), option.id, event.target.checked), base);
                 syncDirty(); render(); refreshPreview();
               } }),
             h("span", null, option.name)));
@@ -127,17 +151,19 @@ export function agentRulesPanel(ctx, scope, { onDirtyChange = null } = {}) {
             param.choices.map((choice) => h("option", { value: choice, selected: choice === value },
               t(`settings.agent_rules.choice.${choice}`))))
           : h("input", { class: "input", value, maxlength: param.max || 200, disabled, "data-rule-param": `${rule.id}.${param.id}` });
-        const commit = () => { draft = setParam(draft, rule, param, input.value); syncDirty(); refreshPreview(); };
+        const commit = () => { draft = setParam(draft, rule, param, input.value, base); syncDirty(); syncMeta(); refreshPreview(); };
         input.addEventListener(param.choices?.length ? "change" : "input", commit);
         return h("label", { class: "field" }, h("span", null, pickText(param.label, lang)), input);
       });
-      const on = ruleEnabled(draft, rule);
+      const on = ruleEnabled(draft, rule, base);
       const text = on || !rule.off_text ? rule.text : rule.off_text;
       return h("div", { class: "agent-rule" },
-        h("label", { class: "settings-toggle-row", style: { padding: "0" } }, box,
-          h("div", { class: "settings-toggle-copy" },
-            h("span", { class: "settings-toggle-title" }, pickText(rule.title, lang)),
-            text?.en ? h("span", { class: "settings-toggle-desc" }, pickText(text, lang)) : null)),
+        h("div", { class: "row", style: { alignItems: "flex-start" } },
+          h("label", { class: "settings-toggle-row", style: { padding: "0", flex: "1", minWidth: "0" } }, box,
+            h("div", { class: "settings-toggle-copy" },
+              h("span", { class: "settings-toggle-title" }, pickText(rule.title, lang), originBadge),
+              text?.en ? h("span", { class: "settings-toggle-desc" }, pickText(text, lang)) : null)),
+          resetSlot),
         params.length ? h("div", { class: "agent-rule-params" }, ...params) : null);
     }));
     const customList = h("div", { class: "stack agent-rules-custom" }, (draft.custom || []).map((item, index) => {
@@ -172,6 +198,7 @@ export function agentRulesPanel(ctx, scope, { onDirtyChange = null } = {}) {
     append(body, [
       required,
       h("div", { class: "settings-sub" }, t(`settings.agent_rules.preferences_${scope}`)),
+      inheritNote,
       prefs,
       h("div", { class: "settings-sub" }, t("settings.agent_rules.custom")),
       customList,

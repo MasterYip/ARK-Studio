@@ -235,7 +235,7 @@ func toolStatus(v any, def string) string {
 var usageKeys = []string{"input_tokens", "output_tokens", "total_tokens",
 	"cache_read_input_tokens", "cache_creation_input_tokens", "cached_input_tokens", "reasoning_tokens"}
 var usageAliases = map[string]string{"prompt_tokens": "input_tokens", "completion_tokens": "output_tokens",
-	"cached_tokens": "cache_read_input_tokens"}
+	"cached_tokens": "cache_read_input_tokens", "reasoning_output_tokens": "reasoning_tokens"}
 
 // pyIntValue is int(value) for a decoded JSON value (ok=false: TypeError/ValueError).
 func pyIntValue(v any) (int64, bool) {
@@ -961,22 +961,22 @@ type transcriptBuilder struct {
 	imageBytes           int
 
 	// feed state between calls
-	reasoningStream, codexMode, codexUsageNumber, codexDone bool
-	codexSpeaker                                            string
-	codexItems                                              map[string]*pyjson.Object // Codex JSON items by id (transcript_codex.go)
-	codexSeen                                               map[string]bool           // Codex warnings already shown
-	codexOpen                                               []string                  // Codex commands started and not completed, oldest first
-	geminiMode                                              bool                      // Gemini CLI stream-json (transcript_gemini.go)
-	geminiOpen                                              *pyjson.Object            // the assistant message Gemini's text pieces join
-	geminiTasks                                             map[*pyjson.Object]bool   // Gemini-owned tasks for scoped settlement
-	antigravityMode                                         bool                      // Antigravity CLI stream-json (transcript_antigravity.go)
-	agy                                                     agyState
-	dshMode                                                               bool // DSH headless --json (transcript_dsh.go)
-	dsh                                                                   dshTranscriptState
-	opencodeMode                                                          bool // OpenCode run --format json (transcript_opencode.go)
-	opencode                                                              opencodeTranscriptState
-	turnHarness                                                           string // harness detected in the current turn (reset on input)
-	seenClaude, seenCodex, seenAgy, seenGemini, seenDsh, seenOpenCode     bool
+	reasoningStream, codexMode, codexUsageNumber, codexDone           bool
+	codexSpeaker                                                      string
+	codexItems                                                        map[string]*pyjson.Object // Codex JSON items by id (transcript_codex.go)
+	codexSeen                                                         map[string]bool           // Codex warnings already shown
+	codexOpen                                                         []string                  // Codex commands started and not completed, oldest first
+	geminiMode                                                        bool                      // Gemini CLI stream-json (transcript_gemini.go)
+	geminiOpen                                                        *pyjson.Object            // the assistant message Gemini's text pieces join
+	geminiTasks                                                       map[*pyjson.Object]bool   // Gemini-owned tasks for scoped settlement
+	antigravityMode                                                   bool                      // Antigravity CLI stream-json (transcript_antigravity.go)
+	agy                                                               agyState
+	dshMode                                                           bool // DSH headless --json (transcript_dsh.go)
+	dsh                                                               dshTranscriptState
+	opencodeMode                                                      bool // OpenCode run --format json (transcript_opencode.go)
+	opencode                                                          opencodeTranscriptState
+	turnHarness                                                       string // harness detected in the current turn (reset on input)
+	seenClaude, seenCodex, seenAgy, seenGemini, seenDsh, seenOpenCode bool
 }
 
 func (b *transcriptBuilder) nextID(prefix string) string {

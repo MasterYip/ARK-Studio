@@ -700,6 +700,7 @@ func TestLaunchReconcilePendingCancelSweepAndPollFailureTolerance(t *testing.T) 
 }
 
 func TestLocalExecSigtermTrapSigkillPGIDAndPreRetryGate(t *testing.T) {
+	useIsolatedProbeLock(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX process-group SIGTERM/SIGKILL test")
 	}
@@ -777,8 +778,8 @@ queue:
 	if err != nil || canceled.Value("status") != "canceled" {
 		t.Fatalf("Cancel failed: %v %s", err, pyjson.Dumps(canceled))
 	}
-	if err := syscall.Kill(-int(pgid), 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("expected entire PGID %d to be dead (ESRCH) after Cancel, got err=%v", pgid, err)
+	if pgidLive(int(pgid)) {
+		t.Fatalf("expected entire PGID %d to be dead (ESRCH or zombies only) after Cancel", pgid)
 	}
 
 	// Retry() succeeds now that old PGID is confirmed dead.
@@ -840,8 +841,8 @@ queue:
 	if err != nil {
 		t.Fatalf("Retry with reachable live PGID failed: %v", err)
 	}
-	if err := syscall.Kill(-int(pgid2), 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("old PGID %d still alive after Retry succeeded: %v", pgid2, err)
+	if pgidLive(int(pgid2)) {
+		t.Fatalf("old PGID %d still alive after Retry succeeded", pgid2)
 	}
 	if retried2.Value("retry_of") != jid2 || retried2.Value("attempt") != int64(2) {
 		t.Fatalf("unexpected retried2 metadata: %s", pyjson.Dumps(retried2))
@@ -849,6 +850,7 @@ queue:
 }
 
 func TestHostSideLaunchShellProcessIdempotent(t *testing.T) {
+	useIsolatedProbeLock(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX flock host-side idempotency test")
 	}

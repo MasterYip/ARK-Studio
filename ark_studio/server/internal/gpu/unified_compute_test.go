@@ -28,6 +28,7 @@ func writeTempConfig(t *testing.T, yamlText string) (string, string) {
 }
 
 func TestConfigUnifiedBackendsAndSecurity(t *testing.T) {
+	useIsolatedProbeLock(t)
 	yamlCfg := `enabled: true
 servers:
   - name: gpu-node-a
@@ -172,6 +173,7 @@ func TestProbeDecouplingNonGPUAndSlurm(t *testing.T) {
 }
 
 func TestLocalExecEndToEndLaunchPollLogsAndCancel(t *testing.T) {
+	useIsolatedProbeLock(t)
 	stateDir := filepath.Join(t.TempDir(), "local-state")
 	cfgPath, _ := writeTempConfig(t, `enabled: true
 servers:

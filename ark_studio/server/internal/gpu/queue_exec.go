@@ -6,7 +6,6 @@ package gpu
 
 import (
 	"context"
-	"strconv"
 	"time"
 
 	"arkstudio/go/internal/compat/pyjson"
@@ -14,6 +13,39 @@ import (
 	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/sqlitedb"
 )
+
+func gpuIndicesJSON(indices []int) string {
+	if len(indices) == 0 {
+		return ""
+	}
+	arr := make([]any, len(indices))
+	for i, idx := range indices {
+		arr[i] = int64(idx)
+	}
+	return string(pyjson.Dumps(arr))
+}
+
+func sameIntSlices(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func serverStartingStaleAfter(server *pyjson.Object) time.Duration {
+	stale := startingStaleAfter
+	if server != nil && ServerBackend(server) == "external_script" {
+		if d := time.Duration(externalSubmitTimeout(server, 30)+30) * time.Second; d > stale {
+			stale = d
+		}
+	}
+	return stale
+}
 
 func script(cfg, job *pyjson.Object, gpus []*pyjson.Object, serverName string) (string, string) {
 	indices := make([]int, len(gpus))
@@ -38,28 +70,78 @@ func (q *Queue) launch(job, server *pyjson.Object, gpus []*pyjson.Object, cfg *p
 	if err != nil {
 		return err
 	}
-	// One-shot reconcile on ambiguous launch failure: if the remote host or
-	// worker actually started the job before transport failed, adopt it (or
-	// cancel it below if Cancel() won the race while launch was in flight).
+	// One-shot reconcile on ambiguous launch failure: if the remote host,
+	// worker, or external scheduler actually started the job before transport
+	// failed or timed out, adopt it (or cancel it below if Cancel() won the
+	// race while launch was in flight).
 	if res.Status == "errored" && !res.Reconciled {
 		kind := backend.Kind()
-		if kind == "ssh_gpu" || kind == "ssh_exec" || kind == "local_exec" || kind == "worker_tunnel" || res.ExternalID != "" {
+		if kind == "ssh_gpu" || kind == "ssh_exec" || kind == "local_exec" || kind == "worker_tunnel" || kind == "external_script" || res.ExternalID != "" {
 			pollJob := job.Copy()
 			if res.ExternalID != "" {
 				pollJob.Set("external_id", res.ExternalID)
 			}
-			if pollRes, pollErr := backend.Poll(context.Background(), server, pollJob, cfg); pollErr == nil && !pollRes.Unknown && pollRes.Status == "running" {
-				res.Status = "running"
-				if pollRes.PID > 0 {
-					res.PID = pollRes.PID
-					if res.PGID == 0 {
-						res.PGID = pollRes.PID
+			if pollRes, pollErr := backend.Poll(context.Background(), server, pollJob, cfg); pollErr == nil && !pollRes.Unknown {
+				adoptedExtID := res.ExternalID
+				if validExternalID(pollRes.ExternalID) {
+					adoptedExtID = pollRes.ExternalID
+				}
+				if kind == "external_script" {
+					if (pollRes.Status == "running" || pollRes.Status == "queued" || pollRes.Status == "starting") && validExternalID(adoptedExtID) {
+						res.Status = pollRes.Status
+						res.ExternalID = adoptedExtID
+						if pollRes.ExternalState != "" {
+							res.ExternalState = pollRes.ExternalState
+						}
+						if len(pollRes.GPUIndices) > 0 {
+							res.GPUIndices = pollRes.GPUIndices
+						}
+						if pollRes.LogPath != "" {
+							res.LogPath = pollRes.LogPath
+						}
+						res.Error = ""
+						res.TimedOut = false
+					} else if (pollRes.Status == "completed" || pollRes.Status == "canceled" || pollRes.Status == "errored") && validExternalID(adoptedExtID) {
+						res.Status = pollRes.Status
+						res.ExternalID = adoptedExtID
+						if pollRes.ExternalState != "" {
+							res.ExternalState = pollRes.ExternalState
+						}
+						if len(pollRes.GPUIndices) > 0 {
+							res.GPUIndices = pollRes.GPUIndices
+						}
+						res.ExitCode = pollRes.ExitCode
+						if pollRes.LogPath != "" {
+							res.LogPath = pollRes.LogPath
+						}
+						if pollRes.LogTail != "" {
+							res.LogTail = pollRes.LogTail
+						}
+						res.Error = pollRes.Error
+						res.TimedOut = false
 					}
+				} else if pollRes.Status == "running" {
+					res.Status = "running"
+					if pollRes.PID > 0 {
+						res.PID = pollRes.PID
+						if res.PGID == 0 {
+							res.PGID = pollRes.PID
+						}
+					}
+					if validExternalID(adoptedExtID) {
+						res.ExternalID = adoptedExtID
+					}
+					if pollRes.ExternalState != "" {
+						res.ExternalState = pollRes.ExternalState
+					}
+					if len(pollRes.GPUIndices) > 0 {
+						res.GPUIndices = pollRes.GPUIndices
+					}
+					if pollRes.LogPath != "" {
+						res.LogPath = pollRes.LogPath
+					}
+					res.Error = ""
 				}
-				if pollRes.LogPath != "" {
-					res.LogPath = pollRes.LogPath
-				}
-				res.Error = ""
 			}
 		}
 	}
@@ -71,15 +153,51 @@ func (q *Queue) launch(job, server *pyjson.Object, gpus []*pyjson.Object, cfg *p
 	if pyjson.Str(orEmpty(job.Value("execution_mode"))) == "direct" && tl == "rich" {
 		tl = "process"
 	}
+	gpuJSON := gpuIndicesJSON(res.GPUIndices)
+	// Ambiguous external_script submit timeout: remote multi-hop schedulers may
+	// finish materializing the job tens of seconds after submit times out. Keep
+	// status='starting' (without resetting updated_at) so reapStarting() can
+	// retry Poll(adopt: true) within its bounded grace window before failing.
+	if res.Status == "errored" && res.TimedOut && backend.Kind() == "external_script" && res.ExternalID == "" {
+		msg := res.Error
+		if msg == "" {
+			msg = "external_script submit timed out"
+		}
+		_, err := q.execAffected(`UPDATE gpu_jobs SET error=?,
+                              log_path=CASE WHEN ? != '' THEN ? ELSE log_path END,
+                              log=CASE WHEN ? != '' THEN ? ELSE log END,
+                              backend=?, telemetry_level=?
+                              WHERE id=? AND status='starting' AND dispatch_token=? AND cancel_requested_at IS NULL`,
+			pytext.Prefix(msg, 500), res.LogPath, res.LogPath, res.LogTail, res.LogTail,
+			backend.Kind(), tl, job.Value("id"), dispatchToken)
+		return err
+	}
+	if res.Status == "completed" || res.Status == "canceled" {
+		code := int64(0)
+		if res.ExitCode != nil {
+			code = *res.ExitCode
+		}
+		_, err := q.execAffected(`UPDATE gpu_jobs SET status=?, exit_code=?, updated_at=?, ended_at=?,
+                              error=?, log_path=CASE WHEN ? != '' THEN ? ELSE log_path END,
+                              log=?, backend=?, external_id=?, external_state=?, telemetry_level=?,
+                              gpu_indices=CASE WHEN ? != '' THEN ? ELSE gpu_indices END
+                              WHERE id=? AND status='starting' AND dispatch_token=?`,
+			res.Status, code, now, now, pytext.Prefix(res.Error, 500),
+			res.LogPath, res.LogPath, res.LogTail, backend.Kind(), res.ExternalID, res.ExternalState, tl,
+			gpuJSON, gpuJSON, job.Value("id"), dispatchToken)
+		return err
+	}
 	if res.Status == "errored" {
 		msg := res.Error
 		if msg == "" {
 			msg = "could not launch remote job"
 		}
 		_, err := q.execAffected(`UPDATE gpu_jobs SET status='errored', updated_at=?, ended_at=?,
-                              error=?, log_path=?, log=?, backend=?, telemetry_level=?
+                              error=?, log_path=?, log=?, backend=?, external_id=?, external_state=?, telemetry_level=?,
+                              gpu_indices=CASE WHEN ? != '' THEN ? ELSE gpu_indices END
                               WHERE id=? AND status='starting' AND dispatch_token=?`,
-			now, now, pytext.Prefix(msg, 500), res.LogPath, res.LogTail, backend.Kind(), tl, job.Value("id"), dispatchToken)
+			now, now, pytext.Prefix(msg, 500), res.LogPath, res.LogTail, backend.Kind(),
+			res.ExternalID, res.ExternalState, tl, gpuJSON, gpuJSON, job.Value("id"), dispatchToken)
 		return err
 	}
 	status := res.Status
@@ -106,10 +224,11 @@ func (q *Queue) launch(job, server *pyjson.Object, gpus []*pyjson.Object, cfg *p
 	}
 	n, err := q.execAffected(`UPDATE gpu_jobs SET status=?, updated_at=?, pid=?, pgid=?, started_at=?,
                           last_heartbeat_at=?, poll_failures=0, log_path=?, backend=?,
-                          external_id=?, external_state=?, telemetry_level=?
+                          external_id=?, external_state=?, telemetry_level=?,
+                          gpu_indices=CASE WHEN ? != '' THEN ? ELSE gpu_indices END
                           WHERE id=? AND status='starting' AND dispatch_token=? AND cancel_requested_at IS NULL`,
 		status, now, pidVal, pgidVal, startedAt, heartbeatAt, res.LogPath,
-		backend.Kind(), res.ExternalID, res.ExternalState, tl, job.Value("id"), dispatchToken)
+		backend.Kind(), res.ExternalID, res.ExternalState, tl, gpuJSON, gpuJSON, job.Value("id"), dispatchToken)
 	if err != nil {
 		return err
 	}
@@ -151,251 +270,25 @@ const (
 	unknownPollFailureLimit = 3
 )
 
-// reapStarting reconciles stale status='starting' jobs (without external_id,
-// e.g. left behind by a server restart during launch) whose updated_at is older
-// than startingStaleAfter.
+// reapStarting reconciles stale status='starting' jobs concurrently (reclaim.go).
 func (q *Queue) reapStarting(cfg *pyjson.Object) error {
-	rows, err := q.query("SELECT * FROM gpu_jobs WHERE status='starting' AND external_id=''")
-	if err != nil || len(rows) == 0 {
-		return err
-	}
-	nowTime := clock.Now()
-	for _, row := range rows {
-		job := public(row)
-		stamp := pyjson.Str(orEmpty(job.Value("updated_at")))
-		if stamp == "" {
-			stamp = pyjson.Str(orEmpty(job.Value("started_at")))
-		}
-		if stamp == "" {
-			stamp = pyjson.Str(orEmpty(job.Value("created_at")))
-		}
-		if ts, ok := parseISO(stamp); ok && nowTime.Sub(ts) < startingStaleAfter {
-			continue
-		}
-		now := clock.UTCNow()
-		server := findServer(cfg, job.Value("server"))
-		if server == nil {
-			if err := q.exec(`UPDATE gpu_jobs SET status='errored', exit_code=-1, updated_at=?, ended_at=?, error=?
-				WHERE id=? AND status='starting'`,
-				now, now, "stale starting job: server not configured", job.Value("id")); err != nil {
-				return err
-			}
-			continue
-		}
-		backend := q.backendFor(server)
-		res, err := backend.Poll(context.Background(), server, job, cfg)
-		if err != nil {
-			return err
-		}
-		if res.Unknown {
-			failures := row.Int("poll_failures") + 1
-			if failures < unknownPollFailureLimit {
-				if err := q.exec(`UPDATE gpu_jobs SET poll_failures=? WHERE id=? AND status='starting'`,
-					failures, job.Value("id")); err != nil {
-					return err
-				}
-				continue
-			}
-			// Best-effort cancel before declaring stale starting job errored.
-			_ = backend.Cancel(context.Background(), server, job, cfg)
-			msg := "stale starting job: launch interrupted"
-			if res.Error != "" {
-				msg += " (" + res.Error + ")"
-			}
-			if err := q.exec(`UPDATE gpu_jobs SET status='errored', exit_code=-1, poll_failures=?, updated_at=?, ended_at=?, error=?
-				WHERE id=? AND status='starting'`,
-				failures, now, now, pytext.Prefix(msg, 500), job.Value("id")); err != nil {
-				return err
-			}
-			continue
-		}
-		if res.Status == "running" && res.PID > 0 {
-			if err := q.exec(`UPDATE gpu_jobs SET status='running', pid=?, pgid=COALESCE(pgid, ?),
-				started_at=COALESCE(started_at, ?), last_heartbeat_at=?, poll_failures=0, updated_at=?, log_path=?
-				WHERE id=? AND status='starting'`,
-				res.PID, res.PID, now, now, now, res.LogPath, job.Value("id")); err != nil {
-				return err
-			}
-			continue
-		}
-		code := int64(-1)
-		if res.ExitCode != nil {
-			code = *res.ExitCode
-		}
-		status := res.Status
-		if status != "completed" && status != "canceled" {
-			status = "errored"
-		}
-		errText := res.Error
-		if status == "errored" && errText == "" {
-			errText = "stale starting job: remote process not found"
-		}
-		if err := q.exec(`UPDATE gpu_jobs SET status=?, exit_code=?, poll_failures=0, updated_at=?, ended_at=?, error=?, log=?, log_path=?
-			WHERE id=? AND status='starting'`,
-			status, code, now, now, pytext.Prefix(errText, 500), res.LogTail, res.LogPath, job.Value("id")); err != nil {
-			return err
-		}
-	}
-	return nil
+	return reapStartingParallel(q, cfg)
 }
 
-// reapPendingCancels delivers deferred kill requests for jobs whose initial
-// Cancel() ran while the job was starting or its host/worker was unreachable.
+// reapPendingCancels delivers deferred kill requests concurrently (reclaim.go).
 func (q *Queue) reapPendingCancels(cfg *pyjson.Object) error {
-	rows, err := q.query("SELECT * FROM gpu_jobs WHERE cancel_requested_at IS NOT NULL AND status IN ('canceled','starting','running')")
-	if err != nil || len(rows) == 0 {
-		return err
-	}
-	for _, row := range rows {
-		job := public(row)
-		id := pyjson.Str(orEmpty(job.Value("id")))
-		server := findServer(cfg, job.Value("server"))
-		if server == nil {
-			_ = q.exec("UPDATE gpu_jobs SET cancel_requested_at=NULL WHERE id=?", id)
-			continue
-		}
-		if cancelErr := q.backendFor(server).Cancel(context.Background(), server, job, cfg); cancelErr != nil {
-			continue
-		}
-		now := clock.UTCNow()
-		if row.Str("status") != "canceled" {
-			_, _ = q.execAffected(
-				`UPDATE gpu_jobs SET status='canceled', updated_at=?, ended_at=?, error=?, cancel_requested_at=NULL
-				 WHERE id=? AND status IN ('queued','starting','running')`,
-				now, now, "canceled by user", id)
-		} else {
-			_ = q.exec("UPDATE gpu_jobs SET cancel_requested_at=NULL WHERE id=?", id)
-		}
-	}
-	return nil
+	return reapPendingCancelsParallel(q, cfg)
 }
 
-// reap is GpuQueue._reap: polls all running jobs and all external-scheduler
-// tracked jobs through their configured Backend.
+// reap is GpuQueue._reap: delivers pending cancels, polls active jobs (with
+// post-exit scope & /dev/shm reclaim), and reconciles stale starting jobs
+// using bounded parallel workers (reclaim.go).
 func (q *Queue) reap(cfg *pyjson.Object) error {
 	if err := q.reapPendingCancels(cfg); err != nil {
 		return err
 	}
-	rows, err := q.query("SELECT * FROM gpu_jobs WHERE status='running' OR (external_id != '' AND status IN ('queued','starting','running'))")
-	if err != nil {
+	if err := reapActiveParallel(q, cfg); err != nil {
 		return err
-	}
-	for _, row := range rows {
-		job := public(row)
-		server := findServer(cfg, job.Value("server"))
-		if server == nil {
-			continue
-		}
-		extID := pyjson.Str(orEmpty(job.Value("external_id")))
-		_, hasPID := pidOf(job)
-		if extID == "" && !hasPID {
-			continue
-		}
-		backend := q.backendFor(server)
-		res, err := backend.Poll(context.Background(), server, job, cfg)
-		if err != nil {
-			return err
-		}
-		now := clock.UTCNow()
-		prevStatus := pyjson.Str(orEmpty(job.Value("status")))
-		if res.Unknown {
-			failures := row.Int("poll_failures") + 1
-			if prevStatus == "running" && failures >= unknownPollFailureLimit {
-				if started, ok := parseISO(pyjson.Str(orEmpty(job.Value("started_at")))); ok {
-					elapsed := clock.Now().Sub(started).Seconds()
-					timeout, _ := job.Value("timeout_minutes").(int64)
-					if timeout > 0 && elapsed > float64(timeout*60) {
-						msg := "job timed out while host was unreachable"
-						if res.Error != "" {
-							msg += " (" + res.Error + ")"
-						}
-						if err := q.exec(`UPDATE gpu_jobs SET status='errored', exit_code=-1, poll_failures=?,
-							updated_at=?, ended_at=?, error=? WHERE id=? AND status IN ('queued','starting','running')`,
-							failures, now, now, pytext.Prefix(msg, 500), job.Value("id")); err != nil {
-							return err
-						}
-						continue
-					}
-				}
-			}
-			if err := q.exec(`UPDATE gpu_jobs SET poll_failures=? WHERE id=? AND status IN ('queued','starting','running')`,
-				failures, job.Value("id")); err != nil {
-				return err
-			}
-			continue
-		}
-		if res.Status == "queued" || res.Status == "starting" || res.Status == "running" {
-			// Enforce wall-clock timeout only for jobs already running with started_at stamped.
-			if res.Status == "running" && prevStatus == "running" {
-				if started, ok := parseISO(pyjson.Str(orEmpty(job.Value("started_at")))); ok {
-					elapsed := clock.Now().Sub(started).Seconds()
-					timeout, _ := job.Value("timeout_minutes").(int64)
-					if timeout > 0 && elapsed > float64(timeout*60) {
-						var cancelReq any
-						if cancelErr := backend.Cancel(context.Background(), server, job, cfg); cancelErr != nil {
-							cancelReq = now
-						}
-						if err := q.exec(`UPDATE gpu_jobs SET status='errored', exit_code=-1, poll_failures=0, updated_at=?, ended_at=?,
-							external_state=?, error=?, cancel_requested_at=COALESCE(?, cancel_requested_at)
-							WHERE id=? AND status IN ('queued','starting','running')`,
-							now, now, res.ExternalState, "remote process exited with code -1", cancelReq, job.Value("id")); err != nil {
-							return err
-						}
-						continue
-					}
-				}
-			}
-			prevExtState := pyjson.Str(orEmpty(job.Value("external_state")))
-			needStartedAt := res.Status == "running" && !pyjson.Truthy(job.Value("started_at"))
-			if res.Status != prevStatus || res.ExternalState != prevExtState || needStartedAt || (res.LogPath != "" && res.LogPath != pyjson.Str(orEmpty(job.Value("log_path")))) {
-				var startedAt any
-				if needStartedAt {
-					startedAt = now
-				}
-				logPath := res.LogPath
-				if logPath == "" {
-					logPath = pyjson.Str(orEmpty(job.Value("log_path")))
-				}
-				if err := q.exec(`UPDATE gpu_jobs SET status=?, external_state=?, log_path=?,
-					started_at=COALESCE(?, started_at), last_heartbeat_at=?, poll_failures=0, updated_at=?
-					WHERE id=? AND status IN ('queued','starting','running')`,
-					res.Status, res.ExternalState, logPath, startedAt, now, now, job.Value("id")); err != nil {
-					return err
-				}
-			} else if res.Status == "running" {
-				if err := q.exec(`UPDATE gpu_jobs SET poll_failures=0, last_heartbeat_at=?
-					WHERE id=? AND status='running'`,
-					now, job.Value("id")); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-
-		// Terminal state: completed, errored, canceled.
-		code := int64(0)
-		if res.ExitCode != nil {
-			code = *res.ExitCode
-		} else if res.Status == "errored" {
-			code = -1
-		}
-		errText := res.Error
-		if res.Status == "errored" && errText == "" {
-			errText = "remote process exited with code " + strconv.FormatInt(code, 10)
-			if res.LogTail != "" {
-				lines := pytext.SplitLines(res.LogTail, false)
-				errText += ": " + lines[len(lines)-1]
-			}
-		}
-		logPath := res.LogPath
-		if logPath == "" {
-			logPath = pyjson.Str(orEmpty(job.Value("log_path")))
-		}
-		if err := q.exec(`UPDATE gpu_jobs SET status=?, exit_code=?, external_state=?, poll_failures=0, updated_at=?,
-			ended_at=?, error=?, log=?, log_path=? WHERE id=? AND status IN ('queued','starting','running')`,
-			res.Status, code, res.ExternalState, now, now, pytext.Prefix(errText, 500), res.LogTail, logPath, job.Value("id")); err != nil {
-			return err
-		}
 	}
 	return q.reapStarting(cfg)
 }
@@ -523,6 +416,7 @@ func (q *Queue) Tick() error {
 	if err := q.reap(cfg); err != nil {
 		return err
 	}
+	q.maybeRunStateGC(cfg)
 	rows, err := q.query("SELECT * FROM gpu_jobs WHERE status='queued' AND external_id='' ORDER BY created_at LIMIT 64")
 	if err != nil || len(rows) == 0 {
 		return err

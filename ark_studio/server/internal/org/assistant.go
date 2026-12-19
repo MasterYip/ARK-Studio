@@ -363,6 +363,16 @@ func (m *Manager) ResolveAssistant(ctx context.Context, summary *pyjson.Object, 
 		"permission_mode", permMode, "api_key", apiKey,
 		"sources", sources, "api_key_env", keyName, "project_configured", projectAssistant.Len() > 0,
 		"personal_configured", personal.Len() > 0 || personalSecrets.Len() > 0)
+	baseURLSource := anyAsStr(sources.Value("base_url"))
+	models, modelsSource := resolveModelsList(baseURLSource, personal.Value("models"), projectAssistant.Value("models"), global.Value("models"))
+	if len(models) > 0 {
+		resolvedModel := anyAsStr(values["model"])
+		if resolvedModel != "" && !contains(models, resolvedModel) {
+			models = append([]string{resolvedModel}, models...)
+		}
+		sources.Set("models", modelsSource)
+		out.Set("models", strList(models))
+	}
 	configured := apiKey != ""
 	out.Set("configured", configured)
 	out.Set("has_key", configured)
@@ -374,7 +384,7 @@ func (m *Manager) ResolveAssistant(ctx context.Context, summary *pyjson.Object, 
 // Why a project has no usable Assistant key (ResolveProjectAssistant).
 const (
 	ProjectKeyReady      = ""
-	ProjectKeyNoEnv      = "no_env"      // the project names no key variable
+	ProjectKeyNoEnv      = "no_env"      // no key variable named and no global key
 	ProjectKeyNotAllowed = "not_allowed" // the variable is not on the allowlist
 	ProjectKeyUnset      = "unset"       // the variable is empty on the server
 )
@@ -382,9 +392,12 @@ const (
 // ResolveProjectAssistant is the Assistant configuration of a project
 // without anyone's personal layer (scheduled tasks, D-0049): base_url, model
 // and effort come from the project, then the global settings, then the
-// defaults, the timeout from the global settings or the default; the key comes only from the project's api_key_env, which must
-// be allowlisted and set in the server environment.  reason is
-// ProjectKeyReady when the key is there.
+// defaults, the timeout from the global settings or the default.  The key
+// comes from the project's api_key_env, which must be allowlisted and set in
+// the server environment; a project that names no variable uses the server's
+// global key, as ResolveAssistant does (D-0671).  A named variable that is
+// not allowed or not set never falls back.  reason is ProjectKeyReady when
+// there is a key.
 func ResolveProjectAssistant(summary *pyjson.Object, global *pyjson.Object) (*pyjson.Object, string) {
 	projectAssistant := pyjson.NewObject()
 	if summary != nil {
@@ -419,20 +432,22 @@ func ResolveProjectAssistant(summary *pyjson.Object, global *pyjson.Object) (*py
 		}
 	}
 	keyName := pytext.Strip(anyAsStr(projectAssistant.Value("api_key_env")))
-	apiKey, reason := "", ProjectKeyReady
+	apiKey, reason, keySource := "", ProjectKeyReady, "none"
 	switch {
 	case keyName == "":
-		reason = ProjectKeyNoEnv
+		if apiKey = pytext.Strip(anyAsStr(global.Value("api_key"))); apiKey != "" {
+			keySource = "global"
+		} else {
+			reason = ProjectKeyNoEnv
+		}
 	case !settings.AssistantKeyEnvAllowed(keyName):
 		reason = ProjectKeyNotAllowed
 	default:
 		if apiKey = pytext.Strip(os.Getenv(keyName)); apiKey == "" {
 			reason = ProjectKeyUnset
+		} else {
+			keySource = "project"
 		}
-	}
-	keySource := "none"
-	if apiKey != "" {
-		keySource = "project"
 	}
 	sources.Set("api_key", keySource)
 	permMode := assistcfg.NormalizePermissionMode(anyAsStr(values["permission_mode"]))
@@ -442,5 +457,38 @@ func ResolveProjectAssistant(summary *pyjson.Object, global *pyjson.Object) (*py
 		"sources", sources, "api_key_env", keyName, "project_configured", projectAssistant.Len() > 0,
 		"personal_configured", false, "configured", apiKey != "", "has_key", apiKey != "", "key_hint", KeyHint(apiKey),
 		"personal_config_required", false)
+	baseURLSource := anyAsStr(sources.Value("base_url"))
+	models, modelsSource := resolveModelsList(baseURLSource, nil, projectAssistant.Value("models"), global.Value("models"))
+	if len(models) > 0 {
+		resolvedModel := anyAsStr(values["model"])
+		if resolvedModel != "" && !contains(models, resolvedModel) {
+			models = append([]string{resolvedModel}, models...)
+		}
+		sources.Set("models", modelsSource)
+		out.Set("models", strList(models))
+	}
 	return out, reason
+}
+
+// resolveModelsList resolves the effective model list strictly from layers at
+// or below baseURLSource in the inheritance cascade (Global -> Project ->
+// Personal), preventing cross-endpoint model leakage when a lower layer
+// switches base_url to a different provider.
+func resolveModelsList(baseURLSource string, personalRaw, projectRaw, globalRaw any) ([]string, string) {
+	if m := assistcfg.ReadModels(personalRaw); len(m) > 0 {
+		return m, "personal"
+	}
+	if baseURLSource == "personal" {
+		return nil, ""
+	}
+	if m := assistcfg.ReadModels(projectRaw); len(m) > 0 {
+		return m, "project"
+	}
+	if baseURLSource == "project" {
+		return nil, ""
+	}
+	if m := assistcfg.ReadModels(globalRaw); len(m) > 0 {
+		return m, "global"
+	}
+	return nil, ""
 }

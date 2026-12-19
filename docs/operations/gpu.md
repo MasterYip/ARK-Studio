@@ -419,7 +419,32 @@ may also configure:
   `telemetry_level: external`)
 - `backend: external_script` (invokes an admin-configured absolute
   `backend_config.script` with JSON over stdin/stdout for `probe`, `submit`,
-  `poll`, `cancel`, `logs`; `telemetry_level: external` or `none`)
+  `poll`, `cancel`, `logs`; `telemetry_level: external` or `none`, overridable
+  to `rich` / `process` by `probe` or `submit` responses):
+  - **`backend_config.submit_timeout_seconds`** (optional integer `1..600`):
+    decouples slow multi-hop scheduler `submit` calls from fast `probe`/`poll`/`cancel`
+    calls (`timeout_seconds`). When omitted, `submit` falls back to `timeout_seconds`.
+    Stale `starting` reconciliation automatically uses `max(90s, submit_timeout_seconds + 30s)`
+    so long submissions are never reaped prematurely.
+  - **Optional `gpu_indices` persistence & dual-key blue-bar ownership**:
+    `submit` and `poll` responses may include `"gpu_indices": [0, 1, ...]`
+    (non-negative integers), which ARK persists to `gpu_jobs.gpu_indices` across
+    launch, adoption, and poll transitions. When `probe` reports
+    `telemetry_level: "rich"` and `system.processes`, both the GPU panel
+    (`gpu-model.js`) and Home Runtime Pulse match `proc.job_id` against both
+    canonical `job.id` and `job.external_id` (normalizing to `job.id`), lighting
+    up the blue ownership bar even before `gpu_indices` is populated.
+  - **Adoption `poll` without `external_id` (`adopt: true`)**:
+    when `submit` fails/times out or the server restarts before `external_id` is
+    recorded, ARK invokes `poll` with `{"action":"poll","server":...,"job_id":...,"external_id":"","adopt":true}`.
+    Adapters matching the remote job by `job_id` return a valid `external_id`
+    plus current `status` (`running`/`queued`/`starting` or terminal) and optional
+    `gpu_indices`; adapters that do not find the job (or legacy adapters) return
+    `{"ok":true,"status":"unknown"}` (any adopt response lacking a valid
+    `external_id` is treated as `unknown`). On explicit `submit` timeouts, ARK
+    runs one immediate adopt poll and, if still `unknown`, keeps `starting` for
+    bounded `reapStarting` grace retries so late-materialized remote jobs are
+    adopted rather than becoming queue ghosts.
 
 Job submissions (`POST /api/gpu/jobs`, `POST /api/agent/v1/gpu/jobs`) accept:
 

@@ -1,0 +1,36 @@
+/* Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * Scheduled roadmap suggestion review on Map > Roadmap (js/roadmap-proposal.js, T-0818).
+ */
+.roadmap-proposal-host { margin: 0 0 10px; }
+.roadmap-proposal-host[hidden] { display: none; }
+.roadmap-proposal {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); color: var(--ink, inherit);
+}
+.roadmap-proposal.is-stale { border-color: var(--sem-error); }
+.roadmap-proposal-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.roadmap-proposal-title { margin: 0; font-size: var(--fs-md, 15px); line-height: 1.3; }
+.roadmap-proposal-meta { margin: 2px 0 0; color: var(--sub); font-size: var(--fs-xs); line-height: 1.45; }
+.roadmap-proposal-toggle { display: inline-flex; flex: none; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; }
+.roadmap-proposal-toggle-btn { border: 0; border-radius: 0; }
+.roadmap-proposal-warning {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 8px 10px; border: 1px solid var(--sem-error); border-radius: 8px;
+  background: color-mix(in srgb, var(--sem-error) 10%, transparent);
+  font-size: var(--fs-sm); line-height: 1.5;
+}
+.roadmap-proposal-warning p { margin: 2px 0 0; }
+.roadmap-proposal-warning.is-applied,
+.roadmap-proposal-warning.is-retired { border-color: var(--line); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.roadmap-proposal-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: var(--fs-sm); }
+.roadmap-proposal-error { color: var(--sem-error); font-size: var(--fs-sm); }
+.roadmap-proposal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.roadmap-proposal-actions .spacer { flex: 1; }
+.roadmap-proposal-others { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--fs-xs); }
+.needs-row.roadmap-proposal-card .needs-foot { margin-top: 6px; }
+@media (max-width: 640px) {
+  .roadmap-proposal { padding: 10px; }
+  .roadmap-proposal-head { flex-direction: column; }
+}

@@ -38,9 +38,15 @@ func routeCapabilities(path string) []string {
 		return []string{org.CapRunAgents}
 	case under("/api/gpu"):
 		return []string{org.CapUseGPU, org.CapManageProject}
+	case strings.Contains(path, "/auto-research"):
+		return []string{org.CapRunAgents, org.CapEditGraph}
 	case path == "/api/project/branches/assign":
 		return []string{org.CapEditGraph}
-	case path == "/api/project" || path == autoApprovalProjectPolicyPath || under("/api/project/settings", "/api/project/schedules", "/api/schedules",
+	case path == "/api/project/schedules":
+		// T-0822: accepting a roadmap suggestion only writes the roadmap (edit_graph);
+		// other schedule mutations still require manage_project in schedulesPost.
+		return []string{org.CapManageProject, org.CapEditGraph}
+	case path == "/api/project" || path == autoApprovalProjectPolicyPath || under("/api/project/settings", "/api/schedules",
 		"/api/project/branches", "/api/project/model-accounts", "/api/blackbox", "/api/worktrees", "/api/agent-rules"):
 		return []string{org.CapManageProject}
 	}

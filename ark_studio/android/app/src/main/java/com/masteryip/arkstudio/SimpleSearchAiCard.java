@@ -457,9 +457,7 @@ public final class SimpleSearchAiCard {
                 13.5f, ZhihuReviewCardView.zhihuBlue(c)));
         card.addView(tv, Ui.lp(0, Ui.WRAP, 1f));
 
-        Ui.clickable(card, v -> {
-            if (onClick != null) onClick.run();
-        });
+        Ui.clickable(card, com.masteryip.arkstudio.ui.Async.click(onClick));
         return card;
     }
 

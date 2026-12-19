@@ -6,12 +6,10 @@
 package worktrees
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -86,27 +84,20 @@ func decode(b []byte) string {
 // runGit is run_git_command: no shell, a 20 s timeout (124), and 127 when
 // git cannot start.
 func runGit(args []string, cwd string) gitResult {
-	nodehist.Slots <- struct{}{}
-	defer func() { <-nodehist.Slots }()
-	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = cwd
-	procx.HideWindow(cmd)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	if ctx.Err() != nil {
-		return gitResult{124, "", "git timed out"}
-	}
+	res, err := nodehist.RunGit(context.Background(), procx.Spec{
+		Timeout:   gitTimeout,
+		MaxOutput: nodehist.DefaultGitMaxOutput,
+		Dir:       cwd,
+		Name:      "git",
+		Args:      args,
+	})
 	if err != nil {
-		var ee *exec.ExitError
-		if !errors.As(err, &ee) {
-			return gitResult{127, "", err.Error()}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return gitResult{124, "", "git timed out"}
 		}
-		return gitResult{ee.ExitCode(), textfile.Universal(decode(stdout.Bytes())), textfile.Universal(decode(stderr.Bytes()))}
+		return gitResult{127, "", err.Error()}
 	}
-	return gitResult{0, textfile.Universal(decode(stdout.Bytes())), textfile.Universal(decode(stderr.Bytes()))}
+	return gitResult{res.ExitCode, textfile.Universal(decode(res.Stdout)), textfile.Universal(decode(res.Stderr))}
 }
 
 func inside(path, root string) bool {

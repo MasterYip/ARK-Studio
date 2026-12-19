@@ -16,6 +16,7 @@ import (
 // accepts, and it stops working once the run's tokens are revoked.
 // Local mode: the shared server token, for full access only.
 func TestSessionAgentTokens(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	h := map[string]string{"X-ARK-Project": projectID}
 	call := func(secret string) int {
@@ -92,6 +93,7 @@ func TestSessionAgentTokens(t *testing.T) {
 // The nudger's safety net: a watcher waiting on /updates with a session's
 // token marks that token as long-polling while it waits (T-0053).
 func TestSessionTokenLongPollIsSeen(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	secret, id, err := app.sessionAgentToken("owner", "s_poll", "full_access")
 	if err != nil {

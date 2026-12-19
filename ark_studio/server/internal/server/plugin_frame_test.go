@@ -10,6 +10,7 @@ import (
 // T-0025: the user plugin host page gets its own strict CSP (no network, an
 // opaque origin even top-level); other pages keep theirs.
 func TestPluginFrameCSP(t *testing.T) {
+	t.Parallel()
 	app := docsApp(t)
 	w := docsGet(app, "GET", "/plugin-frame.html", nil)
 	if w.Code != 200 {

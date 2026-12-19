@@ -110,7 +110,7 @@ func (p Param) render(v, lang string) string {
 type Rule struct {
 	ID      string          `json:"id"`
 	Kind    string          `json:"kind"`  // "required" or "preference"
-	Scope   string          `json:"scope"` // "ark", "project", "personal" or "both" (personal, project overrides)
+	Scope   string          `json:"scope"` // "ark", "project", "personal" or "both" (project base, personal overrides)
 	Order   int             `json:"order"`
 	Default bool            `json:"default,omitempty"`
 	Silent  bool            `json:"silent,omitempty"` // only params, no line of its own
@@ -210,6 +210,9 @@ var (
 // the catalog: known rule ids of that scope, required rules untouched,
 // params of the right kind and length, custom rules bounded.
 func (c *Catalog) Validate(scope string, s Settings) error {
+	if scope != "project" && scope != "personal" {
+		return fmt.Errorf("unknown scope %q", scope)
+	}
 	byID := map[string]Rule{}
 	for _, r := range c.Rules {
 		byID[r.ID] = r
@@ -285,8 +288,9 @@ func contains(list []string, v string) bool {
 	return false
 }
 
-// Compose applies project then personal settings to the catalog.  Each
-// preference rule takes its value only from the scope it belongs to.
+// Compose applies project then personal settings to the catalog.  For "both"
+// preference rules, resolution follows default -> project -> personal so the
+// project provides the baseline and personal settings override on top.
 // Output order is fixed: header, required rules C1..Cn in catalog order
 // (a rule with its own marker letter, such as G1, keeps its catalog place),
 // enabled preference rules P1..Pm in catalog order, then custom rules
@@ -301,6 +305,7 @@ func (c *Catalog) Compose(project, personal Settings) Composed {
 		for _, p := range r.Params {
 			params[p.ID] = p.Default
 		}
+		enabledSource := "default"
 		if r.Kind == "required" {
 			e.Enabled = true
 		} else {
@@ -310,8 +315,8 @@ func (c *Catalog) Compose(project, personal Settings) Composed {
 			switch r.Scope {
 			case "personal":
 				srcs, names = []Settings{personal}, []string{"personal"}
-			case "both": // the person's choice, then the project's on top
-				srcs, names = []Settings{personal, project}, []string{"personal", "project"}
+			case "both": // project provides the base, personal overrides on top
+				srcs, names = []Settings{project, personal}, []string{"project", "personal"}
 			default:
 				srcs, names = []Settings{project}, []string{"project"}
 			}
@@ -320,15 +325,21 @@ func (c *Catalog) Compose(project, personal Settings) Composed {
 				if !ok {
 					continue
 				}
+				applied := false
 				if rs.Enabled != nil {
 					e.Enabled = *rs.Enabled
+					enabledSource = names[i]
+					applied = true
 				}
 				for k, v := range rs.Params {
 					if _, ok := params[k]; ok {
 						params[k] = v
+						applied = true
 					}
 				}
-				e.Source = names[i]
+				if applied {
+					e.Source = names[i]
+				}
 			}
 		}
 		for k, v := range params {
@@ -354,8 +365,9 @@ func (c *Catalog) Compose(project, personal Settings) Composed {
 			if !e.Enabled {
 				// A preference with an explicit "off" wording stays in the
 				// prompt in that wording: switching it off is a rule too.
+				// Preserve the exact layer that turned it off ("default", "project", or "personal").
 				e.Text, e.Enabled = off, true
-				e.Source = r.Scope
+				e.Source = enabledSource
 			}
 		}
 		eff = append(eff, e)

@@ -49,6 +49,7 @@ func person(v any) map[string]any {
 }
 
 func TestProjectCreatorRecordedAtCreation(t *testing.T) {
+	t.Parallel()
 	app, teamID, anaID := peopleApp(t)
 	got := listedAs(t, app, "owner")
 	if c := person(got[anaID]["creator"]); c["user"] != "ana" || c["name"] != "ana" {
@@ -75,6 +76,7 @@ func TestProjectCreatorRecordedAtCreation(t *testing.T) {
 }
 
 func TestLegacyProjectHasNoCreator(t *testing.T) {
+	t.Parallel()
 	app, teamID, _ := peopleApp(t)
 	// A project found on disk is registered later than its manifest says it
 	// was created, with the server owner as created_by: not its creator.
@@ -91,6 +93,7 @@ func TestLegacyProjectHasNoCreator(t *testing.T) {
 }
 
 func TestLastActorFollowsWrites(t *testing.T) {
+	t.Parallel()
 	app, _, anaID := peopleApp(t)
 	// Creating the project is its first change.
 	if a := person(listedAs(t, app, "owner")[anaID]["last_actor"]); a["user"] != "ana" || a["agent"] != nil {
@@ -148,6 +151,7 @@ func TestLastActorFollowsWrites(t *testing.T) {
 }
 
 func TestProjectPeopleOnlyMembersNamed(t *testing.T) {
+	t.Parallel()
 	app, _, anaID := peopleApp(t)
 	ctx := context.Background()
 	anaUser, _ := app.Org.UserIDFor(ctx, "ana")
@@ -166,6 +170,7 @@ func TestProjectPeopleOnlyMembersNamed(t *testing.T) {
 }
 
 func TestProjectPeopleLocalMode(t *testing.T) {
+	t.Parallel()
 	app, _ := activityApp(t, "Mine")
 	got := projectsByName(t, app)["Mine"]
 	if c := person(got["creator"]); c["user"] != "local" || got["created_by_me"] != true {

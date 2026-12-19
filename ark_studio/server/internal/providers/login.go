@@ -18,7 +18,10 @@ package providers
 //                subscriptionType, expiresAt) and the account record
 //                (oauthAccount: emailAddress, organizationName) in
 //                <CLAUDE_CONFIG_DIR>/.claude.json, or ~/.claude.json for the
-//                default folder.
+//                default folder.  A key in the "env" block of
+//                <CLAUDE_CONFIG_DIR>/settings.json (ANTHROPIC_AUTH_TOKEN or
+//                ANTHROPIC_API_KEY, with ANTHROPIC_BASE_URL) wins over both,
+//                as in Claude Code (claude_keyfolder.go).
 
 import (
 	"encoding/base64"
@@ -193,7 +196,8 @@ func PublicBaseURL(raw string) string {
 }
 
 // ClaudeLogin reads <configDir>/.credentials.json and the account record in
-// accountFile (.claude.json).
+// accountFile (.claude.json); a key in <configDir>/settings.json's env wins
+// (claude_keyfolder.go).
 func ClaudeLogin(configDir, accountFile string) LoginInfo {
 	info := LoginInfo{State: LoginSignedOut}
 	state, data := readJSONStructure(filepath.Join(configDir, ".credentials.json"))
@@ -237,7 +241,7 @@ func ClaudeLogin(configDir, accountFile string) LoginInfo {
 			}
 		}
 	}
-	return info
+	return applyClaudeSettingsKey(info, configDir)
 }
 
 // ClaudeAccountFile is where Claude Code keeps its account record for a

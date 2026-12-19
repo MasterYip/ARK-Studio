@@ -247,7 +247,7 @@ func TestSessionNoticesWaiting(t *testing.T) {
 	writeSession(t, root, "s_ownerwait1", map[string]any{"title": "WM-HOI", "actor": "owner",
 		"project": map[string]any{"id": team, "name": "Team"}, "status": "stopped", "exit_code": 0, "ended_at": at,
 		"turn_end": map[string]any{"at": at, "outcome": "waiting", "inspected_by": "assistant",
-			"reason": "should I release 2.1.10?",
+			"reason":    "should I release 2.1.10?",
 			"questions": []any{"should I release 2.1.10?", "merge the duplicate folder?"},
 			"decisions": []any{uid, "D-9999"}}})
 	mgr, err := sessions.Open(root)

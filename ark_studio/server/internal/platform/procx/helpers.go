@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strconv"
 	"syscall"
+	"time"
 )
 
 // HideWindow is creationflags=CREATE_NO_WINDOW (no-op off Windows).  It
@@ -22,6 +23,11 @@ func SetArgvCmdline(cmd *exec.Cmd, argv []string) { setArgvCmdline(cmd, argv) }
 // /F on Windows; on POSIX SIGTERM to the process group, then SIGKILL after
 // 4 s (ARK's own group is never signalled).
 func KillProcessTree(pid int) { killProcessTree(pid) }
+
+// GracefulKillTree terminates pid and its process group with SIGTERM, waits up
+// to grace for confirmed exit, escalates to SIGKILL, and confirms the group is
+// gone. Returns true when confirmed gone (or already exited).
+func GracefulKillTree(pid int, grace time.Duration) bool { return gracefulKillTree(pid, grace) }
 
 // ExitCode is Popen.returncode: -signal for a signalled child on POSIX, -1
 // for a child that has not exited.

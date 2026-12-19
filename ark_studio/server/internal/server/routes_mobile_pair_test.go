@@ -12,6 +12,7 @@ import (
 )
 
 func TestCreatePairingKeepsProjectRevision(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	app, err := NewApp(Config{Root: filepath.Join(root, "projects"), NoDemo: true,
 		SessionsRoot: filepath.Join(root, "sessions"), PublicURL: "https://ark.example.test"}, nil)

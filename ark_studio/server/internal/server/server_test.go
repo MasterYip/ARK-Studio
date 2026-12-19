@@ -8,6 +8,7 @@ import (
 )
 
 func TestPortedRoutesExistInContract(t *testing.T) {
+	t.Parallel()
 	known := map[string]bool{"exact:/api/nope": true} // harness id for "unknown endpoint"
 	for _, r := range contractRoutes {
 		known[r.ID] = true
@@ -20,6 +21,7 @@ func TestPortedRoutesExistInContract(t *testing.T) {
 }
 
 func TestContractMatch(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		method, path string
 		want         bool
@@ -40,6 +42,7 @@ func TestContractMatch(t *testing.T) {
 }
 
 func TestPythonDollarMatchesBeforeFinalNewline(t *testing.T) {
+	t.Parallel()
 	m := reUnit.FindStringSubmatch("/api/units/abc\n")
 	if m == nil || m[1] != "abc\n" {
 		t.Fatalf("got %q", m)
@@ -59,6 +62,7 @@ func TestPythonDollarMatchesBeforeFinalNewline(t *testing.T) {
 }
 
 func TestPosixNormpath(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"/": "/", "": ".", "//a//b/": "//a/b", "///a": "/a", "/../x": "/x", "a/../../b": "../b",
 		"/js/../index.html": "/index.html", "/./css/app.css": "/css/app.css",
@@ -70,6 +74,7 @@ func TestPosixNormpath(t *testing.T) {
 }
 
 func TestAcceptsGzip(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]bool{
 		"gzip": true, "": false, "gzip;q=0": false, "br, *;q=0.5": true, "*;q=0": false,
 		"GZIP;q=0.1": true, "gzip;q=2": false, "identity": false,
@@ -81,6 +86,7 @@ func TestAcceptsGzip(t *testing.T) {
 }
 
 func TestCleanAuthNextLookaheadPort(t *testing.T) {
+	t.Parallel()
 	c := &reqCtx{app: &App{Cfg: Config{}}}
 	for in, want := range map[string]string{
 		"/x?mobile_token=abc":          "/x",
@@ -97,6 +103,7 @@ func TestCleanAuthNextLookaheadPort(t *testing.T) {
 }
 
 func TestVersioning(t *testing.T) {
+	t.Parallel()
 	html := VersionedHTML(`<meta charset="utf-8"><script src="./js/app.js"></script><link href="/css/a.css?x">`, "v1")
 	want := "<meta charset=\"utf-8\">\n  <meta name=\"ark-build\" content=\"v1\"><script src=\"./js/app.js?v=v1\"></script><link href=\"/css/a.css?x\">"
 	if html != want {

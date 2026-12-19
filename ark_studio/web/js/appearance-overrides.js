@@ -20,6 +20,7 @@
 
 import { normalizePersonalArrows } from "./arrows.js";
 import { normalizeGraphDisplay, resolveGraphDisplay } from "./graph-display.js";
+import { normalizeStyleConfig } from "./style-tokens-model.js";
 
 export const OVERRIDE_GROUPS = ["palette", "graph", "arrows", "graph_display"];
 export const APPEARANCE_CHANGED = "ark:appearance-overrides";
@@ -80,15 +81,17 @@ export function normalizeOverrides(value) {
     const normalized = NORMALIZE[group](value[group]);
     if (normalized) out[group] = normalized;
   }
+  const style = normalizeStyleConfig(value.style);
+  if (style) out.style = style;
   return out;
 }
 
 /**
- * Effective appearance for one person: `{ palette, graph, arrows, graph_display, source }`
+ * Effective appearance for one person: `{ palette, graph, arrows, graph_display, style, source }`
  * where `source[group]` is "personal" when the override won and "project" when the
  * project value was inherited (graph_display: when any setting is the
  * person's own; `graph_display.source` has the per-setting answer).  The
- * project's saved-theme library is kept.
+ * project's saved-theme library is kept.  `style` is personal-only (D-0563=A).
  */
 export function resolveAppearance(projectSettings, overrides) {
   const project = projectSettings && typeof projectSettings === "object" ? projectSettings : {};
@@ -100,7 +103,8 @@ export function resolveAppearance(projectSettings, overrides) {
   const graph = mine.graph ? { ...mine.graph } : project.graph;
   const arrows = mine.arrows ? JSON.parse(JSON.stringify(mine.arrows)) : project.arrows;
   const graphDisplay = resolveGraphDisplay(project.graph_display, mine.graph_display);
-  return { palette, graph, arrows, graph_display: graphDisplay, source };
+  const style = mine.style ? JSON.parse(JSON.stringify(mine.style)) : null;
+  return { palette, graph, arrows, graph_display: graphDisplay, style, source };
 }
 
 /** Apply a `{group: value | null}` patch; `null` clears that group. */
@@ -111,6 +115,11 @@ export function mergeOverrides(current, patch) {
     const normalized = patch[group] === null ? null : NORMALIZE[group](patch[group]);
     if (normalized) next[group] = normalized;
     else delete next[group];
+  }
+  if (patch && "style" in patch) {
+    const style = patch.style === null ? null : normalizeStyleConfig(patch.style);
+    if (style) next.style = style;
+    else delete next.style;
   }
   return next;
 }
@@ -141,7 +150,10 @@ export function appearanceOverrides() {
  */
 export function setAppearanceOverrides(value, { replace = false } = {}) {
   const patch = replace
-    ? Object.fromEntries(OVERRIDE_GROUPS.map((group) => [group, value?.[group] ?? null]))
+    ? {
+      ...Object.fromEntries(OVERRIDE_GROUPS.map((group) => [group, value?.[group] ?? null])),
+      style: value?.style ?? null,
+    }
     : value || {};
   overrides = mergeOverrides(overrides, patch);
   store();

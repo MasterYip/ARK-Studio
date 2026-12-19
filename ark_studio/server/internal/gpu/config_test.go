@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"arkstudio/go/internal/compat/pyjson"
@@ -282,7 +284,11 @@ func TestLoadConfigAgainstCPython(t *testing.T) {
 	for _, c := range v.Load.Rows {
 		path := strings.ReplaceAll(c.Path, "{D}", dir)
 		want := c.Out
-		want.Err = strings.ReplaceAll(strings.ReplaceAll(want.Err, "{DR}", dr), "{D}", dir)
+		if cfgWindows {
+			want.Err = strings.ReplaceAll(strings.ReplaceAll(want.Err, "{DR}", dr), "{D}", dir)
+		} else {
+			want = posixLoadOutcome(c.Path, dir, want)
+		}
 		out, err := LoadConfig(path)
 		var got any
 		if out != nil {
@@ -290,7 +296,80 @@ func TestLoadConfigAgainstCPython(t *testing.T) {
 		}
 		gpuvecCheck(t, "LoadConfig("+c.Path+")", got, err, want)
 	}
+	if !cfgWindows {
+		// Verify unknown ~user error on POSIX even when ~nobody exists in /etc/passwd.
+		missingUser := "~ark_no_such_user_xyz_999"
+		for _, p := range []string{missingUser, missingUser + "/x.yaml"} {
+			out, err := LoadConfig(p)
+			var got any
+			if out != nil {
+				got = out
+			}
+			gpuvecCheck(t, "LoadConfig("+p+")", got, err, gpuvecOutcome{
+				Type: "RuntimeError",
+				Err:  "Could not determine home directory.",
+			})
+		}
+	}
 	t.Logf("%d load vectors", len(v.Load.Rows))
+}
+
+// posixLoadOutcome adapts Windows-captured CPython load_config vectors in
+// testdata/vectors.json to POSIX path separators and OS errno semantics.
+func posixLoadOutcome(rawPath, dir string, want gpuvecOutcome) gpuvecOutcome {
+	if want.OK != nil {
+		return want
+	}
+	want.Err = strings.ReplaceAll(want.Err, "{DR}", dir)
+	want.Err = strings.ReplaceAll(want.Err, "{D}", dir)
+	want.Err = strings.ReplaceAll(want.Err, `\\`, "/")
+	want.Err = strings.ReplaceAll(want.Err, `\`, "/")
+
+	target := cfgPurePath(strings.ReplaceAll(rawPath, "{D}", dir))
+	switch {
+	case rawPath == "{D}/sub" || rawPath == "{D}" || rawPath == "~":
+		if rawPath == "~" {
+			target = cfgPurePath(dir)
+		}
+		return gpuvecOutcome{
+			Type: "ConfigError",
+			Err:  fmt.Sprintf("cannot read %s: %s", target, cfgOsErrorText(syscall.EISDIR, target)),
+		}
+	case rawPath == "{D}/file.txt/x":
+		return gpuvecOutcome{
+			Type: "ConfigError",
+			Err:  fmt.Sprintf("cannot read %s: %s", target, cfgOsErrorText(syscall.ENOTDIR, target)),
+		}
+	case rawPath == "{D}/a<b.yaml" || rawPath == `{D}/a"b.yaml`:
+		// '<' and '"' are legal filename characters on POSIX, so opening them yields ENOENT.
+		return gpuvecOutcome{Type: "ConfigNotFound", Err: target}
+	case rawPath == "~nobody/x.yaml" || rawPath == "~nobody":
+		u, err := user.Lookup("nobody")
+		if err != nil {
+			return want
+		}
+		home := strings.TrimRight(u.HomeDir, "/")
+		if home == "" {
+			home = "/"
+		}
+		expanded := home
+		if rawPath == "~nobody/x.yaml" {
+			expanded = cfgPurePath(home + "/x.yaml")
+		}
+		if fi, serr := os.Stat(expanded); serr == nil && fi.IsDir() {
+			return gpuvecOutcome{
+				Type: "ConfigError",
+				Err:  fmt.Sprintf("cannot read %s: %s", expanded, cfgOsErrorText(syscall.EISDIR, expanded)),
+			}
+		}
+		return gpuvecOutcome{Type: "ConfigNotFound", Err: expanded}
+	case strings.HasPrefix(rawPath, "{D}/xxxx"):
+		return gpuvecOutcome{
+			Type: "ConfigError",
+			Err:  fmt.Sprintf("cannot read %s: %s", target, cfgOsErrorText(syscall.ENAMETOOLONG, target)),
+		}
+	}
+	return want
 }
 
 func TestPurePath(t *testing.T) {

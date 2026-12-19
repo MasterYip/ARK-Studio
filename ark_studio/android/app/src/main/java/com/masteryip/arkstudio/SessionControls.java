@@ -119,11 +119,7 @@ final class SessionControls {
                                 SessionDialogs.title(run),
                                 name ->
                                         a.call(
-                                                () ->
-                                                        a.api.patch(
-                                                                path,
-                                                                new JSONObject()
-                                                                        .put("title", name)),
+                                                com.masteryip.arkstudio.ui.Async.patchKv(a.api, path, "title", name),
                                                 ok -> {
                                                     a.setSessionTitle(name);
                                                     a.reload();
@@ -166,7 +162,7 @@ final class SessionControls {
                                                         com.masteryip.arkstudio.ui.Async.post(a.api, path + "/archive", null),
                                                         ok -> a.finish())));
         }
-        dialogs.managementMenu(sheet, run, a::reload, a::finish);
+        dialogs.managementMenu(sheet, run, Links.reloadRun(a), a::finish);
     }
 
     void agents(JSONObject transcript) {
@@ -241,13 +237,7 @@ final class SessionControls {
                                         text,
                                         () ->
                                                 a.call(
-                                                        () ->
-                                                                a.api.post(
-                                                                        url,
-                                                                        new JSONObject()
-                                                                                .put(
-                                                                                        "action",
-                                                                                        "send_now")),
+                                                        com.masteryip.arkstudio.ui.Async.postKv(a.api, url, "action", "send_now"),
                                                         changed))));
         rows.add(
                 dialogs.choice(
@@ -258,11 +248,7 @@ final class SessionControls {
                                         text,
                                         next ->
                                                 a.call(
-                                                        () ->
-                                                                a.api.patch(
-                                                                        url,
-                                                                        new JSONObject()
-                                                                                .put("text", next)),
+                                                        com.masteryip.arkstudio.ui.Async.patchKv(a.api, url, "text", next),
                                                         changed))));
         for (int direction : new int[] {-1, 1}) {
             JSONArray order = SessionThread.reordered(queue, key, direction);
@@ -272,11 +258,7 @@ final class SessionControls {
                                 direction < 0 ? R.string.session_up : R.string.session_down,
                                 () ->
                                         a.call(
-                                                () ->
-                                                        a.api.post(
-                                                                path + "/steer/reorder",
-                                                                new JSONObject()
-                                                                        .put("order", order)),
+                                                com.masteryip.arkstudio.ui.Async.postKv(a.api, path + "/steer/reorder", "order", order),
                                                 changed)));
         }
         rows.add(
@@ -408,13 +390,7 @@ final class SessionControls {
 
     void fullTool(String item, String agent) {
         a.call(
-                () ->
-                        a.api.get(
-                                path
-                                        + "/transcript?item="
-                                        + ArkClient.enc(item)
-                                        + "&agent="
-                                        + ArkClient.enc(agent)),
+                com.masteryip.arkstudio.ui.Async.get(a.api, path + "/transcript?item=" + ArkClient.enc(item) + "&agent=" + ArkClient.enc(agent)),
                 data -> {
                     JSONObject tool = data.optJSONObject("item");
                     if (tool != null)

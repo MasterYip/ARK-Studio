@@ -146,7 +146,7 @@ public final class ZhihuReviewCardView {
         final TextView footerMeta;
         final TextView heatView;
         final boolean isHotCommentPill;
-
+        SimpleFeedModel.FeedItem currentItem;
         LiveStateHandle(
                 View cardRoot,
                 View unreadDot,
@@ -167,9 +167,9 @@ public final class ZhihuReviewCardView {
             this.heatView = heatView;
             this.isHotCommentPill = isHotCommentPill;
         }
-
+        LiveStateHandle withItem(SimpleFeedModel.FeedItem item) { this.currentItem = item; return this; }
         void updateInPlace(Context c, SimpleFeedModel.FeedItem item, long nowMs) {
-            if (c == null || item == null) return;
+            if (c == null || item == null) return; this.currentItem = item;
             int unreadVis = item.unread ? View.VISIBLE : View.GONE;
             if (cardRoot != null) cardRoot.setBackground(cardBackground(c, item.unread));
             if (unreadDot != null) unreadDot.setVisibility(unreadVis);
@@ -182,6 +182,7 @@ public final class ZhihuReviewCardView {
                 kindBadge.setTextColor(kindColor(c, item.kind));
                 kindBadge.setBackground(Ui.rounded(kindSoft(c, item.kind), 0, c, 999));
             }
+            AssistantNoticesUi.syncLiveCard(c, cardRoot, kindBadge, item);
             if (commentLabel != null) {
                 if (isHotCommentPill) {
                     if (item.commentCount > 0) {
@@ -272,7 +273,8 @@ public final class ZhihuReviewCardView {
         // Row 2 (8dp below title): clickable AI author avatar+name -> agent dialog, + · projectName + smart 推荐 pills
         LinearLayout authorRow = Ui.row(a);
         authorRow.setGravity(Gravity.CENTER_VERTICAL);
-        String sourceName = !item.authorLabel.isEmpty() ? item.authorLabel : item.projectName;
+        boolean byAssistant = com.masteryip.arkstudio.model.AssistantNoticesModel.isByAssistant(item);
+        String sourceName = byAssistant ? AssistantNoticesUi.assistantName(a) : (!item.authorLabel.isEmpty() ? item.authorLabel : item.projectName);
         if (sourceName.isEmpty()) sourceName = "ARK";
 
         LinearLayout authorTap = Ui.row(a);
@@ -342,7 +344,7 @@ public final class ZhihuReviewCardView {
         // Row 3 (8dp below author): Strictly 3-line folded prose (15sp, #444444, +4dp spacing)
         // + Zhihu Blue "… 阅读全文"
         // Media rule: 1 item -> classic right 104×72dp thumb; 2+ items -> 3-slot 86dp strip below excerpt.
-        String previewText = item.excerpt;
+        String previewText = byAssistant ? AssistantNoticesUi.previewTextFor(a, item) : item.excerpt;
         if (previewText.isEmpty() && !item.reviewNote.isEmpty()) {
             previewText = SimpleFeedModel.foldExcerpt(item.reviewNote, 200);
         }
@@ -385,14 +387,13 @@ public final class ZhihuReviewCardView {
         footer.setGravity(Gravity.CENTER_VERTICAL);
         boolean canWrite = a.session != null && !a.session.isReadOnly();
         boolean isApproval = SimpleFeedModel.KIND_APPROVAL.equals(item.kind);
-        boolean isAccept = SimpleFeedModel.KIND_ACCEPTANCE.equals(item.kind)
-                || SimpleFeedModel.KIND_DELIVERY.equals(item.kind);
-        boolean isDecision = SimpleFeedModel.KIND_DECISION.equals(item.kind);
-        boolean isQuestion = SimpleFeedModel.KIND_QUESTION.equals(item.kind);
+        boolean isAccept = SimpleFeedModel.KIND_ACCEPTANCE.equals(item.kind) || SimpleFeedModel.KIND_DELIVERY.equals(item.kind);
+        boolean isDecision = SimpleFeedModel.KIND_DECISION.equals(item.kind), isQuestion = SimpleFeedModel.KIND_QUESTION.equals(item.kind);
 
         View primaryActionPill = null;
         String primaryActionName = "";
-        if (canWrite && !item.isSession() && (isApproval || isAccept)) {
+        if (byAssistant) AssistantNoticesUi.bindZhihuFooter(a, card, badge, footer, item, canWrite);
+        else if (canWrite && !item.isSession() && (isApproval || isAccept)) {
             int primaryLabelRes = item.isAutoGroup()
                     ? (isApproval ? R.string.simple_action_approve_all : R.string.review_accept_all)
                     : (isApproval ? R.string.simple_action_approve_short : R.string.simple_action_accept_short);
@@ -461,8 +462,8 @@ public final class ZhihuReviewCardView {
                 primaryActionPill, primaryActionName);
 
         card.setTag(new LiveStateHandle(
-                card, null, null, freshBadgeView, badge, commentCountLabel, footerMeta, null, false));
-        Ui.clickable(card, v -> { if (onClick != null) onClick.run(); });
+                card, null, null, freshBadgeView, badge, commentCountLabel, footerMeta, null, false).withItem(item));
+        Ui.clickable(card, com.masteryip.arkstudio.ui.Async.click(onClick));
         NodeMenu.attachFeedItem(a, card, item, onClick, null);
         return card;
     }
@@ -609,7 +610,8 @@ public final class ZhihuReviewCardView {
             teaserPill.setPadding(Ui.dp(a, 8), Ui.dp(a, 4), Ui.dp(a, 8), Ui.dp(a, 4));
             center.addView(teaserPill, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 7, 0, 0));
         }
-        AutoApprovalUi.attachHotRow(a, row, center, metaRow, item, onClick);
+        if (com.masteryip.arkstudio.model.AssistantNoticesModel.isByAssistant(item)) AssistantNoticesUi.bindCompactCard(a, row, center, item);
+        else AutoApprovalUi.attachHotRow(a, row, center, metaRow, item, onClick);
         row.addView(center, Ui.lp(0, Ui.WRAP, 1));
 
         // Right 96×68dp rounded thumbnail (tapping opens MediaActivity directly)
@@ -617,8 +619,8 @@ public final class ZhihuReviewCardView {
             View thumb = buildMediaTile(a, item, 0, 0, false);
             row.addView(thumb, Ui.margins(a, Ui.dp(a, 96), Ui.dp(a, 68), 10, 2, 0, 0));
         }
-        row.setTag(new LiveStateHandle(row, null, null, null, null, hotCommentsPill, null, heatView, true));
-        Ui.clickable(row, v -> { if (onClick != null) onClick.run(); });
+        row.setTag(new LiveStateHandle(row, null, null, null, null, hotCommentsPill, null, heatView, true).withItem(item));
+        Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(onClick));
         NodeMenu.attachFeedItem(a, row, item, onClick, null);
         return row;
     }

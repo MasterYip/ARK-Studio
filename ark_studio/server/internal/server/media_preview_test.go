@@ -14,6 +14,7 @@ import (
 // An HTML attachment previews in full by URL: a project file with its
 // folder (relative assets), an upload alone (never its neighbours).
 func TestMediaHTMLPreviewToken(t *testing.T) {
+	t.Parallel()
 	app, teamID, _ := peopleApp(t)
 	owner := asIn(app, "owner", teamID)
 	row, ok, err := app.Org.ProjectRow(context.Background(), teamID)

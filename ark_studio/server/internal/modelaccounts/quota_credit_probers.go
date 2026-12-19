@@ -22,8 +22,8 @@ import (
 
 type openRouterQuotaProber struct{}
 
-func (openRouterQuotaProber) Name() string        { return "openrouter" }
-func (openRouterQuotaProber) TTL() time.Duration  { return QuotaHTTPTTL }
+func (openRouterQuotaProber) Name() string       { return "openrouter" }
+func (openRouterQuotaProber) TTL() time.Duration { return QuotaHTTPTTL }
 func (openRouterQuotaProber) Capabilities(a Account) (QuotaCaps, bool) {
 	if a.Subscription() {
 		return QuotaCaps{}, false
@@ -141,8 +141,8 @@ func probeOpenRouterCredit(in QuotaProbeInput, apiKey string, now time.Time) Quo
 
 type deepseekQuotaProber struct{}
 
-func (deepseekQuotaProber) Name() string        { return "deepseek" }
-func (deepseekQuotaProber) TTL() time.Duration  { return QuotaHTTPTTL }
+func (deepseekQuotaProber) Name() string       { return "deepseek" }
+func (deepseekQuotaProber) TTL() time.Duration { return QuotaHTTPTTL }
 func (deepseekQuotaProber) Capabilities(a Account) (QuotaCaps, bool) {
 	if a.Subscription() {
 		return QuotaCaps{}, false
@@ -249,13 +249,15 @@ func probeDeepSeekBalance(in QuotaProbeInput, apiKey string, now time.Time) Quot
 
 type customRelayQuotaProber struct{}
 
-func (customRelayQuotaProber) Name() string        { return "custom_relay" }
-func (customRelayQuotaProber) TTL() time.Duration  { return QuotaHTTPTTL }
+func (customRelayQuotaProber) Name() string       { return "custom_relay" }
+func (customRelayQuotaProber) TTL() time.Duration { return QuotaHTTPTTL }
 func (customRelayQuotaProber) Capabilities(a Account) (QuotaCaps, bool) {
-	if a.Subscription() || strings.TrimSpace(a.BaseURL) == "" {
+	// relayAccount: an API-key account, or a key folder with its relay.
+	ra, _, ok := relayAccount(a)
+	if !ok || strings.TrimSpace(ra.BaseURL) == "" {
 		return QuotaCaps{}, false
 	}
-	origin, host := baseOriginAndHost(a.BaseURL)
+	origin, host := baseOriginAndHost(ra.BaseURL)
 	if origin == "" || host == "" || isOfficialNonQuotaHost(host) {
 		return QuotaCaps{}, false
 	}
@@ -265,13 +267,14 @@ func (customRelayQuotaProber) Capabilities(a Account) (QuotaCaps, bool) {
 func (customRelayQuotaProber) Probe(in QuotaProbeInput) Quota {
 	now := Now()
 	q := Quota{Kind: QuotaKindCredit, At: now, Source: QuotaSourcePollAPI}
-	origin, host := baseOriginAndHost(in.Acct.BaseURL)
-	if origin == "" || isOfficialNonQuotaHost(host) {
+	ra, kf, ok := relayAccount(in.Acct)
+	origin, host := baseOriginAndHost(ra.BaseURL)
+	if !ok || origin == "" || isOfficialNonQuotaHost(host) {
 		q.Kind = QuotaKindUnsupported
 		q.ProbeState = ProbeStateUnsupported
 		return q
 	}
-	apiKey, err := ResolveAPIKey(in.Acct, in.Getenv)
+	apiKey, err := relayKey(in.Acct, kf, in.Getenv)
 	if err != nil {
 		q.ProbeState = ProbeStateAuthError
 		q.Error = sanitizeQuotaError(err.Error())

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Optional browser regression (Playwright, real scrollbars):
 //   node --test tests/browser/graph_narrow_resize.test.cjs
 // The Local graph in a narrow, scrolling sidebar section: resizing through

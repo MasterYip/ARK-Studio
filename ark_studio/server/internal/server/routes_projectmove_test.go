@@ -19,6 +19,7 @@ func moveErrCode(r gpuReply) any {
 }
 
 func TestProjectMoveAgentFlow(t *testing.T) {
+	t.Parallel()
 	app, src := chatScopeApp(t)
 	agent := presenceAgentHeaders(app, "splitter")
 	parent, child, stay := trashCreate(t, app, "Parent"), trashCreate(t, app, "Child"), trashCreate(t, app, "Stays")

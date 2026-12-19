@@ -14,6 +14,7 @@ import (
 )
 
 func TestDownscaleAndImageThumb(t *testing.T) {
+	t.Parallel()
 	src := image.NewNRGBA(image.Rect(0, 0, 1000, 500))
 	for y := 0; y < 500; y++ {
 		for x := 0; x < 1000; x++ {
@@ -64,6 +65,7 @@ func TestDownscaleAndImageThumb(t *testing.T) {
 }
 
 func TestThumbCacheEvicts(t *testing.T) {
+	t.Parallel()
 	c := newThumbCache(10)
 	c.put("a", make([]byte, 4))
 	c.put("b", make([]byte, 4))
@@ -82,6 +84,7 @@ func TestThumbCacheEvicts(t *testing.T) {
 }
 
 func TestMediaThumbRouteIsGoOnly(t *testing.T) {
+	t.Parallel()
 	found := false
 	for _, r := range GoOnlyRoutes {
 		found = found || r.ID == `goonly:regex:^/api/media/(\d+)/thumb$`
@@ -92,6 +95,7 @@ func TestMediaThumbRouteIsGoOnly(t *testing.T) {
 }
 
 func TestThumbWidthBucketsAndScaledThumb(t *testing.T) {
+	t.Parallel()
 	cases := [][2]any{
 		{"", ThumbWidth},
 		{"bad", ThumbWidth},
@@ -129,6 +133,7 @@ func TestThumbWidthBucketsAndScaledThumb(t *testing.T) {
 }
 
 func TestMediaThumbCapsExtremeTallPNGAndRejectsOversizedDim(t *testing.T) {
+	t.Parallel()
 	// 1. Extreme tall aspect ratio within thumbMaxDim (e.g. 20x10000): thumbnail height MUST be capped at width*4.
 	tall := image.NewNRGBA(image.Rect(0, 0, 20, 10000))
 	var tallBuf bytes.Buffer

@@ -10,10 +10,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Pure policy for Home feed background auto-sync (T-0573):
+ * Pure policy for Home feed background auto-sync (T-0573, T-0757):
  * detects newly arrived items and resubmitted review groups (same stableKey with bumped round or
- * newer timestamp), auto-applies updates when resting at scroll top or returning to Home from
- * another tab/activity, and defers mid-scroll updates behind the non-intrusive refresh pill.
+ * newer timestamp), auto-applies updates only when resting at scroll top, and preserves scroll
+ * continuity mid-feed behind the non-intrusive refresh pill (including after returning from detail).
  */
 public final class FeedAutoSyncPolicy {
     public static final long RESUME_MIN_RELOAD_MS = 4_000L;
@@ -90,10 +90,17 @@ public final class FeedAutoSyncPolicy {
         }
         boolean hasChanges = newOrUpdated > 0 || handledCount > 0 || topChanged;
         boolean atTop = scrollY <= Math.max(0, topThresholdPx);
-        boolean autoApply = !searching && hasChanges && (atTop || fromResume);
+        boolean autoApply = !searching && hasChanges && atTop;
         boolean showNewBanner = !searching && !autoApply && newOrUpdated > 0;
         boolean showListBanner = !searching && !autoApply && newOrUpdated == 0 && (handledCount > 0 || topChanged);
         return new Decision(newOrUpdated, autoApply, showNewBanner, showListBanner);
+    }
+
+    /** Computes how many feed items a scroll-preserving repaint must render to avoid height clamp. */
+    public static int preserveRenderTarget(int prevRendered, int initialBatch, int softCap, boolean preserveScroll) {
+        int base = Math.max(1, initialBatch);
+        if (!preserveScroll || prevRendered <= base) return base;
+        return Math.min(prevRendered, Math.max(base, softCap));
     }
 
     /**

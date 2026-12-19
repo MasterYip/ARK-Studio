@@ -434,6 +434,12 @@ func ProbeServerContext(parent context.Context, server *pyjson.Object, runner Ru
 		go func() { sysDone <- systemRunner(sysCtx, server, limit) }()
 	}
 	result := runner(server, limit)
+	if IsProbeBusy(result.Stdout) {
+		cancelSys()
+		payload.Set("duration_ms", max(result.DurationMS, time.Since(started).Milliseconds()))
+		payload.Set("error", pyjson.NewObject("kind", "probe_busy", "message", probeBusyMessage))
+		return payload, nil
+	}
 	if !result.OK() {
 		cancelSys()
 		payload.Set("duration_ms", max(result.DurationMS, time.Since(started).Milliseconds()))
@@ -455,6 +461,7 @@ func ProbeServerContext(parent context.Context, server *pyjson.Object, runner Ru
 			return nil, err
 		}
 		payload.Set("system", system)
+		attachMountHealth(payload, metrics[:i])
 		metrics = metrics[i+len("__ARK_GPU__\n"):]
 	}
 	gpus, warnings, err := ParseNvidiaSMI(metrics)
@@ -462,15 +469,17 @@ func ProbeServerContext(parent context.Context, server *pyjson.Object, runner Ru
 		cancelSys()
 		return nil, err
 	}
-	payload.Set("gpus", gpus).Set("warnings", warnings).Set("ok", true)
+	existingWarn, _ := payload.Value("warnings").([]any)
+	payload.Set("gpus", gpus).Set("warnings", append(existingWarn, warnings...)).Set("ok", true)
 	if len(gpus) == 0 {
-		payload.Set("warnings", append(warnings, "nvidia-smi returned no GPU rows"))
+		curWarn, _ := payload.Value("warnings").([]any)
+		payload.Set("warnings", append(curWarn, "nvidia-smi returned no GPU rows"))
 	}
 	var sysDuration int64
 	if sysDone != nil {
 		sys := <-sysDone
 		sysDuration = sys.DurationMS
-		if sys.OK() {
+		if sys.OK() && !IsProbeBusy(sys.Stdout) {
 			system, err := ParseSystem(sys.Stdout)
 			if err != nil {
 				payload.Set("system", pyjson.NewObject("error", pytext.Prefix(errTypeName(err)+": "+err.Error(), 300)))
@@ -480,8 +489,12 @@ func ProbeServerContext(parent context.Context, server *pyjson.Object, runner Ru
 			if storage := ParseStorage(sys.Stdout, dataPaths); len(storage) > 0 {
 				payload.Set("storage", storage)
 			}
+			attachMountHealth(payload, sys.Stdout)
 		} else {
 			msg := sys.Message
+			if IsProbeBusy(sys.Stdout) {
+				msg = probeBusyMessage
+			}
 			if msg == "" {
 				msg = "system query failed"
 			}

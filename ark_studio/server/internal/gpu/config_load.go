@@ -238,7 +238,7 @@ func LoadConfig(path string) (*pyjson.Object, error) {
 	return Validate(parsed)
 }
 
-var publicServerFields = []string{"name", "host", "port", "user", "tags", "note", "enabled", "timeout_seconds",
+var publicServerFields = []string{"name", "host", "port", "user", "tags", "note", "enabled", "no_dispatch", "timeout_seconds",
 	"backend", "gpu", "scope", "projects", "owner", "allowed_users", "allowed_teams"}
 
 // PublicServer is public_server(server): only the documented fields.
@@ -266,7 +266,7 @@ func cfgBackendConfig(backend string, raw any, label string) (*pyjson.Object, er
 	out := pyjson.NewObject()
 	switch backend {
 	case "external_script":
-		allowed := []string{"script", "timeout_seconds", "probe", "telemetry_level", "inject_ark_env"}
+		allowed := []string{"script", "timeout_seconds", "submit_timeout_seconds", "probe", "telemetry_level", "inject_ark_env"}
 		if err := cfgCheckFields(m, allowed, label); err != nil {
 			return nil, err
 		}
@@ -284,6 +284,13 @@ func cfgBackendConfig(backend string, raw any, label string) (*pyjson.Object, er
 				return nil, err
 			}
 			out.Set("timeout_seconds", n)
+		}
+		if v, ok := m.Get("submit_timeout_seconds"); ok && v != nil {
+			n, err := cfgInteger(v, label+".submit_timeout_seconds", 1, 600)
+			if err != nil {
+				return nil, err
+			}
+			out.Set("submit_timeout_seconds", n)
 		}
 		if v, ok := m.Get("probe"); ok && v != nil {
 			b, err := cfgBoolean(v, label+".probe")
@@ -431,6 +438,34 @@ func ServerHasGPU(server *pyjson.Object) bool {
 		}
 	}
 	return ServerBackend(server) == "ssh_gpu"
+}
+
+// ServerNoDispatch reports whether the server is excluded from queue job
+// dispatch (default false; still probed for dashboard visibility).
+func ServerNoDispatch(server *pyjson.Object) bool {
+	if server == nil {
+		return false
+	}
+	if v, ok := server.Get("no_dispatch"); ok && v != nil {
+		if b, isBool := v.(bool); isBool {
+			return b
+		}
+	}
+	return false
+}
+
+// QueueStateTTLDays returns the configured retention in days for remote
+// terminal job state directories (default DefaultStateTTLDays = 7; 0 disables GC).
+func QueueStateTTLDays(queue *pyjson.Object) int64 {
+	if queue == nil {
+		return DefaultStateTTLDays
+	}
+	if v, ok := queue.Get("state_ttl_days"); ok && v != nil {
+		if n, isInt := v.(int64); isInt {
+			return n
+		}
+	}
+	return DefaultStateTTLDays
 }
 
 // ServerBackendConfig returns the admin backend_config mapping (never nil).

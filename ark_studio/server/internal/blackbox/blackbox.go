@@ -51,10 +51,11 @@ type Project interface {
 
 // BlackBox is one snapshot vault.
 type BlackBox struct {
-	Root     string
-	Interval float64 // seconds
-	Enabled  bool
-	Current  func() Project
+	Root       string
+	Interval   float64 // seconds
+	Enabled    bool
+	Current    func() Project
+	AllowWrite func(estimatedBytes int64) error
 
 	mu           sync.Mutex
 	lastRevision map[string]string
@@ -322,8 +323,14 @@ func (b *BlackBox) Snapshot(ctx context.Context, p Project, reason string, force
 		return nil, &ValueError{Message: "black box is disabled"}
 	}
 	dbPath := filepath.Join(p.Folder(), "ark.sqlite3")
-	if fi, err := os.Stat(dbPath); err != nil || !fi.Mode().IsRegular() {
+	fi, err := os.Stat(dbPath)
+	if err != nil || !fi.Mode().IsRegular() {
 		return nil, &OSError{"project database does not exist"}
+	}
+	if b.AllowWrite != nil {
+		if err := b.AllowWrite(fi.Size()); err != nil {
+			return nil, err
+		}
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()

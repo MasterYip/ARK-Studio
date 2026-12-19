@@ -42,7 +42,7 @@ import { openConversation } from "./agent-messages.js";
 import { openSetupReview } from "./views/setup-resources.js";
 import { getCurveWindow, PULSE_WINDOW_CHANGED, runtimeCommandPanel } from "./home-widgets.js";
 import { healthMeta, normalizeCurveWindow } from "./home-widgets-model.js";
-import { applyTokenSeriesToPulse, fetchTokenSeriesWindow } from "./token-series-store.js";
+import { applyTokenSeriesToPulse, fetchTokenSeriesWindow, tokenSeriesSessionId } from "./token-series-store.js";
 import { preserveLineFoldScroll } from "./line-fold-scroll.js";
 import {
   GLOBAL_BOARD_MODES, MESSAGE_KINDS, UNIFIED_GROUP_MODES, actorName, aggregateOverview, aggregateRuntimePulse, allBoardMessages, boardProjects,
@@ -361,7 +361,7 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
   // Head: kind, project, uid + title, who, when, new dot.
   // An agent by its session label, the session id beside (agent_labels.go).
   const whoLabel = m.kind === "reply" ? item.author_label : m.kind === "session" ? "" : item.by_label;
-  const who = whoLabel || (m.kind === "reply" ? (item.author_label || item.author_name || item.author)
+  const who = whoLabel || (item.by_assistant ? t("needs.replies.assistant") : m.kind === "reply" ? (item.author_label || item.author_name || item.author)
     : m.kind === "session" ? "" : item.by_name || displayName(actorName(item.by, item.assignee)) || actorName(item.by, item.assignee));
   const whoNode = whoLabel ? agentNameEl(ctx, whoLabel, item) : who;
   const reviewStage = !isSetup && m.kind === "review" && m.source !== "assigned" ? reviewKindOf(item) : "";
@@ -1137,7 +1137,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
 
     const sessionProjMap = new Map();
     for (const it of aggPulse?.agents?.items || []) if (it.id && it.project_id) sessionProjMap.set(it.id, it.project_id);
-    for (const s of aggPulse?.token_series?.sessions || []) if (s.id && s.project_id) sessionProjMap.set(s.id, s.project_id);
+    for (const s of aggPulse?.token_series?.sessions || []) { const sid = tokenSeriesSessionId(s); if (sid && s.project_id) sessionProjMap.set(sid, s.project_id); }
     const resolvePid = (item) => item?.project_id || fallbackPid;
     const focusUnifiedNeeds = (kind) => {
       if (simpleFeedEl?.focusChannel && simpleFeedEl.focusChannel(kind)) {

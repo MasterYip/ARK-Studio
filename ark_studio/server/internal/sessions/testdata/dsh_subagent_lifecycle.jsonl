@@ -1,0 +1,16 @@
+{"type":"session","sessionId":"session-dsh-sub-1","cwd":"/work"}
+{"type":"status","phase":"turn_start","turn":1}
+{"type":"tool_call","callId":"call_alpha","tool":"subagent","input":{"name":"alpha","description":"Alpha task","prompt":"Do alpha work."}}
+{"type":"subagent","phase":"registered","childId":"child-alpha","name":"alpha","label":"Alpha task","mode":"continuable"}
+{"type":"tool_result","callId":"call_alpha","status":"completed","result":"started subagent alpha"}
+{"type":"tool_call","callId":"call_beta","tool":"subagent","input":{"name":"beta","description":"Beta task","prompt":"Do beta work."}}
+{"type":"subagent","phase":"registered","childId":"child-beta","name":"beta","label":"Beta task","mode":"continuable"}
+{"type":"tool_result","callId":"call_beta","status":"completed","result":"started subagent beta"}
+{"type":"tool_call","callId":"call_gamma","tool":"subagent","input":{"name":"gamma","description":"Gamma task","prompt":"Do gamma work."}}
+{"type":"subagent","phase":"registered","childId":"child-gamma","name":"gamma","label":"Gamma task","mode":"continuable"}
+{"type":"tool_result","callId":"call_gamma","status":"completed","result":"started subagent gamma"}
+{"type":"tool_call","callId":"call_delta","tool":"subagent","input":{"description":"Delta task","prompt":"Do delta work."}}
+{"type":"subagent","phase":"registered","childId":"child-delta","name":"agent-1","label":"Delta task","mode":"continuable"}
+{"type":"tool_result","callId":"call_delta","status":"completed","result":"started subagent agent-1"}
+{"type":"subagent","phase":"settled","childId":"child-alpha","name":"alpha","stopReason":"completed","summary":"Background subagent alpha finished and will do no further work unless you send it more.","source":"lifecycle"}
+{"type":"subagent","phase":"settled","childId":"child-gamma","name":"gamma","stopReason":"error","summary":"Background subagent gamma failed before it finished.","source":"lifecycle"}

@@ -34,6 +34,9 @@ func (c *reqCtx) personalAgentPathAllowed(path string) bool {
 	if strings.HasPrefix(path, "/api/agent/v1/") || path == "/api/media/upload" || path == "/api/skills/agent-team/tasks" {
 		return true
 	}
+	if c.r.Method == "POST" && isReadOnlyComputeSkillPost(path) {
+		return true
+	}
 	// Agents start (child) ARK sessions with their own token (D-0067,
 	// routes_sessionlaunch.go).
 	if path == "/api/agent-sessions" && c.r.Method == "POST" {
@@ -198,7 +201,8 @@ func (c *reqCtx) guardProjectScope() error {
 	if !strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/api/task-agent/") {
 		return nil
 	}
-	if globalAPIPaths[path] || isGlobalGPUAdminPath(path) || isPersonalModelAccountsPath(path) || isPersonalAutoApprovalPath(path) {
+	if globalAPIPaths[path] || isGlobalGPUAdminPath(path) || isPersonalModelAccountsPath(path) || isPersonalAutoApprovalPath(path) ||
+		path == assistantConfigModelsPath || path == serverSettingsAssistantModelsPath {
 		return nil
 	}
 	// Go-only desktop-link routes check their own access (routes_desktop.go).

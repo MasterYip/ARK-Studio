@@ -25,10 +25,14 @@ test("each palette derives form, menu, chip and text colors from matching surfac
   for (const palette of palettes) {
     const tokens = paletteTokens(palette);
     assert.equal(tokens["--sub"], palette.muted);
-    assert.equal(tokens["--mute"], palette.muted);
+    assert.notEqual(tokens["--mute"], tokens["--sub"], "--mute keeps distinct visual hierarchy from --sub");
+    if (paletteMode(palette) === "dark") {
+      assert.notEqual(tokens["--lane"], tokens["--card"], "dark --lane steps between --bg and --card");
+    }
     assert.equal(paletteMode({ background: tokens["--input-bg"] }), paletteMode(palette));
     assert.ok(contrast(tokens["--btn-ink"], tokens["--btn"]) >= 4.5);
     assert.ok(contrast(tokens["--accent-ink"], tokens["--accent"]) >= 4.5);
+    assert.ok(tokens["--accent-ink"] === "#ffffff" || tokens["--accent-ink"] === "#0b1017" || tokens["--accent-ink"] === "#000000");
   }
 });
 

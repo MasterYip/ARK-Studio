@@ -681,5 +681,10 @@ func (c *reqCtx) agentSessionUpload(path string, body *pyjson.Object, actor stri
 	if err != nil {
 		return true, err
 	}
+	if content, ok := body.Value("content").(string); ok {
+		if err := c.guardLargeUpload(int64(len(content))); err != nil {
+			return true, err
+		}
+	}
 	return true, c.okErr(c.contextStore(p).Upload(g[1], body, actor, user, admin))
 }

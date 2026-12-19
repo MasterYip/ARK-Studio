@@ -20,8 +20,11 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/sqlitedb"
@@ -147,4 +150,176 @@ func commentHistory(ctx context.Context, q sqlitedb.Querier, r sqlitedb.Row, kin
 	var err error
 	e.Writer, err = writerNear(ctx, q, e.Who, r.Int("unit_id"), r.Str("created_at"))
 	return e, err
+}
+
+// ReviewGroupHistoryMember is one member outcome inside a decided review group.
+type ReviewGroupHistoryMember struct {
+	UID      string
+	Title    string
+	Type     string
+	Status   string
+	Outcome  string
+	Archived bool
+}
+
+// ReviewGroupHistoryEntry is one past review-group decision rebuilt from
+// activity ("review.group.decide"), so closed/deleted review groups remain
+// visible in Review History without migrating live tables.
+type ReviewGroupHistoryEntry struct {
+	ActivityID int64
+	Key        string // "rg:RG-<n>:<activity_id>"
+	ID         string // "RG-<n>"
+	Title      string
+	ReviewKind string // approval | acceptance
+	Action     string // accept | send_back
+	State      string // accepted | sent-back | partial
+	Round      int64
+	Note       string
+	At         string // decision timestamp
+	CreatedBy  string // who submitted the group
+	DecidedBy  string // actor who decided
+	Writer     Writer // agent session behind CreatedBy when available
+	Members    []ReviewGroupHistoryMember
+}
+
+type reviewGroupDecideDetail struct {
+	Review     string `json:"review"`
+	Title      string `json:"title"`
+	CreatedBy  string `json:"created_by"`
+	Round      int64  `json:"round"`
+	ReviewKind string `json:"review_kind"`
+	Action     string `json:"action"`
+	Note       string `json:"note"`
+	Members    []struct {
+		UID     string `json:"uid"`
+		Outcome string `json:"outcome"`
+	} `json:"members"`
+}
+
+// ReviewGroupHistory returns decided review groups from activity, newest first.
+func ReviewGroupHistory(ctx context.Context, q sqlitedb.Querier, limit int) ([]ReviewGroupHistoryEntry, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := sqlitedb.Query(ctx, q, `SELECT id, at, actor, detail_json FROM activity
+		WHERE action='review.group.decide'
+		ORDER BY at DESC, id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	entries := make([]ReviewGroupHistoryEntry, 0, len(rows))
+	uidSet := map[string]bool{}
+	uidArgs := make([]any, 0)
+	for _, r := range rows {
+		var d reviewGroupDecideDetail
+		if err := json.Unmarshal([]byte(r.Str("detail_json")), &d); err != nil {
+			continue
+		}
+		ref := strings.TrimSpace(d.Review)
+		if ref == "" {
+			continue
+		}
+		actID := r.Int("id")
+		at := strings.TrimSpace(r.Str("at"))
+		acceptedN, sentBackN := 0, 0
+		members := make([]ReviewGroupHistoryMember, 0, len(d.Members))
+		for _, m := range d.Members {
+			uid := strings.TrimSpace(m.UID)
+			if uid == "" {
+				continue
+			}
+			out := strings.TrimSpace(m.Outcome)
+			if out == "sent_back" {
+				out = "sent-back"
+			}
+			if out == "sent-back" {
+				sentBackN++
+			} else if out == "accepted" {
+				acceptedN++
+			}
+			members = append(members, ReviewGroupHistoryMember{UID: uid, Outcome: out})
+			if !uidSet[uid] {
+				uidSet[uid] = true
+				uidArgs = append(uidArgs, uid)
+			}
+		}
+		state := "accepted"
+		switch {
+		case acceptedN > 0 && sentBackN > 0:
+			state = "partial"
+		case sentBackN > 0 || d.Action == "send_back":
+			state = "sent-back"
+		}
+		round := d.Round
+		if round <= 0 {
+			round = 1
+		}
+		e := ReviewGroupHistoryEntry{
+			ActivityID: actID,
+			Key:        fmt.Sprintf("rg:%s:%d", ref, actID),
+			ID:         ref,
+			Title:      strings.TrimSpace(d.Title),
+			ReviewKind: normalizeReviewKind(d.ReviewKind),
+			Action:     strings.TrimSpace(d.Action),
+			State:      state,
+			Round:      round,
+			Note:       strings.TrimSpace(d.Note),
+			At:         at,
+			CreatedBy:  strings.TrimSpace(d.CreatedBy),
+			DecidedBy:  strings.TrimSpace(r.Str("actor")),
+			Members:    members,
+		}
+		entries = append(entries, e)
+	}
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	unitInfo := map[string]ReviewGroupHistoryMember{}
+	if len(uidArgs) > 0 {
+		uRows, err := groupRows(ctx, q, "SELECT uid, title, type, status, archived FROM units WHERE uid IN ({marks})", uidArgs)
+		if err != nil {
+			return nil, err
+		}
+		for _, u := range uRows {
+			uid := u.Str("uid")
+			unitInfo[uid] = ReviewGroupHistoryMember{
+				UID:      uid,
+				Title:    u.Str("title"),
+				Type:     u.Str("type"),
+				Status:   u.Str("status"),
+				Archived: u.Int("archived") != 0,
+			}
+		}
+	}
+	for i := range entries {
+		for j := range entries[i].Members {
+			uid := entries[i].Members[j].UID
+			if info, ok := unitInfo[uid]; ok {
+				entries[i].Members[j].Title = info.Title
+				entries[i].Members[j].Type = info.Type
+				entries[i].Members[j].Status = info.Status
+				entries[i].Members[j].Archived = info.Archived
+			}
+		}
+		if entries[i].CreatedBy != "" && len(entries[i].Members) > 0 {
+			if w, err := writerNearUID(ctx, q, entries[i].CreatedBy, entries[i].Members[0].UID, entries[i].At); err == nil {
+				entries[i].Writer = w
+			}
+		}
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		ti, ei := time.Parse(time.RFC3339Nano, entries[i].At)
+		tj, ej := time.Parse(time.RFC3339Nano, entries[j].At)
+		if ei == nil && ej == nil && !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		if entries[i].At != entries[j].At {
+			return entries[i].At > entries[j].At
+		}
+		return entries[i].ActivityID > entries[j].ActivityID
+	})
+	return entries, nil
 }

@@ -199,8 +199,8 @@
   // the error, checking auth expiry first so signed-out users go to /login.
   var RETRY_KEY = "ark.boot.retriedAt";
   var RETRY_COUNT_KEY = "ark.boot.retryCount";
-  var MAX_AUTO_RETRIES = 2;
-  var RETRY_BACKOFF_MS = [400, 1500];
+  var MAX_AUTO_RETRIES = 3;
+  var RETRY_BACKOFF_MS = [500, 1500, 3000];
   var recovering = false;
   function recentRetryCount() {
     try {

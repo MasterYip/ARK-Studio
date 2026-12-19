@@ -115,7 +115,7 @@ public final class NodeBrowserActivity extends BaseActivity {
                     : getIntent().hasExtra("metric_title") ? getIntent().getStringExtra("metric_title")
                     : topic == null ? getString(title) : getIntent().getStringExtra("topic_name"), true);
             setSubtitle(session.projectName);
-            if (exclude == null) addAction(getString(R.string.global_search), v -> WorkspaceMenu.open(this,"#/search"));
+            if (exclude == null) addAction(getString(R.string.global_search), WorkspaceMenu.openClick(this, "#/search"));
         }
         if (primary && WebRoutes.MAP.equals(route)) {
             addAction(getString(R.string.graph_map), Async.finish(this));
@@ -225,8 +225,9 @@ public final class NodeBrowserActivity extends BaseActivity {
     /** The map follows one hop at a time so a phone can show full titles and link directions. */
     private void loadConnections(int request) {
         int oldY = scroll.getScrollY();
-        Async.run(this, () -> api.get("/api/units/" + ArkClient.enc(focusUid)).getJSONObject("unit"), unit -> {
-            if (request != generation) return;
+        Async.run(this, Async.get(api, "/api/units/" + ArkClient.enc(focusUid)), res -> {
+            JSONObject unit = res.optJSONObject("unit");
+            if (unit == null || request != generation) return;
             content.removeAllViews();
             titleView.setText(unit.optString("title", focusUid));
             setSubtitle(focusUid + " · " + session.projectName);

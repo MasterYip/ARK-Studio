@@ -159,7 +159,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
   });
 
   let destroyed = false, pollTimer = 0, busy = false, viewingStep = null;
-  let copiedSteps = new Set(), unlockHandler = onUnlock;
+  let copiedSteps = new Set(), unlockHandler = onUnlock, setupFetch = null;
   let splitPanel = null, leftSlot = null, showcaseEl = null, currentStepCard = null;
 
   const cleanupShowcase = () => {
@@ -212,10 +212,24 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
     if (!destroyed && root.isConnected) render();
   };
 
-  const fetchProjectSetup = async () => {
-    if (!S.project?.id || S.project.demo) return;
-    try { S._onboardingSetupState = await loadSetupState(); } catch { S._onboardingSetupState = null; }
-    if (!destroyed && root.isConnected) render();
+  const fetchProjectSetup = () => {
+    const pid = S.project?.id;
+    if (!pid || S.project.demo) return Promise.resolve();
+    if (setupFetch?.pid === pid) return setupFetch.promise;
+    const req = { pid, promise: null };
+    setupFetch = req;
+    req.promise = (async () => {
+      try {
+        const next = await loadSetupState();
+        if (S.project?.id === pid) S._onboardingSetupState = next;
+      } catch {
+        if (S.project?.id === pid) S._onboardingSetupState = null;
+      } finally {
+        if (setupFetch === req) setupFetch = null;
+      }
+      if (!destroyed && root.isConnected && S.project?.id === pid) render();
+    })();
+    return req.promise;
   };
 
   const finishOnboarding = ({ startTour = true, openSession = false } = {}) => {
@@ -355,14 +369,14 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
       type: "button",
       "data-wt-lang-toggle": next,
       onclick: () => applyLanguageChoice(next),
-    }, cur === "zh" ? "English" : "中文");
+    }, cur === "zh" ? "English" : "中文"); // i18n-ignore: native language switcher label
   };
 
   const renderStep0Language = (flow) => h("div", { class: "onboard-wt-card onboard-wt-lang-card", "data-wt-stage": "language" },
     h("div", { class: "onboard-wt-head-row" },
       h("div", { class: "onboard-wt-badge" }, icon("sparkles", "xs"), "ARK Studio"),
       flow?.canGoForward ? forwardButton(flow) : null),
-    h("h1", { class: "onboard-wt-title" }, "选择语言 / Choose your language"),
+    h("h1", { class: "onboard-wt-title" }, "选择语言 / Choose your language"), // i18n-ignore: bilingual language chooser heading
     h("div", { class: "onboard-wt-lang-grid" },
       h("button", {
         class: "onboard-wt-lang-choice primary",
@@ -378,8 +392,8 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
         "data-wt-choose-lang": "en",
         onclick: () => applyLanguageChoice("en", { advance: true }),
       },
-        h("strong", null, "English"),
-        h("span", { class: "muted" }, "English UI & prompts"))));
+        h("strong", null, "English"), // i18n-ignore: native language option label
+        h("span", { class: "muted" }, "English UI & prompts")))); // i18n-ignore: native language option sublabel
 
   const renderStep1ArkConfig = (flow) => {
     const status = S._onboardingArkStatus;
@@ -538,10 +552,16 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
               if (busy) return;
               busy = true;
               try {
+                const sameProject = Boolean(p?.id && S.project?.id === p.id);
                 if (p?.id) saveOnboardingRecord(storage, user, { projectPickedId: p.id });
                 S._onboardingSetupState = undefined;
                 viewingStep = null;
-                await ctx.switchProject?.(p);
+                await ctx.switchProject?.(p, { targetHash: "#/overview" });
+                ctx.renderTopbar?.();
+                if (!destroyed && root.isConnected) {
+                  if (S.project?.id && !S.project.demo && (sameProject || S._onboardingSetupState === undefined)) await fetchProjectSetup();
+                  else render();
+                }
               } finally {
                 busy = false;
               }

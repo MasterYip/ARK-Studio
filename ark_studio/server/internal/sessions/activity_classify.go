@@ -17,8 +17,8 @@ import (
 var (
 	activityAgentTools = set(
 		"task", "agent", // Claude Code
-		"spawn_agent",                  // Codex
-		"subagent", "dispatch_agent",   // generic / legacy
+		"spawn_agent",                // Codex
+		"subagent", "dispatch_agent", // generic / legacy
 		"invoke_subagent", "run_workflow", // Antigravity
 		"invoke_agent", "delegate_to_agent", // Gemini CLI generic
 		"codebase_investigator", "generalist", "cli_help", "browser_agent", // Gemini CLI built-ins
@@ -36,9 +36,9 @@ var (
 	activityOtherTools = set(
 		"killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent", "codex.close_agent",
 		"bashoutput", "taskoutput", "bash_output", "task_output",
-		"manage_task", "manage_subagents",
+		"manage_task", "manage_subagents", "job_kill",
 	)
-	killTools = set("killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent", "codex.close_agent")
+	killTools = set("killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent", "codex.close_agent", "job_kill")
 
 	// agyDirectBgOutputRe matches Antigravity's actual background-launch tool
 	// output (at the beginning of the output, after optional Created/Completed At

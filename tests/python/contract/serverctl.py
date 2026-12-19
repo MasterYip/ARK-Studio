@@ -53,10 +53,42 @@ FIXTURES = REPO / "tests" / "python" / "contract" / "fixtures"
 FIXTURE_MTIME = 1767225600  # 2026-01-01T00:00:00Z
 
 
+def _rewrite_project_paths(org_path: Path, old: str, new: str) -> None:
+    """Rewrite ``projects.path`` rows from the ``old`` data dir to ``new``.
+
+    Recorded fixtures can come from another platform (the archives were
+    recorded on Windows), so the stored separator may not match ``os.sep``.
+    Compare with normalized separators and rebuild the suffix with ``Path`` so
+    the extracted fixture points at real files on both Windows and POSIX.
+    """
+    import sqlite3
+    old_norm = old.replace("\\", "/").rstrip("/")
+    if not old_norm:
+        return
+    con = sqlite3.connect(str(org_path))
+    try:
+        rows = con.execute("SELECT id, path FROM projects").fetchall()
+        for project_id, path in rows:
+            if not isinstance(path, str):
+                continue
+            path_norm = path.replace("\\", "/")
+            if path_norm == old_norm:
+                rel: list[str] = []
+            elif path_norm.startswith(old_norm + "/"):
+                rel = [part for part in path_norm[len(old_norm) + 1:].split("/") if part]
+            else:
+                continue
+            replacement = str(Path(new).joinpath(*rel)) if rel else str(Path(new))
+            if replacement != path:
+                con.execute("UPDATE projects SET path=? WHERE id=?", (replacement, project_id))
+        con.commit()
+    finally:
+        con.close()
+
+
 def recorded_fixture(target: Path, mode: str) -> dict:
     """Extract fixtures/<mode>.zip (record_fixtures.py) into ``target``: the
     Go-only suite's fixture, built without the Python server."""
-    import sqlite3
     import zipfile
     target = Path(target)
     with zipfile.ZipFile(FIXTURES / f"{mode}.zip") as z:
@@ -73,32 +105,18 @@ def recorded_fixture(target: Path, mode: str) -> dict:
     new = str(target.resolve())
     org = target / "org.sqlite3"
     if org.is_file():
-        old = meta["recorded_data_dir"]
-        con = sqlite3.connect(str(org))
-        try:
-            con.execute("UPDATE projects SET path=? || substr(path, ?) WHERE substr(path, 1, ?)=?",
-                        (new, len(old) + 1, len(old), old))
-            con.commit()
-        finally:
-            con.close()
+        _rewrite_project_paths(org, meta["recorded_data_dir"], new)
     return json.loads(json.dumps(meta["fixture"]).replace("@DATA@", json.dumps(new)[1:-1]))
 
 
 def copy_fixture(source: Path, target: Path) -> Path:
     """Copy a data dir; the org registry stores absolute project paths, so the
     copy's ``projects.path`` rows are rewritten to point at the copy."""
-    import sqlite3
     shutil.copytree(source, target)
     org = target / "org.sqlite3"
     if org.is_file():
         old, new = str(Path(source).resolve()), str(Path(target).resolve())
-        con = sqlite3.connect(str(org))
-        try:
-            con.execute("UPDATE projects SET path=? || substr(path, ?) WHERE substr(path, 1, ?)=?",
-                        (new, len(old) + 1, len(old), old))
-            con.commit()
-        finally:
-            con.close()
+        _rewrite_project_paths(org, old, new)
     return target
 
 
@@ -139,6 +157,7 @@ class Server:
         env.update({
             "ARK_ASSET_VERSION": ASSET_VERSION,
             "ARK_BLACKBOX": "0",
+            "ARK_DISK_GUARD_DISABLED": "1",
             "ARK_ORG_DB": str(self.data_dir / "org.sqlite3"),
             "ARK_PRIVATE_DIR": str(self.data_dir / "private"),
             "PYTHONIOENCODING": "utf-8",

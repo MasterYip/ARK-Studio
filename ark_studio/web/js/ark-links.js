@@ -188,7 +188,9 @@ export function installArkLinks(ctx) {
   document.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
-    if (!link || !link.closest(".rich") || link.matches(SKIP)) return;
+    // Web links rendered outside a .rich block (inline Markdown such as
+    // review notes) carry .rich-ext-link and are classified the same way.
+    if (!link || !(link.closest(".rich") || link.matches(".rich-ext-link")) || link.matches(SKIP)) return;
     const target = arkLinkTarget(link);
     if (!target) return; // another site: new tab / system browser as before
     if (!target.project) {

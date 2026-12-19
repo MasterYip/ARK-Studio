@@ -243,12 +243,16 @@ type Queue struct {
 	OnFinished func(job *pyjson.Object, wake Wake) error
 	// onProbe, when attached by Service, feeds queue probe results back into
 	// the shared per-server cache.
-	onProbe   func(results []*pyjson.Object)
-	notifyMu  sync.Mutex
-	leaseMu   sync.Mutex
-	holderID  string
-	leaseFile *os.File
-	leaseTTL  time.Duration
+	onProbe         func(results []*pyjson.Object)
+	notifyMu        sync.Mutex
+	leaseMu         sync.Mutex
+	holderID        string
+	leaseFile       *os.File
+	leaseTTL        time.Duration
+	gcMu            sync.Mutex
+	lastStateGC     time.Time
+	stateGCInterval time.Duration
+	gcCleaned       map[string]bool
 }
 
 func (q *Queue) backendFor(server *pyjson.Object) Backend {

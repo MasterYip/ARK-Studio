@@ -29,6 +29,7 @@ func seenConversations(t *testing.T, app *App, user, projectID string) []map[str
 }
 
 func TestAgentSeenConversations(t *testing.T) {
+	t.Parallel()
 	app, teamID, _ := peopleApp(t) // ana: read on Team
 	ctx := context.Background()
 	p, err := (&reqCtx{app: app, ctx: ctx}).projectByID(teamID)
@@ -125,6 +126,7 @@ func TestAgentSeenConversations(t *testing.T) {
 }
 
 func TestAgentSeenOnlyExternalAgents(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	p := homeCreate(t, app, "Seen", "")
 	// An ARK session's own token is that session, not an external agent.
@@ -146,6 +148,7 @@ func TestAgentSeenOnlyExternalAgents(t *testing.T) {
 }
 
 func TestAgentSeenHub(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	h := &agentSeenHub{projects: map[string]map[string]*seenEntry{}, now: func() time.Time { return now }}
 	a := store.AgentSeen{Owner: "ana", Token: "t1", Host: "pc", Actor: "agent:ana"}
@@ -206,6 +209,7 @@ func asObjects(t *testing.T, text string) []any {
 }
 
 func TestSeenTargetsAndMerge(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		a    store.AgentSeen
 		want string
@@ -253,6 +257,7 @@ func TestSeenTargetsAndMerge(t *testing.T) {
 }
 
 func TestAgentSeenEvent(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "Seen events", "")
 	events := readEvents(t, app, "/api/events?presence=1", 12*time.Second, func() {

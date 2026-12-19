@@ -30,18 +30,18 @@ func TestGraphDisplayStrict(t *testing.T) {
 		t.Errorf("got %s\nwant %s", s, want)
 	}
 	for body, msg := range map[string]string{
-		`{"mind": {"zoom": 1}}`:               "unknown graph display setting: mind.zoom",
-		`{"tree": {}}`:                        "unknown graph display tab: tree",
-		`{"mind": {"align": "right"}}`:        "mind.align must be one of left, center",
-		`{"mind": {"show_images": 1}}`:        "mind.show_images must be true or false",
-		`{"force": {"marker_scale": 9}}`:      "force.marker_scale must be between 0.5 and 2.5",
-		`{"force": {"marker_scale": true}}`:   "force.marker_scale must be a number",
-		`{"local": {"depth": 1.5}}`:           "local.depth must be a whole number",
-		`{"local": 3}`:                        "graph display local must be an object",
-		`{"mind": {"image_size": "big"}}`:             "mind.image_size must be a number",
-		`{"general": {"transitions": "yes"}}`:         "general.transitions must be true or false",
-		`{"general": {"remember_positions": "yes"}}`:  "general.remember_positions must be true or false",
-		`{"general": {"remember_positions": 1}}`:      "general.remember_positions must be true or false",
+		`{"mind": {"zoom": 1}}`:                      "unknown graph display setting: mind.zoom",
+		`{"tree": {}}`:                               "unknown graph display tab: tree",
+		`{"mind": {"align": "right"}}`:               "mind.align must be one of left, center",
+		`{"mind": {"show_images": 1}}`:               "mind.show_images must be true or false",
+		`{"force": {"marker_scale": 9}}`:             "force.marker_scale must be between 0.5 and 2.5",
+		`{"force": {"marker_scale": true}}`:          "force.marker_scale must be a number",
+		`{"local": {"depth": 1.5}}`:                  "local.depth must be a whole number",
+		`{"local": 3}`:                               "graph display local must be an object",
+		`{"mind": {"image_size": "big"}}`:            "mind.image_size must be a number",
+		`{"general": {"transitions": "yes"}}`:        "general.transitions must be true or false",
+		`{"general": {"remember_positions": "yes"}}`: "general.remember_positions must be true or false",
+		`{"general": {"remember_positions": 1}}`:     "general.remember_positions must be true or false",
 	} {
 		if _, err := GraphDisplay(gdLoad(t, body), true); err == nil || err.Error() != msg {
 			t.Errorf("%s: got %v, want %q", body, err, msg)

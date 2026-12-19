@@ -680,15 +680,7 @@ final class SettingsPersonalSections {
                                     "",
                                     label ->
                                             a.call(
-                                                    () ->
-                                                            a.api.post(
-                                                                    "/api/personal/agent-tokens",
-                                                                    new JSONObject()
-                                                                            .put("label", label)
-                                                                            .put("scope", "write")
-                                                                            .put(
-                                                                                    "expires_days",
-                                                                                    90)),
+                                                    Async.postKv(a.api, "/api/personal/agent-tokens", "label", label, "scope", "write", "expires_days", 90),
                                                     created -> {
                                                         String secret = created.optString("token");
                                                         if (!secret.isEmpty()) {
@@ -761,13 +753,7 @@ final class SettingsPersonalSections {
                                         "",
                                         label ->
                                                 a.call(
-                                                        () ->
-                                                                a.api.post(
-                                                                        "/api/personal/inbox-tokens",
-                                                                        new JSONObject()
-                                                                                .put(
-                                                                                        "label",
-                                                                                        label)),
+                                                        Async.postKv(a.api, "/api/personal/inbox-tokens", "label", label),
                                                         created -> {
                                                             String secret =
                                                                     created.optString("token");

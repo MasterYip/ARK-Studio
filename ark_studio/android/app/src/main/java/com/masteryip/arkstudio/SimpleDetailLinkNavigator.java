@@ -81,8 +81,9 @@ final class SimpleDetailLinkNavigator {
                     SimpleDetailAttachmentsSection.findById(host, media.media);
             if (matched != null) {
                 if (media.start < 0 && !matched.isImage && !matched.isVideo) {
-                    MediaDownload.openWith(host, matched.absUrl, matched.downloadCaption,
-                            matched.resolvedKind, projScope);
+                    FeedReadStateResolver.openNonMediaAttachment(
+                            host, matched.absUrl, matched.displayTitle, matched.downloadCaption,
+                            matched.resolvedKind, matched.ext, projScope);
                     return;
                 }
                 Intent in = MediaActivity.intent(host, matched.absUrl, matched.displayTitle,
@@ -113,8 +114,9 @@ final class SimpleDetailLinkNavigator {
                     SimpleDetailAttachmentsSection.AttachmentInfo matched =
                             SimpleDetailAttachmentsSection.findById(host, Long.parseLong(ref.substring(6)));
                     if (matched != null && !matched.isImage && !matched.isVideo) {
-                        MediaDownload.openWith(host, matched.absUrl, matched.downloadCaption,
-                                matched.resolvedKind, projScope);
+                        FeedReadStateResolver.openNonMediaAttachment(
+                                host, matched.absUrl, matched.displayTitle, matched.downloadCaption,
+                                matched.resolvedKind, matched.ext, projScope);
                         return;
                     }
                 } catch (NumberFormatException ignored) {}

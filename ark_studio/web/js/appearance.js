@@ -5,9 +5,25 @@ import { darkSoftPref, setDarkSoftActive, setDarkSoftPref, softTokens } from "./
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const STORAGE_KEY = "ark.display";
+export const DEFAULT_ACCENT = { light: "#2563eb", dark: "#3b82f6" };
+export const DEFAULT_ACCENT2 = { light: "#1d4ed8", dark: "#60a5fa" };
+export const DEFAULT_ACCENT_SOFT = { light: "#eaf1ff", dark: "#172554" };
 let palette = null;
 let applied = new Set();
 let display = readDisplay();
+let darkSoftMode = "inherit"; // "inherit" | "off" | "on" (D-0566)
+
+export function getDarkSoftMode() { return darkSoftMode; }
+export function setDarkSoftMode(mode) {
+  const next = mode === "on" || mode === "off" ? mode : "inherit";
+  if (next === darkSoftMode) return;
+  darkSoftMode = next;
+  if (typeof document !== "undefined" && document.documentElement) {
+    if (next === "inherit") delete document.documentElement.dataset.darkSoftMode;
+    else document.documentElement.dataset.darkSoftMode = next;
+  }
+  applyAppearance();
+}
 
 export function normalizeDisplay(value = {}) {
   const scale = Number(value.font_scale);
@@ -31,7 +47,7 @@ export function setDisplayPrefs(patch, { announce = true } = {}) {
   if (typeof patch?.dark_soft === "boolean") setDarkSoftPref(patch.dark_soft);
   display = normalizeDisplay({ ...display, ...patch });
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(display)); } catch { /* private browsing */ }
-  applyAppearance();
+  applyAppearance({ emit: false });
   if (announce) window.dispatchEvent(new CustomEvent("ark:pref-change", { detail: { display } }));
   window.dispatchEvent(new CustomEvent("ark:theme-applied"));
 }
@@ -213,34 +229,78 @@ export function resolvePalette(value, mode) {
   return colors && Object.values(colors).filter(v => typeof v === "string" && HEX.test(v)).length ? colors : null;
 }
 
+/** Derive a soft accent surface tint from the active card surface and accent. */
+export function deriveAccentSoft(surface, accent, mode = "light") {
+  if (!HEX.test(surface) || !HEX.test(accent)) return DEFAULT_ACCENT_SOFT[mode === "dark" ? "dark" : "light"];
+  return mix(surface, accent, mode === "dark" ? 0.22 : 0.11);
+}
+
+/** Derive a contrast-safe secondary accent (links, active eyebrows, gradients). */
+export function deriveAccent2(accent, surfaces, mode = "light", minimum = 4.5) {
+  if (!HEX.test(accent)) return DEFAULT_ACCENT2[mode === "dark" ? "dark" : "light"];
+  const base = mode === "dark" ? mix(accent, "#ffffff", 0.24) : mix(accent, "#000000", 0.16);
+  return readable(base, surfaces, minimum);
+}
+
 export function paletteTokens(colors, highContrast = false) {
   const c = Object.fromEntries(Object.entries(colors).filter(([, v]) => typeof v === "string" && HEX.test(v)));
   if (!["background", "surface", "text", "muted", "accent", "line"].every(key => c[key])) return {};
   const bg = c.background, surface = c.surface;
   const surfaces = [bg, surface];
   const mode = paletteMode(c);
+  const dark = mode === "dark";
+  const minContrast = highContrast ? 7.0 : 4.5;
   const ink = highContrast ? readable(c.text, surfaces, 10) : c.text;
   const sub = highContrast ? readable(c.muted, surfaces, 10) : c.muted;
+  const mute = highContrast ? sub : mix(sub, dark ? bg : surface, dark ? 0.24 : 0.22);
   const line = highContrast ? readable(c.line, surfaces, 3) : c.line;
   const accent = c.accent;
-  const soft = c.accent_soft || mix(surface, accent, .12);
+  const accentLower = accent.toLowerCase();
+  const isCustom = String(colors?.preset || "").toLowerCase() === "custom";
+  const staleSoft = isCustom && !colors?.accent_soft_locked
+    && accentLower !== DEFAULT_ACCENT[mode]
+    && (!c.accent_soft || c.accent_soft.toLowerCase() === DEFAULT_ACCENT_SOFT[mode]);
+  const soft = (!c.accent_soft || staleSoft) ? deriveAccentSoft(surface, accent, mode) : c.accent_soft;
+  const staleAccent2 = isCustom && !colors?.accent2_locked
+    && accentLower !== DEFAULT_ACCENT[mode]
+    && (!c.accent2 || c.accent2.toLowerCase() === DEFAULT_ACCENT2[mode]);
+  const accent2 = (!c.accent2 || staleAccent2)
+    ? deriveAccent2(accent, surfaces, mode, minContrast)
+    : readable(c.accent2, surfaces, minContrast);
+  const accentInk = onColor(accent, minContrast, highContrast);
   const semantic = deriveSemanticTokens(colors, { mode, highContrast });
+  const [tr, tg, tb] = rgb(ink);
+  const shadow = dark ? "0 16px 44px rgba(0,0,0,.38)" : `0 18px 50px rgba(${tr},${tg},${tb},.13)`;
+  const shadowSm = dark ? "0 4px 16px rgba(0,0,0,.2)" : `0 4px 14px rgba(${tr},${tg},${tb},.07)`;
   return {
-    "--bg": bg, "--bg2": mix(bg, surface, .3), "--bg3": mix(surface, bg, .15),
-    "--lane": surface, "--card": surface, "--card2": mix(surface, bg, .25),
-    "--ink": ink, "--sub": sub, "--mute": sub, "--line": line,
-    "--line-soft": highContrast ? line : mix(surface, line, .65),
-    "--accent": accent, "--accent-2": readable(c.accent2 || accent, surfaces),
-    "--accent-ink": readable("#ffffff", [accent]), "--accent-soft": soft,
+    "--bg": bg,
+    "--bg2": dark ? mix(bg, "#000000", 0.25) : mix(bg, line, 0.35),
+    "--bg3": mix(surface, bg, 0.15),
+    "--lane": dark ? mix(bg, surface, 0.55) : surface,
+    "--card": surface,
+    "--card2": dark ? mix(surface, "#ffffff", 0.06) : mix(surface, bg, 0.45),
+    "--ink": ink, "--sub": sub, "--mute": mute, "--line": line,
+    "--line-soft": highContrast ? line : mix(surface, line, 0.65),
+    "--accent": accent, "--accent-2": accent2,
+    "--accent-ink": accentInk, "--accent-soft": soft,
+    "--accent-glow": `color-mix(in srgb, ${accent} 26%, transparent)`,
+    "--accent-border": `color-mix(in srgb, ${accent} 36%, ${line})`,
     "--blue": accent, "--blue-soft": soft,
     "--green": c.success, "--amber": c.warning, "--red": c.danger,
-    "--input-bg": mix(surface, bg, .2), "--input-border": line,
-    "--btn": soft, "--btn-ink": readable(accent, [soft]), "--btn-hover": mix(soft, accent, .12),
-    "--tag-border": line, "--tag-hover-border": accent, "--tag-hover-ink": readable(accent, surfaces),
-    "--chip-bg": mix(surface, bg, .35), "--chip-ink": sub,
-    "--scroll": mix(surface, ink, .3), "--scroll-hover": mix(surface, ink, .5),
-    "--dash": line, "--stripe": mix(surface, bg, .5),
-    "--grid-line": mix(bg, line, .45),
+    "--violet": c.comment || (dark ? "#a78bfa" : "#7c3aed"),
+    "--pink": dark ? "#f472b6" : "#db2777",
+    "--ov-created": accent, "--ov-done": c.success || semantic["--sem-ok"],
+    "--sem-rank-1": dark ? "#f59e0b" : "#b45309",
+    "--sem-rank-2": dark ? "#94a3b8" : "#475569",
+    "--sem-rank-3": dark ? "#d97706" : "#9a3412",
+    "--shadow": shadow, "--shadow-sm": shadowSm,
+    "--input-bg": mix(surface, bg, 0.2), "--input-border": line,
+    "--btn": soft, "--btn-ink": readable(accent, [soft], minContrast), "--btn-hover": mix(soft, accent, 0.12),
+    "--tag-border": line, "--tag-hover-border": accent, "--tag-hover-ink": readable(accent, surfaces, minContrast),
+    "--chip-bg": mix(surface, bg, 0.35), "--chip-ink": sub,
+    "--scroll": mix(surface, ink, 0.3), "--scroll-hover": mix(surface, ink, 0.5),
+    "--dash": line, "--stripe": mix(surface, bg, 0.5),
+    "--grid-line": mix(bg, line, 0.45),
     ...semantic,
   };
 }
@@ -250,17 +310,21 @@ export function paletteTokens(colors, highContrast = false) {
 // page each time.  An unchanged palette, theme and display do nothing.
 let appliedFor = "";
 
+function appearanceCacheKey(root) {
+  const dsMode = darkSoftMode !== "inherit" ? darkSoftMode : (root?.dataset.darkSoftMode || "inherit");
+  return JSON.stringify([palette || null, root?.dataset.theme || "", root?.dataset.stylePreset || "", dsMode, display, darkSoftPref()]);
+}
+
 export function applyProjectPalette(value) {
   palette = value;
   const root = typeof document !== "undefined" ? document.documentElement : null;
-  const key = JSON.stringify([palette || null, root?.dataset.theme || "", display, darkSoftPref()]);
-  if (key === appliedFor) return;
+  if (appearanceCacheKey(root) === appliedFor) return;
   applyAppearance();
 }
 
-export function applyAppearance() {
+export function applyAppearance({ emit = true } = {}) {
   const root = document.documentElement;
-  appliedFor = JSON.stringify([palette || null, root.dataset.theme || "", display, darkSoftPref()]);
+  appliedFor = appearanceCacheKey(root);
   const mode = root.dataset.theme === "dark" ? "dark" : "light";
   for (const key of applied) root.style.removeProperty(key);
   applied = new Set();
@@ -276,17 +340,29 @@ export function applyAppearance() {
     const native = getComputedStyle(root);
     const get = key => native.getPropertyValue(key).trim();
     const accent = get("--accent");
-    if (HEX.test(accent)) tokens["--accent-ink"] = readable("#ffffff", [accent]);
+    if (HEX.test(accent)) tokens["--accent-ink"] = onColor(accent, display.high_contrast ? 7.0 : 4.5, display.high_contrast);
     const surfaces = [get("--bg"), get("--card")];
     if (display.high_contrast && surfaces.every(v => HEX.test(v))) {
       for (const key of ["--ink", "--sub", "--mute"]) tokens[key] = readable(get(key), surfaces, 10);
       for (const key of ["--line", "--line-soft", "--input-border"]) tokens[key] = readable(get(key), surfaces, 3);
     }
   }
-  // Dark mode, softer colours: the one transform (dark-soft.js) over the
-  // final tokens, whether they came from a project palette or the native
-  // theme.  High contrast wins over it.
-  const soft = mode === "dark" && darkSoftPref() && !display.high_contrast;
+  // Dark mode, softer colours (D-0566): tri-state dark_soft_mode
+  // ("inherit" | "off" | "on"). Under "inherit", preserve custom palette and
+  // non-Classic style preset accents by default; high contrast always wins.
+  const effectiveSoftMode = (darkSoftMode === "on" || darkSoftMode === "off")
+    ? darkSoftMode
+    : (root.dataset.darkSoftMode === "on" || root.dataset.darkSoftMode === "off"
+      ? root.dataset.darkSoftMode : "inherit");
+  const stylePreset = root.dataset.stylePreset || "";
+  const preserveCustomAccent = (colors?.preset === "custom")
+    || (Boolean(stylePreset) && stylePreset !== "ark-classic");
+  let soft = false;
+  if (mode === "dark" && !display.high_contrast) {
+    if (effectiveSoftMode === "on") soft = true;
+    else if (effectiveSoftMode === "off") soft = false;
+    else soft = darkSoftPref() && !preserveCustomAccent;
+  }
   const style = getComputedStyle(root);
   const current = key => tokens[key] || style.getPropertyValue(key).trim() || "";
   const surfaces = [current("--bg"), current("--card")].filter(v => HEX.test(v));
@@ -298,6 +374,11 @@ export function applyAppearance() {
   }
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = getComputedStyle(root).getPropertyValue("--bg").trim() || (mode === "dark" ? "#0f141c" : "#f5f6f8");
+  if (emit && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent("ark:theme-applied", {
+      detail: { mode, preset: stylePreset || "ark-classic", palette: root.dataset.projectPalette || "" },
+    }));
+  }
 }
 
 // ------------------------------------------------------ theme preference

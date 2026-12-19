@@ -26,6 +26,7 @@ import java.util.concurrent.Future;
 
 /** Agent runs (sessions) list, refreshed while visible like the web Runs view. */
 final class RunsPage extends ShellActivity.Page {
+    private final Runnable reloadRun = new Runnable() { @Override public void run() { load(true); } };
     static void buildFrame(BaseActivity activity) {
         activity.buildWorkspaceFrame(activity.getString(R.string.nav_runs), MobileWorkspaceBar.Workspace.EXECUTE);
         String[] routes = {WebRoutes.RUNS, WebRoutes.BOARD, WebRoutes.GPU, "#/execute/resources", WebRoutes.EDITOR};
@@ -184,7 +185,7 @@ final class RunsPage extends ShellActivity.Page {
             more.setPadding(pad, pad, pad, pad);
             more.setContentDescription(a.getString(R.string.run_session_actions));
             more.setTooltipText(a.getString(R.string.run_session_actions));
-            Ui.clickable(more, v -> dialogs.listMenu(more, s, null, () -> load(true)));
+            Ui.clickable(more, v -> dialogs.listMenu(more, s, null, reloadRun));
             row.addView(more, Ui.lp(Ui.dp(a, 34), Ui.dp(a, 34)));
         }
         card.addView(row);
@@ -218,7 +219,7 @@ final class RunsPage extends ShellActivity.Page {
             card.addView(err, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 3, 0, 0));
         }
         Ui.clickable(card, com.masteryip.arkstudio.ui.Async.startClick(a, RunActivity.intent(a, s.optString("id"), s.optString("title"))));
-        ActionSheet.bindLongPress(card, () -> SessionMenu.show(a, s, null, true, () -> load(true), () -> load(true)));
+        ActionSheet.bindLongPress(card, () -> SessionMenu.show(a, s, null, true, reloadRun, reloadRun));
         return card;
     }
 }

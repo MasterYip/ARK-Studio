@@ -48,14 +48,24 @@ final class Links {
         return new Opener(a);
     }
 
-    private static final class ReloadDone<T> implements com.masteryip.arkstudio.ui.Async.Done<T> {
+    private static final class ReloadDone<T> implements com.masteryip.arkstudio.ui.Async.Done<T>, Runnable {
         private final BaseActivity a;
-        ReloadDone(BaseActivity a) { this.a = a; }
-        @Override public void ok(T value) { a.reload(); }
+        private final boolean refresh;
+        ReloadDone(BaseActivity a, boolean refresh) { this.a = a; this.refresh = refresh; }
+        @Override public void ok(T value) { run(); }
+        @Override public void run() { if (refresh) a.refreshNow(); else a.reload(); }
     }
 
     static <T> com.masteryip.arkstudio.ui.Async.Done<T> reloadDone(BaseActivity a) {
-        return new ReloadDone<>(a);
+        return new ReloadDone<>(a, false);
+    }
+
+    static Runnable reloadRun(BaseActivity a) {
+        return new ReloadDone<>(a, false);
+    }
+
+    static Runnable refreshRun(BaseActivity a) {
+        return new ReloadDone<>(a, true);
     }
 
     static void open(BaseActivity a, String href) {

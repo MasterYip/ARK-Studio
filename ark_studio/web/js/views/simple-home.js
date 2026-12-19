@@ -7,7 +7,7 @@
 import { h, clear, relativeTime, fmtDateTime, richText, typesetMath } from "../dom.js";
 import { updateCardCommentButtonInCard } from "./simple-home-comments.js"; import { isImeComposing, trackImeComposition } from "../ime-guard.js"; import { optionMarkdownNodes } from "../inline-md.js";
 import { t, hasKey, getLang } from "../i18n.js";
-import { icon } from "../icons.js";
+import { icon } from "../icons.js"; import { isRoadmapProposalItem, openRoadmapProposalCard, roadmapProposalCardActions } from "../roadmap-proposal.js"; import { buildDecisionQuickCapsules } from "../concept-help.js";
 import { api, apiFor, projectApi, projectRequest, authenticatedUrl, syncState } from "../api.js";
 import { toast } from "../components.js";
 import { openContextMenu } from "../context-menu.js";
@@ -15,7 +15,7 @@ import { displayName, userAvatar, agentAvatar } from "../users.js";
 import { assigneeChip } from "../assignee.js";
 import { keepDraft, dropDraft } from "../drafts.js";
 import { attachImagePaste } from "../image-paste.js";
-import { mediaFilename, openMediaLightbox } from "../image-viewer.js";
+import { mediaFilename, openMediaLightbox } from "../image-viewer.js"; import { mediaSource } from "../editor-media.js";
 import { saveDownloadAs } from "../download-link.js";
 import { attachImageContextMenu } from "../image-copy.js";
 import { attachVideoPreview } from "../video-preview.js";
@@ -400,12 +400,12 @@ export function renderSimpleHome(ctx, ov, {
       needsAssigned: S.needsAssigned || [],
       units: S.units || [],
       sessions: [],
-      setupState: localSetupState,
+      setupState: localSetupState, viewerUser: isLocal ? "" : (S.session?.user || ""),
     }).filter(keepFeedItem);
     for (const it of fallback) {
       if (freshKeys && !it.unread && it.unitUid && freshKeys.has(it.unitUid)) it.unread = true;
       const cachedAuthor = authorByKey.get(it.stableKey);
-      const rawLbl = String(it.authorLabel || "").trim();
+      if (it.byAssistant) it.authorLabel = t("needs.replies.assistant"); const rawLbl = String(it.authorLabel || "").trim();
       const needsRichAuthor = !rawLbl
         || rawLbl.startsWith("agent:")
         || (!it.authorIsAgent && cachedAuthor?.authorIsAgent);
@@ -1402,6 +1402,7 @@ export function renderSimpleHome(ctx, ov, {
 
   const dropItemLocal = (item) => {
     allItems = allItems.filter((x) => x.stableKey !== item.stableKey);
+    historyPanel.invalidate();
     renderAll();
   };
 
@@ -1414,24 +1415,22 @@ export function renderSimpleHome(ctx, ov, {
       raw_url: m.raw_url || m.url,
       caption: m.caption || item.title || item.uid || "",
     }));
-    const srcOf = (m) => authenticatedUrl(m.raw_url || m.url || "", { project: item.projectId || "" });
+    const srcOf = (m) => authenticatedUrl(m.raw_url || m.url || "", { project: item.projectId || "" }); const pCtx = targetCtxFor(item);
     openMediaLightbox({
       items: lbItems,
       index,
       title: item.title || item.uid || "",
       srcOf,
-      onOpen: (m) => {
-        const src = srcOf(m);
-        if (src) window.open(src, "_blank", "noopener");
-      },
+      onOpen: (m) => { const src = srcOf(m); if (src) window.open(src, "_blank", "noopener"); },
+      onEdit: pCtx?.openInEditor ? (m) => pCtx.openInEditor(mediaSource(m, null), { preview: true }) : undefined,
     });
   };
 
   const markReplyRead = async (item, { silent = false } = {}) => {
     const pCtx = targetCtxFor(item);
     const key = item.replyKey;
-    dropItemLocal(item);
-    if (!key) return;
+    if (item.byAssistant) markCommentCardRead(item); else dropItemLocal(item);
+    if (!key || item.byAssistant) return;
     try {
       await apiFor(pCtx).markNeedsSeen({ items: [key] });
       if (!silent) toast(t("needs.replies.read_done"), "ok");
@@ -1477,11 +1476,11 @@ export function renderSimpleHome(ctx, ov, {
       openingSetup = false;
     }
   };
-
   /** Opens the right-side Property Inspector (same logic as NeedsYou), comment, session, or setup confirmation. */
   const openItem = async (item) => {
     if (!item) return;
     markInteracted();
+    if (openRoadmapProposalCard(ctx, item, targetCtxFor(item))) return;
     if (item.targetKind === "setup") {
       await openSetupItem(item);
       return;
@@ -1748,7 +1747,6 @@ export function renderSimpleHome(ctx, ov, {
 
     return [starBtn, commentBtn, attachBtn].filter(Boolean);
   };
-
   /** Builds the full NeedsYou-equivalent action buttons for any FeedItem (Research Lines semantics). */
   const buildCardActions = (item, cardEl, { compact = false, onOpenModal = null, composer = null } = {}) => {
     const pCtx = targetCtxFor(item);
@@ -1775,6 +1773,7 @@ export function renderSimpleHome(ctx, ov, {
       setTimeout(() => loadFeed(true), 250);
     };
 
+    if (isRoadmapProposalItem(item)) return roadmapProposalCardActions({ mkBtn, open: () => openItem(item) });
     if (item.targetKind === "setup") {
       return [
         mkBtn(t("start.review"), () => openSetupItem(item), { primary: true, iconName: "shield", action: "setup-review" }),
@@ -1825,13 +1824,7 @@ export function renderSimpleHome(ctx, ov, {
           { primary: true, iconName: "check", action: "decide" },
         ),
         composer
-          ? mkBtn(t("needs.comment"), () => composer.submitAction({
-            commentKind: "comment",
-            status: null,
-            toastKey: "needs.commented",
-            required: true,
-            triggerAction: "comment",
-          }), { iconName: "pen", action: "comment", hideLabelOnCompact: true })
+          ? mkBtn(t("needs.comment"), () => composer.submitAction({ commentKind: "comment", status: null, toastKey: "needs.commented", required: true, triggerAction: "comment" }), { iconName: "pen", action: "comment", hideLabelOnCompact: true })
           : null,
       ].filter(Boolean);
     }
@@ -2159,7 +2152,7 @@ export function renderSimpleHome(ctx, ov, {
         if (assigneeInfo.assignees.length) {
           pop.appendChild(h("div", { class: "sf-filter-sep", "aria-hidden": "true" }));
           for (const a of assigneeInfo.assignees) {
-            const selected = selectedAssignee === a.name;
+            const selected = selectedAssignee.toLowerCase() === a.name.toLowerCase();
             pop.appendChild(h("button", {
               type: "button",
               role: "option",
@@ -3259,7 +3252,8 @@ export function renderSimpleHome(ctx, ov, {
             if (aaRec) decorateDecisionOptionButton(btn, opt, options, aaRec);
             buttons.push(btn);
             return btn;
-          })));
+          })),
+        buildDecisionQuickCapsules({ uid: item.unitUid, title: item.title, body: bodyText }));
       composer.input.addEventListener("input", syncSelected);
       syncSelected();
       return wrap;
@@ -4137,7 +4131,7 @@ export function renderSimpleHome(ctx, ov, {
   const parseBoardDataToItems = (data) => {
     const unitLookup = new Map((S.units || []).map((u) => [u.uid || u.id, u]));
     const needsLookup = buildNeedsLookup();
-    let rawParsed = parseBoardFeed(data, { currentProjectId, unitLookup, needsLookup })
+    let rawParsed = parseBoardFeed(data, { currentProjectId, unitLookup, needsLookup, viewerUser: isLocal ? "" : (S.session?.user || "") })
       .filter(keepFeedItem);
     if (Array.isArray(externalSelectedProjects)) {
       const allowed = new Set(externalSelectedProjects);
@@ -4161,7 +4155,7 @@ export function renderSimpleHome(ctx, ov, {
     const parsed = parseBoardDataToItems(data);
     if (parsed.length || externalBoard) {
       for (const it of parsed) {
-        if (it?.stableKey && it.authorLabel) {
+        if (it?.byAssistant) it.authorLabel = t("needs.replies.assistant"); if (it?.stableKey && it.authorLabel) {
           authorByKey.set(it.stableKey, {
             authorLabel: it.authorLabel, authorUser: it.authorUser || "",
             authorIsAgent: Boolean(it.authorIsAgent), authorSessionId: it.authorSessionId || "",
@@ -4303,6 +4297,7 @@ export function renderSimpleHome(ctx, ov, {
       teardownSticky();
       return;
     }
+    historyPanel.invalidate();
     if (externalBoard) return;
     if (event?.detail?.remote && isReadingOrWaterfall()) {
       notifyRemoteUpdate();

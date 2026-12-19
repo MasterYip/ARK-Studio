@@ -557,8 +557,8 @@ func (c *reqCtx) agentGet() (bool, error) {
 	if path == agentRulesAgentPath { // Go only (routes_agentrules.go)
 		return true, c.agentRulesGet(p)
 	}
-	if path == promptsAgentPath { // Go only (routes_prompts.go)
-		return true, c.agentPromptsGet(p)
+	if get := agentProjectGets[path]; get != nil { // Go only (routes_roadmap.go)
+		return true, get(c, p)
 	}
 	if handled, err := c.agentReviewsGet(p, path); handled { // Go only (routes_reviews.go)
 		return true, err

@@ -4,10 +4,8 @@ package store
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -36,42 +34,19 @@ func OpenProjectDB(path string, readers int) (*sqlitedb.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
+	if db, ok, err := tryOpenProjectDBFromTemplate(path, readers); err != nil {
+		return nil, err
+	} else if ok {
+		return db, nil
+	}
 	db, err := sqlitedb.Open(path, sqlitedb.Options{Journal: "WAL", Readers: readers, ForeignKeys: true,
 		MmapBytes: 256 << 20, CacheKiB: 8 << 10})
 	if err != nil {
 		return nil, err
 	}
-	if err := db.Exec(ProjectSchema); err != nil {
+	if err := initProjectSchema(db, true); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("schema: %w", err)
-	}
-	ctx := context.Background()
-	err = db.Write(ctx, func(q sqlitedb.Querier) error { return migrate(ctx, q) }, nil)
-	if err == nil {
-		// db.connect: REVISION_SCHEMA (change_counter + triggers) after migrate().
-		err = db.Exec(RevisionSchema)
-	}
-	if err == nil {
-		// v11: CHANGE_LOG_SCHEMA (change_log + triggers), then a log identity.
-		err = db.Exec(ChangeLogSchema)
-	}
-	if err == nil {
-		err = db.Write(ctx, func(q sqlitedb.Querier) error {
-			if id, _, err := MetaGet(ctx, q, ChangeLogID); err != nil {
-				return err
-			} else if id == "" {
-				if _, err := newChangeLogID(ctx, q); err != nil {
-					return err
-				}
-			}
-			_, err := q.ExecContext(ctx, "INSERT INTO meta(key,value) VALUES('schema_version',?) "+
-				"ON CONFLICT(key) DO UPDATE SET value=excluded.value", strconv.Itoa(SchemaVersion))
-			return err
-		}, nil)
-	}
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
+		return nil, err
 	}
 	return db, nil
 }

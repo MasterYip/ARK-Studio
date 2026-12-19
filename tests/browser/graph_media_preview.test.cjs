@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Optional browser regression (Playwright):
 //   node --test tests/browser/graph_media_preview.test.cjs
 // Clicking a card thumbnail (Mind and node graph) opens the media lightbox

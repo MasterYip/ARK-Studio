@@ -214,6 +214,7 @@ func guardHome(meta *pyjson.Object) string {
 // then (the guard's baseline).  Only for sessions with a
 // task space: without one there is nothing registered to compare with.
 func (m *Manager) markTurnStart(s *Session) {
+	m.throughputTurnStart(s)
 	m.mu.Lock()
 	f := folderFromMeta(s.Meta.Value("task_folder"))
 	home := guardHome(s.Meta)

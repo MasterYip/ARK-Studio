@@ -30,6 +30,7 @@ const (
 
 type tokenSample struct {
 	at        time.Time
+	model     string
 	in        int64
 	out       int64
 	cacheRead int64
@@ -45,6 +46,19 @@ type claudeMsgUsage struct {
 	total     int64
 }
 
+func tokenEventModel(obj *pyjson.Object) string {
+	if obj == nil {
+		return ""
+	}
+	model := firstNonEmpty(firstString(obj, "model", "model_name"), strOr(obj.Value("model")))
+	for _, key := range []string{"message", "result", "response"} {
+		if nested, ok := obj.Value(key).(*pyjson.Object); ok && nested != nil {
+			model = firstNonEmpty(model, firstString(nested, "model", "model_name"), strOr(nested.Value("model")))
+		}
+	}
+	return sanitizeTokenModel(model)
+}
+
 type sessionTokenCache struct {
 	mu            sync.Mutex
 	off           int64
@@ -57,6 +71,8 @@ type sessionTokenCache struct {
 	taskHigh      map[string]int64
 	agyReported   map[string]map[string]int64
 	claudeMsgHigh map[string]claudeMsgUsage
+	currentModel  string
+	seenModels    map[string]struct{}
 }
 
 type tokenBucketCaches struct {
@@ -99,6 +115,8 @@ func (c *sessionTokenCache) reset() {
 	c.taskHigh = nil
 	c.agyReported = nil
 	c.claudeMsgHigh = nil
+	c.currentModel = ""
+	c.seenModels = nil
 }
 
 func (c *sessionTokenCache) advanceTaskHigh(key string, val int64) int64 {
@@ -169,9 +187,14 @@ func (c *sessionTokenCache) agyDelta(conversation string, u *pyjson.Object) *pyj
 }
 
 func (c *sessionTokenCache) addSample(at time.Time, in, out, cacheRead, total int64, reported bool) {
+	c.addSampleModel(at, c.currentModel, in, out, cacheRead, total, reported)
+}
+
+func (c *sessionTokenCache) addSampleModel(at time.Time, model string, in, out, cacheRead, total int64, reported bool) {
 	if total <= 0 && in+out <= 0 {
 		return
 	}
+	model = c.normalizeSessionModel(model)
 	if total == 0 {
 		total = in + out
 	}
@@ -182,7 +205,7 @@ func (c *sessionTokenCache) addSample(at time.Time, in, out, cacheRead, total in
 	// Coalesce consecutive samples in the same second with the same reported flag.
 	if n := len(c.samples); n > 0 {
 		last := &c.samples[n-1]
-		if last.at.Equal(sec) && last.reported == reported {
+		if last.at.Equal(sec) && last.reported == reported && last.model == model {
 			last.in += in
 			last.out += out
 			last.cacheRead += cacheRead
@@ -193,6 +216,7 @@ func (c *sessionTokenCache) addSample(at time.Time, in, out, cacheRead, total in
 	}
 	c.samples = append(c.samples, tokenSample{
 		at:        sec,
+		model:     model,
 		in:        in,
 		out:       out,
 		cacheRead: cacheRead,
@@ -264,6 +288,9 @@ func (c *sessionTokenCache) ingestLine(at time.Time, line, kind, platform string
 		ev := pytext.Lower(pytext.Strip(strOr(obj.Value("event"))))
 		etype := pytext.Lower(pytext.Strip(strOr(obj.Value("type"))))
 		plat := pytext.Lower(platform)
+		if model := tokenEventModel(obj); model != "" {
+			c.currentModel = c.normalizeSessionModel(model)
+		}
 
 		// Antigravity events.
 		// Allow ark_agy_subagent regardless of current session platform so

@@ -121,7 +121,7 @@ final class WorkspaceMenu {
                     primary,
                     R.drawable.ic_web_plus, a.getString(R.string.workspace_menu_create),
                     d,
-                    () -> WorkspaceForms.create(a, "", a::reload));
+                    () -> WorkspaceForms.create(a, "", Links.reloadRun(a)));
         action(a, primary, R.drawable.ic_web_folder, a.getString(R.string.picker_project), d, () -> {
             if (a instanceof ShellActivity) ((ShellActivity)a).manageProjects();
             else a.openProjects(true);
@@ -227,6 +227,17 @@ final class WorkspaceMenu {
         if ((target.getFlags() & (Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) != 0) a.leaveWorkspace(com.masteryip.arkstudio.ui.Async.start(a, target));
         else a.startActivity(target);
     }
+
+    private static final class OpenRoute implements Runnable, android.view.View.OnClickListener {
+        private final BaseActivity a;
+        private final String route;
+        OpenRoute(BaseActivity a, String route) { this.a = a; this.route = route; }
+        @Override public void run() { open(a, route); }
+        @Override public void onClick(android.view.View v) { open(a, route); }
+    }
+
+    static Runnable openRun(BaseActivity a, String route) { return new OpenRoute(a, route); }
+    static android.view.View.OnClickListener openClick(BaseActivity a, String route) { return new OpenRoute(a, route); }
 
     private static Intent destination(BaseActivity a, String route) {
         String path = route == null ? "" : route.split("[?]", 2)[0];

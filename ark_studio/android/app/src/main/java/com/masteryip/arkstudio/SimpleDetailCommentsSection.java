@@ -558,11 +558,7 @@ final class SimpleDetailCommentsSection {
                     host.getString(R.string.simple_comment_copy),
                     R.drawable.ic_web_copy,
                     1,
-                    () -> {
-                        if (ActionSheet.copyToClipboard(host, "comment", node.body)) {
-                            host.toast(host.getString(R.string.simple_comment_copied));
-                        }
-                    }));
+                    ActionSheet.copyAction(host, "comment", node.body, host.getString(R.string.simple_comment_copied))));
         }
         if (canMutateUnit && !isNested && !node.isAgent) {
             sheet.add(ActionSheet.Item.of(

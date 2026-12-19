@@ -14,13 +14,16 @@
     <string name="simple_history_filter_reply">Replies</string>
 
     <string name="simple_history_kind_review">Review</string>
+    <string name="simple_history_kind_review_group">Review group</string>
     <string name="simple_history_kind_decision">Decision</string>
     <string name="simple_history_kind_assigned">Assigned to me</string>
     <string name="simple_history_kind_reply">Reply</string>
     <string name="simple_history_kind_mention">\@Me</string>
 
     <string name="simple_history_outcome_accepted">Accepted</string>
+    <string name="simple_history_outcome_approved">Approved</string>
     <string name="simple_history_outcome_sent_back">Sent back</string>
+    <string name="simple_history_outcome_partial">Partially sent back</string>
     <string name="simple_history_outcome_decided">Decided</string>
     <string name="simple_history_outcome_dismissed">Dismissed</string>
     <string name="simple_history_outcome_answered">Replied</string>
@@ -28,6 +31,7 @@
     <string name="simple_history_outcome_done">Done</string>
     <string name="simple_history_outcome_read">Read</string>
     <string name="simple_history_outcome_cleared">Cleared</string>
+    <string name="simple_history_group_members_count">%1$d items</string>
 
     <string name="simple_history_empty">No review or decision history yet</string>
     <string name="simple_history_empty_filter">No records in this category</string>

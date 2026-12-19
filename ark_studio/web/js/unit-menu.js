@@ -18,6 +18,7 @@ import { agentMessageMenuItem } from "./agent-messages.js";
 import { installMovePlanLinks, projectSplitMenuItem } from "./project-move.js";
 import { isLocateShortcut, locateInMapItem, locateUnit } from "./locate-map.js";
 import { pluginUnitMenuItems } from "./plugin-host.js";
+import { autoResearchMenuItem } from "./auto-research-ui.js";
 
 export const OPEN_IN_EDITOR_SHORTCUT = "Alt+Enter";
 
@@ -100,6 +101,7 @@ export function unitMenuItems(ctx, unit, event = null) {
     historyMenuItem(unit, ctx),
     { separator: true },
     assignMenuItem([unit], ctx),
+    autoResearchMenuItem(ctx, unit),
     agentMessageMenuItem(ctx, unit), // experimental, null while off
     exportBundleMenuItem([{ uid }], undefined, { project }),
     ctx?.crossProject ? null : projectSplitMenuItem(ctx, unit),

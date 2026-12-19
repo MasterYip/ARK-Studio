@@ -47,9 +47,11 @@ const (
 	relayExitFile    = "exit.json"
 	relayLogFile     = "relay.log"
 	relayCallTimeout = 10 * time.Second
-	relayPoll        = 100 * time.Millisecond
 	endedOffline     = "The agent process ended while ARK was not running (for example a machine restart)."
 )
+
+// relayPoll is how often tailRelay checks stdout.raw/stderr.raw (tests may lower it).
+var relayPoll = 100 * time.Millisecond
 
 type relayRequest struct {
 	Op   string `json:"op"` // ping, write, close, kill, wait
@@ -64,16 +66,22 @@ type relayReply struct {
 	StdinClosed bool   `json:"stdin_closed,omitempty"`
 	Exited      bool   `json:"exited,omitempty"`
 	Code        *int   `json:"code,omitempty"`
+	ScopeUnit   string `json:"scope_unit,omitempty"`
+	CgroupPath  string `json:"cgroup_path,omitempty"`
 }
 
 // relayInfo is relay.json, written by the relay once the agent runs.
 type relayInfo struct {
-	V         int    `json:"v"`
-	Session   string `json:"session"`
-	Sock      string `json:"sock"`
-	RelayPID  int    `json:"relay_pid"`
-	ChildPID  int    `json:"child_pid"`
-	StartedAt string `json:"started_at"`
+	V            int    `json:"v"`
+	Session      string `json:"session"`
+	Sock         string `json:"sock"`
+	RelayPID     int    `json:"relay_pid"`
+	ChildPID     int    `json:"child_pid"`
+	StartedAt    string `json:"started_at"`
+	ScopeUnit    string `json:"scope_unit,omitempty"`
+	CgroupPath   string `json:"cgroup_path,omitempty"`
+	LinuxAccount string `json:"linux_account,omitempty"`
+	SHMDir       string `json:"shm_dir,omitempty"`
 }
 
 // relayExit is exit.json, written by the relay when the agent exits.
@@ -294,12 +302,19 @@ func (m *Manager) monitorRelay(s *Session, p *process, wg *sync.WaitGroup) {
 	if m.detaching.Load() {
 		return // the next server finishes it
 	}
-	m.finishRelayed(s, p.relay.sock, code, known, "The agent process ended without an exit code (its relay was stopped).")
+	m.finishRelayed(s, p, p.relay.sock, code, known, "The agent process ended without an exit code (its relay was stopped).")
 }
 
-// finishRelayed removes the relay files, then finishes the session (before:
-// a process started right after finish reuses the folder).
-func (m *Manager) finishRelayed(s *Session, sock string, code *int, known bool, notice string) {
+// finishRelayed settles the session scope (afterAgentExit), removes the relay
+// files, then finishes the session (before: a process started right after
+// finish reuses the folder).
+func (m *Manager) finishRelayed(s *Session, p *process, sock string, code *int, known bool, notice string) {
+	if p == nil {
+		if info, ok := readRelayInfo(s.Folder); ok {
+			p = &process{scope: m.scopeFromRelayInfo(s, info, nil), childPID: info.ChildPID}
+		}
+	}
+	m.afterAgentExit(s, p)
 	m.mu.Lock()
 	if strOr(s.Meta.Value("status")) == "stopping" {
 		s.stopRequested = true
@@ -315,14 +330,16 @@ func (m *Manager) finishRelayed(s *Session, sock string, code *int, known bool, 
 
 // Detach lets go of relayed processes before the server exits: no more
 // output lines are taken in (the next server continues where this one
-// stopped) and every session's metadata is saved.  The processes keep
-// running.  Processes with pipes (no relay) end with the server as before.
+// stopped) and every session's metadata is saved.  Relayed processes keep
+// running in independent cgroup scopes; non-relayed processes are cleanly
+// reclaimed via ShutdownNonRelayed.
 func (m *Manager) Detach() {
 	m.detaching.Store(true)
 	for _, s := range m.all() {
 		s.ingestMu.Lock()
 		s.ingestMu.Unlock() //nolint:staticcheck // waits for a line in progress
 	}
+	m.ShutdownNonRelayed()
 	m.mu.Lock()
 	for _, id := range m.order {
 		if s := m.sessions[id]; s.proc != nil {
@@ -346,14 +363,14 @@ func (m *Manager) Resume() (attached, ended int) {
 		info, ok := readRelayInfo(s.Folder)
 		if !ok {
 			if hasRelay(s.Folder) { // unreadable: the relay never got going
-				m.finishRelayed(s, "", nil, false, endedOffline)
+				m.finishRelayed(s, nil, "", nil, false, endedOffline)
 				ended++
 			}
 			continue
 		}
 		c := &relayClient{sock: info.Sock}
 		if r, err := c.call(relayRequest{Op: "ping"}, 3*time.Second); err == nil && r.OK && r.Session == s.ID && !r.Exited {
-			m.reattach(s, c, r)
+			m.reattach(s, c, info, r)
 			attached++
 			continue
 		}
@@ -362,14 +379,17 @@ func (m *Manager) Resume() (attached, ended int) {
 		m.tailStream(s, "stdout", gone)
 		m.tailStream(s, "stderr", gone)
 		code, known := readRelayExit(s.Folder)
-		m.finishRelayed(s, info.Sock, code, known, endedOffline)
+		deadProc := &process{scope: m.scopeFromRelayInfo(s, info, nil), childPID: info.ChildPID}
+		m.finishRelayed(s, deadProc, info.Sock, code, known, endedOffline)
 		ended++
 	}
+	m.reclaimStaleEndedScopes()
 	return attached, ended
 }
 
-func (m *Manager) reattach(s *Session, c *relayClient, r relayReply) {
-	p := &process{relay: c, childPID: r.ChildPID, done: make(chan struct{})}
+func (m *Manager) reattach(s *Session, c *relayClient, info relayInfo, r relayReply) {
+	sc := m.scopeFromRelayInfo(s, info, &r)
+	p := &process{relay: c, childPID: r.ChildPID, scope: sc, done: make(chan struct{})}
 	p.stdinClosed.Store(r.StdinClosed)
 	m.mu.Lock()
 	s.proc = p
@@ -382,6 +402,15 @@ func (m *Manager) reattach(s *Session, c *relayClient, r relayReply) {
 	interrupting := stream && s.Meta.Value("turn_state") == "interrupting"
 	if pid := int64(r.ChildPID); pid > 0 {
 		s.Meta.Set("pid", pid)
+	}
+	if sc.Unit != "" {
+		s.Meta.Set("scope_unit", sc.Unit)
+	}
+	if sc.CgroupPath != "" {
+		s.Meta.Set("cgroup_path", sc.CgroupPath)
+	}
+	if sc.SHMDir != "" {
+		s.Meta.Set("shm_dir", sc.SHMDir)
 	}
 	m.saveLocked(s)
 	m.mu.Unlock()

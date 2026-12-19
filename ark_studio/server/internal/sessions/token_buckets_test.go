@@ -288,3 +288,149 @@ func TestTokenBucketsFastPrefilterMatchesFullParse(t *testing.T) {
 	}
 }
 
+func TestProjectTokenBucketsByModelPreservesLegacyTotals(t *testing.T) {
+	base := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
+	c := &sessionTokenCache{
+		samples: []tokenSample{
+			// Bucket 0: reported model-a usage plus byte-estimate fallback for model-b in
+			// the same bucket. Legacy projection picks reported usage only (500), so the
+			// per-model projection must drop model-b's estimate from this bucket too.
+			{at: base.Add(10 * time.Second), model: "model-a", in: 400, out: 100, total: 500, events: 1, reported: true},
+			{at: base.Add(20 * time.Second), model: "model-b", in: 750, out: 250, total: 1000, events: 1, reported: false},
+			// Bucket 1: estimate-only samples from two models -> both are kept and split.
+			{at: base.Add(70 * time.Second), model: "model-a", in: 75, out: 25, total: 100, events: 1, reported: false},
+			{at: base.Add(80 * time.Second), model: "model-b", in: 150, out: 50, total: 200, events: 1, reported: false},
+		},
+	}
+	legacy := projectTokenBuckets(c.samples, base, time.Minute, 2)
+	if legacy[0].Total != 500 || legacy[1].Total != 300 {
+		t.Fatalf("legacy projection = [%d, %d], want [500, 300]", legacy[0].Total, legacy[1].Total)
+	}
+	byModel := projectTokenBucketsByModel(c.samples, base, time.Minute, 2)
+	mbA, mbB := byModel["model-a"], byModel["model-b"]
+	if mbA == nil || mbA[0].Total != 500 || mbA[1].Total != 100 {
+		t.Fatalf("model-a buckets = %+v, want bucket totals [500, 100]", mbA)
+	}
+	if mbB == nil || mbB[0].Total != 0 || mbB[1].Total != 200 {
+		t.Fatalf("model-b buckets = %+v, want bucket totals [0, 200]", mbB)
+	}
+	for i := range legacy {
+		var modelSum int64
+		for _, buckets := range byModel {
+			modelSum += buckets[i].Total
+		}
+		if modelSum != legacy[i].Total {
+			t.Fatalf("bucket[%d] per-model sum = %d, legacy total = %d", i, modelSum, legacy[i].Total)
+		}
+	}
+}
+
+func TestTokenSamplesKeepModelAcrossSessionSwitch(t *testing.T) {
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	c := &sessionTokenCache{}
+	for i, model := range map[int]string{0: "model-a", 1: "model-b"} {
+		inner, err := json.Marshal(map[string]any{
+			"type":  "result",
+			"model": model,
+			"usage": map[string]any{"input_tokens": 100 + i*10, "output_tokens": 50 + i*10},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(map[string]any{
+			"t":    base.Add(time.Duration(i) * time.Minute).Format(time.RFC3339),
+			"kind": "output",
+			"line": string(inner),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.ingestRawLine(raw, "claude")
+	}
+	byModel := projectTokenBucketsByModel(c.samples, base, time.Hour, 1)
+	if byModel["model-a"][0].Total != 150 || byModel["model-b"][0].Total != 170 {
+		t.Fatalf("model attribution mismatch: %+v", byModel)
+	}
+}
+
+func TestTokenModelSanitizationCardinalityAndIndexVersionUpgrade(t *testing.T) {
+	// 1. Control chars (including NUL delimiter) are stripped and length is capped at 128 runes.
+	dirty := "  claude\x00-opus\n\t" + string(make([]byte, 0))
+	if got := sanitizeTokenModel(dirty); got != "claude-opus" {
+		t.Fatalf("sanitizeTokenModel(%q) = %q, want %q", dirty, got, "claude-opus")
+	}
+	longName := make([]byte, 200)
+	for i := range longName {
+		longName[i] = 'a'
+	}
+	if got := sanitizeTokenModel(string(longName)); len(got) != maxTokenModelLen {
+		t.Fatalf("sanitizeTokenModel long len = %d, want %d", len(got), maxTokenModelLen)
+	}
+
+	// 2. Distinct models per session are capped at maxTokenModelsPerSession, overflow -> "other".
+	base := time.Date(2026, 12, 19, 11, 0, 0, 0, time.UTC)
+	c := &sessionTokenCache{}
+	for i := 0; i < maxTokenModelsPerSession+8; i++ {
+		name := "m-" + string(rune('A'+(i/26))) + string(rune('a'+(i%26)))
+		inner, _ := json.Marshal(map[string]any{
+			"type":  "result",
+			"model": name + "\x00\n",
+			"usage": map[string]any{"input_tokens": 10, "output_tokens": 5},
+		})
+		raw, _ := json.Marshal(map[string]any{
+			"t":    base.Add(time.Duration(i) * time.Second).Format(time.RFC3339),
+			"kind": "output",
+			"line": string(inner),
+		})
+		c.ingestRawLine(raw, "claude")
+	}
+	byModel := projectTokenBucketsByModel(c.samples, base, time.Hour, 1)
+	if len(byModel) != maxTokenModelsPerSession+1 {
+		t.Fatalf("distinct model buckets = %d, want %d (%d + other)", len(byModel), maxTokenModelsPerSession+1, maxTokenModelsPerSession)
+	}
+	if byModel[tokenModelOverflow][0].Total != 8*15 {
+		t.Fatalf("overflow bucket %q total = %d, want %d", tokenModelOverflow, byModel[tokenModelOverflow][0].Total, 8*15)
+	}
+
+	// 3. Stale v1 disk index (without model attribution) is discarded and re-indexed at v2.
+	root := t.TempDir()
+	writeTokenBucketSession(t, root, "s_v1upgrade", map[string]any{
+		"title":            "Legacy v1 index",
+		"platform":         "claude",
+		"status":           "stopped",
+		"created_at":       base.Format(time.RFC3339),
+		"last_activity_at": base.Add(2 * time.Minute).Format(time.RFC3339),
+	}, []map[string]any{
+		{"t": base.Add(10 * time.Second).Format(time.RFC3339), "kind": "output", "line": `{"type":"result","model":"claude-opus-5-5","usage":{"input_tokens":300,"output_tokens":100}}`},
+	})
+	dir := filepath.Join(root, "s_v1upgrade")
+	fi, err := os.Stat(filepath.Join(dir, "stdout.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyIdx, _ := json.Marshal(tokenBucketDiskIndex{
+		Version: 1,
+		Off:     fi.Size(),
+		Samples: []diskTokenSample{{T: base.Add(10 * time.Second).Unix(), M: "", I: 300, O: 100, N: 400, E: 1, R: true}},
+	})
+	if err := os.WriteFile(filepath.Join(dir, tokenBucketIndexFile), legacyIdx, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	multi := mgr.SessionTokenBucketsByModelMultiWindow([]string{"s_v1upgrade"}, []TokenWindowReq{{BucketStart: base, Span: time.Hour, Count: 1}})
+	got := multi["s_v1upgrade"]
+	if got["claude-opus-5-5"] == nil || got["claude-opus-5-5"][0][0].Total != 400 {
+		t.Fatalf("expected v1 index re-scan to attribute claude-opus-5-5=400, got %+v", got)
+	}
+	rawIdx, err := os.ReadFile(filepath.Join(dir, tokenBucketIndexFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted tokenBucketDiskIndex
+	if err := json.Unmarshal(rawIdx, &persisted); err != nil || persisted.Version != tokenBucketIndexVersion {
+		t.Fatalf("expected persisted index version %d, got %d (err=%v)", tokenBucketIndexVersion, persisted.Version, err)
+	}
+}

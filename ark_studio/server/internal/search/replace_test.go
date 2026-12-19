@@ -80,8 +80,31 @@ func TestReplaceTextKeepsLineEndsAndExpandsGroups(t *testing.T) {
 	}
 }
 
+func isolateGitCeiling(t *testing.T, root string) {
+	t.Helper()
+	parent := filepath.Dir(root)
+	dirs := []string{parent}
+	if real, err := filepath.EvalSymlinks(parent); err == nil && real != parent {
+		dirs = append(dirs, real)
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", stringJoinPathList(dirs))
+}
+
+func stringJoinPathList(dirs []string) string {
+	sep := string(os.PathListSeparator)
+	out := ""
+	for i, d := range dirs {
+		if i > 0 {
+			out += sep
+		}
+		out += d
+	}
+	return out
+}
+
 func TestReplacePreviewAndApply(t *testing.T) {
 	root := t.TempDir()
+	isolateGitCeiling(t, root)
 	writeFiles(t, root, map[string]string{
 		"a.md":           "\xef\xbb\xbfcolor and colour\ncolor\n",
 		"docs/b.txt":     "no match\n",

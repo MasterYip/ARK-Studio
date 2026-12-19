@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"arkstudio/go/internal/platform/procx"
 	"arkstudio/go/internal/platform/pyerr"
 
 	"arkstudio/go/internal/agentdocs"
@@ -67,7 +68,7 @@ type Env struct {
 	MultiUser     bool
 	AllowDSHToken bool
 	BaseURL       string
-	HistoryUser *string
+	HistoryUser   *string
 	// HistoryLegacy adds the pre-v10 rows (empty user): local mode only.
 	HistoryLegacy bool
 	// HistoryLoader overrides project-local store.ChatHistory (used for unified per-user Assistant session, T-0415).
@@ -81,7 +82,7 @@ type Env struct {
 	// SearchQuery carries the raw search box query when SearchMode is enabled,
 	// so server-side pre-retrieval tokenizes the clean query rather than a wrapped prompt.
 	SearchQuery string
-	Who        store.Who
+	Who         store.Who
 	// Scope is the person's other projects (nil: the current project only).
 	Scope *Scope
 	// Docs is the loaded embedded/disk product documentation set (optional).
@@ -103,6 +104,8 @@ type Env struct {
 	HasSteer func() bool
 	// Attachments carries optional user-uploaded images and files for the current turn (T-0406).
 	Attachments []Attachment
+	// Subprocess bounds child harness executions (optional; falls back to a package pool).
+	Subprocess *procx.Pool
 }
 
 func (e *Env) drainSteer() []SteerInput {
@@ -247,9 +250,13 @@ func HarnessStatus(config *pyjson.Object) (*pyjson.Object, error) {
 		if model != "" {
 			label = provider + " · " + model
 		}
-		return pyjson.NewObject("mode", "deepseek", "label", label, "provider", provider,
+		out := pyjson.NewObject("mode", "deepseek", "label", label, "provider", provider,
 			"base_url", baseURL, "model", config.Value("model"), "reasoning_effort", config.Value("reasoning_effort"), "available", true,
-			"note", "OpenAI-compatible API from Settings → Assistant API; server-side tool calling with reasoning."), nil
+			"note", "OpenAI-compatible API from Settings → Assistant API; server-side tool calling with reasoning.")
+		if models := assistcfg.ReadModels(config.Value("models")); len(models) > 0 {
+			out.Set("models", assistcfg.ModelsToAny(models))
+		}
+		return out, nil
 	}
 	return pyjson.NewObject("mode", "local", "label", "Local ARK harness", "available", true,
 		"note", "No DEEPSEEK_API_KEY / DSH command is configured, so this is the deterministic local tool parser, not a model."), nil

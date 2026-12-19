@@ -1,0 +1,14 @@
+{"type":"session","sessionId":"session-dsh-bg-1","cwd":"/work"}
+{"type":"status","phase":"turn_start","turn":1}
+{"type":"tool_call","callId":"call_bg_1","tool":"bash","input":{"command":"python3 verify_e2e.py > run.log 2>&1","description":"Start E2E in background","run_in_background":true}}
+{"type":"job","phase":"registered","jobId":"bash-5b1adc4231da44d5","kind":"bash","label":"python3 verify_e2e.py > run.log 2>&1","startedAt":1797669602016,"toolCall":{"callId":"call_bg_1","rootCallId":"call_bg_1"}}
+{"type":"tool_result","callId":"call_bg_1","status":"completed","result":"started background job bash-5b1adc4231da44d5"}
+{"type":"tool_call","callId":"call_fg_1","tool":"bash","input":{"command":"git status --short","description":"Check tree"}}
+{"type":"tool_result","callId":"call_fg_1","status":"completed","result":"?? run.log\n"}
+{"type":"tool_call","callId":"call_fg_2","tool":"bash","input":{"command":"sleep 60; tail -25 run.log","description":"Wait for the log"}}
+{"type":"job","phase":"registered","jobId":"bash-8e6701cfb026448b","kind":"bash","label":"sleep 60; tail -25 run.log","startedAt":1797669610000,"toolCall":{"callId":"call_fg_2","rootCallId":"call_fg_2"}}
+{"type":"tool_result","callId":"call_fg_2","status":"completed","result":"[still running after 30000ms; moved to background job bash-8e6701cfb026448b]"}
+{"type":"job","phase":"settled","jobId":"bash-5b1adc4231da44d5","kind":"bash","label":"python3 verify_e2e.py > run.log 2>&1","startedAt":1797669602016,"finishedAt":1797669615000,"status":"completed","cause":"producer","detail":"exit code: 0","producerReported":true,"toolCall":{"callId":"call_bg_1","rootCallId":"call_bg_1"}}
+{"type":"job","phase":"settled","jobId":"bash-8e6701cfb026448b","kind":"bash","label":"sleep 60; tail -25 run.log","startedAt":1797669610000,"finishedAt":1797669616000,"status":"killed","cause":"kill","detail":"signal: SIGTERM; cancelled by the user","producerReported":true,"toolCall":{"callId":"call_fg_2","rootCallId":"call_fg_2"}}
+{"type":"status","phase":"turn_end","turn":1,"reason":{"kind":"completed"}}
+{"type":"final","sessionId":"session-dsh-bg-1","reason":{"kind":"completed"},"text":"Done."}

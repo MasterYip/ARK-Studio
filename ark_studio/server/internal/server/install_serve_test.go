@@ -13,6 +13,7 @@ import (
 )
 
 func TestPublicInstallScriptAndBinaryEndpoints(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	call := func(target string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, target, nil)

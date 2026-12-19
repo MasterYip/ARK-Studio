@@ -12,6 +12,7 @@ import (
 )
 
 func TestGraphActivityRouteIgnoreTagsQueryParam(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	owner := hdrWithProject(sessionCookie(app, "owner"), projectID)
 	var projectPath string

@@ -299,20 +299,24 @@ Project admins set up scheduled tasks in Settings › Scheduled tasks: a fixed
 prompt the built-in Assistant runs daily, weekly or every few hours. A task
 runs with the project Assistant, never with a personal key: the model comes
 from Settings › Agents & AI › Assistant (project), then the server's global
-settings, and the key only from the environment variable the project names
-there (`api_key_env`). The variable must be on the server's allowlist
+settings, and the key from the environment variable the project names there
+(`api_key_env`). The variable must be on the server's allowlist
 (`ARK_PROJECT_ASSISTANT_KEY_ENVS`, or the built-in list of provider key names)
-and set in the server environment. Its writes appear in the activity log as
+and set in the server environment. A project that names no variable uses the
+server's Assistant key (the one the project's Assistant settings show as
+inherited from the server); a named variable that is not allowed or not set
+does not fall back to it. Its writes appear in the activity log as
 `assistant:schedule:<id>` and are not assigned to anyone; `owner` on a task
 is only the admin who saved it last. In suggest mode a task changes nothing
 and files its suggestions as one artifact in review.
 
-Without a usable project key, saving a task that is on, or starting one,
+Without a usable key, saving a task that is on, or starting one,
 fails with `409` and code `SCHEDULE_NEEDS_PROJECT_KEY`; tasks that are already
 on do not run until the key is there. `GET /api/agent/v1/schedules` lists the
 tasks (a task that waits for the key has `"blocked": "no_project_key"`), their
 last runs, the failing ones and `project_key`
-(`{"ready", "reason": "no_env" | "not_allowed" | "unset", "env"}`); an agent
+(`{"ready", "reason": "no_env" | "not_allowed" | "unset", "env"}`, where
+`no_env` means neither the project nor the server has a key); an agent
 with admin access saves, deletes or starts one with
 `POST /api/agent/v1/schedules` (`{"action": "save", "task": {...}}`,
 `{"action": "delete", "id"}`, `{"action": "run", "id"}`).

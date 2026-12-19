@@ -1,0 +1,10 @@
+{"type":"system","subtype":"init","session_id":"opus-t0783-partial","cwd":"/w","model":"claude-opus-5-5"}
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_opus_partial_work","model":"claude-opus-5-5"}}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_opus_partial_work","role":"assistant","content":[{"type":"text","text":"Working on the request."}]}}
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_opus_partial_confirm","model":"claude-opus-5-5"}}}
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Handled the steer.\nDone: st"}}}
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"eer s1."}}}
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_stop","index":0}}
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_stop"}}
+{"type":"result","subtype":"success","is_error":false,"result":"Handled.","session_id":"opus-t0783-partial"}

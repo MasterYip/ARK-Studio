@@ -89,6 +89,9 @@ func p50ms(samples []time.Duration) float64 {
 // /api/agent/v1/{updates,sessions,context} so regressions like T-0540 are
 // caught in the consistency gate before deploy.
 func TestPerfRatchetBoardAndAgentAPIs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping wall-clock latency ratchet in -short mode")
+	}
 	base := loadPerfRatchetBaseline(t)
 	app, firstPID := authDesktopApp(t)
 	owner := sessionCookie(app, "owner")
@@ -171,6 +174,13 @@ func TestPerfRatchetBoardAndAgentAPIs(t *testing.T) {
 		}
 		got := p50ms(times)
 		t.Logf("perf ratchet: %s p50=%.2fms (ceiling %.1fms)", name, got, ceilingMS)
+		if raceEnabled() {
+			// The race detector slows every memory access by an order of
+			// magnitude; the official perf gate runs without -race.  Keep
+			// exercising the endpoints, but do not enforce wall-clock ceilings.
+			t.Logf("perf ratchet: %s wall-clock ceiling %.1fms not enforced under -race (T-0827)", name, ceilingMS)
+			return
+		}
 		if got > ceilingMS {
 			t.Fatalf("RATCHET FAIL: %s p50=%.2fms exceeds ceiling %.1fms", name, got, ceilingMS)
 		}
@@ -203,7 +213,9 @@ func TestPerfRatchetBoardAndAgentAPIs(t *testing.T) {
 	}
 	burstMS := float64(time.Since(tBurst).Microseconds()) / 1000.0
 	t.Logf("perf ratchet: me_board_8x_burst wall=%.2fms (ceiling %.1fms)", burstMS, base.CeilingsMS.MeBoard8xBurstWallMS)
-	if burstMS > base.CeilingsMS.MeBoard8xBurstWallMS {
+	if raceEnabled() {
+		t.Logf("perf ratchet: me_board_8x_burst wall-clock ceiling %.1fms not enforced under -race (T-0827)", base.CeilingsMS.MeBoard8xBurstWallMS)
+	} else if burstMS > base.CeilingsMS.MeBoard8xBurstWallMS {
 		t.Fatalf("RATCHET FAIL: me_board_8x_burst wall=%.2fms exceeds ceiling %.1fms", burstMS, base.CeilingsMS.MeBoard8xBurstWallMS)
 	}
 }

@@ -33,6 +33,9 @@ const (
 	// CodeJobNotRetryable indicates Retry was requested for a job whose status
 	// is neither errored nor canceled.
 	CodeJobNotRetryable = "GPU_JOB_NOT_RETRYABLE"
+	// CodeServerNoDispatch indicates an explicit submit targeted a server
+	// configured with no_dispatch: true (T-0722 C2).
+	CodeServerNoDispatch = "GPU_SERVER_NO_DISPATCH"
 )
 
 // QueueErrorCode derives the structured API error code for a *QueueError.
@@ -51,6 +54,8 @@ func QueueErrorCode(qe *QueueError, fallback string) string {
 			return CodeIdempotencyConflict
 		case strings.Contains(lower, "cannot retry") || strings.Contains(lower, "not retryable"):
 			return CodeJobNotRetryable
+		case strings.Contains(lower, "no_dispatch"):
+			return CodeServerNoDispatch
 		}
 	}
 	return fallback

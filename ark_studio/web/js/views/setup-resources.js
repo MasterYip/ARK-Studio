@@ -20,8 +20,8 @@ import { openRelocateDialog, openLogicalDialog } from "./setup-relocate.js";
 import { openDeployCommandModal } from "./deploy-command-panel.js";
 import { openGpuAdminSettings } from "../gpu-note.js";
 import { splitComputeServersByScope, renderAutoComputeCard } from "./setup-compute-card.js";
-import { reviewPages, visiblePages, stepLabel, reviewOutcome, plainSummary, confirmPlan, confirmLabelKey,
-  changeGroups, isHostOnlyUserDraft } from "../setup-review-model.js";
+import { buildResourceConceptCapsules, buildTaskSpaceLocationHint, buildSetupHelpCapsule, setupDetailOptionLabel } from "../concept-help.js";
+import { reviewPages, visiblePages, stepLabel, reviewOutcome, plainSummary, confirmPlan, confirmLabelKey, changeGroups, isHostOnlyUserDraft } from "../setup-review-model.js";
 
 const KINDS = ["repository", "task_space", "compute", "environment", "storage", "command", "secret"];
 const KIND_ICON = { repository: "git", task_space: "tasks", compute: "cpu", environment: "layers",
@@ -34,8 +34,8 @@ const STATE_TONE = { unset: "", draft: "warn", proposed: "warn", stale: "bad", c
 const DETAIL_FIELDS = {
   repository: [["role", ["primary", "code", "paper", "website", "data", "reference"]],
     ["access", ["read-write", "read-only"]], ["default_branch", null], ["remote", null]],
-  task_space: [["kind", ["agent-team-folder", "issue-tracker", "ark", "other"]],
-    ["access", ["read-only", "read-write"]], ["relation", null]],
+  task_space: [["kind", ["ark", "agent-team-folder", "issue-tracker", "other"]],
+    ["access", ["read-write", "read-only"]], ["relation", null]],
   compute: [["kind", ["ssh", "local", "slurm", "cloud"]], ["gpu_server", null], ["device_id", null], ["gpus", null],
     ["use", ["ask", "any", "reserved"]], ["scratch", null]],
   environment: [["kind", ["conda", "venv", "uv", "poetry", "docker", "system", "other"]],
@@ -355,13 +355,18 @@ async function openResourceForm(state, { layer = "user", item = null, reload }) 
     placeholder: t("setupres.ph.path") });
   path.dataset.field = "path";
   const pathField = field(t("setupres.location_here", { host: state.host?.label || "" }), path, true);
+  const conceptHost = h("div", { class: "setupres-concept-host" });
   const detailHost = h("div", { class: "assistant-api-grid" });
   let detailInputs = [];
   const renderDetails = () => {
+    clear(conceptHost);
+    const card = buildResourceConceptCapsules(kind.value);
+    if (card) conceptHost.appendChild(card);
     clear(detailHost);
     detailInputs = (DETAIL_FIELDS[kind.value] || []).map(([key, choices]) => {
       const value = details[key] ?? "";
-      const control = choices ? select(choices, choices.includes(value) ? value : choices[0])
+      const control = choices
+        ? select(choices, choices.includes(value) ? value : choices[0], (v) => setupDetailOptionLabel(kind.value, key, v))
         : h("input", { class: "input", value: String(value), maxlength: 500 });
       control.dataset.field = `detail-${key}`;
       detailHost.appendChild(field(t(`setupres.field.${key}`), control, !choices));
@@ -372,11 +377,8 @@ async function openResourceForm(state, { layer = "user", item = null, reload }) 
   kind.addEventListener("change", renderDetails);
   renderDetails();
   const body = h("div", { class: "stack setupres-form" },
-    h("div", { class: "assistant-api-grid" },
-      field(t("setupres.field.kind"), kind), field(t("setupres.field.id"), id),
-      field(t("setupres.field.name"), name), field(t("setupres.field.purpose"), purpose, true)),
-    detailHost, pathField,
-    h("div", { class: "settings-note" }, icon("shield", "sm"), h("div", null, t("setupres.secret_rule"))));
+    h("div", { class: "assistant-api-grid" }, field(t("setupres.field.kind"), kind), field(t("setupres.field.id"), id), field(t("setupres.field.name"), name), field(t("setupres.field.purpose"), purpose, true)),
+    conceptHost, detailHost, pathField, h("div", { class: "settings-note" }, icon("shield", "sm"), h("div", null, t("setupres.secret_rule"))));
   openModal({
     title: t(editing ? "setupres.edit_title" : layer === "project" ? "setupres.add_project_title" : "setupres.add_title"),
     wide: true,
@@ -418,8 +420,7 @@ function openLocationForm(state, item, reload, device = null) {
     title: t("setupres.location_title", { name: item.name }),
     body: h("div", { class: "stack" },
       h("p", { class: "settings-lead" }, t("setupres.location_lead", { id: host.id || "" })),
-      field(t("setupres.host_label"), label),
-      field(t("setupres.path_or_ref"), path, true)),
+      buildTaskSpaceLocationHint(item), field(t("setupres.host_label"), label), field(t("setupres.path_or_ref"), path, true)),
     actions: [
       { spacer: true },
       { label: t("action.cancel"), ghost: true },
@@ -612,7 +613,7 @@ export function setupResourcesPanels(ctx) {
     const info = state.layers?.project || {};
     const profile = state.project_layer?.profile || {};
     const head = h("div", { class: "panel-head" },
-      h("h3", null, t("setupres.project_title")), statePill(info.state),
+      h("h3", null, t("setupres.project_title")), statePill(info.state), buildSetupHelpCapsule(),
       h("div", { class: "panel-head-actions" },
         openDeployBtn(),
         info.can_confirm ? btn(t("setupres.add_project_resource"), "plus", () => openResourceForm(state, { layer: "project", reload })) : null,
@@ -652,8 +653,7 @@ export function setupResourcesPanels(ctx) {
       isOrgAdmin,
       onManage: () => openGpuAdminSettings(ctx),
     });
-    projectPanel.append(...[head,
-      h("p", { class: "settings-lead" }, t(info.can_confirm ? "setupres.project_lead_admin" : "setupres.project_lead")),
+    projectPanel.append(...[head, h("p", { class: "settings-lead" }, t(info.can_confirm ? "setupres.project_lead_admin" : "setupres.project_lead")),
       info.needs_reconfirmation ? h("div", { class: "notice" }, icon("alert"), h("div", null, t("setupres.reconfirm"))) : null,
       field(t("setupres.objective"), objective, true),
       info.can_confirm ? h("div", { class: "assistant-api-actions" },

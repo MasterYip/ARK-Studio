@@ -1,0 +1,81 @@
+/* Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * Disk space guard banner (js/disk-guard.js, T-0722 / D-0568). */
+:root { --ark-disk-banner-h: 0px; }
+html.ark-disk-guard-banner {
+  --ark-disk-banner-h: 30px;
+  --topbar: calc(58px + var(--ark-banner-h, 0px) + var(--ark-disk-banner-h));
+}
+html.ark-disk-guard-banner body {
+  padding-top: calc(var(--ark-banner-h, 0px) + var(--ark-disk-banner-h));
+}
+html.ark-disk-guard-banner .topbar {
+  top: calc(var(--ark-banner-h, 0px) + var(--ark-disk-banner-h));
+  height: calc(var(--topbar) - var(--ark-banner-h, 0px) - var(--ark-disk-banner-h));
+}
+html.ark-disk-guard-banner[data-desktop-shell="custom"] {
+  --ark-desktop-controls-top: calc(var(--ark-banner-h, 0px) + var(--ark-disk-banner-h) + (var(--topbar) - var(--ark-banner-h, 0px) - var(--ark-disk-banner-h) - 32px) / 2);
+}
+#ark-disk-guard-banner {
+  position: fixed;
+  top: var(--ark-banner-h, 0px);
+  left: 0;
+  right: 0;
+  z-index: 999;
+  height: var(--ark-disk-banner-h);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 38px;
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  line-height: 1;
+}
+#ark-disk-guard-banner[data-level="warn"] {
+  background: color-mix(in srgb, var(--amber) 22%, var(--bg));
+  color: var(--ink);
+  border-bottom: 1px solid color-mix(in srgb, var(--amber) 55%, var(--line));
+}
+#ark-disk-guard-banner[data-level="critical"] {
+  background: color-mix(in srgb, var(--red) 24%, var(--bg));
+  color: var(--ink);
+  border-bottom: 1px solid color-mix(in srgb, var(--red) 62%, var(--line));
+}
+#ark-disk-guard-banner .disk-guard-banner-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#ark-disk-guard-banner .disk-guard-banner-text.short { display: none; }
+#ark-disk-guard-banner .disk-guard-banner-close {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: var(--fs-heading);
+  line-height: 1;
+  cursor: pointer;
+}
+#ark-disk-guard-banner .disk-guard-banner-close:hover {
+  background: color-mix(in srgb, var(--amber) 30%, transparent);
+}
+@media (max-width: 760px) {
+  html.ark-disk-guard-banner {
+    --ark-disk-banner-h: 28px;
+    --topbar: calc(54px + env(safe-area-inset-top, 0px) + var(--ark-banner-h, 0px) + var(--ark-disk-banner-h));
+  }
+  #ark-disk-guard-banner {
+    padding: 0 34px 0 12px;
+    font-size: var(--fs-sm);
+  }
+  #ark-disk-guard-banner .disk-guard-banner-text { display: none; }
+  #ark-disk-guard-banner .disk-guard-banner-text.short { display: block; }
+}

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Optional DOM regression: npm install --no-save playwright, then
 // node --test tests/browser/rich_html.test.cjs
 const assert = require('node:assert/strict');

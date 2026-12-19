@@ -29,6 +29,8 @@ func (m *Manager) Close(id string) (*pyjson.Object, error) {
 	if err := m.endProcess(s); err != nil {
 		return nil, err
 	}
+	// The agent may have exited earlier and left background jobs running.
+	m.reclaimSession(s, nil, stopReclaimGrace)
 	m.notify(s, EventSessionClosed)
 	return m.Public(s, true), nil
 }

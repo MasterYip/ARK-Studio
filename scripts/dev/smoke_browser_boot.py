@@ -309,6 +309,24 @@ def main() -> int:
             cdp.send("Page.navigate", {"url": f"http://127.0.0.1:{port}/"})
             st1 = wait_boot_ready(cdp)
             assert st1.get("build") == "smoke-v1", f"expected build smoke-v1, got {st1}"
+            # Load test (T-0816): every declared stylesheet must have attached a
+            # CSSStyleSheet; a missing/failed one would leave the boot screen on
+            # "Stylesheet unavailable" or silently lose styles.
+            style_check = cdp.eval(
+                """(() => {
+                  const declared = [...document.querySelectorAll('link[data-ark-style]')].map((l) => l.getAttribute('href'));
+                  const sheets = [...document.querySelectorAll('link[rel="stylesheet"]')];
+                  const css = sheets.filter((l) => /\.css(\?|$)/.test(l.href));
+                  return {
+                    declared: declared.length,
+                    stylesheetLinks: css.length,
+                    missing: css.filter((l) => !l.sheet || l.sheet.disabled).map((l) => l.getAttribute('href')),
+                  };
+                })()"""
+            ) or {}
+            assert style_check.get("declared", 0) >= 20, f"expected stylesheet declarations: {style_check}"
+            assert style_check.get("stylesheetLinks", 0) >= style_check.get("declared", 0), f"stylesheet links not promoted: {style_check}"
+            assert not style_check.get("missing"), f"stylesheets failed to load: {style_check.get('missing')}"
 
             cdp.eval("localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({completedAt: Date.now(), tourPending: false})); localStorage.setItem('ark.uiMode.v1:local', 'simple');")
             cdp.send("Page.reload", {"ignoreCache": False})
@@ -350,6 +368,14 @@ def main() -> int:
             cdp.send("Page.reload", {"ignoreCache": False})
             st2 = wait_boot_ready(cdp)
             assert st2.get("build") == "smoke-v2", f"expected upgraded build smoke-v2, got {st2}"
+            style_check2 = cdp.eval(
+                """(() => {
+                  const sheets = [...document.querySelectorAll('link[rel="stylesheet"]')]
+                    .filter((l) => /\.css(\?|$)/.test(l.href));
+                  return sheets.filter((l) => !l.sheet || l.sheet.disabled).map((l) => l.getAttribute('href'));
+                })()"""
+            ) or []
+            assert not style_check2, f"stylesheets failed after hot-deploy reload: {style_check2}"
             cdp.eval("location.hash = '#/settings';")
             cdp.drain(0.5)
 

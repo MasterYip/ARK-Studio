@@ -11,6 +11,7 @@ import (
 )
 
 func TestBranchAssignModesSubtreeDryRunAndCapabilities(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	owner := hdrWithProject(sessionCookie(app, "owner"), projectID)
 
@@ -181,6 +182,7 @@ func TestBranchAssignModesSubtreeDryRunAndCapabilities(t *testing.T) {
 }
 
 func TestBranchAgentMirrorsAndAssistantCatalog(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	ownerHdr := hdrWithProject(sessionCookie(app, "owner"), projectID)

@@ -7,15 +7,19 @@ import { confirmDialog } from "./components.js";
 import { mediaSource } from "./editor-media.js";
 import { saveMarkerChange } from "./marker-actions.js";
 
-const GRAPH_LAYOUTS = new Set(["force", "mind", "node", "timeline"]);
+const GRAPH_LAYOUTS = new Set(["force", "mind", "node", "timeline", "roadmap"]);
 
-/** Optional deep link: `?graph=mind` opens a graph in the requested layout. */
-export function preferredGraphLayout(fallback = "force") {
+/**
+ * Optional deep link: `?graph=mind` opens a graph in the requested layout.
+ * The Roadmap layout is offered where the page passes `roadmap: true`.
+ */
+export function preferredGraphLayout(fallback = "force", { roadmap = false } = {}) {
+  const offered = (id) => GRAPH_LAYOUTS.has(id) && (roadmap || id !== "roadmap");
   try {
     const value = new URLSearchParams(location.search).get("graph");
-    if (GRAPH_LAYOUTS.has(value)) return value;
+    if (offered(value)) return value;
     const remembered = localStorage.getItem("ark.graphLayout");
-    return GRAPH_LAYOUTS.has(remembered) ? remembered : fallback;
+    return offered(remembered) ? remembered : fallback;
   } catch {
     return fallback;
   }

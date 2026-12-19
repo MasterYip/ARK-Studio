@@ -343,6 +343,7 @@ def main() -> None:
     base = f"http://127.0.0.1:{port}"
     env = dict(os.environ, ARK_WEB_ROOT=str(ROOT / "ark_studio" / "web"))
     env.pop("ARK_PUBLIC", None)
+    env.pop("ARK_ORG_DB", None)  # T-0827: keep the child on its temporary root
     serve = subprocess.Popen([str(args.server.resolve()), "serve", "--root", str(temp / "data" / "projects"), "--port", str(port)],
                              cwd=temp, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     static, static_port = static_server(ROOT / "ark_studio" / "web")

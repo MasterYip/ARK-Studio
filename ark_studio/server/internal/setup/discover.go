@@ -3,8 +3,8 @@
 package setup
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -20,6 +20,7 @@ import (
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/compat/pyurl"
 	"arkstudio/go/internal/nodehist"
+	"arkstudio/go/internal/platform/procx"
 )
 
 // GitTimeout is setup.GIT_TIMEOUT... run_git_command uses worktrees.GIT_TIMEOUT.
@@ -130,33 +131,26 @@ func git(args []string, cwd string) gitResult {
 	if err != nil {
 		return gitResult{127, ""}
 	}
-	nodehist.Slots <- struct{}{}
-	defer func() { <-nodehist.Slots }()
-	ctx, cancel := context.WithTimeout(context.Background(), GitTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Dir = cwd
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	err = cmd.Run()
-	if ctx.Err() != nil {
-		return gitResult{124, ""}
-	}
-	code := 0
+	res, err := nodehist.RunGit(context.Background(), procx.Spec{
+		Timeout:   GitTimeout,
+		MaxOutput: 8 << 20,
+		Dir:       cwd,
+		Name:      path,
+		Args:      args,
+	})
 	if err != nil {
-		ee, ok := err.(*exec.ExitError)
-		if !ok {
-			return gitResult{127, ""}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return gitResult{124, ""}
 		}
-		code = ee.ExitCode()
+		return gitResult{127, ""}
 	}
-	raw := stdout.Bytes()
+	raw := res.Stdout
 	out := string(raw)
 	if !utf8.Valid(raw) {
 		out = pyurl.DecodeReplace(raw)
 	}
 	out = strings.ReplaceAll(strings.ReplaceAll(out, "\r\n", "\n"), "\r", "\n")
-	return gitResult{code, out}
+	return gitResult{res.ExitCode, out}
 }
 
 func gitOut(args []string, cwd string) string {

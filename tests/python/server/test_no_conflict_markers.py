@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Guard against merge-conflict markers left in tracked source files."""
 from __future__ import annotations
 

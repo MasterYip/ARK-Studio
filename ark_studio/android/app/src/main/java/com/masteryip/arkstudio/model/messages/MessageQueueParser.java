@@ -92,7 +92,7 @@ public final class MessageQueueParser {
             if (replyArr != null) {
                 for (int j = 0; j < replyArr.length(); j++) {
                     JSONObject item = replyArr.optJSONObject(j);
-                    if (item == null) continue;
+                    if (item == null || com.masteryip.arkstudio.model.AssistantNoticesModel.isByAssistant(item)) continue;
                     String itemKind = str(item, "kind").toLowerCase(Locale.ROOT);
                     boolean isMention = "mention".equals(itemKind);
                     String category = isMention
@@ -404,7 +404,8 @@ public final class MessageQueueParser {
             JSONArray replyArr = groups.optJSONArray("reply");
             for (int j = 0; replyArr != null && j < replyArr.length(); j++) {
                 JSONObject item = replyArr.optJSONObject(j);
-                if (item != null && (item.optBoolean("new", false) || item.optBoolean("unread", false))) {
+                if (item != null && !com.masteryip.arkstudio.model.AssistantNoticesModel.isByAssistant(item)
+                        && (item.optBoolean("new", false) || item.optBoolean("unread", false))) {
                     JSONObject parentObj = item.optJSONObject("parent");
                     String parentText = parentObj != null ? parentObj.optString("body", "") : "";
                     String rgId = extractReviewGroupId(parentText);

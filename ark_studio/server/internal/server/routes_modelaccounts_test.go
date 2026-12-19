@@ -25,7 +25,10 @@ func modelAccountsTestEnv(t *testing.T) (string, map[string]string) {
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("GEMINI_CLI_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	// Nor this machine's key variables (they would make a host entry appear).
 	for _, h := range modelaccounts.Harnesses {
 		spec, _ := modelaccounts.SpecOf(h)

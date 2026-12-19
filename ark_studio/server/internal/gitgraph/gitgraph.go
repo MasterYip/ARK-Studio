@@ -16,7 +16,6 @@
 package gitgraph
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -396,8 +395,7 @@ type gitResult struct {
 	stdout, stderr string
 }
 
-// runGit runs one short read-only git command.  Every call shares the
-// server-wide git process pool (nodehist.Slots), like internal/worktrees.
+// runGit runs one short read-only git command through the shared bounded pool.
 func runGit(args []string, cwd string) gitResult {
 	if cwd == "" {
 		return gitResult{127, "", "no working directory"}
@@ -406,27 +404,20 @@ func runGit(args []string, cwd string) gitResult {
 	if err != nil {
 		return gitResult{127, "", "git not found"}
 	}
-	nodehist.Slots <- struct{}{}
-	defer func() { <-nodehist.Slots }()
-	ctx, cancel := context.WithTimeout(context.Background(), gitWait)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Dir = cwd
-	procx.HideWindow(cmd)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err = cmd.Run()
-	if ctx.Err() != nil {
-		return gitResult{124, "", "git timed out"}
-	}
+	res, err := nodehist.RunGit(context.Background(), procx.Spec{
+		Timeout:   gitWait,
+		MaxOutput: nodehist.DefaultGitMaxOutput,
+		Dir:       cwd,
+		Name:      path,
+		Args:      args,
+	})
 	if err != nil {
-		var ee *exec.ExitError
-		if !errors.As(err, &ee) {
-			return gitResult{127, "", err.Error()}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return gitResult{124, "", "git timed out"}
 		}
-		return gitResult{ee.ExitCode(), decode(stdout.Bytes()), decode(stderr.Bytes())}
+		return gitResult{127, "", err.Error()}
 	}
-	return gitResult{0, decode(stdout.Bytes()), decode(stderr.Bytes())}
+	return gitResult{res.ExitCode, decode(res.Stdout), decode(res.Stderr)}
 }
 
 func decode(raw []byte) string {

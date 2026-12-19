@@ -30,6 +30,7 @@ func findSetupBoardItem(body map[string]any, projectID string) (map[string]any, 
 }
 
 func TestMyBoardSetupDraftStaleProposedAndDirectConfirm(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	ownerID, _ := app.Org.UserIDFor(ctx, "owner")
@@ -170,6 +171,7 @@ func TestMyBoardSetupDraftStaleProposedAndDirectConfirm(t *testing.T) {
 }
 
 func TestMyBoardSetupRejectsMalformedJSONLayers(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	ownerID, _ := app.Org.UserIDFor(ctx, "owner")

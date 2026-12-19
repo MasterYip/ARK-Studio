@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Optional browser regression (Playwright):
 //   node --test tests/browser/wheel_scroll.test.cjs
 //   (ARK_TEST_BROWSER=<path to Chrome/Edge> to pick a Chromium executable)

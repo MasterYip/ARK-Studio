@@ -18,11 +18,11 @@ import { loadXterm, themeNow, monoFont } from "./terminal-panel.js";
 import { socketUrl, exitNotice } from "./terminal-model.js";
 import {
   HARNESSES, KIND_API, KIND_GOOGLE, harnessLabel, formatTokens, accountRequest, accessSummary,
-  rateLimitLines, accountKind, kindLabel, whoLine, accountStatus, harnessInfo, accountProblem,
+  rateLimitLines, accountKind, kindLabel, signInLabel, whoLine, accountStatus, harnessInfo, accountProblem,
   modelsLine, isAIStudioHarness, quotaPoolHintKey, cooldownLine, effectiveResolutionEntries,
   effectiveResolutionText,
 } from "./model-accounts-model.js";
-import { quotaBar, budgetFormFields, canRefreshQuota } from "./quota-bar.js";
+import { quotaBar, budgetFormFields, canRefreshQuota, quotaNotReported } from "./quota-bar.js";
 
 const LOGIN_LEAD = {
   codex: "model_accounts.login.lead_codex",
@@ -165,8 +165,8 @@ export function limitsLine(limits) {
   limits.live_stream ? h("span", { class: "quota-live-badge", "data-quota-live-stream": "" }, t("model_accounts.limits.live")) : null);
 }
 
-export function kindChip(kind, harness = "") {
-  const text = kindLabel(kind, t, harness);
+export function kindChip(kind, harness = "", account = null) {
+  const text = account ? signInLabel(account, t, harness) : kindLabel(kind, t, harness);
   if (!text) return null;
   const extra = isAIStudioHarness(harness) && kind === KIND_API
     ? " ai-studio"
@@ -204,6 +204,8 @@ export function cooldownMeta(item) {
 }
 
 export function quotaError(item) {
+  // T-0740: a relay that reports no quota shows only the not-reported line (error in its title); auth errors stay.
+  if (quotaNotReported(item) && item.quota?.probe_state !== "auth_error") return null;
   const message = item && item.quota && item.quota.error;
   return message ? h("span", { class: "warn", "data-model-account-quota-error": "", title: message },
     t("model_accounts.quota.error", { message })) : null;
@@ -439,6 +441,10 @@ export function openAccountForm(data = {}, account = null, onSaved = null, {
   const proxyField = h("div", { class: "field full" }, h("label", null, t("model_accounts.form.proxy")), proxy,
     h("div", { class: "session-hint" }, t("model_accounts.form.proxy_hint")));
   const budgetFields = budgetFormFields(account);
+  // T-0733: hold the person's steers for the next turn ("Send now" bypasses it).
+  const steerHold = h("input", { type: "checkbox", checked: Boolean(account?.steer_hold), "data-model-account-steer-hold": "" });
+  const steerHoldField = h("div", { class: "field full" }, h("label", { class: "check" }, steerHold, h("span", null, t("model_accounts.form.steer_hold"))),
+    h("div", { class: "session-hint" }, t("model_accounts.form.steer_hold_hint")));
 
   const sync = () => {
     const spec = info();
@@ -527,6 +533,7 @@ export function openAccountForm(data = {}, account = null, onSaved = null, {
       apiFields,
       h("div", { class: "launch-form" }, configDirField, proxyField, modelsField, defaultField),
       budgetFields.el,
+      h("div", { class: "launch-form" }, steerHoldField),
       access,
       error),
     actions: [
@@ -553,6 +560,7 @@ export function openAccountForm(data = {}, account = null, onSaved = null, {
             proxy: proxy.value,
             models: models.value,
             budget: budgetRes.budget,
+            steerHold: steerHold.checked,
             setDefault: defaultBox ? defaultBox.checked : undefined,
             allMembers: local || !allMembers || allMembers.checked,
             members: members ? members.value : "",
@@ -718,7 +726,7 @@ export function accountRow(data = {}, account = {}, reload = () => {}, {
     statusText: problem ? problem.text : t(status.key),
     title: [
       h("b", null, account.label || account.id),
-      kindChip(kind, harness),
+      kindChip(kind, harness, account),
       account.host ? h("span", { class: "pill", "data-host-entry": "", title: t("model_accounts.host.chip_title") }, t("model_accounts.host.chip")) : null,
       defaultBadge(isDefault, { title: defaultTitle }),
       defaultInCountBadge(defaultInCount),

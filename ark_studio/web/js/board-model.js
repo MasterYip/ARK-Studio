@@ -267,7 +267,7 @@ export function aggregateRuntimePulse(projects = [], { tokenSeries: topLevelTS =
       const bVals = Array.isArray(s.buckets) ? s.buckets.map((v) => Math.max(0, Number(v) || 0)) : [];
       if (bVals.length > tokBucketLen) tokBucketLen = bVals.length;
       const tokWin = s.tokens_1h != null ? Math.max(0, Number(s.tokens_1h) || 0) : bVals.reduce((a, v) => a + v, 0);
-      const next = { ...s, project_id: s.project_id || pid, project_name: s.project_name || pname, buckets: bVals, tokens_1h: tokWin, total_tokens: Number(s.total_tokens) || tokWin };
+      const next = { ...s, session_id: s.session_id || s.id || "", project_id: s.project_id || pid, project_name: s.project_name || pname, buckets: bVals, tokens_1h: tokWin, total_tokens: Number(s.total_tokens) || tokWin };
       const prev = tokSessionMap.get(s.id);
       if (!prev || next.tokens_1h > prev.tokens_1h || (next.tokens_1h === prev.tokens_1h && next.state === "running" && prev.state !== "running")) tokSessionMap.set(s.id, next);
     }
@@ -428,23 +428,20 @@ export function aggregateRuntimePulse(projects = [], { tokenSeries: topLevelTS =
     return (pb - pa) || (time(b.last_at) - time(a.last_at)) || String(a.id).localeCompare(String(b.id));
   });
 
-  // Guarantee EVERY running session across all projects is included in token_series.sessions
-  // and enrich provider/model metadata from agents.items when absent on older payloads.
+  // Include every running session and enrich provider/state metadata; keep each
+  // per-model series' own model attribution (never overwrite unknown with current model).
   const bucketCount = Math.max(tokBucketLen, tokBucketMap.size, 12);
+  const seriesBySession = new Map();
+  for (const s of tokSessionMap.values()) { const sid = (typeof s.session_id === "string" && s.session_id) || String(s.id || ""); if (sid) seriesBySession.set(sid, [...(seriesBySession.get(sid) || []), s]); }
   for (const it of agentItems) {
-    const existing = tokSessionMap.get(it.id);
-    if (existing) {
-      if (String(it.state || "").toLowerCase() === "running") existing.state = "running";
-      if (!existing.project_id && it.project_id) existing.project_id = it.project_id;
-      if (!existing.project_name && it.project_name) existing.project_name = it.project_name;
-      if (!existing.provider && (it.provider || it.platform)) existing.provider = it.provider || it.platform;
-      if (!existing.platform && it.platform) existing.platform = it.platform;
-      if (!existing.model && it.model) existing.model = it.model;
+    const existing = seriesBySession.get(it.id);
+    if (existing && existing.length) {
+      for (const s of existing) { if (String(it.state || "").toLowerCase() === "running") s.state = "running"; if (!s.project_id && it.project_id) s.project_id = it.project_id; if (!s.project_name && it.project_name) s.project_name = it.project_name; if (!s.provider && (it.provider || it.platform)) s.provider = it.provider || it.platform; if (!s.platform && it.platform) s.platform = it.platform; }
       continue;
     }
     if (String(it.state || "").toLowerCase() !== "running") continue;
     tokSessionMap.set(it.id, {
-      id: it.id,
+      id: it.id, session_id: it.id,
       title: it.title || it.id,
       provider: it.provider || it.platform || it.agent || "",
       platform: it.platform || "",

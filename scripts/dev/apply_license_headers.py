@@ -8,7 +8,8 @@ Aligned with D-0238 / D-0239 and ark_studio/android/scripts/apply_license_header
   - SPDX-License-Identifier: AGPL-3.0-only
 
 Covers owned source files across Go backend, Web frontend (JS/CSS), Desktop (Rust/JS),
-Python package, scripts, and tests while excluding third-party vendored code, build
+iOS (Swift), Python package, scripts, and tests (tests/js, tests/browser, and exported
+tests/python/server guard tests) while excluding third-party vendored code, build
 outputs, generated files, and ark_studio/android (handled by its dedicated Android script
 to avoid cross-branch merge conflicts; invoked automatically during --check when present).
 
@@ -45,7 +46,7 @@ HASH_HEADER = (
     f"# {SPDX_MARKER}\n"
 )
 
-SLASH_EXTS = {".go", ".rs", ".js", ".mjs", ".cjs", ".ts", ".tsx"}
+SLASH_EXTS = {".go", ".rs", ".swift", ".js", ".mjs", ".cjs", ".ts", ".tsx"}
 CSS_EXTS = {".css"}
 HASH_EXTS = {".py", ".sh"}
 ALL_EXTS = SLASH_EXTS | CSS_EXTS | HASH_EXTS
@@ -54,14 +55,24 @@ OWNED_ROOTS = (
     "ark_studio/server",
     "ark_studio/web",
     "ark_studio/desktop",
+    "ark_studio/ios",
     "ark_studio/python",
     "scripts",
     "tests/js",
+    "tests/browser",
+)
+
+OWNED_FILES = (
+    "tests/python/server/test_i18n_audit.py",
+    "tests/python/server/test_js_helper_imports.py",
+    "tests/python/server/test_no_conflict_markers.py",
 )
 
 EXCLUDED_DIR_NAMES = {
+    ".build",
     ".git",
     ".gradle",
+    ".swiftpm",
     "build",
     "dist",
     "node_modules",
@@ -144,6 +155,8 @@ def insert_header(path: Path, text: str) -> str:
             idx += 1
     elif ext == ".py" and "coding" in lines[0] and lines[0].lstrip().startswith("#"):
         idx = 1
+    elif ext == ".swift" and lines[0].lstrip().startswith("// swift-tools-version:"):
+        idx = 1
 
     # For Go files: keep copyright/SPDX BEFORE //go:build with a blank line separating
     # build constraints from preceding comments, OR if the file starts directly with
@@ -163,6 +176,7 @@ def insert_header(path: Path, text: str) -> str:
 
 def iter_owned_files(root: Path) -> list[Path]:
     out: list[Path] = []
+    seen: set[str] = set()
     for rel_root in OWNED_ROOTS:
         base = root / rel_root
         if not base.exists():
@@ -174,10 +188,49 @@ def iter_owned_files(root: Path) -> list[Path]:
                 if p.suffix.lower() not in ALL_EXTS:
                     continue
                 rel = p.relative_to(root).as_posix()
-                if is_excluded(rel):
+                if rel in seen or is_excluded(rel):
                     continue
+                seen.add(rel)
                 out.append(p)
+    for rel_file in OWNED_FILES:
+        p = root / rel_file
+        if not p.is_file() or p.suffix.lower() not in ALL_EXTS:
+            continue
+        rel = p.relative_to(root).as_posix()
+        if rel in seen or is_excluded(rel):
+            continue
+        seen.add(rel)
+        out.append(p)
     return out
+
+
+def iter_selected_files(root: Path, raw_paths: list[str]) -> tuple[list[Path], bool]:
+    """Filter explicit file paths to owned source files (and detect Android paths)."""
+    out: list[Path] = []
+    seen: set[str] = set()
+    has_android = False
+    for raw in raw_paths:
+        p = Path(raw)
+        if not p.is_absolute():
+            p = root / p
+        if not p.is_file():
+            continue
+        try:
+            rel = p.resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:
+            continue
+        if rel in seen:
+            continue
+        seen.add(rel)
+        if rel.startswith("ark_studio/android/"):
+            has_android = True
+            continue
+        if rel not in OWNED_FILES and not any(rel == r or rel.startswith(r + "/") for r in OWNED_ROOTS):
+            continue
+        if p.suffix.lower() not in ALL_EXTS or is_excluded(rel):
+            continue
+        out.append(root / rel)
+    return sorted(out), has_android
 
 
 def main() -> int:
@@ -185,10 +238,17 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="Check mode; exit 1 on missing headers.")
     parser.add_argument("--include-android-check", action="store_true",
                         help="In --check mode, also invoke ark_studio/android/scripts/apply_license_headers.py --check when present.")
+    parser.add_argument("--files", nargs="*", default=None,
+                        help="Check or apply only to the specified file path(s) (repo-relative or absolute).")
     args = parser.parse_args()
 
     root = repo_root()
-    files = iter_owned_files(root)
+    if args.files is not None:
+        files, has_android = iter_selected_files(root, args.files)
+        run_android = args.include_android_check and has_android
+    else:
+        files = iter_owned_files(root)
+        run_android = args.include_android_check
     checked = 0
     skipped_generated = 0
     missing: list[str] = []
@@ -214,7 +274,7 @@ def main() -> int:
 
     if args.check:
         android_script = root / "ark_studio/android/scripts/apply_license_headers.py"
-        if args.include_android_check and android_script.is_file():
+        if run_android and android_script.is_file():
             rc = subprocess.run([sys.executable, str(android_script), "--check"], check=False).returncode
             if rc != 0:
                 print("FAIL: Android license header check failed.", file=sys.stderr)

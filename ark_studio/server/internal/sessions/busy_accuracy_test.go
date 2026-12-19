@@ -19,6 +19,10 @@ func seedCachedItems(m *Manager, s *Session, items []*pyjson.Object) {
 	c.key = strings.Join([]string{in.SessionID, in.Prompt, pyjson.Str(in.PromptAt), in.Platform}, "\x00")
 	c.b = newTranscriptBuilder(in)
 	c.b.items = items
+	c.last = nil
+	c.lastKey = ""
+	c.busyValid = false
+	c.truncated = false
 }
 
 func TestBusyGhostCountReplayZero(t *testing.T) {
@@ -338,5 +342,119 @@ func TestBusyWaitingStaleGuardAndLiveChildPreservation(t *testing.T) {
 	m.mu.Unlock()
 	if b := m.Busy(parent); b.Background != 0 || b.NativeSubagents != 0 || b.Subagents != 1 {
 		t.Fatalf("10m idle waiting session: got %+v, want Background=0 NativeSubagents=0 Subagents=1 (live ARK child)", b)
+	}
+}
+
+func TestBusyDSHInternalSubagentForegroundProcessesNotCounted(t *testing.T) {
+	oldInspect := inspectProcTree
+	defer func() { inspectProcTree = oldInspect }()
+	inspectCalls := 0
+	inspectProcTree = func(int) proctreeSnapshot {
+		inspectCalls++
+		// Foreground preflight processes of internal DSH sub-agents: children of
+		// the root DSH process, but not represented in the parent transcript.
+		return proctreeSnapshot{Supported: true, Procs: []LiveBgProcess{
+			{PID: 7001, PPID: 1216930, Command: "bash -c preflight.py | tee /tmp/out | tail"},
+			{PID: 7002, PPID: 7001, Command: "python3 scripts/dev/preflight.py --push --base main"},
+			{PID: 7003, PPID: 7001, Command: "tee /tmp/out"},
+			{PID: 7004, PPID: 7001, Command: "tail"},
+			{PID: 7005, PPID: 7001, Command: "go test ./internal/sessions"},
+			{PID: 7006, PPID: 7005, Command: "compile"},
+		}}
+	}
+	at := "2026-12-19T08:00:00Z"
+	rows := []*pyjson.Object{
+		pyjson.NewObject("t", at, "line", `{"type":"session","sessionId":"session-dsh-busy","cwd":"/work"}`),
+		pyjson.NewObject("t", at, "line", `{"type":"tool_call","callId":"sub1","tool":"subagent","input":{"name":"roadmap-accept","description":"Run preflight","prompt":"preflight"}}`),
+		pyjson.NewObject("t", at, "line", `{"type":"tool_result","callId":"sub1","status":"completed","result":"started subagent roadmap-accept"}`),
+		pyjson.NewObject("t", at, "line", `{"type":"tool_call","callId":"list1","tool":"list_agents","input":{}}`),
+		pyjson.NewObject("t", at, "line", `{"type":"tool_result","callId":"list1","status":"completed","result":"lead [running] — root agent\nroadmap-accept [running] — Run preflight"}`),
+	}
+	tr := BuildTranscript(TranscriptInput{SessionID: "s_dsh_sub_fg", Status: "running", Platform: "dsh", Stdout: rows})
+	items := objects(tr.Value("items"))
+
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{
+		ID: "s_dsh_sub_fg", Folder: t.TempDir(), m: m, proc: &process{},
+		Meta: pyjson.NewObject(
+			"id", "s_dsh_sub_fg", "status", "running", "platform", "dsh",
+			"stream_input", true, "turn_state", "running",
+			"last_activity_at", time.Now().UTC().Format(time.RFC3339),
+		),
+	}
+	m.sessions[s.ID] = s
+	m.order = append(m.order, s.ID)
+	seedCachedItems(m, s, items)
+
+	b := m.Busy(s)
+	if b.Background != 0 || len(b.Processes) != 0 {
+		t.Fatalf("DSH subagent foreground processes counted as background: %+v", b)
+	}
+	if b.Subagents != 1 || b.NativeSubagents != 1 {
+		t.Fatalf("DSH running subagent count = %+v, want Subagents=1 NativeSubagents=1", b)
+	}
+	if inspectCalls != 0 {
+		t.Fatalf("DSH Busy called inspectProcTree %d times, want 0 (structured job lifecycle is authoritative)", inspectCalls)
+	}
+}
+
+func TestBusyDSHBackgroundJobCountedAndSettled(t *testing.T) {
+	oldInspect := inspectProcTree
+	defer func() { inspectProcTree = oldInspect }()
+	inspectProcTree = func(int) proctreeSnapshot {
+		t.Fatal("inspectProcTree must not be called for DSH sessions")
+		return proctreeSnapshot{}
+	}
+	lines := fixtureLines(t, dshJobLifecycleFixture)
+	idx := func(substr string) int { return fixtureIndex(t, lines, substr) }
+	rowsOf := func(indices ...int) []*pyjson.Object {
+		rows := make([]*pyjson.Object, 0, len(indices))
+		for _, i := range indices {
+			rows = append(rows, pyjson.NewObject("t", "2026-12-19T08:00:00Z", "line", lines[i]))
+		}
+		return rows
+	}
+	runningRows := rowsOf(0, 1, 2, idx(`"phase":"registered","jobId":"bash-5b1adc4231da44d5"`), idx(`"callId":"call_bg_1","status":"completed"`))
+	settledRows := append(append([]*pyjson.Object{}, runningRows...), rowsOf(idx(`"phase":"settled","jobId":"bash-5b1adc4231da44d5"`))...)
+
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{
+		ID: "s_dsh_bg_busy", Folder: t.TempDir(), m: m, proc: &process{},
+		Meta: pyjson.NewObject(
+			"id", "s_dsh_bg_busy", "status", "running", "platform", "dsh",
+			"stream_input", true, "turn_state", "running",
+			"last_activity_at", time.Now().UTC().Format(time.RFC3339),
+		),
+	}
+	m.sessions[s.ID] = s
+	m.order = append(m.order, s.ID)
+
+	seedCachedItems(m, s, objects(BuildTranscript(TranscriptInput{
+		SessionID: s.ID, Status: "running", Platform: "dsh", Stdout: runningRows,
+	}).Value("items")))
+	if b := m.Busy(s); b.Background != 1 || len(b.Processes) != 0 {
+		t.Fatalf("DSH running background job: Busy = %+v, want Background=1", b)
+	}
+
+	// A genuine background job can outlive the turn while the stream process
+	// idles: neither waiting state nor the stale grace may clear it.
+	m.mu.Lock()
+	s.Meta.Set("turn_state", "waiting").Set("last_activity_at", time.Now().UTC().Add(-10*time.Minute).Format(time.RFC3339))
+	m.mu.Unlock()
+	if b := m.Busy(s); b.Background != 1 {
+		t.Fatalf("DSH waiting idle background job: Busy = %+v, want Background=1", b)
+	}
+
+	seedCachedItems(m, s, objects(BuildTranscript(TranscriptInput{
+		SessionID: s.ID, Status: "running", Platform: "dsh", Stdout: settledRows,
+	}).Value("items")))
+	if b := m.Busy(s); b.Background != 0 {
+		t.Fatalf("DSH settled background job: Busy = %+v, want Background=0", b)
 	}
 }

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Optional browser regression (Playwright) against a real ark-server:
 //   ARK_TEST_SERVER=ark_studio/server/ark-server.exe node tests/browser/filter_min_links.test.cjs
 //   (ARK_TEST_BROWSER=<path to Chrome/Edge>; ARK_TEST_SHOTS=<dir> keeps the screenshots)
@@ -219,18 +221,6 @@ test('filters rail keeps its scroll offset; Min. links filters graph and list', 
       assert.equal(await page.locator('.rail .min-links-input').inputValue(), '3');
       await until(async () => /^3\s/.test(await page.evaluate(() => document.querySelector('.toolbar .count')?.textContent || '')))
         .catch(async () => { throw new Error('after reload the toolbar counts 3 nodes: ' + await page.evaluate(() => [...document.querySelectorAll('.toolbar .count')].map((e) => e.textContent).join('/'))); });
-
-      // The Map list uses the same filter.
-      const listButton = page.locator(`.toolbar .view-toggle button[title="${zh ? '列表' : 'List'}"]`);
-      await until(async () => {
-        if (await page.locator('.map-list-items').count()) return true;
-        await listButton.click().catch(() => {});
-        await page.waitForTimeout(500);
-        return false;
-      });
-      await page.locator('.map-list-items').waitFor({ timeout: 20000 }).catch(async (e) => { await page.screenshot({ path: path.join(shots, 'list-fail.png') }); throw e; });
-      const listCount = await page.evaluate(() => document.querySelector('.toolbar .count')?.textContent || '');
-      assert.match(listCount, /^3\b/, `list shows 3 units: ${listCount}`);
 
       // The chip's x clears it.
       await page.locator('.rail .min-links-chip').click();

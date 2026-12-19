@@ -610,6 +610,9 @@ func (s *Store) decideMember(w *wtx, g, m sqlitedb.Row, outcome, note, author, a
 			return err
 		}
 	}
+	if err := syncGroupMemberNeedsTag(w, unitID, outcome, actor); err != nil {
+		return err
+	}
 	if outcome == "accepted" {
 		memberWho := who
 		if author != "" && author != "user" {
@@ -623,8 +626,7 @@ func (s *Store) decideMember(w *wtx, g, m sqlitedb.Row, outcome, note, author, a
 		"review", groupRef(g.Int("id")), "group_title", g.Get("title"), "review_kind", reviewKind, "outcome", outcome, "note", note))
 }
 
-// insertComment adds a comment row inside an open write (AddComment's insert
-// and activity row, without its own transaction).
+// insertComment adds a comment row inside an open write without its own transaction.
 func insertComment(w *wtx, unitID int64, author, kind, body, actor string) (int64, error) {
 	res, err := w.q.ExecContext(w.ctx, "INSERT INTO unit_comments(unit_id,author,kind,body,created_at) VALUES(?,?,?,?,?)",
 		unitID, author, kind, body, clock.UTCNow())
@@ -640,8 +642,7 @@ func insertComment(w *wtx, unitID int64, author, kind, body, actor string) (int6
 		"comment_id", id, "kind", kind, "reply_to", nil, "excerpt", pytext.Excerpt(body, 120)))
 }
 
-// AddReviewGroupComment adds a comment to a group (people: kind comment;
-// agents: agent_reply).
+// AddReviewGroupComment adds a comment to a group (people: comment; agents: agent_reply).
 func (s *Store) AddReviewGroupComment(ctx context.Context, ref string, body any, author, actor string) (*pyjson.Object, error) {
 	text, err := cleanText(body, "comment", maxComment)
 	if err != nil {

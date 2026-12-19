@@ -137,6 +137,9 @@ func (c *reqCtx) saveStreamed(p *project.Project, unit, filename, caption string
 	if declared > soft && !confirm {
 		return uploadTooBig(declared, soft, hard)
 	}
+	if err := c.guardLargeUpload(declared); err != nil {
+		return err
+	}
 	folder := filepath.Join(p.Path, "assets", "files")
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return err
@@ -160,6 +163,9 @@ func (c *reqCtx) saveStreamed(p *project.Project, unit, filename, caption string
 	}
 	if n > soft && !confirm {
 		return uploadTooBig(n, soft, hard)
+	}
+	if err := c.guardLargeUpload(n); err != nil {
+		return err
 	}
 	if n == 0 {
 		return apiErr(400, "upload is empty", "")

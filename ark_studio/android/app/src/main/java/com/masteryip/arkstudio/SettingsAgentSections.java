@@ -843,10 +843,7 @@ final class SettingsAgentSections {
                     true,
                     () ->
                             a.call(
-                                    () ->
-                                            a.api.get(
-                                                    "/api/skills/"
-                                                            + ArkClient.enc(skill.optString("id"))),
+                                    com.masteryip.arkstudio.ui.Async.get(a.api, "/api/skills/" + ArkClient.enc(skill.optString("id"))),
                                     data ->
                                             a.dialogs.message(
                                                     name,

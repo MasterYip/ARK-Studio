@@ -38,9 +38,10 @@ import (
 var (
 	// StreamIdleTimeout closes a waiting process (it resumes on the next message).
 	StreamIdleTimeout = envDuration("ARK_CLAUDE_STREAM_IDLE", 30*time.Minute)
-	// StreamMax and StreamMaxPerUser cap live processes.
-	StreamMax        = envInt("ARK_CLAUDE_STREAM_MAX", 64)
-	StreamMaxPerUser = envInt("ARK_CLAUDE_STREAM_MAX_PER_USER", 32)
+	// StreamMax and StreamMaxPerUser cap live processes (5x defaults per D-0567;
+	// explicit <= 0 disables the cap).
+	StreamMax        = envLimitInt("ARK_STREAM_MAX", "ARK_CLAUDE_STREAM_MAX", 320)
+	StreamMaxPerUser = envLimitInt("ARK_STREAM_MAX_PER_USER", "ARK_CLAUDE_STREAM_MAX_PER_USER", 160)
 	// StopGrace is how long Stop waits before it kills the process.
 	StopGrace = 15 * time.Second
 )
@@ -49,9 +50,21 @@ const maxImageBlockBytes = 5 << 20
 
 var imageTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
-func envInt(name string, def int) int {
-	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name))); err == nil && v > 0 {
-		return v
+// envLimitInt reads a positive cap or <= 0 (meaning unlimited) from primary,
+// falling back to legacy, then def.
+func envLimitInt(primary, legacy string, def int) int {
+	for _, name := range []string{primary, legacy} {
+		if name == "" {
+			continue
+		}
+		if raw, ok := os.LookupEnv(name); ok {
+			if v, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil {
+				if v <= 0 {
+					return 0
+				}
+				return v
+			}
+		}
 	}
 	return def
 }
@@ -79,6 +92,12 @@ func (m *Manager) streamEnabled() bool {
 	return !m.stream.disabled
 }
 
+// claudePartialStreamEnabled reports whether Claude Code launches include
+// `--include-partial-messages` for real-time tok/s streaming (D-0559).
+func claudePartialStreamEnabled() bool {
+	return strings.TrimSpace(os.Getenv("ARK_CLAUDE_PARTIAL_STREAM")) != "0"
+}
+
 // claudeStreamArgv turns a print-mode Claude Code command into a long-lived
 // stream-json one: the prompt argument is dropped (it goes to stdin) and the
 // formats are added.  ok is false for a command that is not print mode or
@@ -97,7 +116,7 @@ func claudeStreamArgv(argv []string, prompt string) ([]string, bool) {
 			}
 		}
 	}
-	out := make([]string, 0, len(argv)+5)
+	out := make([]string, 0, len(argv)+6)
 	dropped := false
 	for _, a := range argv {
 		if !dropped && prompt != "" && a == prompt {
@@ -115,6 +134,9 @@ func claudeStreamArgv(argv []string, prompt string) ([]string, bool) {
 	}
 	if !contains(out, "--verbose") {
 		extra = append(extra, "--verbose")
+	}
+	if claudePartialStreamEnabled() && !contains(out, "--include-partial-messages") {
+		extra = append(extra, "--include-partial-messages")
 	}
 	return insertAt(out, 1, extra...), true
 }
@@ -186,14 +208,43 @@ func (m *Manager) sendUserMessage(s *Session, text string, entries []*pyjson.Obj
 		}
 		return m.writeInput(s, payload, record, &display)
 	}
-	if err := m.writeInput(s, streamUserLine(payload, m.imageBlocks(s, entries)), false, nil); err != nil {
-		return err
-	}
+	payload = m.takeAPIErrorNotice(s, payload) // once after an API error (steer_turn.go)
+	// Mark the turn running BEFORE writing stdin: a fast CLI (or a fake one in
+	// tests) can emit its result and return to waiting before writeInput
+	// returns, and setting the state afterwards would clobber that result
+	// (T-0827).  Snapshot the prior values so a failed write does not leave the
+	// session stuck as running.
 	m.mu.Lock()
+	prevState, hadState := s.Meta.Get("turn_state")
+	prevEnd, hadEnd := s.Meta.Get("turn_end")
+	prevPending, hadPending := s.Meta.Get("bg_pending")
 	s.Meta.Set("turn_state", "running")
 	s.Meta.Delete("turn_end")
 	clearBackgroundPendingLocked(s)
-	m.saveLocked(s)
+	m.mu.Unlock()
+	if err := m.writeInput(s, streamUserLine(payload, m.imageBlocks(s, entries)), false, nil); err != nil {
+		m.mu.Lock()
+		if s.Meta.Value("turn_state") == "running" {
+			restore := func(key string, value any, had bool) {
+				if had {
+					s.Meta.Set(key, value)
+				} else {
+					s.Meta.Delete(key)
+				}
+			}
+			restore("turn_state", prevState, hadState)
+			restore("turn_end", prevEnd, hadEnd)
+			restore("bg_pending", prevPending, hadPending)
+		}
+		m.mu.Unlock()
+		return err
+	}
+	m.mu.Lock()
+	// Persist only if no result arrived in the meantime; observeStreamLine
+	// already saved its waiting state when it won the race.
+	if s.Meta.Value("turn_state") == "running" {
+		m.saveLocked(s)
+	}
 	m.mu.Unlock()
 	m.markTurnStart(s)
 	if record {
@@ -218,6 +269,7 @@ func (m *Manager) streamTurnState(s *Session) string {
 // any) starts the next one.
 func (m *Manager) observeStreamLine(s *Session, line string) {
 	text := pytext.Strip(line)
+	m.observeSteerLine(s, text)                   // steer uptake: init, API calls (steer_uptake.go)
 	if id := taskNotificationID(text); id != "" { // background work ended (busy.go)
 		m.mu.Lock()
 		if isStream(s) {
@@ -247,6 +299,7 @@ func (m *Manager) observeStreamLine(s *Session, line string) {
 	if !ok || obj.Value("type") != "result" || pyjson.Truthy(obj.Value("parent_tool_use_id")) {
 		return
 	}
+	uptake := m.turnUptake(s) // what the transcript knows of steers taken in (steer_uptake.go)
 	m.mu.Lock()
 	if !isStream(s) {
 		m.mu.Unlock()
@@ -254,9 +307,11 @@ func (m *Manager) observeStreamLine(s *Session, line string) {
 	}
 	interrupted := s.Meta.Value("turn_state") == "interrupting"
 	s.Meta.Set("turn_state", "waiting").Set("last_activity_at", NowISO())
+	outcome, reason := resultOutcome(obj)                                              // finish.go
+	followup, resends := m.steerTurnEndLocked(s, uptake, outcome, reason, interrupted) // steer_turn.go
 	var next *pyjson.Object
 	for _, e := range objects(s.Meta.Value("steer_queue")) {
-		if e.Value("status") == "queued" {
+		if e.Value("status") == "queued" && followup == "" {
 			next = e
 			break
 		}
@@ -268,8 +323,8 @@ func (m *Manager) observeStreamLine(s *Session, line string) {
 		nextText, nextMedia = strOr(next.Value("text")), steerContextLocked(next)
 	} else if interrupted { // the person stopped the turn: nothing to report
 		s.Meta.Delete("turn_end")
-	} else {
-		if outcome, reason := resultOutcome(obj); outcome == "done" { // finish.go
+	} else if followup == "" {
+		if outcome == "done" {
 			setTurnEndDoneLocked(s, strOr(obj.Value("result")))
 		} else {
 			setTurnEndLocked(s, outcome, reason)
@@ -278,15 +333,31 @@ func (m *Manager) observeStreamLine(s *Session, line string) {
 	m.saveLocked(s)
 	m.mu.Unlock()
 	m.guardAfterTurn(s)
-	if next == nil {
+	if next == nil && followup == "" {
 		m.afterQuotaTurn(s)
 	}
-	if next != nil {
+	if followup != "" { // steers taken in mid-turn: one follow-up turn (steer_turn.go)
+		if err := m.sendUserMessage(s, followup, nil, followup, true); err != nil {
+			// The resend turn was never written: settle its steers as
+			// not_confirmed/send_failed instead of leaving them pending.
+			m.mu.Lock()
+			m.failSteerResendsLocked(s, resends)
+			m.saveLocked(s)
+			m.mu.Unlock()
+		}
+	} else if next != nil {
 		entries := m.steerEntries(s, nextMedia) // the images pasted with it
 		if err := m.sendUserMessage(s, nextText, entries, nextText+contextMarker(entries), true); err != nil {
 			m.mu.Lock()
 			next.Set("status", "failed").Set("error", err.Error())
 			m.saveLocked(s)
+			m.mu.Unlock()
+		} else {
+			m.mu.Lock()
+			if claudeStreamLocked(s) {
+				uptakeNow(next)
+				m.saveLocked(s)
+			}
 			m.mu.Unlock()
 		}
 	}
@@ -425,7 +496,13 @@ func (m *Manager) liveStreams() []liveStream {
 
 // makeRoom closes waiting processes so a new one for `actor` fits the
 // limits.  False when the limits are reached by running turns.
+// StreamMax <= 0 or StreamMaxPerUser <= 0 disables that cap.
 func (m *Manager) makeRoom(actor string, self *Session) bool {
+	if StreamMax <= 0 && StreamMaxPerUser <= 0 {
+		return true
+	}
+	totalOK := func(n int) bool { return StreamMax <= 0 || n < StreamMax }
+	mineOK := func(n int) bool { return StreamMaxPerUser <= 0 || n < StreamMaxPerUser }
 	live := m.liveStreams()
 	total, mine := 0, 0
 	for _, l := range live {
@@ -438,10 +515,10 @@ func (m *Manager) makeRoom(actor string, self *Session) bool {
 		}
 	}
 	for _, l := range live {
-		if total < StreamMax && mine < StreamMaxPerUser {
+		if totalOK(total) && mineOK(mine) {
 			return true
 		}
-		if l.s == self || !l.waiting || l.busy || (mine >= StreamMaxPerUser && total < StreamMax && l.actor != actor) {
+		if l.s == self || !l.waiting || l.busy || (!mineOK(mine) && totalOK(total) && l.actor != actor) {
 			continue
 		}
 		m.closeIdle(l.s, "Closed to make room for another session; the next message resumes it.")
@@ -450,7 +527,7 @@ func (m *Manager) makeRoom(actor string, self *Session) bool {
 			mine--
 		}
 	}
-	return total < StreamMax && mine < StreamMaxPerUser
+	return totalOK(total) && mineOK(mine)
 }
 
 // startStreamReaper closes waiting processes after StreamIdleTimeout.
@@ -478,7 +555,7 @@ func (m *Manager) startStreamReaper() {
 func (m *Manager) stderrRejectsStream(s *Session) bool {
 	for _, e := range m.allLogEntries(s, "stderr") {
 		low := strings.ToLower(strOr(e.Value("line")))
-		if strings.Contains(low, "input-format") || strings.Contains(low, "unknown option") || strings.Contains(low, "stream-json") {
+		if strings.Contains(low, "input-format") || strings.Contains(low, "unknown option") || strings.Contains(low, "stream-json") || strings.Contains(low, "include-partial-messages") {
 			return true
 		}
 	}

@@ -238,7 +238,9 @@ func isReadScopedPost(path string) bool {
 		"/api/resources/connect", "/api/skills/setup/discover", "/api/skills/setup/verify":
 		return true
 	}
-	return strings.HasPrefix(path, "/api/resources/devices/") ||
+	return isReadOnlyComputeSkillPost(path) ||
+		isAutoResearchScreenPost(path) ||
+		strings.HasPrefix(path, "/api/resources/devices/") ||
 		strings.HasPrefix(path, "/api/resources/connect/") ||
 		reSessValidate.MatchString(path)
 }

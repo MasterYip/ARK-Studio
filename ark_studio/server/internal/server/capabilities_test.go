@@ -84,6 +84,7 @@ func TestCapabilitiesAuthSessionAndBootstrapExposure(t *testing.T) {
 }
 
 func TestCapabilitiesRouteEnforcement(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	setIsolation(t, app, map[string]any{"enforced": false})
@@ -303,6 +304,7 @@ func TestViewerHardCeilingAndEnumerationClosureHTTP(t *testing.T) {
 }
 
 func TestGrantHTTPPreservesCapabilitiesWhenOmitted(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	ownerHdr := sessionCookie(app, "owner")

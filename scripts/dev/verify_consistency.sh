@@ -51,7 +51,7 @@ echo "[Gate 3/6] Go Backend Vet & Race Tests (incl. Real-App Integration Smoke)"
   go vet ./...
   go test -race ./internal/chat ./internal/resources ./internal/api/gpu
   go test -race -run "TestTurnInspect|TestWaitingOn|TestRecheck" ./internal/sessions
-  go test -race -skip TestLoadConfigAgainstCPython ./internal/gpu
+  go test -race ./internal/gpu
   if [ "$FAST" -eq 0 ]; then
     go test -race -run "TestSessionToken|TestEndedSessionAgentTokensRevokedAtStart|TestTurnInspectEndToEnd|TestParseTurnInspect|TestInspectSessionTurn|TestAssistantAgent|TestScheduleAgentPatrol|TestWorker|TestGPU|TestServiceWorkerIsPublicWhenSignedOut|TestStaticAssetMarksStaleBuildVersion" ./internal/server
   else

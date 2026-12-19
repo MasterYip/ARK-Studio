@@ -141,15 +141,6 @@ func (a *App) tunnelRequireConfirm() bool {
 	return a.tunnelSettingsLocked(context.Background()).confirm()
 }
 
-// tunnelPrivateDir holds the named-tunnel token: ARK_PRIVATE_DIR (desktop),
-// else next to the organization database.
-func (a *App) tunnelPrivateDir() string {
-	if d := pytext.Strip(os.Getenv("ARK_PRIVATE_DIR")); d != "" {
-		return d
-	}
-	return filepath.Dir(org.DefaultPath(a.Root))
-}
-
 func (a *App) tunnelTokenPath() string { return filepath.Join(a.tunnelPrivateDir(), "cf-tunnel-token") }
 
 // tunnelToolsDir holds a downloaded cloudflared: ARK_TOOLS_DIR, else

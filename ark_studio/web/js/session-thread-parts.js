@@ -11,6 +11,9 @@ import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { toolCommand, toolKind, toolPaths, toolGroupSummary, tabLabel as tabLabelEn } from "./session-model.js";
 import { taskBadge, toolActivityKind } from "./session-activity-model.js";
+import {
+  activitySteps, activityThoughts, activityThinking, activitySummaryLabel, isActivityThought, reasoningSummary,
+} from "./session-activity-fold.js";
 
 const tabLabel = (path) => tabLabelEn(path, { t });
 
@@ -266,35 +269,62 @@ export function renderToolEntry(item, { onFull = null, onOpenAgent = null, onIma
       : status === "running" ? h("div", { class: "sw-act-wait" }, t("tasks.thread.waiting_output")) : null);
 }
 
+// One reasoning step inside an expanded activity group.
+function renderThoughtEntry(item, { renderThought = null, sessionEnded = false } = {}) {
+  const streaming = Boolean(item.streaming) && !sessionEnded;
+  const text = item.text || "";
+  return h("div", { class: `sw-act-item sw-act-thought ${streaming ? "running" : ""}`.trim() },
+    h("div", { class: "sw-act-item-head sw-act-thought-head" },
+      h("span", { class: "sw-act-icon" }, icon("sparkles", "sm")),
+      h("span", { class: "sw-act-label" }, streaming ? t("tasks.thread.thinking") : t("tasks.thread.thought")),
+      item.at && item.completed_at ? h("span", { class: "sw-msg-time" }, fmtDuration(item.at, item.completed_at)) : null),
+    h("div", { class: "sw-thought-body" }, renderThought ? renderThought(text) : text));
+}
+
 /**
- * A run of tool calls as one collapsed row: "Ran 2 commands  pytest -q",
- * "Running in the background", "Sub-agent: Survey session code".  The
- * entries are built only when the row is opened.  `openSet` remembers open
- * rows by block key; `onToggle(open)` runs after a toggle.
+ * A run of thoughts and tool calls as one collapsed activity row:
+ * "2 thoughts · Ran 2 commands  pytest -q", "Thinking", "Running command".
+ * Steps are built only when the row is opened, in their original order.
+ * `openSet` remembers open rows by block key; `onToggle(open)` runs after a toggle.
  */
 export function renderToolGroup(block, {
   openSet, summary, onToggle = null, onFull = null, onOpenAgent = null, onImage = null,
-  extraClass = "", sessionEnded = false, turnActive = true,
+  renderThought = null, extraClass = "", sessionEnded = false, turnActive = true,
 } = {}) {
   const opts = { sessionEnded, turnActive };
+  const steps = activitySteps(block);
+  const thoughts = activityThoughts(block);
+  const tools = block.items || [];
   const effectiveSummary = summary && (!sessionEnded || !summary.running) && (turnActive || !summary.running)
     ? summary
-    : toolGroupSummary(block.items, opts);
+    : toolGroupSummary(tools, opts);
+  const thinking = activityThinking(block, { sessionEnded });
   const body = h("div", { class: "sw-act-body" });
   const fill = () => {
     if (body.childNodes.length) return;
-    for (const item of block.items) body.appendChild(renderToolEntry(item, { onFull, onOpenAgent, onImage, sessionEnded, turnActive }));
+    for (const item of steps) {
+      body.appendChild(isActivityThought(item)
+        ? renderThoughtEntry(item, { renderThought, sessionEnded })
+        : renderToolEntry(item, { onFull, onOpenAgent, onImage, sessionEnded, turnActive }));
+    }
   };
   const open = openSet.has(block.key);
   if (open) fill();
-  const taskRunning = sessionEnded ? false : block.items.some((item) => toolActivityKind(item) && taskBadge(item)?.status === "running");
-  const running = Boolean(effectiveSummary.running || taskRunning);
+  const taskRunning = sessionEnded ? false : tools.some((item) => toolActivityKind(item) && taskBadge(item)?.status === "running");
+  const running = Boolean(effectiveSummary.running || taskRunning || thinking);
   const kind = effectiveSummary.running ? effectiveSummary.kind : effectiveSummary.primary;
-  const onlyAgents = block.items.every((item) => toolActivityKind(item) === "subagent");
-  const iconName = onlyAgents ? "sparkles" : TOOL_ICONS[kind] || "command";
-  const agent = onlyAgents && block.items.length === 1 ? block.items[0] : null;
+  const onlyThoughts = !tools.length && thoughts.length > 0;
+  const onlyAgents = tools.length > 0 && tools.every((item) => toolActivityKind(item) === "subagent");
+  const iconName = onlyThoughts || onlyAgents ? "sparkles" : TOOL_ICONS[kind] || "command";
+  const agent = onlyAgents && tools.length === 1 ? tools[0] : null;
   const agentLine = agent ? taskBadge(agent)?.text : "";
-  const others = block.items.filter((item) => toolActivityKind(item) !== "subagent");
+  const others = tools.filter((item) => toolActivityKind(item) !== "subagent");
+  const lastStep = steps[steps.length - 1];
+  const preview = isActivityThought(lastStep)
+    ? reasoningSummary(lastStep.text)
+    : agentLine || toolPreview(others.length ? others : tools);
+  const toolText = tools.length ? toolSummaryText(effectiveSummary, tools, opts) : "";
+  const label = activitySummaryLabel(thoughts, toolText, { thinking, t });
   const openAgent = (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -310,8 +340,8 @@ export function renderToolGroup(block, {
   },
     h("summary", { class: "sw-act-head" },
       h("span", { class: "sw-act-icon" }, icon(iconName, "sm")),
-      h("span", { class: "sw-act-label" }, toolSummaryText(effectiveSummary, block.items, opts)),
-      h("span", { class: "sw-act-preview" }, agentLine || toolPreview(others.length ? others : block.items)),
+      h("span", { class: "sw-act-label" }, label),
+      h("span", { class: "sw-act-preview" }, preview),
       effectiveSummary.failed ? h("span", { class: "sw-act-fail" }, t("tasks.thread.failed_n", { n: effectiveSummary.failed })) : null,
       agent && onOpenAgent ? h("span", {
         class: "sw-act-open-tab", role: "button", tabindex: "0", title: t("session.tabs.open_agent"),

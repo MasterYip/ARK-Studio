@@ -17,6 +17,7 @@ import (
 
 func localStorageApp(t *testing.T) (*App, string) {
 	t.Helper()
+	isolateTestEnv(t)
 	base := t.TempDir()
 	app, err := NewApp(Config{Root: filepath.Join(base, "data", "projects"), NoDemo: true,
 		SessionsRoot: filepath.Join(base, "sessions")}, nil)

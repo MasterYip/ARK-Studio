@@ -16,5 +16,6 @@ public final class ArkApplication extends Application {
         ThemeGuard.applySavedNightMode(this);
         AppLanguage.applySaved(this);
         com.masteryip.arkstudio.ui.MarkdownView.setRichRenderer(RichDocumentView::create);
+        com.masteryip.arkstudio.ui.Images.setWebViewHook(ThemeGuard::afterWebViewCreated);
     }
 }

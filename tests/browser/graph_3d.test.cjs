@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Optional browser regression (Playwright, WebGL; SwiftShader is enough):
 //   node --test tests/browser/graph_3d.test.cjs
 // The graph's 3D view (graph3d.js) follows its GraphView: data and relation

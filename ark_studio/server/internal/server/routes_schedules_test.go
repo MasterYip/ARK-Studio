@@ -69,6 +69,38 @@ func TestSchedulesRoutes(t *testing.T) {
 		return &chat.ScheduledResult{Message: "Proposed one tag.", Steps: 2, Tokens: 900, Touched: []string{"T-0001"},
 			Proposals: []any{pyjson.NewObject("op", "add_tags", "args", pyjson.NewObject("ref", "T-0001", "tags", []any{"branch:x"}))}}, nil
 	})
+	// Only the single roadmap task is listed (off) until saved from its template.
+	builtinIDs := func(body map[string]any) string {
+		ids := []string{}
+		for _, it := range body["builtin"].([]any) {
+			ids = append(ids, it.(map[string]any)["id"].(string))
+		}
+		return strings.Join(ids, ",")
+	}
+	if got := builtinIDs(gpuCall(t, app, "GET", schedulesPath, nil, owner).body); got != schedules.RoadmapTemplate {
+		t.Fatalf("builtin before saving: %q", got)
+	}
+	tpl, _ := schedules.TemplateByID(schedules.RoadmapTemplate)
+	on := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "save", "task": map[string]any{"name": tpl.Name, "prompt": tpl.Prompt,
+		"schedule": map[string]any{"kind": "weekly", "at": "09:00", "weekday": 1}, "mode": "suggest", "enabled": true, "template": tpl.ID}}, owner)
+	if on.code != 200 || builtinIDs(on.body) != "" || len(on.body["tasks"].([]any)) != 1 {
+		t.Fatalf("switch the roadmap task on: %d %s", on.code, on.raw)
+	}
+	// Legacy saved tasks referencing line-roadmaps remain editable without reintroducing a duplicate builtin.
+	legacy := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "save", "task": map[string]any{"name": "legacy line roadmap", "prompt": "keep",
+		"schedule": map[string]any{"kind": "weekly", "at": "09:30", "weekday": 1}, "mode": "suggest", "enabled": false, "template": schedules.LineRoadmapTemplate}}, owner)
+	if legacy.code != 200 || builtinIDs(legacy.body) != "" || len(legacy.body["tasks"].([]any)) != 2 {
+		t.Fatalf("legacy line-roadmaps task save: %d %s", legacy.code, legacy.raw)
+	}
+	legacyID := legacy.body["tasks"].([]any)[1].(map[string]any)["id"].(string)
+	if r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "delete", "id": legacyID}, owner); r.code != 200 || builtinIDs(r.body) != "" {
+		t.Fatalf("delete legacy line-roadmaps task: %d %s", r.code, r.raw)
+	}
+	roadmapID := on.body["tasks"].([]any)[0].(map[string]any)["id"].(string)
+	if r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "delete", "id": roadmapID}, owner); r.code != 200 || builtinIDs(r.body) != schedules.RoadmapTemplate {
+		t.Fatalf("deleted roadmap task is listed again: %d %s", r.code, r.raw)
+	}
+
 	task := map[string]any{"name": "维护线标签", "prompt": "Tag units", "schedule": map[string]any{"kind": "daily", "at": "07:00"}, "enabled": true}
 	if r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "save", "task": task}, vic); r.code != 403 {
 		t.Fatalf("reader saves: %d %s", r.code, r.raw)
@@ -122,15 +154,114 @@ func TestSchedulesRoutes(t *testing.T) {
 		t.Fatalf("failing: %v", failing)
 	}
 
-	// Bad input.
-	for _, body := range []map[string]any{{"action": "save", "task": map[string]any{"name": "x", "prompt": "p", "schedule": map[string]any{"kind": "yearly"}}},
-		{"action": "nope"}, {"action": "delete", "id": "st_missing"}} {
+	// Explicit 2M token limit is preserved without silent truncation below 2M.
+	task["max_tokens"] = 2_000_000
+	if r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "save", "task": task}, owner); r.code != 200 {
+		t.Fatalf("save 2M max_tokens: %d %s", r.code, r.raw)
+	} else if got := r.body["tasks"].([]any)[0].(map[string]any)["max_tokens"]; got != float64(2_000_000) {
+		t.Fatalf("saved 2M max_tokens = %v, want 2000000", got)
+	}
+
+	// Bad input (including negative max_tokens which must fail closed).
+	for _, body := range []map[string]any{
+		{"action": "save", "task": map[string]any{"name": "x", "prompt": "p", "schedule": map[string]any{"kind": "yearly"}}},
+		{"action": "save", "task": map[string]any{"name": "x", "prompt": "p", "schedule": map[string]any{"kind": "daily", "at": "07:00"}, "max_tokens": -5000}},
+		{"action": "nope"}, {"action": "delete", "id": "st_missing"},
+	} {
 		if r := gpuCall(t, app, "POST", schedulesPath, body, owner); r.code == 200 {
 			t.Fatalf("accepted %v", body)
 		}
 	}
 	if r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "delete", "id": id}, owner); r.code != 200 || len(r.body["tasks"].([]any)) != 0 {
 		t.Fatalf("delete: %d %s", r.code, r.raw)
+	}
+}
+
+// T-0797: Roadmap suggest run saves structured proposal summary, creates a
+// readable review artifact, and supports one-click apply_roadmap by admins.
+func TestScheduleRoadmapSuggestAndApplyProposal(t *testing.T) {
+	app, projectID := authDesktopApp(t)
+	owner := withProject(sessionCookie(app, "owner"), projectID)
+	vic := withProject(sessionCookie(app, "vic"), projectID)
+	useProjectKey(t, app, owner, "project-test-value")
+	// Seed one real unit so roadmap source validation passes.
+	uRes := gpuCall(t, app, "POST", "/api/units", map[string]any{"type": "task", "title": "Seed milestone"}, owner)
+	if uRes.code != 200 {
+		t.Fatalf("create unit: %d %s", uRes.code, uRes.raw)
+	}
+	seedUID := uRes.body["unit"].(map[string]any)["uid"].(string)
+	var seenReq chat.ScheduledRequest
+	stubScheduleRunner(t, func(env *chat.Env, req chat.ScheduledRequest) (*chat.ScheduledResult, error) {
+		seenReq = req
+		// Simulate warning-driven refinement: two save_roadmap calls on the same scope/base_revision.
+		// Only the final refined draft must be summarized and applied (no 409 self-conflict).
+		draftDoc := pyjson.NewObject(
+			"goal", "Draft goal",
+			"lanes", []any{pyjson.NewObject("id", "draft", "name", "旧草稿", "question", "旧？", "now", "草稿", "next", "待改")},
+			"points", []any{pyjson.NewObject("id", "p0", "lane", "draft", "branch", int64(0), "date", "2026-12-18", "kind", "start", "label", "草稿点", "note", "", "sources", []any{seedUID}, "from", []any{})},
+		)
+		doc := pyjson.NewObject(
+			"goal", "Deliver v2.4.2",
+			"lanes", []any{pyjson.NewObject("id", "core", "name", "核心能力", "question", "如何推进？", "now", "完成验证", "next", "发布")},
+			"points", []any{pyjson.NewObject("id", "p1", "lane", "core", "branch", int64(0), "date", "2026-12-19", "kind", "ok", "label", "完成里程碑", "note", "测试通过", "sources", []any{seedUID}, "from", []any{})},
+		)
+		return &chat.ScheduledResult{
+			Message: "建议新增 1 条主线和 1 个关键里程碑点。",
+			Steps:   3,
+			Tokens:  1200,
+			Proposals: []any{
+				pyjson.NewObject("op", "save_roadmap", "args", pyjson.NewObject("base_revision", int64(0), "roadmap", draftDoc)),
+				pyjson.NewObject("op", "save_roadmap", "args", pyjson.NewObject("base_revision", int64(0), "roadmap", doc)),
+			},
+		}, nil
+	})
+	tpl, _ := schedules.TemplateByID(schedules.RoadmapTemplate)
+	save := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "save", "task": map[string]any{
+		"name": tpl.Name, "prompt": tpl.Prompt, "template": tpl.ID, "mode": "suggest", "enabled": true,
+		"schedule": map[string]any{"kind": "weekly", "at": "09:00", "weekday": 1},
+	}}, owner)
+	if save.code != 200 {
+		t.Fatalf("save roadmap task: %d %s", save.code, save.raw)
+	}
+	savedTask := save.body["tasks"].([]any)[0].(map[string]any)
+	if savedTask["max_steps"] != float64(0) || savedTask["max_writes"] != float64(0) || savedTask["max_tokens"] != float64(0) {
+		t.Fatalf("roadmap defaults should be unlimited (0), got %v", savedTask)
+	}
+	tid := savedTask["id"].(string)
+	if r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "run", "id": tid}, owner); r.code != 200 {
+		t.Fatalf("run roadmap task: %d %s", r.code, r.raw)
+	}
+	waitRun(t, app, owner, tid)
+	if seenReq.WrapUpPrompt == "" || seenReq.MinProposals != 1 || seenReq.MaxSteps != 0 || seenReq.MaxOutput != 0 {
+		t.Fatalf("roadmap suggest request should configure wrap-up, unlimited steps, and uncapped output: %+v", seenReq)
+	}
+	runs := gpuCall(t, app, "GET", schedulesPath, nil, owner).body["runs"].([]any)
+	run := runs[0].(map[string]any)
+	runID := run["id"].(string)
+	if run["can_apply_roadmap"] != true || !strings.Contains(run["proposal_summary"].(string), "核心能力") {
+		t.Fatalf("expected can_apply_roadmap + summary on run, got %v", run)
+	}
+	// Reader cannot apply roadmap proposal.
+	if r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "apply_roadmap", "run": runID}, vic); r.code != 403 {
+		t.Fatalf("reader applied roadmap: %d %s", r.code, r.raw)
+	}
+	// Admin one-click apply writes the roadmap and marks the run applied.
+	ap := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "apply_roadmap", "run": runID}, owner)
+	if ap.code != 200 {
+		t.Fatalf("apply_roadmap: %d %s", ap.code, ap.raw)
+	}
+	appliedInfo := ap.body["applied"].(map[string]any)
+	if appliedInfo["revision"] != float64(1) {
+		t.Fatalf("expected revision 1 after apply, got %v", appliedInfo)
+	}
+	updatedRun := ap.body["runs"].([]any)[0].(map[string]any)
+	if updatedRun["applied_at"] == nil || updatedRun["applied_revision"] != float64(1) {
+		t.Fatalf("run not marked applied: %v", updatedRun)
+	}
+	// Verify roadmap is now live in the project.
+	rm := gpuCall(t, app, "GET", "/api/project/roadmap", nil, owner)
+	if rm.code != 200 || rm.body["revision"] != float64(1) {
+		t.Fatalf("live roadmap after apply: %d %s", rm.code, rm.raw)
 	}
 }
 
@@ -227,6 +358,8 @@ func TestScheduleNeedsProjectKey(t *testing.T) {
 	app, projectID := authDesktopApp(t)
 	owner := withProject(sessionCookie(app, "owner"), projectID)
 	t.Setenv("ARK_PROJECT_ASSISTANT_KEY_ENVS", "")
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	t.Setenv("ARK_DEEPSEEK_API_KEY", "")
 	if r := gpuCall(t, app, "POST", "/api/personal/settings", map[string]any{"api_key": "personal-owner-value"}, owner); r.code != 200 {
 		t.Fatalf("personal key: %d %s", r.code, r.raw)
 	}
@@ -266,6 +399,46 @@ func TestScheduleNeedsProjectKey(t *testing.T) {
 	if pk := gpuCall(t, app, "GET", schedulesPath, nil, owner).body["project_key"].(map[string]any); pk["reason"] != "unset" {
 		t.Fatalf("project_key: %v", pk)
 	}
+}
+
+// A project that names no key variable runs its tasks with the server's
+// Assistant key (the key its Assistant settings show as inherited), never with
+// the personal key of the admin who saved it.
+func TestScheduleUsesServerKey(t *testing.T) {
+	app, projectID := authDesktopApp(t)
+	owner := withProject(sessionCookie(app, "owner"), projectID)
+	t.Setenv("ARK_PROJECT_ASSISTANT_KEY_ENVS", "")
+	t.Setenv("ARK_DEEPSEEK_API_KEY", "")
+	t.Setenv("DEEPSEEK_API_KEY", "server-test-value")
+	if r := gpuCall(t, app, "POST", "/api/personal/settings", map[string]any{"api_key": "personal-owner-value"}, owner); r.code != 200 {
+		t.Fatalf("personal key: %d %s", r.code, r.raw)
+	}
+	got := make(chan [2]string, 1)
+	stubScheduleRunner(t, func(env *chat.Env, req chat.ScheduledRequest) (*chat.ScheduledResult, error) {
+		src, _ := env.Config.Value("sources").(*pyjson.Object)
+		got <- [2]string{pyjson.Str(env.Config.Value("api_key")), pyjson.Str(src.Value("api_key"))}
+		return &chat.ScheduledResult{Message: "ok"}, nil
+	})
+	if pk := gpuCall(t, app, "GET", schedulesPath, nil, owner).body["project_key"].(map[string]any); pk["ready"] != true || pk["env"] != "" {
+		t.Fatalf("project_key with only a server key: %v", pk)
+	}
+	task := map[string]any{"name": "n", "prompt": "p", "schedule": map[string]any{"kind": "daily", "at": "07:00"}, "enabled": true}
+	r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "save", "task": task}, owner)
+	if r.code != 200 {
+		t.Fatalf("enable with the server key: %d %s", r.code, r.raw)
+	}
+	saved := r.body["tasks"].([]any)[0].(map[string]any)
+	if _, has := saved["blocked"]; has || saved["enabled"] != true {
+		t.Fatalf("saved: %v", saved)
+	}
+	id := saved["id"].(string)
+	if r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "run", "id": id}, owner); r.code != 200 {
+		t.Fatalf("run: %d %s", r.code, r.raw)
+	}
+	if s := <-got; s[0] != "server-test-value" || s[1] != "global" {
+		t.Fatalf("run used key source %q (server key: %v)", s[1], s[0] == "server-test-value")
+	}
+	waitRun(t, app, owner, id)
 }
 
 // A task switched on earlier does not run while the project has no key,

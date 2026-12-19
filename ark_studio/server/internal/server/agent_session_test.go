@@ -16,6 +16,7 @@ import (
 // naming the session, are listed on that session's row; a token agent
 // without either stays an external agent.
 func TestSupportMergesSessionTokenAgents(t *testing.T) {
+	t.Parallel()
 	app, _ := localGPUApp(t)
 	ctx := context.Background()
 	r := gpuCall(t, app, "POST", "/api/agent-sessions", map[string]any{"platform": "echo", "title": "SandBox", "prompt": "hello"}, nil)
@@ -98,6 +99,7 @@ func TestSupportMergesSessionTokenAgents(t *testing.T) {
 // The likely-session guess: same person, the session's task, after it
 // started, and only when exactly one session fits.
 func TestSupportLikelySession(t *testing.T) {
+	t.Parallel()
 	s1 := pyjson.NewObject("id", "s_aaaaaaaa", "title", "A", "status", "running", "owner", "ann", "task_ref", "T-0038",
 		"created_at", "2026-11-24T04:00:00+00:00")
 	w := pyjson.NewObject("actor", "agent:ann/claude", "unit_uid", "T-0038", "last_at", "2026-11-24T05:00:00+00:00")

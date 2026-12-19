@@ -144,6 +144,8 @@ func accountQuotaPayload(
 	} else if !cool.IsZero() {
 		summaryVal = modelaccounts.SummarizeQuota(modelaccounts.Quota{}, cool).Public()
 	}
+	apiType := modelaccounts.Kind(a, login) == modelaccounts.KindAPIKey
+	summaryVal = modelaccounts.WithRemainingNote(summaryVal, apiType, cool)
 	return quotaVal, rateLimits, capsObj, summaryVal
 }
 

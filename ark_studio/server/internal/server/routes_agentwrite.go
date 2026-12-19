@@ -70,7 +70,13 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 	if err != nil {
 		return err
 	}
-	c.noteAgentSeen(p) // Go only (routes_agentseen.go)
+	c.noteAgentSeen(p)                                                 // Go only (routes_agentseen.go)
+	if handled, err := c.agentSkillsPost(path, body, actor); handled { // Go only (routes_skills.go, T-0709)
+		return err
+	}
+	if handled, err := c.agentAutoResearchPost(p, path, body, actor); handled { // Go only (routes_autoresearch.go, T-0711)
+		return err
+	}
 	s := p.Store
 	if rest, ok := strings.CutPrefix(path, agentImportArkBase); ok { // Go only (routes_projectmove.go)
 		return c.agentImportArkRoute(rest, true)
@@ -92,6 +98,9 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 	}
 	if path == agentProjectMediaUploadPath { // Go only (projectmedia.go)
 		return c.projectMediaUpload(body, actor)
+	}
+	if path == agentRoadmapPath { // Go only (routes_roadmap.go)
+		return c.agentRoadmapPost(s, body, actor)
 	}
 	if path == agentAskPath { // Go only (routes_agentask.go)
 		return c.agentAsk(s, body, actor, c.who(p))
@@ -304,6 +313,9 @@ func (c *reqCtx) embedMedia(body *pyjson.Object, actor string) (*pyjson.Object, 
 	if err != nil {
 		return nil, err
 	}
+	if err := c.guardLargeUpload(int64(len(raw))); err != nil {
+		return nil, err
+	}
 	p, err := c.require("read")
 	if err != nil {
 		return nil, err
@@ -340,6 +352,9 @@ func (c *reqCtx) uploadAsset(body *pyjson.Object, actor string) (*pyjson.Object,
 	}
 	if len(raw) > 64*1024*1024 {
 		return nil, apiErr(413, "assets above 64 MB must use the streaming upload endpoint", "UPLOAD_TOO_LARGE")
+	}
+	if err := c.guardLargeUpload(int64(len(raw))); err != nil {
+		return nil, err
 	}
 	suffix := pytext.Prefix(pytext.Lower(suffixOf(original)), 24)
 	safe := safeAssetRe.ReplaceAllString(original, "_")

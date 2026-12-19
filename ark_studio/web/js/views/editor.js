@@ -820,7 +820,7 @@ function rawUrlFor(tab, { download = false } = {}) {
     return authenticatedUrl(`/api/workspace/raw?path=${encodeURIComponent(tab.path)}${download ? "&download=1" : ""}`);
   }
   if (tab.kind === "media") {
-    const url = mediaUrl({ url: tab.mediaUrl || "", raw_url: tab.rawUrl || `/api/media/${tab.mediaId}/raw` });
+    const url = mediaUrl((tab.rawUrl || tab.mediaId) ? { raw_url: tab.rawUrl || `/api/media/${tab.mediaId}/raw` } : { url: tab.mediaUrl || "" });
     if (!download || !/\/api\/media\//.test(url)) return url;
     return `${url}${url.includes("?") ? "&" : "?"}download=1`;
   }

@@ -592,6 +592,7 @@
     <string name="simple_map_mode_node">节点图</string>
     <string name="simple_map_mode_timeline">时间节点图</string>
     <string name="simple_map_mode_gantt">甘特图</string>
+    <string name="simple_map_mode_roadmap">路线图</string>
     <string name="simple_map_open_topic_doc">打开专题文档</string>
     <string name="simple_map_empty">当前专题或研究线下暂无节点</string>
     <string name="simple_nav_add">快速新建</string>
@@ -615,6 +616,11 @@
     <string name="simple_badge_new">新</string>
     <string name="feed_line_pill_desc">研究线：%1$s</string>
     <string name="feed_line_pill_all">研究线\n%1$s</string>
+    <string name="detail_topic_pill">专题 · %1$s</string>
+    <string name="detail_topic_pill_desc">专题：%1$s</string>
+    <string name="detail_topic_pill_all">专题\n%1$s</string>
+    <string name="detail_topic_choose">打开专题</string>
+    <string name="detail_line_choose">打开研究线</string>
     <string name="simple_media_new_badge">新</string>
     <string name="simple_video_tag">VIDEO</string>
     <string name="simple_play_video">▶ 播放视频</string>
@@ -950,4 +956,14 @@
     <string name="graph_loading_slow_hint">加载时间较长，点击重新加载</string>
     <string name="session_new_short">新建</string>
     <string name="session_history_short">历史</string>
+    <string name="ar_strip_title">自动研究 · 第 %1$d/%2$d 轮</string>
+    <string name="ar_pause">暂停</string>
+    <string name="ar_resume">继续</string>
+    <string name="ar_stop">叫停</string>
+    <string name="pdf_prev_page">上一页</string>
+    <string name="pdf_next_page">下一页</string>
+    <string name="pdf_page_counter">第 %1$d / %2$d 页</string>
+    <string name="pdf_jump_title">跳转到指定页</string>
+    <string name="pdf_jump_hint">输入页码（1–%1$d）</string>
+    <string name="pdf_zoom_reset">%1$d%% · 重置</string>
 </resources>

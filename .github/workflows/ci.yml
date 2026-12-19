@@ -1,0 +1,458 @@
+# Automated CI workflow for ARK Studio (PRs, main pushes, manual dispatch).
+#
+# Cost ownership (T-0718 Decision #3):
+#   * Public mirror runs the lightweight suites (static-hygiene, go-server,
+#     web JS unit tests + headless Chromium boot smoke, desktop-rust, and
+#     Android JVM/Lint/manifest/ratchet checks).
+#   * High-cost or private-only checks (macOS ios-core, Playwright browser
+#     regressions, Android force-renderer Playwright suites, private offline
+#     contract benchmarks, and public-export dry-run) run only on
+#     MasterYip/ARK-Studio-Dev.
+#
+# All third-party GitHub Actions follow the exact SHA/version pinning policy
+# used in release.yml and desktop-check.yml.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  GO_VERSION_FILE: ark_studio/server/go.mod
+  NODE_VERSION: "22"
+
+jobs:
+  changes:
+    name: Detect changed domains
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+      web: ${{ steps.filter.outputs.web }}
+      desktop: ${{ steps.filter.outputs.desktop }}
+      android: ${{ steps.filter.outputs.android }}
+      ios: ${{ steps.filter.outputs.ios }}
+      contracts: ${{ steps.filter.outputs.contracts }}
+      docs: ${{ steps.filter.outputs.docs }}
+      all: ${{ steps.filter.outputs.all }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Classify changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          emit_all() {
+            for k in go web desktop android ios contracts docs all; do
+              echo "${k}=true" >> "$GITHUB_OUTPUT"
+            done
+          }
+          if [ "$EVENT_NAME" != "pull_request" ] || [ -z "$BASE_SHA" ]; then
+            echo "Non-PR event ($EVENT_NAME): enabling all applicable domains."
+            emit_all
+            exit 0
+          fi
+          if ! changed="$(git diff --name-only "${BASE_SHA}...HEAD" 2>/dev/null || git diff --name-only "${BASE_SHA}" HEAD)"; then
+            echo "Could not compute diff against ${BASE_SHA}; falling back to all domains."
+            emit_all
+            exit 0
+          fi
+          echo "Changed files:"
+          echo "$changed"
+          go=false
+          web=false
+          desktop=false
+          android=false
+          ios=false
+          contracts=false
+          docs=false
+          all=false
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            case "$f" in
+              .github/workflows/ci.yml|VERSION)
+                all=true ;;
+            esac
+            case "$f" in
+              ark_studio/server/*|ark_studio/demo/*|scripts/release/build-server*|.golangci.yml)
+                go=true ;;
+            esac
+            case "$f" in
+              ark_studio/web/*|tests/js/*|tests/browser/*|scripts/dev/smoke_browser_boot.py|biome.json)
+                web=true ;;
+            esac
+            case "$f" in
+              ark_studio/desktop/*)
+                desktop=true ;;
+            esac
+            case "$f" in
+              ark_studio/android/*)
+                android=true ;;
+            esac
+            case "$f" in
+              ark_studio/ios/*)
+                ios=true ;;
+            esac
+            case "$f" in
+              tests/python/contract/*|ark_studio/python/*|docs/development/go-port/*|docs/agents/*|ark_studio/server/internal/skillkit/*|ark_studio/server/internal/sessions/*|ark_studio/server/internal/server/routes*|ark_studio/server/internal/store/needscards.go|ark_studio/web/js/session-activity-model.js|ark_studio/web/js/simple-feed-model.js|ark_studio/web/js/feed/*|tests/bench*)
+                contracts=true ;;
+            esac
+            case "$f" in
+              docs/*|*.md)
+                docs=true ;;
+            esac
+          done <<< "$changed"
+          if [ "$all" = "true" ]; then
+            emit_all
+          else
+            for pair in "go=$go" "web=$web" "desktop=$desktop" "android=$android" "ios=$ios" "contracts=$contracts" "docs=$docs" "all=false"; do
+              echo "$pair" >> "$GITHUB_OUTPUT"
+            done
+          fi
+
+  static-hygiene:
+    name: Static hygiene & invariants
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ${{ env.GO_VERSION_FILE }}
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: SPDX license headers (repo + Android)
+        run: python3 -B scripts/dev/apply_license_headers.py --check --include-android-check
+      - name: Architecture ratchet guard
+        run: python3 -B scripts/dev/arch_ratchet.py --check
+      - name: Go formatting (gofmt)
+        working-directory: ark_studio/server
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l ./cmd ./internal)"
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files (run gofmt -w):" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
+      - name: i18n audit & Python source guards
+        run: |
+          set -euo pipefail
+          python3 -B scripts/dev/i18n_audit.py
+          python3 -B -m unittest \
+            tests.python.server.test_i18n_audit \
+            tests.python.server.test_no_conflict_markers \
+            tests.python.server.test_js_helper_imports
+      - name: Version parity & forbidden host check
+        run: |
+          set -euo pipefail
+          node scripts/release/version.mjs --check
+          node scripts/release/check-hosts.mjs
+      - name: Contract generators & contract unit tests
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for gen in tests/python/contract/gen_*.py; do
+            echo "Checking $gen"
+            python3 -B "$gen" --check
+          done
+          python3 -B -m unittest tests.python.contract.test_go_only
+          if [ -f tests/python/contract/test_contract_inventory.py ]; then
+            python3 -B -m unittest tests.python.contract.test_contract_inventory
+          fi
+      - name: Private offline contracts benchmark (when present)
+        run: |
+          set -euo pipefail
+          BENCH_SCRIPT="tests/bench""marks/run.py"
+          if [ -f "$BENCH_SCRIPT" ]; then
+            python3 -B "$BENCH_SCRIPT" --mode offline --suite contracts
+          else
+            echo "Private benchmark suite not present in this checkout; skipping."
+          fi
+      - name: Ruff Python static check
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check ruff
+          TARGETS=(scripts tests/python)
+          BENCH_DIR="tests/bench""marks"
+          if [ -d "$BENCH_DIR" ]; then
+            TARGETS+=("$BENCH_DIR")
+          fi
+          RUFF_CFG="ark_studio/""python/pyproject.toml"
+          if [ -f "$RUFF_CFG" ]; then
+            ruff check --config "$RUFF_CFG" "${TARGETS[@]}"
+          else
+            ruff check --select E9,F63,F7,F82,W605 "${TARGETS[@]}"
+          fi
+      - name: Biome Web JS static check
+        run: |
+          set -euo pipefail
+          npx --yes @biomejs/biome@1.9.4 lint --config-path=biome.json ark_studio/web/js tests/js
+      - name: ShellCheck & actionlint
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          if command -v shellcheck >/dev/null 2>&1; then
+            SH_FILES=(.githooks/* scripts/dev/*.sh scripts/release/*.sh)
+            if [ "${#SH_FILES[@]}" -gt 0 ]; then
+              shellcheck -S error "${SH_FILES[@]}"
+            fi
+          fi
+          AL_VER="1.7.7"
+          curl -sSfL "https://github.com/rhysd/actionlint/releases/download/v${AL_VER}/actionlint_${AL_VER}_linux_amd64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" .github/workflows/*.yml
+      - name: Gitleaks secret scan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          GL_VER="8.24.2"
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GL_VER}/gitleaks_${GL_VER}_linux_x64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP" gitleaks
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
+            "$RUNNER_TEMP/gitleaks" git --redact --log-opts="${BASE_SHA}..HEAD"
+          elif git rev-parse --verify --quiet HEAD~1 >/dev/null; then
+            "$RUNNER_TEMP/gitleaks" git --redact --log-opts="HEAD~1..HEAD"
+          else
+            "$RUNNER_TEMP/gitleaks" git --redact --log-opts="-n 1"
+          fi
+
+  go-server:
+    name: Go server vet, race tests & contracts
+    needs: changes
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.contracts == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ${{ env.GO_VERSION_FILE }}
+          cache-dependency-path: ark_studio/server/go.sum
+      - name: Generate embedded web UI & agent docs
+        working-directory: ark_studio/server
+        run: go generate ./internal/webui ./internal/agentdocs
+      - name: Go vet
+        working-directory: ark_studio/server
+        run: go vet ./...
+      - name: golangci-lint (new issues only)
+        working-directory: ark_studio/server
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+          REV="HEAD~1"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
+            REV="$BASE_SHA"
+          elif git rev-parse --verify --quiet origin/main >/dev/null && [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+            REV="origin/main"
+          fi
+          if git rev-parse --verify --quiet "$REV" >/dev/null; then
+            "$RUNNER_TEMP/bin/golangci-lint" run --config ../../.golangci.yml --new-from-rev="$REV"
+          else
+            "$RUNNER_TEMP/bin/golangci-lint" run --config ../../.golangci.yml --new
+          fi
+      - name: Go race tests (all packages)
+        working-directory: ark_studio/server
+        env:
+          ARK_REQUIRE_EMBEDDED_DOCS: "1"
+        run: go test -race ./...
+      - name: Go performance ratchet (non-race wall-clock ceilings)
+        working-directory: ark_studio/server
+        run: go test -count=1 -run "TestPerfRatchet" ./internal/sessions ./internal/server
+      - name: Build ark-server & verify embedded docs
+        working-directory: ark_studio/server
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/ark-server" ./cmd/ark-server
+          "$RUNNER_TEMP/ark-server" docs-check
+          "$RUNNER_TEMP/ark-server" docs-check --docs ../../docs
+      - name: Contract fixtures & black-box HTTP contract harness
+        run: |
+          set -euo pipefail
+          python3 -B tests/python/contract/record_fixtures.py --check
+          ARK_CONTRACT_SERVER="$RUNNER_TEMP/ark-server" python3 -B tests/python/contract/harness.py
+
+  web-and-browser:
+    name: Web JS tests & headless browser smoke
+    needs: changes
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.go == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ${{ env.GO_VERSION_FILE }}
+          cache-dependency-path: ark_studio/server/go.sum
+      - name: Web JS unit tests (all suites, 0 skips)
+        env:
+          NODE_OPTIONS: "--experimental-vm-modules"
+        run: node --test --test-concurrency=16 --test-reporter=dot tests/js/*.test.mjs
+      - name: Build ark-server for browser smoke
+        working-directory: ark_studio/server
+        run: |
+          set -euo pipefail
+          go generate ./internal/webui ./internal/agentdocs
+          go build -o "$RUNNER_TEMP/ark-server" ./cmd/ark-server
+      - name: Headless Chromium boot & hot-deploy smoke
+        run: python3 -B scripts/dev/smoke_browser_boot.py --binary "$RUNNER_TEMP/ark-server" --require-browser
+      - name: Playwright browser smoke (private repo only)
+        if: github.repository == 'MasterYip/ARK-Studio-Dev'
+        run: |
+          set -euo pipefail
+          PW_DIR="$RUNNER_TEMP/pw"
+          mkdir -p "$PW_DIR"
+          npm --prefix "$PW_DIR" install --no-save --no-audit --no-fund playwright
+          "$PW_DIR/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$PW_DIR/node_modules" \
+          ARK_TEST_SERVER="$RUNNER_TEMP/ark-server" \
+            node --test --test-reporter=spec \
+              tests/browser/rich_html.test.cjs \
+              tests/browser/home_start_panel.test.cjs \
+              tests/browser/project_state.test.cjs \
+              tests/browser/reload_recovery.test.cjs
+
+  desktop-rust:
+    name: Desktop Rust checks & unit tests
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ark_studio/desktop/src-tauri -> target
+          key: x86_64-unknown-linux-gnu
+      - name: Install Linux Tauri/WebKitGTK dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+      - name: Create placeholder sidecar binary for crate build
+        run: |
+          mkdir -p ark_studio/desktop/src-tauri/binaries
+          : > ark_studio/desktop/src-tauri/binaries/ark-server-x86_64-unknown-linux-gnu
+      - name: Check Rust formatting (advisory until crate-wide rustfmt pass)
+        working-directory: ark_studio/desktop/src-tauri
+        # NOTE: 27 pre-existing .rs files are not rustfmt-formatted; make blocking after a dedicated cargo fmt PR.
+        continue-on-error: true
+        run: cargo fmt -- --check
+      - name: Run cargo clippy
+        working-directory: ark_studio/desktop/src-tauri
+        # NOTE: 3 pre-existing warnings exist (let_and_return in download_tasks.rs,
+        # manual_contains in noproxy.rs, too_many_arguments in commands_servers_remote.rs).
+        # Tighten to `cargo clippy --locked -- -D warnings` once resolved.
+        run: cargo clippy --locked
+      - name: Run desktop unit tests
+        working-directory: ark_studio/desktop/src-tauri
+        run: cargo test --lib --locked
+
+  android-qa:
+    name: Android unit tests, Lint, manifest & ratchets
+    needs: changes
+    if: needs.changes.outputs.android == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "7.6"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Configure Android SDK path
+        working-directory: ark_studio/android
+        run: echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > local.properties
+      - name: JVM unit tests (directPreview, directDebug, storeDebug)
+        working-directory: ark_studio/android
+        run: gradle --no-daemon :app:testDirectPreviewUnitTest :app:testDirectDebugUnitTest :app:testStoreDebugUnitTest
+      - name: Android Lint (directPreview, directDebug, storeDebug)
+        working-directory: ark_studio/android
+        run: gradle --no-daemon :app:lintDirectPreview :app:lintDirectDebug :app:lintStoreDebug
+      - name: Store merged-manifest compliance check
+        working-directory: ark_studio/android
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:assembleStoreDebug
+          STORE_MANIFEST="app/build/intermediates/merged_manifests/storeDebug/AndroidManifest.xml"
+          test -f "$STORE_MANIFEST"
+          if grep -qE "REQUEST_INSTALL_PACKAGES|InstallReceiver" "$STORE_MANIFEST"; then
+            echo "FAIL: Store merged manifest contains REQUEST_INSTALL_PACKAGES or InstallReceiver" >&2
+            exit 1
+          fi
+      - name: Android static performance ratchet
+        run: python3 -B ark_studio/android/scripts/perf_ratchet.py --check --static-only
+      - name: Android force-renderer Playwright tests (private repo only)
+        if: github.repository == 'MasterYip/ARK-Studio-Dev'
+        working-directory: ark_studio/android/force-renderer
+        run: |
+          set -euo pipefail
+          PW_DIR="$RUNNER_TEMP/pw"
+          mkdir -p "$PW_DIR"
+          npm --prefix "$PW_DIR" install --no-save --no-audit --no-fund playwright
+          "$PW_DIR/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$PW_DIR/node_modules" node --test --test-reporter=spec \
+            test.cjs resources-test.cjs three-test.cjs
+
+  ios-core:
+    name: iOS ArkCore Swift tests
+    needs: changes
+    if: (needs.changes.outputs.ios == 'true' || needs.changes.outputs.all == 'true') && github.repository == 'MasterYip/ARK-Studio-Dev'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run Swift package tests
+        working-directory: ark_studio/ios
+        run: swift test
+
+  public-export-dryrun:
+    name: Public export dry-run & safety audit
+    if: github.repository == 'MasterYip/ARK-Studio-Dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Public export dry-run
+        run: |
+          set -euo pipefail
+          EXPORT_SCRIPT="scripts/release/publish_""public.py"
+          python3 -B "$EXPORT_SCRIPT" --output "$RUNNER_TEMP/public-export" --dry-run
+      - name: Public export unit tests
+        run: python3 -B -m unittest tests.python.server.test_public_export

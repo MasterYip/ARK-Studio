@@ -5,6 +5,7 @@ import { t } from "../i18n.js";
 import {
   CURVE_WINDOWS, normalizeTokenCurveGroup, widgetDef,
 } from "../home-widgets-model.js";
+import { tokenSeriesSessionId } from "../token-series-session.js";
 import { copyWithToast } from "./widget-shared.js";
 
 // --------------------------------------------------------- Context Menu Builders
@@ -74,19 +75,20 @@ export function buildAgentBoardMenuItems({
 }
 
 export function buildAgentItemMenuItems(ctx, item, boardMenuItems, { onOpenSession }) {
+  const sessionId = tokenSeriesSessionId(item);
   return [
     {
       id: "agent-open-session",
       label: t("home.widget.menu.open_session"),
       icon: "external",
-      onClick: () => onOpenSession?.(item.id, item),
+      onClick: () => onOpenSession?.(sessionId, item),
     },
     {
       id: "agent-copy-id",
       label: t("home.widget.menu.copy_session_id"),
       icon: "copy",
-      hint: item.id,
-      onClick: () => copyWithToast(ctx, item.id, t("home.widget.toast.copied_session_id")),
+      hint: sessionId,
+      onClick: () => copyWithToast(ctx, sessionId, t("home.widget.toast.copied_session_id")),
     },
     { separator: true },
     ...boardMenuItems,

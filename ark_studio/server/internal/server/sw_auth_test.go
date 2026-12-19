@@ -9,6 +9,7 @@ import (
 )
 
 func TestServiceWorkerIsPublicWhenSignedOut(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 
 	call := func(target string) *httptest.ResponseRecorder {
@@ -46,6 +47,7 @@ func TestServiceWorkerIsPublicWhenSignedOut(t *testing.T) {
 }
 
 func TestStaticAssetMarksStaleBuildVersion(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	hdrs := sessionCookie(app, "owner")
 	call := func(target string) *httptest.ResponseRecorder {

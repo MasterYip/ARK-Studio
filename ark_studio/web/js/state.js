@@ -337,7 +337,7 @@ export function filtersDifferFromDefault(filters = S.filters) {
   return filterDiffFromDefault(filters).length > 0;
 }
 
-function syncAndroidTheme() {
+export function syncAndroidTheme() {
   try {
     const bridge = window.ARKAndroidTheme;
     if (!bridge?.setTheme) return;
@@ -345,6 +345,10 @@ function syncAndroidTheme() {
       .getPropertyValue("--bg").trim();
     bridge.setTheme(S.theme, bg);
   } catch { /* browser / bridge unavailable */ }
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("ark:theme-applied", () => syncAndroidTheme());
 }
 
 // Theme/language changes are announced so profile.js can persist them to the
@@ -356,7 +360,7 @@ function announcePref(detail) {
 export function setTheme(theme, { announce = true } = {}) {
   S.theme = theme === "light" ? "light" : "dark";
   document.documentElement.dataset.theme = S.theme;
-  applyAppearance();
+  applyAppearance({ emit: false });
   syncAndroidTheme();
   if (announce) announcePref({ theme: S.theme });
   window.dispatchEvent(new CustomEvent("ark:theme-applied"));

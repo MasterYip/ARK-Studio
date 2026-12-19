@@ -39,6 +39,7 @@ func presenceAgentHeaders(app *App, name string) map[string]string {
 }
 
 func TestPresenceIdentityAndColourKey(t *testing.T) {
+	t.Parallel()
 	if got := agentLabel("agent:MasterYip/视频字体"); got != "MasterYip/视频字体" {
 		t.Fatalf("label lost hierarchy: %q", got)
 	}
@@ -51,6 +52,7 @@ func TestPresenceIdentityAndColourKey(t *testing.T) {
 }
 
 func TestPresenceFromAgentReadsAndWrites(t *testing.T) {
+	t.Parallel()
 	app, _ := chatScopeApp(t)
 	if got := presenceEntries(t, app, nil); len(got) != 0 {
 		t.Fatalf("fresh project: %v", got)
@@ -113,6 +115,7 @@ func TestPresenceFromAgentReadsAndWrites(t *testing.T) {
 }
 
 func TestPresenceAnnounce(t *testing.T) {
+	t.Parallel()
 	app, _ := chatScopeApp(t)
 	claude := presenceAgentHeaders(app, "claude")
 	r := gpuCall(t, app, "POST", "/api/agent/v1/units", map[string]any{"type": "task", "title": "Long task"}, claude)
@@ -160,6 +163,7 @@ func TestPresenceAnnounce(t *testing.T) {
 }
 
 func TestPresenceOnlyForProjectMembers(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	if _, err := app.Org.CreateUser(ctx, "owner", pyjson.NewObject("username", "eve",
@@ -228,6 +232,7 @@ func readEvents(t *testing.T, app *App, target string, timeout time.Duration, du
 }
 
 func TestPresenceEventStream(t *testing.T) {
+	t.Parallel()
 	app, _ := chatScopeApp(t)
 	claude := presenceAgentHeaders(app, "claude")
 	r := gpuCall(t, app, "POST", "/api/agent/v1/units", map[string]any{"type": "task", "title": "Streamed"}, claude)
@@ -257,6 +262,7 @@ func TestPresenceEventStream(t *testing.T) {
 }
 
 func TestPresenceGoOnlyRoutesListed(t *testing.T) {
+	t.Parallel()
 	ids := map[string]bool{}
 	for _, r := range GoOnlyRoutes {
 		ids[r.ID] = true

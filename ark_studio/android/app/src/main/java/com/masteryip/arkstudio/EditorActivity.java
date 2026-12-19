@@ -18,6 +18,7 @@ import android.widget.*;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.api.ApiException;
+import com.masteryip.arkstudio.model.MediaFormat;
 import com.masteryip.arkstudio.ui.*;
 
 import org.json.*;
@@ -350,10 +351,8 @@ public final class EditorActivity extends BaseActivity {
         sheet.add(ActionSheet.Item.danger("close_all", getString(R.string.cm_close_all_tabs),
                 R.drawable.ic_web_trash, 1, () -> closeTabs(k -> true)));
         sheet.add(ActionSheet.Item.of("copy", getString(b.unit ? R.string.ni_copy : R.string.run_copy_path),
-                R.drawable.ic_web_copy, 2, () -> {
-                    ActionSheet.copyToClipboard(this, b.unit ? "UID" : "Path", b.key);
-                    toast(getString(R.string.cm_copied, b.key));
-                }));
+                R.drawable.ic_web_copy, 2,
+                ActionSheet.copyAction(this, b.unit ? "UID" : "Path", b.key, getString(R.string.cm_copied, b.key))));
         if (b.unit) {
             sheet.add(ActionSheet.Item.of("details", getString(R.string.map_open_details),
                     R.drawable.ic_web_overview, 2,
@@ -411,23 +410,24 @@ public final class EditorActivity extends BaseActivity {
             }
         }
         sheet.add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
-                R.drawable.ic_web_copy, 2, () -> {
-                    ActionSheet.copyToClipboard(this, "Path", path);
-                    toast(getString(R.string.cm_copied, path));
-                }));
+                R.drawable.ic_web_copy, 2,
+                ActionSheet.copyAction(this, "Path", path, getString(R.string.cm_copied, path))));
         sheet.show();
     }
 
     private void openFile(String path) {
-        String ext = path.toLowerCase(Locale.ROOT);
-        if (ext.matches(".*\\.(png|jpe?g|webp|gif|bmp)$") || MediaActivity.isVideo(null, path)) {
+        MediaFormat.Kind fmt = MediaFormat.detect("", path, null);
+        boolean isImg = MediaFormat.isImage(fmt);
+        boolean isVid = MediaActivity.isVideo(null, path);
+        if (isImg || isVid) {
             String url = api.url("/api/workspace/raw?path=" + ArkClient.enc(path));
-            startActivity(
-                    MediaActivity.intent(
-                            this,
-                            url,
-                            path,
-                            MediaActivity.isVideo(null, path) ? "video" : "image"));
+            startActivity(MediaActivity.intent(this, url, path, isVid ? "video" : "image"));
+            return;
+        }
+        if (fmt == MediaFormat.Kind.PDF) {
+            String label = path.substring(path.lastIndexOf('/') + 1);
+            startActivity(AttachmentActivity.intent(
+                    this, "/api/workspace/raw?path=" + ArkClient.enc(path), label));
             return;
         }
         activate(key(path, false));
@@ -774,14 +774,7 @@ public final class EditorActivity extends BaseActivity {
                             if (name.isEmpty()) return;
                             String path = tabs.dir.isEmpty() ? name : tabs.dir + "/" + name;
                             call(
-                                    () ->
-                                            api.post(
-                                                    "/api/workspace/create",
-                                                    new JSONObject()
-                                                            .put("path", path)
-                                                            .put(
-                                                                    "type",
-                                                                    directory ? "dir" : "file")),
+                                    Async.postKv(api, "/api/workspace/create", "path", path, "type", directory ? "dir" : "file"),
                                     result -> {
                                         if (directory) {
                                             tabs.dir = path;

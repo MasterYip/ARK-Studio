@@ -12,9 +12,10 @@ import { agentNameEl, openModal, toast, tWho } from "../components.js";
 import { api } from "../api.js";
 import {
   needsHistoryTags, needsOutcomeTags, pruneSelection, reviewView, selectAll, selectedItems, selectionState,
-  splitForReview, unitItems, filterNeeds, needsFacets, needsFilterActive, HISTORY_KINDS, mergeHistory, historyCounts,
+  splitForReview, unitItems, filterNeeds, needsFacets, needsFilterActive, HISTORY_KINDS, historyCounts,
   normalizeHistoryKind,
 } from "../needs-model.js";
+import { mergeHistory } from "../history-model.js";
 import { homeCenterPanel, kindChip } from "../home-center.js";
 import {
   NEEDS_CHANGED, applyToEach, needsProjectKey, countBubbleEl, needsNewKeys, refreshNeedsNew, refreshAssigned,
@@ -275,12 +276,12 @@ function historyView(page, ctx) {
     h("div", { class: "panel-head" }, h("h3", null, t("review.history")), openMap),
     body));
   Promise.all([
-    api.units({ tags: needsOutcomeTags(), limit: HISTORY_LIMIT, slim: 1, sort: "updated" }),
-    api.needsHistory().catch(() => ({ items: [] })), // an older server: decisions and reviews only
+    api.units({ tags: needsOutcomeTags(), limit: HISTORY_LIMIT, slim: 1, sort: "outcome" }),
+    api.needsHistory().catch(() => ({ items: [], review_groups: [] })), // an older server: decisions and reviews only
   ]).then(([data, notices]) => {
     if (!body.isConnected) return;
     const units = data?.items || data?.units || [];
-    const entries = mergeHistory(units, notices?.items || []);
+    const entries = mergeHistory(units, notices?.items || [], notices?.review_groups || []);
     const total = Number(data?.total || units.length);
     const paint = () => {
       clear(body);
@@ -319,19 +320,39 @@ function historyView(page, ctx) {
 }
 
 function historyRow(ctx, e) {
+  const isGroup = e.sub === "review_group";
   const outcome = e.kind === "decision" || e.kind === "review";
-  const stateLabel = outcome ? (e.state ? t(e.kind === "review" ? reviewOutcomeLabelKey(e.state, e) : `needs.value.${e.state}`) : "") : t(`review.hstate.${e.state}`);
+  const stateLabel = outcome
+    ? (e.state === "partial" ? t("review.hstate.partial")
+      : (e.state ? t(e.kind === "review" ? reviewOutcomeLabelKey(e.state, e) : `needs.value.${e.state}`) : ""))
+    : t(`review.hstate.${e.state}`);
   const whoName = e.whoRow ? agentNameEl(ctx, e.whoName, e.whoRow) : e.whoName;
   const who = outcome ? null
     : tWho(e.kind === "assigned" ? "mb.assigned_by" : e.sub === "mention" ? "mb.mention_by" : "mb.reply_by", whoName);
-  return h("div", { class: `review-history-row kind-${e.kind}`, dataset: { unitRef: e.uid, kind: e.kind, key: e.key, state: e.state } },
-    h("span", { class: `needs-chip hc-kind-chip kind-${e.kind}` }, e.sub === "mention" ? t("mb.badge.mention") : t(`mb.kind.${e.kind}`)),
+  const members = isGroup && Array.isArray(e.members) ? e.members : [];
+  const kindText = isGroup ? t("history.kind.review_group") : (e.sub === "mention" ? t("mb.badge.mention") : t(`mb.kind.${e.kind}`));
+  const primaryUid = isGroup ? (members[0]?.uid || "") : e.uid;
+  const membersEl = isGroup && members.length ? h("span", { class: "hist-members review-history-members" },
+    ...members.map((m) => {
+      const mOut = String(m?.outcome || "");
+      const mTone = mOut === "sent-back" || mOut === "sent_back" ? "warn" : (mOut === "accepted" ? "ok" : "");
+      const mGlyph = mTone === "warn" ? "↩" : (mTone === "ok" ? "✓" : "");
+      return h("button", {
+        type: "button",
+        class: `hist-member-pill${mTone ? ` is-${mTone}` : ""}`,
+        title: m?.title ? `${m.uid} · ${m.title}` : m.uid,
+        onclick: (ev) => { ev.stopPropagation(); ctx.openUnit(m.uid); },
+      }, h("span", { class: "hist-member-uid" }, m.uid), mGlyph ? h("span", { class: "hist-member-mark", "aria-hidden": "true" }, mGlyph) : null);
+    })) : null;
+  return h("div", { class: `review-history-row kind-${e.kind}${isGroup ? " is-group" : ""}`, dataset: { unitRef: e.uid, kind: e.kind, key: e.key, state: e.state } },
+    h("span", { class: `needs-chip hc-kind-chip kind-${e.kind}` }, kindText),
     stateLabel ? h("span", { class: `needs-chip outcome-${e.state}` }, stateLabel) : null,
     h("button", { class: "needs-title", type: "button", title: `${e.uid} · ${e.title}`,
-      onclick: () => ctx.openUnit(e.uid, null, e.kind === "reply" && e.commentId != null ? { focusCommentId: e.commentId } : undefined) },
+      onclick: () => primaryUid && ctx.openUnit(primaryUid, null, e.kind === "reply" && e.commentId != null ? { focusCommentId: e.commentId } : undefined) },
       h("span", { class: "needs-uid" }, e.uid), " ", e.title),
+    membersEl,
     e.body ? h("span", { class: "review-history-body-text muted", title: e.body }, stripMd(e.body)) : null,
-    who ? h("span", { class: "review-history-who muted" }, ...who) : h("span", { class: "review-history-type muted" }, typeLabel(e.type)),
-    outcome ? assigneeChip({ assignee_effective: e.assignee_effective, assignee: e.assignee_effective }) : null,
+    who ? h("span", { class: "review-history-who muted" }, ...who) : (isGroup ? h("span", { class: "review-history-type muted" }, t("history.group_members_count", { n: members.length })) : h("span", { class: "review-history-type muted" }, typeLabel(e.type))),
+    outcome && !isGroup ? assigneeChip({ assignee_effective: e.assignee_effective, assignee: e.assignee_effective }) : null,
     h("span", { class: "needs-age", title: fmtDateTime(e.at) }, relativeTime(e.at)));
 }

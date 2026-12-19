@@ -8,6 +8,7 @@ package server
 import "testing"
 
 func TestSeenVersionPref(t *testing.T) {
+	t.Parallel()
 	app, _ := chatScopeApp(t)
 	save := func(v any) gpuReply {
 		t.Helper()

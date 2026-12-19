@@ -47,6 +47,7 @@ func writeRollupSession(t *testing.T, root, id string, meta map[string]any, stdo
 }
 
 func TestRuntimePulseAgentChildRollupAndTokenSeries(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	created := homeCreate(t, app, "RollupProj", "")
 	pid := created.ID()
@@ -350,6 +351,7 @@ func TestRuntimePulseAgentChildRollupAndTokenSeries(t *testing.T) {
 }
 
 func TestRuntimePulseTranscriptSubagentTokensAndBuckets(t *testing.T) {
+	t.Parallel()
 	// 1. Verify BuildTranscript deduplicates subagent_tokens across meta.totalTokens, task.total_tokens, child_tokens.
 	lines := []*pyjson.Object{
 		pyjson.NewObject("t", "2026-12-03T10:00:00Z", "line", `{"type":"assistant","uuid":"u1","session_id":"s1","message":{"content":[{"type":"tool_use","id":"call_a","name":"Agent","input":{"description":"Sub A"}}]}}`),
@@ -400,6 +402,7 @@ func TestRuntimePulseTranscriptSubagentTokensAndBuckets(t *testing.T) {
 }
 
 func TestRuntimePulseSubagentTokensMergedWhenMetaUsageExists(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	created := homeCreate(t, app, "SubTokProj", "")
 	pid := created.ID()

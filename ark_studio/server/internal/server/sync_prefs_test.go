@@ -12,6 +12,7 @@ import (
 )
 
 func TestShortcutAndGuidancePrefs(t *testing.T) {
+	t.Parallel()
 	app, _ := chatScopeApp(t)
 	save := func(prefs map[string]any) gpuReply {
 		t.Helper()
@@ -78,6 +79,7 @@ func TestShortcutAndGuidancePrefs(t *testing.T) {
 }
 
 func TestEditorAndExperimentSyncPrefs(t *testing.T) {
+	t.Parallel()
 	app, _ := chatScopeApp(t)
 	save := func(prefs map[string]any) gpuReply {
 		t.Helper()
@@ -121,6 +123,7 @@ func TestEditorAndExperimentSyncPrefs(t *testing.T) {
 }
 
 func TestOnboardingSyncPrefsAndProfileCreatedAt(t *testing.T) {
+	t.Parallel()
 	app, _ := chatScopeApp(t)
 	me := gpuCall(t, app, "GET", "/api/me", nil, nil)
 	if me.code != 200 {

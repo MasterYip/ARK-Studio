@@ -58,6 +58,9 @@ func (c *reqCtx) serverSettingsPayload() (*pyjson.Object, error) {
 		sources.Set(key, layer.Sources[key])
 		envNames.Set(key, layer.EnvNames[key])
 	}
+	if src := layer.Sources["models"]; src != "" {
+		sources.Set("models", src)
+	}
 	assistant := pyjson.NewObject()
 	for _, key := range layer.Values.Keys() {
 		assistant.Set(key, layer.Values.Value(key))

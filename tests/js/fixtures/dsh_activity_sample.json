@@ -1,0 +1,49 @@
+{
+  "note": "Trimmed DSH --json NDJSON events (thinking / tool_call / tool_result / text); generic sample, no prompts or secrets.",
+  "user": { "text": "Inspect the project and run its checks.", "at": "2026-12-19T08:00:00Z" },
+  "events": [
+    {
+      "type": "thinking",
+      "text": "First I will read the project README to understand the layout.",
+      "at": "2026-12-19T08:00:01Z"
+    },
+    {
+      "type": "tool_call",
+      "callId": "call_read_1",
+      "tool": "read_file",
+      "input": { "path": "README.md" },
+      "at": "2026-12-19T08:00:02Z"
+    },
+    {
+      "type": "tool_result",
+      "callId": "call_read_1",
+      "status": "completed",
+      "result": "# Demo project\nRun the checks with npm test.",
+      "at": "2026-12-19T08:00:03Z"
+    },
+    {
+      "type": "thinking",
+      "text": "The README names the test command; I will run it now.",
+      "at": "2026-12-19T08:00:04Z"
+    },
+    {
+      "type": "tool_call",
+      "callId": "call_run_2",
+      "tool": "run_command",
+      "input": { "command": "npm test" },
+      "at": "2026-12-19T08:00:05Z"
+    },
+    {
+      "type": "tool_result",
+      "callId": "call_run_2",
+      "status": "completed",
+      "result": "ok",
+      "at": "2026-12-19T08:00:07Z"
+    },
+    {
+      "type": "text",
+      "text": "The layout is simple and the checks pass.",
+      "at": "2026-12-19T08:00:08Z"
+    }
+  ]
+}

@@ -11,6 +11,7 @@ import (
 )
 
 func TestSessionShortNames(t *testing.T) {
+	t.Parallel()
 	if got := sessionShortName("Android APK update and release", "s_8c1d2e3f9b0a180a6"); got != "Android APK u…" || len([]rune(got)) >= 15 {
 		t.Fatalf("clipped title: %q", got)
 	}
@@ -29,6 +30,7 @@ func TestSessionShortNames(t *testing.T) {
 }
 
 func TestAgentSessionLabelsAcrossPayloads(t *testing.T) {
+	t.Parallel()
 	app, _ := chatScopeApp(t)
 	one := presenceAgentHeaders(app, "claude")
 	one[AgentSessionHeader] = "cc-session-aaaa1111"
@@ -111,6 +113,7 @@ func TestAgentSessionLabelsAcrossPayloads(t *testing.T) {
 }
 
 func TestUnitSubmitterPayloadCrossProjectAndHuman(t *testing.T) {
+	t.Parallel()
 	app, projA := authDesktopApp(t)
 	projB := createAuthProject(t, app, "owner", "PredActorV2")
 	sess := startAuthFakeSession(t, app, projB, "owner", "PredActor worker", false)

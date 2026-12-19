@@ -466,6 +466,50 @@ The writes need write scope, show in activity as `link.delete` /
 any other write. Removing a `part_of` link detaches the child from its parent;
 the child stays in the project.
 
+### Roadmap
+
+The project's turning points, shown by the **Roadmap** view of the Map page and the Roadmap layout of topic and line pages. It is one document, not units. A topic or a line may keep one of its own (`scope`).
+
+| Request | What it does |
+| --- | --- |
+| `GET /api/agent/v1/roadmap` | `{scope, revision, roadmap, limits, warnings, own, scoped}`; `roadmap` is null and `revision` 0 when there is none; `scoped` (project only) lists the topics and lines with their own |
+| `GET /api/agent/v1/roadmap?scope=line:<line>` | A line's (with the lines below it) or `scope=topic:<uid>` a topic's. Without its own (`own` false) it is the part of the project's that comes from its units, with `revision` 0 and `project_revision` |
+| `POST /api/agent/v1/roadmap` | `{base_revision, roadmap, scope}`: replace the roadmap of `scope` (empty: the project's; write scope); 409 `ROADMAP_CHANGED` when `base_revision` is not that scope's current one; `warnings` when it is larger than `limits` or, in a topic or line, names sources outside it |
+
+```json
+{"base_revision": 0, "roadmap": {
+  "goal": "One or two sentences a newcomer understands.",
+  "lanes": [{"id": "speed", "name": "Faster inference", "question": "How can one step take under 20 ms?",
+             "now": "Reached on the workstation", "next": "Measure on the robot"}],
+  "points": [{"id": "s1", "lane": "speed", "branch": 0, "date": "2026-12-11", "kind": "ok",
+              "label": "3 sampling steps, 19.55 ms", "note": "Two or three sentences.",
+              "owner": false, "sources": ["X-0182"], "from": []}]}}
+```
+
+- `limits` is the size that suits this project: `lanes`, `points` and side
+  `branches` grow with the square root of its experiments, decisions,
+  questions and claims (`evidence`): a new project 4 lanes, 12 points and 2
+  side branches; about 900 of them 10, 59 and 4. It is soft: a larger
+  roadmap is saved and answered with `warnings`; then merge minor points or
+  related questions, and keep failures, changes of direction and the
+  owner's decisions longest. `limits.max` (40 lanes, 500 points, 6 side
+  branches) is refused. In a topic or line, `limits` counts its own units.
+- `kind`: `start`, `ok`, `fail` (failed or stopped) or `turn` (changed
+  direction). `branch`: 0 is the lane's main line, 1 and up side branches.
+- Scheduled tasks: the built-in **Maintain the roadmap** task (Project
+  settings, Scheduled tasks; off until an admin switches it on) has the
+  project Assistant read it with `get_roadmap` and propose a new one with
+  `save_roadmap`; **Maintain line roadmaps** (also off) does the same for
+  up to three active lines (`scope`), only where a line has turning points
+  the project's roadmap leaves out.
+- `label`: at most 30 Chinese characters or about 53 letters, in plain words,
+  without project-internal abbreviations. `owner`: the person decided or
+  asked for it.
+- `sources`: 1 to 8 units that show it. `from`: the points it follows from,
+  never later ones. The reply adds `units` (title, whether it still exists)
+  and `linked` (the `from` entries the project's links confirm within three
+  links); the others are drawn faint.
+
 ### Asking the person
 
 An agent that ends its turn while it waits on the person puts every open

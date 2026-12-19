@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Optional browser regression (Playwright) against a real, already running
 // ark-server with sign-in (T-0571: the project permission matrix). Unlike
 // the other tests/browser/*.test.cjs files (which spawn their own

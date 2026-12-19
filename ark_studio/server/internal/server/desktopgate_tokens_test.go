@@ -68,6 +68,7 @@ func bearer(tok string) map[string]string { return map[string]string{"Authorizat
 // and unknown tokens are refused by the gate; the server token still
 // passes; health stays open.
 func TestDesktopGateLocalPersonalTokens(t *testing.T) {
+	t.Parallel()
 	app, _ := localGPUApp(t)
 	h, cookie := gated(t, app)
 	if r := gateCall(t, h, "GET", "/api/health", nil, nil, nil); r.code != 200 {
@@ -127,6 +128,7 @@ func TestDesktopGateLocalPersonalTokens(t *testing.T) {
 
 // Expired personal tokens are refused by the gate.
 func TestDesktopGateExpiredToken(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	h, _ := gated(t, app)
 	expired, _, err := app.Org.CreateSessionToken(context.Background(), "owner", "s_exp", "write", -time.Hour)
@@ -142,6 +144,7 @@ func TestDesktopGateExpiredToken(t *testing.T) {
 // personal token of an ARK-launched session passes the gate and keeps its
 // scope; once the run's token is revoked the gate refuses it.
 func TestDesktopGateSessionRunTokens(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	h, _ := gated(t, app)
 	hdr := func(tok string) map[string]string {
@@ -177,6 +180,7 @@ func TestDesktopGateSessionRunTokens(t *testing.T) {
 
 // Repeated forged personal tokens count against the shared failure limiter.
 func TestDesktopGateForgedTokensLimited(t *testing.T) {
+	t.Parallel()
 	app, _ := localGPUApp(t)
 	r := httptest.NewRequest("GET", "/api/agent/v1/context", nil)
 	r.RemoteAddr = "127.0.0.1:50000"
@@ -193,6 +197,7 @@ func TestDesktopGateForgedTokensLimited(t *testing.T) {
 // One agent with a revoked token must not lock out the others: all agents on
 // the server share its address, so a valid token is never throttled.
 func TestValidTokenNotThrottledAfterFailures(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	secret, _, err := app.Org.CreateSessionToken(context.Background(), "owner", "s_ok", "write", time.Hour)
 	if err != nil {

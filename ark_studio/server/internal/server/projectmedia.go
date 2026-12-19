@@ -48,6 +48,9 @@ func (c *reqCtx) projectMediaUpload(body *pyjson.Object, actor string) error {
 	if err != nil {
 		return err
 	}
+	if err := c.guardLargeUpload(int64(len(raw))); err != nil {
+		return err
+	}
 	p, err := c.require("write")
 	if err != nil {
 		return err

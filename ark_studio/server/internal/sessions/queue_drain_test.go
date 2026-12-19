@@ -46,6 +46,7 @@ func turnManager(t *testing.T) (m *Manager, turns, gate string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.Relay = false
 	exe, _ := os.Executable()
 	m.Presets = []*pyjson.Object{pyjson.NewObject("id", "oneturn", "label", "One turn", "available", true,
 		"command", []any{exe, "{prompt}"}, "prompt_mode", "arg", "followup", false)}

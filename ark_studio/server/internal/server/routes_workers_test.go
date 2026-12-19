@@ -19,6 +19,7 @@ import (
 )
 
 func TestWorkerRoutesGoOnlyListed(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for _, r := range GoOnlyRoutes {
 		seen[r.ID] = true
@@ -35,6 +36,7 @@ func TestWorkerRoutesGoOnlyListed(t *testing.T) {
 }
 
 func TestWorkerRoutesEndToEndOverHTTPS(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	app, err := NewApp(Config{
 		Root:         filepath.Join(root, "projects"),
@@ -176,6 +178,7 @@ func TestWorkerRoutesEndToEndOverHTTPS(t *testing.T) {
 }
 
 func TestWorkersTokenEndpoint(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	owner := sessionCookie(app, "owner")
 	r := mustOK(t, gpuCall(t, app, "POST", "/api/workers/token", map[string]any{
@@ -196,6 +199,7 @@ func TestWorkersTokenEndpoint(t *testing.T) {
 }
 
 func TestWorkerRoutesLoopbackServerAgentInMultiUserMode(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	ts := httptest.NewTLSServer(app)
 	defer ts.Close()

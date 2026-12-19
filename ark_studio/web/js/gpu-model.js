@@ -17,43 +17,66 @@ export function gpuOwnership(gpu, processes, jobs, { processUtilAvailable = fals
   const total = Number(gpu?.memory_total_mb) || 0;
   const used = Number(gpu?.memory_used_mb) || 0;
   const util = clampPct(gpu?.utilization_pct);
-  const byId = new Map((jobs || [])
-    .filter((job) => ["starting", "running"].includes(job.status)
-      && (job.gpu_indices || []).map(Number).includes(Number(index)))
+  const active = (jobs || []).filter((job) => ["starting", "running"].includes(job.status));
+  const allocatedById = new Map(active
+    .filter((job) => (job.gpu_indices || []).map(Number).includes(Number(index)))
     .map((job) => [String(job.id), job]));
-  const owned = (processes || []).filter((proc) => Number(proc.gpu_index) === Number(index)
-    && proc.job_id && byId.has(String(proc.job_id)));
+  // Dual-key lookup: match process job_id against canonical job.id first, then
+  // non-empty job.external_id (e.g. external_script scheduler IDs even before
+  // gpu_indices is populated), always normalizing back to canonical job.id.
+  const lookupByKey = new Map();
+  for (const job of active) {
+    const id = job.id != null ? String(job.id) : "";
+    if (id) lookupByKey.set(id, job);
+  }
+  for (const job of active) {
+    const ext = job.external_id != null ? String(job.external_id).trim() : "";
+    if (ext && !lookupByKey.has(ext)) lookupByKey.set(ext, job);
+  }
+  const owned = [];
+  const matchedJobsById = new Map();
+  for (const proc of (processes || [])) {
+    if (Number(proc.gpu_index) !== Number(index)) continue;
+    const rawKey = proc.job_id != null ? String(proc.job_id).trim() : "";
+    const job = rawKey ? lookupByKey.get(rawKey) : null;
+    if (!job) continue;
+    const canonicalId = String(job.id);
+    owned.push({ proc, canonicalId });
+    matchedJobsById.set(canonicalId, job);
+  }
 
   let memMb = 0;
   let unknownMemory = 0;
   const memByJob = {};
-  for (const proc of owned) {
+  for (const { proc, canonicalId } of owned) {
     if (proc.memory_mb == null) { unknownMemory += 1; continue; }
     memMb += Number(proc.memory_mb) || 0;
-    memByJob[proc.job_id] = (memByJob[proc.job_id] || 0) + (Number(proc.memory_mb) || 0);
+    memByJob[canonicalId] = (memByJob[canonicalId] || 0) + (Number(proc.memory_mb) || 0);
   }
 
   let ownedUtil = 0;
   let utilEstimated = false;
-  const measured = processUtilAvailable && owned.length && owned.every((proc) => proc.sm_pct != null);
+  const measured = processUtilAvailable && owned.length && owned.every(({ proc }) => proc.sm_pct != null);
   if (measured) {
-    ownedUtil = clampPct(owned.reduce((sum, proc) => sum + (Number(proc.sm_pct) || 0), 0));
+    ownedUtil = clampPct(owned.reduce((sum, { proc }) => sum + (Number(proc.sm_pct) || 0), 0));
   } else if (owned.length) {
     // No per-process sampler: split utilization by share of *used* memory.
     utilEstimated = true;
     ownedUtil = used > 0 ? clampPct(util * Math.min(1, memMb / used)) : 0;
   }
 
-  // Align ownership with Home GPU pulse (runtime_pulse.go): a GPU allocated to
-  // an active project job belongs to us even when child processes run inside
-  // Docker/Ray/containers without host-visible ARK_GPU_JOB_ID in /proc environ.
-  const matchedIds = [...new Set(owned.map((proc) => String(proc.job_id)))];
-  const allocatedIds = [...byId.keys()];
+  // Align ownership with Home GPU pulse (runtime_pulse_gpu.go): a GPU allocated
+  // to an active project job belongs to us even when child processes run inside
+  // Docker/Ray/containers without host-visible ARK_GPU_JOB_ID in /proc environ,
+  // and a GPU running processes matching job.id or job.external_id belongs to
+  // us even when external schedulers have not yet populated gpu_indices.
+  const matchedIds = [...matchedJobsById.keys()];
+  const allocatedIds = [...allocatedById.keys()];
   const jobIds = [...new Set([...matchedIds, ...allocatedIds])];
 
   return {
     jobIds,
-    jobs: jobIds.map((id) => byId.get(id)),
+    jobs: jobIds.map((id) => matchedJobsById.get(id) || allocatedById.get(id)),
     processAttributed: owned.length > 0,
     allocatedOnly: owned.length === 0 && allocatedIds.length > 0,
     memMb,

@@ -21,6 +21,7 @@ package sessions
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 
 	"arkstudio/go/internal/compat/pyjson"
@@ -29,14 +30,19 @@ import (
 
 // dshTranscriptState tracks DSH `--json` stream state within transcriptBuilder.
 type dshTranscriptState struct {
-	open          *pyjson.Object // current open assistant message from `text` event(s)
-	lastText      string         // accumulated text of the latest committed assistant message in this turn
-	lastTruncated bool           // whether the latest `text` event was truncated at 8 KiB
+	open          *pyjson.Object            // current open assistant message from `text` event(s)
+	lastText      string                    // accumulated text of the latest committed assistant message in this turn
+	lastTruncated bool                      // whether the latest `text` event was truncated at 8 KiB
+	jobs          map[string]*pyjson.Object // DSH background job tasks by jobId (T-0821)
+	agentNames    map[string]string         // DSH subagent childId -> catalog name (T-0831)
+	agentChildIDs map[string]string         // DSH subagent catalog name -> childId (T-0831)
+	agentSettled  map[string]dshSubagentEnd // DSH subagent settlement by childId/name (T-0831)
 }
 
 var (
-	dshBrokenRe       = regexp.MustCompile(`^\{\s*"type"\s*:\s*"(?:tool_result|tool_call|text|thinking|final|error|status|session)"`)
+	dshBrokenRe       = regexp.MustCompile(`^\{\s*"type"\s*:\s*"(?:tool_result|tool_call|text|thinking|final|error|status|session|job|subagent)"`)
 	dshBrokenCallIDRe = regexp.MustCompile(`"callId"\s*:\s*"([^"]{1,200})"`)
+	dshAgentRowRe     = regexp.MustCompile(`^(\S+)\s+\[([^\]]+)\]\s*(?:[—–-]\s*(.*))?$`)
 )
 
 func dshToolKey(callID string) any {
@@ -44,6 +50,314 @@ func dshToolKey(callID string) any {
 		return nil
 	}
 	return "dsh-" + callID
+}
+
+// DSH `subagent` returns immediately after accepting a child. Since T-0831
+// the stream bridge forwards the parent Session's durable lifecycle facts:
+// `subagent/catalog` (childId <-> name/label), the Cordis `subagent/end`
+// settlement edge, and the parent `subagent-settled` user message. Keep the
+// child's task record on the subagent tool item so the sidebar/activity/busy
+// counters report running children and settle them as soon as DSH reports the
+// finish; `list_agents` snapshots (`<name> [running|inactive] — <desc>`) remain
+// a fallback for transcripts produced by older bridges.
+
+func dshSubagentName(it *pyjson.Object) string {
+	if it == nil {
+		return ""
+	}
+	if task, _ := it.Value("task").(*pyjson.Object); task != nil {
+		if id := strOr(task.Value("id")); strings.HasPrefix(id, "dsh-agent:") {
+			return strings.TrimPrefix(id, "dsh-agent:")
+		}
+	}
+	if in, _ := it.Value("input").(*pyjson.Object); in != nil {
+		return pytext.Strip(firstString(in, "name", "Name"))
+	}
+	return ""
+}
+
+func dshEnsureSubagentTask(it *pyjson.Object, name string, at any) *pyjson.Object {
+	if it == nil {
+		return nil
+	}
+	if name == "" {
+		name = strOr(it.Value("id"))
+	}
+	task, _ := it.Value("task").(*pyjson.Object)
+	if task == nil {
+		task = pyjson.NewObject("id", "dsh-agent:"+name, "type", "agent")
+		it.Set("task", task)
+	}
+	if strOr(task.Value("id")) == "" && name != "" {
+		task.Set("id", "dsh-agent:"+name)
+	}
+	if strOr(task.Value("type")) == "" {
+		task.Set("type", "agent")
+	}
+	if strOr(task.Value("status")) == "" {
+		task.Set("status", "running")
+	}
+	if at != nil && !task.Has("started_at") {
+		task.Set("started_at", at)
+	}
+	return task
+}
+
+func (b *transcriptBuilder) dshSubagentStarted(item *pyjson.Object, callID string, input any, at any) {
+	if item == nil {
+		return
+	}
+	name := ""
+	desc := ""
+	if in, _ := input.(*pyjson.Object); in != nil {
+		name = pytext.Strip(firstString(in, "name", "Name"))
+		desc = pytext.Strip(firstString(in, "description", "Description"))
+	}
+	if name == "" {
+		name = callID
+	}
+	task := dshEnsureSubagentTask(item, name, at)
+	if task != nil {
+		task.Set("status", "running")
+		if desc != "" && !task.Has("description") {
+			task.Set("description", truncate(desc, maxTaskText))
+		}
+	}
+}
+
+func (b *transcriptBuilder) dshSubagentResult(item *pyjson.Object, output string, at any) {
+	if item == nil || item.Value("status") == "error" {
+		return
+	}
+	task := dshEnsureSubagentTask(item, "", at)
+	if task == nil {
+		return
+	}
+	line := strings.TrimSpace(output)
+	if i := strings.IndexByte(line, '\n'); i >= 0 {
+		line = strings.TrimSpace(line[:i])
+	}
+	const receipt = "started subagent "
+	if len(line) > len(receipt) && strings.EqualFold(line[:len(receipt)], receipt) {
+		if name := strings.TrimSpace(line[len(receipt):]); name != "" && !strings.ContainsAny(name, " \t") {
+			task.Set("id", "dsh-agent:"+name)
+		}
+	}
+	if task.Has("ended_at") && !taskRunning(strOr(task.Value("status"))) {
+		// The settlement arrived before this (duplicated/replayed) start receipt.
+		return
+	}
+	if name := dshSubagentNameFromTask(task); name != "" {
+		if cid := b.dsh.agentChildIDs[name]; cid != "" {
+			task.Set("child_id", cid)
+		}
+		if end, ok := b.dshAgentSettledFor("", name); ok {
+			b.dshApplySubagentEnd(task, end)
+			b.childEvents++
+			return
+		}
+	}
+	task.Set("status", "running")
+	if at != nil && !task.Has("started_at") {
+		task.Set("started_at", at)
+	}
+}
+
+func (b *transcriptBuilder) dshApplyAgentList(output string, at any) {
+	rows := map[string]string{}
+	parsed, total := 0, 0
+	for _, raw := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		total++
+		m := dshAgentRowRe.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		parsed++
+		rows[strings.TrimSpace(m[1])] = pytext.Lower(strings.TrimSpace(m[2]))
+	}
+	if parsed == 0 || parsed != total {
+		return
+	}
+	_, hasRoot := rows["lead"]
+	for _, it := range b.items {
+		if it == nil || it.Value("type") != "tool" || pytext.Lower(strOr(it.Value("name"))) != "subagent" {
+			continue
+		}
+		task, _ := it.Value("task").(*pyjson.Object)
+		if task == nil {
+			continue
+		}
+		name := dshSubagentName(it)
+		if name == "" {
+			continue
+		}
+		st, ok := rows[name]
+		if !ok {
+			if hasRoot {
+				task.Set("status", "inactive").Set("ended_at", at)
+			}
+			continue
+		}
+		if st == "running" {
+			task.Set("status", "running")
+			task.Delete("ended_at")
+		} else {
+			task.Set("status", "inactive").Set("ended_at", at)
+		}
+	}
+}
+
+// DSH background jobs (T-0821): the stream bridge forwards `job/registered`
+// and `job/settled` session events for jobs started with run_in_background (or
+// promoted from a foreground call).  Keep one task record per job on its
+// starting tool item (or a hidden task item when that call is not in the
+// transcript window), so Busy counts verified running jobs only and settles
+// them when DSH reports the terminal status.
+
+func dshJobTaskType(kind string) string {
+	k := pytext.Lower(strings.TrimSpace(kind))
+	if strings.Contains(k, "agent") {
+		return "agent"
+	}
+	return "command"
+}
+
+func (b *transcriptBuilder) dshJobToolItem(obj *pyjson.Object) *pyjson.Object {
+	toolCall, _ := obj.Value("toolCall").(*pyjson.Object)
+	if toolCall == nil {
+		return nil
+	}
+	for _, key := range []string{"callId", "rootCallId"} {
+		if id := firstString(toolCall, key); id != "" {
+			if item := b.tools[strOr(dshToolKey(id))]; item != nil {
+				return item
+			}
+		}
+	}
+	return nil
+}
+
+func (b *transcriptBuilder) dshJobTaskFor(jobID string, item *pyjson.Object) *pyjson.Object {
+	if task := b.dsh.jobs[jobID]; task != nil {
+		return task
+	}
+	if item != nil {
+		if task, _ := item.Value("task").(*pyjson.Object); task != nil {
+			return task
+		}
+	}
+	return nil
+}
+
+func (b *transcriptBuilder) dshJobRegistered(obj *pyjson.Object, at any) {
+	jobID := firstString(obj, "jobId", "id")
+	if jobID == "" {
+		return
+	}
+	kind := firstString(obj, "kind")
+	item := b.dshJobToolItem(obj)
+	var task *pyjson.Object
+	if item != nil {
+		task, _ = item.Value("task").(*pyjson.Object)
+	}
+	if task == nil {
+		task = pyjson.NewObject("id", jobID, "type", dshJobTaskType(kind), "background", true,
+			"status", "running", "started_at", at)
+		if item != nil {
+			item.Set("task", task)
+		} else {
+			item = pyjson.NewObject("id", b.nextID("k"), "type", "task", "task", task, "at", at, "source", "stdout")
+			b.items = append(b.items, item)
+		}
+	}
+	task.Set("id", jobID)
+	task.Set("type", dshJobTaskType(kind))
+	task.Set("background", true)
+	task.Set("status", "running")
+	task.Delete("ended_at")
+	task.Delete("exit_code")
+	if at != nil && !task.Has("started_at") {
+		task.Set("started_at", at)
+	}
+	desc := ""
+	if item != nil {
+		if in, _ := item.Value("input").(*pyjson.Object); in != nil {
+			desc = firstString(in, "description", "Description")
+		}
+	}
+	if desc == "" {
+		desc = firstString(obj, "label")
+	}
+	if desc != "" {
+		task.Set("description", truncate(desc, maxTaskText))
+	}
+	if b.tasks == nil {
+		b.tasks = map[string]*pyjson.Object{}
+	}
+	b.tasks[jobID] = task
+	if b.dsh.jobs == nil {
+		b.dsh.jobs = map[string]*pyjson.Object{}
+	}
+	b.dsh.jobs[jobID] = task
+	b.childEvents++
+}
+
+func (b *transcriptBuilder) dshJobSettled(obj *pyjson.Object, at any) {
+	jobID := firstString(obj, "jobId", "id")
+	if jobID == "" {
+		return
+	}
+	task := b.dshJobTaskFor(jobID, b.dshJobToolItem(obj))
+	if task == nil {
+		return
+	}
+	status := pytext.Lower(firstString(obj, "status"))
+	switch status {
+	case "completed", "failed", "killed", "stopped":
+	default:
+		status = "completed"
+	}
+	task.Set("status", status)
+	task.Set("background", true)
+	if at != nil {
+		task.Set("ended_at", at)
+	}
+	if detail := firstString(obj, "detail"); detail != "" {
+		task.Set("summary", truncate(detail, maxTaskText))
+		if m := exitCodeRe.FindStringSubmatch(detail); m != nil {
+			if n, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+				task.Set("exit_code", n)
+			}
+		}
+	}
+	if cause := firstString(obj, "cause"); cause != "" {
+		task.Set("cause", cause)
+	}
+	if b.dsh.jobs == nil {
+		b.dsh.jobs = map[string]*pyjson.Object{}
+	}
+	b.dsh.jobs[jobID] = task
+	b.childEvents++
+}
+
+// dshSettleRunningJobs settles every still-running DSH job task when a new
+// `session` event opens a fresh DSH process: jobs are process-local and do not
+// survive a bridge restart.
+func (b *transcriptBuilder) dshSettleRunningJobs(at any) {
+	for _, task := range b.dsh.jobs {
+		if task == nil || !taskRunning(strOr(task.Value("status"))) {
+			continue
+		}
+		task.Set("status", "stopped")
+		if at != nil && !task.Has("ended_at") {
+			task.Set("ended_at", at)
+		}
+		b.childEvents++
+	}
 }
 
 // dshUsage maps DSH `status` (`step_end`) camelCase usage counters onto ARK's
@@ -198,6 +512,10 @@ func (b *transcriptBuilder) dshEventObj(obj *pyjson.Object, at any) bool {
 		if !obj.Has("sessionId") && !(inDSHTurn && (obj.Has("cwd") || pyjson.Truthy(obj.Value("truncated")))) {
 			return false
 		}
+		if b.seenDsh {
+			b.dshSettleRunningJobs(at)
+			b.dshSettleRunningSubagents(at, "stopped")
+		}
 		b.seenDsh = true
 		b.turnHarness = "dsh"
 		b.dshResetOpen()
@@ -282,8 +600,10 @@ func (b *transcriptBuilder) dshEventObj(obj *pyjson.Object, at any) bool {
 		if !obj.Has("input") && pyjson.Truthy(obj.Value("truncated")) {
 			input = "(input too long; see the raw log)"
 		}
-		b.addToolCall(pyjson.NewObject("id", dshToolKey(callID), "name", name,
-			"input", input, "status", "running", "at", at, "source", "stdout"))
+		if item := b.addToolCall(pyjson.NewObject("id", dshToolKey(callID), "name", name,
+			"input", input, "status", "running", "at", at, "source", "stdout")); strings.EqualFold(name, "subagent") {
+			b.dshSubagentStarted(item, callID, input, at)
+		}
 		return true
 	case "tool_result":
 		if !obj.Has("callId") {
@@ -331,7 +651,58 @@ func (b *transcriptBuilder) dshEventObj(obj *pyjson.Object, at any) bool {
 		}
 		b.addToolResult(pyjson.NewObject("id", dshToolKey(callID), "name", obj.Value("tool"),
 			"output", output, "status", status, "at", at))
+		if callID != "" {
+			if item := b.tools[strOr(dshToolKey(callID))]; item != nil {
+				switch pytext.Lower(strOr(item.Value("name"))) {
+				case "subagent":
+					b.dshSubagentResult(item, output, at)
+				case "list_agents":
+					b.dshApplyAgentList(output, at)
+				}
+			}
+		}
 		return true
+	case "subagent":
+		phase := pytext.Lower(pytext.Strip(firstString(obj, "phase")))
+		childID := pytext.Strip(firstString(obj, "childId", "child_id", "id"))
+		name := pytext.Strip(firstString(obj, "name"))
+		if childID == "" && name == "" {
+			if pyjson.Truthy(obj.Value("truncated")) && (inDSHTurn || b.seenDsh) {
+				b.seenDsh = true
+				b.turnHarness = "dsh"
+				return true
+			}
+			return false
+		}
+		b.seenDsh = true
+		b.turnHarness = "dsh"
+		switch phase {
+		case "registered":
+			b.dshSubagentRegistered(obj)
+		case "started":
+			b.dshSubagentStartedEvent(obj, at)
+		case "settled":
+			b.dshSubagentSettled(obj, at)
+		}
+		return true
+	case "job":
+		if jobID := firstString(obj, "jobId", "id"); jobID != "" {
+			b.seenDsh = true
+			b.turnHarness = "dsh"
+			switch pytext.Lower(firstString(obj, "phase")) {
+			case "registered":
+				b.dshJobRegistered(obj, at)
+			case "settled":
+				b.dshJobSettled(obj, at)
+			}
+			return true
+		}
+		if pyjson.Truthy(obj.Value("truncated")) && (inDSHTurn || b.seenDsh) {
+			b.seenDsh = true
+			b.turnHarness = "dsh"
+			return true
+		}
+		return false
 	case "error":
 		if obj.Has("severity") || obj.Has("will_retry") || !inDSHTurn {
 			return false
@@ -351,12 +722,14 @@ func (b *transcriptBuilder) dshEventObj(obj *pyjson.Object, at any) bool {
 				b.turnHarness = "dsh"
 				b.openAssistant = nil
 				b.dshResetOpen()
+				b.dshSettleRunningSubagents(at, "inactive")
 				return true
 			}
 			return false
 		}
 		b.seenDsh = true
 		b.turnHarness = "dsh"
+		b.dshSettleRunningSubagents(at, "inactive")
 		finalText := strings.ReplaceAll(strOr(obj.Value("text")), "\r\n", "\n")
 		trimmedFinal := pytext.Strip(finalText)
 		trimmedLast := pytext.Strip(b.dsh.lastText)

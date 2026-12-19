@@ -24,15 +24,16 @@ import {
   permissionModeDescription as permissionModeDescriptionEn,
   permissionModeLabel as permissionModeLabelEn, queuedSteerItems, sessionAccessMode, sessionPermissionModes,
   sessionSupportsApproval, steerMoveOrder,
-  blockSignature, liveActivity, threadBlocks, sessionPhase, shownStatus, busyWork, busyReason, pendingSteerItems, toolCommand, toolGroupSummary, toolKind, toolPaths,
+  blockSignature, liveActivity, threadBlocks, sessionPhase, shownStatus, busyWork, busyReason, toolCommand, toolGroupSummary, toolKind, toolPaths,
   CUSTOM_MODEL_VALUE, defaultModelOption, modelEfforts, modelOptionLabel as modelOptionLabelEn, modelOptions,
   modelPickerGroups, modelSourceSummary, sessionHeaderModel, headerStateKey, sessionInfoFacts, sessionLaunchBlock,
 } from "./session-model.js";
 import {
-  sessionStream, attachSessionContext, sendSessionMessage, stopAgentSession, sendQueuedNow, fullToolItem, sessionImages, toolImage,
+  sessionStream, sessionApiFor, attachSessionContext, sendSessionMessage, stopAgentSession, sendQueuedNow, fullToolItem, sessionImages, toolImage,
   renameAgentSession,
 } from "./session-stream.js";
 import { TRANSCRIPT_SHARE_MS, transcriptKey } from "./session-stream-model.js";
+import { pickThroughput, createThroughputBadge, syncThroughputBadges, syncLiveThroughputNode, renderThroughputDetail, syncThroughputDetail } from "./session-throughput.js";
 import { capFirst, fmtDuration, textValue, renderToolGroup as renderToolGroupRow, inlineRename } from "./session-thread-parts.js";
 import { createActivityChips, activityRow } from "./session-activity.js";
 import { createSessionJumpPill } from "./session-jump-pill.js";
@@ -40,9 +41,10 @@ import { activityList, activitySignature, blockKeyFor } from "./session-activity
 import {
   composerKeyAction, composerHintKey, composerPlaceholderKey, sendNowMode, imageContext, windowBlocks, drawLimit, turnRunning, stopLabelKey, stopBackgroundMode,
   loadAgentTabs, saveAgentTabs, openAgentTab as openAgentTabIn, closeAgentTab, activateAgentTab,
-  tabRoot, openForkTab, loadBlocks, toggleBlock, contextCandidates,
+  tabRoot, openForkTab, loadBlocks, toggleBlock, contextCandidates, sessionProjectId,
 } from "./session-sidebar-model.js";
 import { sessionSteerMode } from "./session-steer-pref.js";
+import { steerUptakeLabel, steerPanelItems, steerToastKey, steerCanResend, steerRetryKey } from "./session-steer-uptake.js";
 import { readImages, releaseImages, imageTray, bindImageInput, imagePicker, turnImages } from "./session-images.js";
 import {
   broadcastWorkerBridge, dirMatchKey, isLocalWorker, isWorkerBridgeBusy, markWorkerSelectChanged,
@@ -71,7 +73,7 @@ const withT = { t };
 const groupSessions = (sessions, groupBy) => groupSessionsEn(sessions, groupBy, withT);
 const sessionTitle = (session) => sessionTitleEn(session, withT);
 const composerMode = (session) => composerModeEn(session, withT);
-const steerLabel = (item) => steerLabelEn(item, withT);
+const steerLabel = (item) => steerUptakeLabel(item, withT) || steerLabelEn(item, withT); // uptake: T-0733
 const tabLabel = (path) => tabLabelEn(path, withT);
 const approvalRequestLabel = (item) => approvalRequestLabelEn(item, withT);
 const approvalStatusLabel = (item) => approvalStatusLabelEn(item, withT);
@@ -300,8 +302,9 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   const column = h("div", { class: "sw-column" });
   const liveLabelNode = h("span", { class: "sw-live-label" });
   const liveTimeNode = h("span", { class: "sw-live-time" });
+  const liveTpsNode = h("span", { class: "sw-live-tps", hidden: true });
   const liveRow = h("div", { class: "sw-live-row hidden", role: "status" },
-    h("span", { class: "sw-live-spark" }, h("i"), h("i"), h("i")), liveLabelNode, liveTimeNode);
+    h("span", { class: "sw-live-spark" }, h("i"), h("i"), h("i")), liveLabelNode, liveTimeNode, liveTpsNode);
   const jumpPill = createSessionJumpPill({ thread, className: "sw-jump" });
   const threadWrap = h("div", { class: "sw-thread-wrap" }, thread, jumpPill.el);
   const composerHost = h("div", { class: "sw-composer" });
@@ -621,6 +624,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     }
     ctx.updateTopbar?.();
     if (selectedId) {
+      refreshThroughput();
       const session = current();
       const needsTranscript = changed || isActiveSession(session) || !transcript || transcriptFor !== selectedId;
       if (threadMode === "thread" && needsTranscript) loadTranscript(false);
@@ -1101,7 +1105,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
             }, h("i"), stateLabel, h("b", null, String(head.pending)))
             : h("span", { class: `sw-status ${head.state}`.trim() }, h("i"), stateLabel),
           busyNote(session, { reasonOnly: true }),
-          usageBadge()),
+          usageBadge(),
+          throughputBadge()),
         h("div", { class: "sw-mode", role: "radiogroup", "aria-label": t("session.mode.label") },
           modeButton("thread", "message", "session.mode.thread"),
           modeButton("raw", "command", "session.mode.raw")),
@@ -1229,6 +1234,14 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     return t("session.usage.badge", { prefix: usage.estimated ? "≈" : "", n: formatTokens(effectiveTotalTokens(usage)) });
   }
 
+  const currentThroughput = () => pickThroughput(current(), mainData || (transcriptFor === selectedId ? transcript : null));
+  const throughputBadge = () => createThroughputBadge(currentThroughput(), { h, icon, t, onClick: openUsageDetail });
+  function refreshThroughput(tp = currentThroughput()) {
+    syncThroughputBadges([mainHeader, composerHost], tp, { t });
+    syncLiveThroughputNode(liveTpsNode, liveState ? tp : null, { t });
+    if (!selectedExternal && railTab === "overview" && current() && !syncThroughputDetail(sideBody, tp, { h, icon, t }) && tp) paintSide();
+  }
+
   function refreshUsageBadge() {
     const nodes = [
       ...mainHeader.querySelectorAll(".sw-usage"),
@@ -1238,10 +1251,10 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   }
 
   function openUsageDetail() {
-    const usage = transcript?.usage;
-    if (!usage) return;
+    if (!transcript?.usage && !currentThroughput()) return;
     railTab = "overview";
     S.sessionRailTab = railTab;
+    ctx.sessionPage?.openProps?.();
     paintSide();
     ensureTabData();
     requestAnimationFrame(() => {
@@ -1306,7 +1319,11 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     for (const [key, off] of follows) if (!want.has(key)) { off(); follows.delete(key); }
     for (const key of want) {
       if (follows.has(key)) continue;
-      follows.set(key, sessionStream.subscribeTranscript(key, (data) => onTranscript(key, data)));
+      const offT = sessionStream.subscribeTranscript(key, (data) => onTranscript(key, data));
+      const offP = key === selectedId ? sessionStream.subscribeThroughput(key, (tp) => {
+        if (!destroyed && key === selectedId) refreshThroughput(pickThroughput(current(), { throughput: tp }));
+      }) : null;
+      follows.set(key, () => { offT(); offP?.(); });
     }
   }
 
@@ -1326,6 +1343,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     // After `transcript` is current: the header's token total reads it.
     if (key === selectedId) {
       refreshUsageBadge();
+      refreshThroughput();
       if (railTab === "overview") paintSide();
     }
   }
@@ -1339,7 +1357,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       transcript = cached; transcriptFor = cached ? id : ""; transcriptLoading = !cached; transcriptError = "";
       if (cached && key === selectedId) { mainData = cached; refreshActivity(cached.activity || cached.items || [], current()); }
       paintThread(true);
-      if (cached && key === selectedId) { refreshUsageBadge(); if (railTab === "overview") paintSide(); }
+      if (cached && key === selectedId) { refreshUsageBadge(); refreshThroughput(); if (railTab === "overview") paintSide(); }
     }
     follow();
     try {
@@ -1817,7 +1835,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   function renderToolGroup(block) {
     const cur = current(), opts = { sessionEnded: !isActiveSession(cur), turnActive: turnRunning(cur) };
     return renderToolGroupRow(block, {
-      openSet: openTools, summary: toolGroupSummary(block.items, opts), ...opts,
+      openSet: openTools, summary: toolGroupSummary(block.items, opts), renderThought: richText, ...opts,
       onToggle: () => {
         const entry = blockNodes.get(block.key);
         if (entry) entry.signature = `${blockSignature(block)}#${blockExtraSignature(block)}`;
@@ -1838,6 +1856,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     liveState = live;
     if (!live) {
       liveRow.classList.add("hidden");
+      syncLiveThroughputNode(liveTpsNode, null, { t });
       stopLiveTimer();
       return;
     }
@@ -1854,6 +1873,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       return;
     }
     liveTimeNode.textContent = liveState.since ? fmtDuration(liveState.since) : "";
+    syncLiveThroughputNode(liveTpsNode, currentThroughput(), { t });
   }
 
   function stopLiveTimer() {
@@ -2278,7 +2298,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
 
   async function removeSteer(session, item) {
     try {
-      const data = await api.sessionRemoveSteer(session.id, item.id);
+      const data = await sessionApiFor(sessionProjectId(session)).sessionRemoveSteer(session.id, item.id);
       if (data.session) patchSessionPayload(data.session);
       if (steerEditing && steerEditing.id === item.id) steerEditing = null;
       composerSignature = "";
@@ -2291,7 +2311,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     const text = String(steerEditing.text || "").trim();
     if (!text) { ctx.toast(t("session.toast.steer_required"), "err"); return; }
     try {
-      const data = await api.sessionUpdateSteer(session.id, item.id, text);
+      const data = await sessionApiFor(sessionProjectId(session)).sessionUpdateSteer(session.id, item.id, text);
       if (data.session) patchSessionPayload(data.session);
       steerEditing = null;
       composerSignature = "";
@@ -2303,7 +2323,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     const order = steerMoveOrder(session, item.id, direction);
     if (!order) return;
     try {
-      const data = await api.sessionReorderSteer(session.id, order);
+      const data = await sessionApiFor(sessionProjectId(session)).sessionReorderSteer(session.id, order);
       if (data.session) patchSessionPayload(data.session);
       composerSignature = "";
       syncComposer();
@@ -2335,7 +2355,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   }
 
   function steerQueuePanel(session) {
-    const queue = pendingSteerItems(session);
+    const queue = steerPanelItems(session);   // + delivered steers with their uptake (T-0733)
     if (!queue.length) return null;   // nothing waiting: no card
     const queued = queuedSteerItems(session);
     const rows = queue.map((item, index) => {
@@ -2367,8 +2387,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
             onclick: () => moveSteer(session, item, 1),
           }, "↓"));
       }
-      if (item.status === "queued" || item.status === "failed") {
-        const retry = item.status === "failed";
+      if (item.status === "queued" || item.status === "failed" || steerCanResend(item)) { // Resend: T-0741
+        const retry = steerRetryKey(item);
         const interrupt = !retry && sendNowMode(session) === "interrupt" && isActiveSession(session);
         actions.push(h("button", {
           class: "btn sm ghost sw-steer-now", type: "button", "data-steer-now": item.id,
@@ -2376,14 +2396,14 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           onclick: async (event) => {
             event.currentTarget.disabled = true;
             try {
-              const data = await sendQueuedNow(session.id, item.id);
+              const data = await sendQueuedNow(session.id, item.id, { project: sessionProjectId(session) });
               ctx.toast(t(data.mode === "interrupt" ? "session.toast.sent_now_interrupt" : "session.toast.sent_now"), "ok");
               jumpPill.jumpToBottom(false);
               await refreshSessions();
               loadTranscript(false);
             } catch (err) { ctx.toast(err.message, "err"); }
           },
-        }, icon(retry ? "refresh" : "send", "sm"), t(retry ? "session.steer.retry" : interrupt ? "session.steer.send_now_interrupt_short" : "session.steer.send_now")));
+        }, icon(retry ? "refresh" : "send", "sm"), t(retry || (interrupt ? "session.steer.send_now_interrupt_short" : "session.steer.send_now"))));
       }
       actions.push(h("button", {
         class: "sw-chip-x", type: "button", title: t(editable ? "session.steer.remove" : "session.steer.remove_record"),
@@ -2470,7 +2490,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       launch: S.sessionLaunch, capabilities: S.session?.project_capabilities || null }, withT);
     const signature = [
       session.id, session.status, mode.mode, block?.code || "", presetsLoaded, presetsError, presetsLoading,
-      (session.steer_queue || []).map((item) => `${item.id}:${item.status}:${String(item.text || "").slice(0, 16)}`).join(","),
+      (session.steer_queue || []).map((item) => `${item.id}:${item.status}:${item.confirm || ""}:${item.uptake || ""}:${String(item.text || "").slice(0, 16)}`).join(","),
       (session.approvals?.items || []).map((item) => `${item.id}:${item.status}`).join(","),
       contextItemsFor(session).map((item) => item.id).join(","),
       (sessionImages.get(session.id) || []).map((item) => item.id).join(","),
@@ -2634,6 +2654,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       accessSelect,
       h("span", { class: "spacer" }),
       usageBadge(),
+      throughputBadge(),
       active
         ? h("button", { class: "btn sm danger sw-composer-stop", type: "button", onclick: stopSession },
           icon("x", "sm"), t("tasks.stop"))
@@ -2715,8 +2736,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           ctx.toast(t(data.mode === "interrupt" ? "session.toast.sent_now_interrupt" : "session.toast.sent_now"), "ok");
         } else if (mode.mode === "steer" && !nextTurnOverride) {
           const status = data.steer?.status;
-          ctx.toast(t(status === "delivered" ? "session.toast.steer_delivered"
-            : status === "queued" ? "session.toast.steer_queued" : "session.toast.steer_failed"), status === "failed" ? "err" : "ok");
+          ctx.toast(t(steerToastKey(data.steer)), status === "failed" ? "err" : "ok");
         } else {
           selectedConfigWorkerId = "";
           resetSessionChoices(session.id);
@@ -3517,11 +3537,9 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   }
 
   function usageSection() {
-    const usage = transcript?.usage;
-    if (!usage) {
-      return sideSection(t("session.section.token_usage"),
-        h("div", { class: "sw-side-empty" }, t("session.usage.loading")));
-    }
+    const usage = transcript?.usage, tp = currentThroughput();
+    if (!usage && !tp) return sideSection(t("session.section.token_usage"), h("div", { class: "sw-side-empty" }, t("session.usage.loading")));
+    if (!usage) return sideSection(t("session.section.token_usage"), h("div", { class: "sw-usage-detail" }, renderThroughputDetail(tp, { h, icon, t })));
     const totalAll = effectiveTotalTokens(usage);
     const confidence = usage.estimated
       ? t("session.usage.estimated_note")
@@ -3536,7 +3554,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           usage.reasoning_tokens ? fact(t("session.fact.reasoning"), t("session.usage.tokens", { n: formatTokens(usage.reasoning_tokens) }), "num") : null,
           usage.cache_read_input_tokens ? fact(t("session.fact.cached_input"), t("session.usage.tokens", { n: formatTokens(usage.cache_read_input_tokens) }), "num") : null,
           fact(t("session.fact.source"), t(usage.estimated ? "session.usage.estimated" : "session.usage.reported"))),
-        h("div", { class: "sw-usage-note" }, icon("info", "sm"), confidence)),
+        h("div", { class: "sw-usage-note" }, icon("info", "sm"), confidence),
+        renderThroughputDetail(tp, { h, icon, t })),
       h("span", { class: `sw-usage-pill ${usage.estimated ? "estimated" : "reported"}`.trim() },
         t("session.usage.badge", { prefix: usage.estimated ? "≈" : "", n: formatTokens(totalAll) })));
   }

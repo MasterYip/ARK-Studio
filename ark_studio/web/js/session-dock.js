@@ -25,6 +25,10 @@ import {
   updateAssistantProposal,
   isAssistantUnconfigured,
   assistantModelLabel,
+  assistantAvailableModels,
+  assistantSelectedModel,
+  assistantDefaultModel,
+  setSelectedModel,
 } from "./assistant-store.js";
 import { locateUiTarget } from "./ui-locator.js";
 import { shellActive, viewHost, showView } from "./workbench.js";
@@ -141,6 +145,7 @@ function mount(ctx) {
     onSubmit: () => submit(),
     onStop: () => stopStream(),
     onSteer: () => steer(),
+    onModelSelect: (m) => setSelectedModel(m, ctx),
     onModelClick: () => openAssistantSettings(),
     onError: (msg) => ctx.toast?.(msg, "err"),
   });
@@ -316,7 +321,12 @@ function mount(ctx) {
     const st = getAssistantState();
     composerUI.setBusy(st.busy);
     composerUI.setStopping(st.stopping);
-    composerUI.setModel(assistantModelLabel(st), { unconfigured: isAssistantUnconfigured(st) });
+    composerUI.setModel(assistantModelLabel(st), {
+      unconfigured: isAssistantUnconfigured(st),
+      models: assistantAvailableModels(st),
+      selectedModel: assistantSelectedModel(st),
+      defaultModel: assistantDefaultModel(st),
+    });
   }
 
   async function stopStream() {
@@ -407,6 +417,8 @@ function mount(ctx) {
         live.response.finish(change.message);
         live.el.classList.remove("streaming");
         live.el.querySelector(".chat-stream-badge")?.remove();
+        const metaB = live.el.querySelector(".chat-meta b");
+        if (metaB && change.message?.meta?.harness) metaB.textContent = change.message.meta.harness;
         live = null;
         visibleCount += 1;
       } else {

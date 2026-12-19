@@ -146,7 +146,7 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 					sessions.ContinueOptions{Resume: true, Actor: s.User})
 				return err
 			}
-			_, err := a.Sessions.SendInput(nil, s.ID, text, nil)
+			_, err := a.Sessions.SendInjection(nil, s.ID, text) // waits while a person's steer is pending (T-0733)
 			if err != nil && strings.Contains(err.Error(), "does not accept") {
 				return nil // a one-shot session: nothing to wake, move on
 			}

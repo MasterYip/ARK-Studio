@@ -21,6 +21,7 @@ const model = await load("session-sidebar-model.js");
 const streamModel = await load("session-stream-model.js");
 const activityModel = await load("session-activity-model.js");
 const sessionModel = await load("session-model.js");
+const steerModel = await load("session-steer-uptake.js");
 const workbench = await load("workbench-model.js");
 const fixture = JSON.parse(await readFile(new URL("./fixtures/claude_subagents_transcript.json", import.meta.url), "utf8"));
 
@@ -356,6 +357,7 @@ test("task badge on a tool row; blockKeyFor finds an item's block", () => {
   assert.equal(activityModel.taskBadge(items.find((item) => item.id === "toolu_C")).background, true);
   const blocks = sessionModel.threadBlocks(items);
   assert.match(activityModel.blockKeyFor(blocks, "toolu_D"), /^tools-/);
+  assert.match(activityModel.blockKeyFor(blocks, "n-2"), /^tools-/, "reasoning notices fold into an activity block");
   assert.equal(activityModel.blockKeyFor(blocks, "zz"), "");
 });
 
@@ -397,6 +399,27 @@ test("images: type, size and count limits; names; context payload", () => {
   assert.deepEqual(model.imageContext([{ id: "i", name: "a.png", data: "data:image/png;base64,AA", url: "blob:x" }]),
     [{ kind: "image_data", name: "a.png", data: "data:image/png;base64,AA" }]);
 });
+
+test("steer queue cache signatures include confirm/uptake and sidebar guards delivered items", async () => {
+  const uptake = await load("session-steer-uptake.js");
+  const pending = [{ id: "st_1", status: "delivered", confirm: "pending", uptake: "new_turn", text: "hi" }];
+  const confirmed = [{ id: "st_1", status: "delivered", confirm: "confirmed", uptake: "mid_turn", text: "hi" }];
+  assert.notEqual(uptake.steerQueueSignature(pending), uptake.steerQueueSignature(confirmed),
+    "signature must change when confirm or uptake settles");
+  assert.equal(uptake.steerCanAct(pending[0]), false, "delivered pending steer must not show Send Now");
+  assert.equal(uptake.steerCanAct({ status: "delivered", confirm: "not_confirmed" }), true, "not_confirmed steer offers Resend");
+  assert.equal(uptake.steerCanAct({ status: "queued" }), true);
+  assert.deepEqual(uptake.steerQueueHead(pending), { key: "session.steer.queue_title", n: 1 },
+    "delivered-only list must not claim messages will send after turn");
+  assert.deepEqual(uptake.steerQueueHead([{ status: "queued" }, ...pending]), { key: "session.steer.queue_waiting", n: 1 });
+  const sidebarSrc = await readFile(new URL("../../ark_studio/web/js/session-sidebar.js", import.meta.url), "utf8");
+  const workspaceSrc = await readFile(new URL("../../ark_studio/web/js/session-workspace.js", import.meta.url), "utf8");
+  assert.match(sidebarSrc, /steerQueueSignature\(session\?\.steer_queue\)/);
+  assert.match(sidebarSrc, /steerCanAct\(item\)/);
+  assert.match(sidebarSrc, /steerQueueHead\(queued\)/);
+  assert.match(workspaceSrc, /\$\{item\.id\}:\$\{item\.status\}:\$\{item\.confirm \|\| ""\}:\$\{item\.uptake \|\| ""\}:/);
+});
+
 
 test("sub-agent tabs per session: open, activate, close, remembered", () => {
   const store = memoryStore();
@@ -594,14 +617,15 @@ test("stored contexts: count matches the rows shown, sizes go to the listed sess
 });
 
 test("queued turns: delivered messages leave the card; failed ones stay for retry", () => {
-  const session = { steer_queue: [
+  const session = { platform: "claude", steer_queue: [
     { id: "st_1", text: "a", status: "delivered", channel: "stdin" },
     { id: "st_2", text: "b", status: "queued", channel: "next_turn" },
     { id: "st_3", text: "c", status: "failed", error: "stdin closed" },
+    { id: "st_4", text: "d", status: "delivered", confirm: "not_confirmed", channel: "stdin" },
   ] };
-  assert.deepEqual(sessionModel.pendingSteerItems(session).map((item) => item.id), ["st_2", "st_3"]);
-  assert.deepEqual(sessionModel.pendingSteerItems({ steer_queue: [{ id: "x", status: "delivered" }] }), [], "nothing pending: no card");
-  assert.deepEqual(sessionModel.pendingSteerItems({}), []);
+  assert.deepEqual(steerModel.pendingSteerItems(session).map((item) => item.id), ["st_2", "st_3", "st_4"]);
+  assert.deepEqual(steerModel.pendingSteerItems({ steer_queue: [{ id: "x", status: "delivered" }] }), [], "nothing pending: no card");
+  assert.deepEqual(steerModel.pendingSteerItems({}), []);
 });
 
 test("collapsible blocks of the Sessions view remember their state", () => {

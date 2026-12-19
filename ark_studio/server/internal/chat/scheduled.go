@@ -104,6 +104,60 @@ func touch(list []string, uid string) []string {
 	return append(list, uid)
 }
 
+// scheduledRunawaySteps is a hard circuit breaker used only when MaxSteps == 0
+// (unlimited) so a broken model loop cannot spin forever.
+const scheduledRunawaySteps = 200
+
+// Guardrails against unbounded context bloat in scheduled runs:
+//   - maxScheduledUnitBodyRunes bounds get_unit body text in scheduled tasks so
+//     reading 20-50 units does not stuff 350KB+ of markdown into a 128K window.
+//   - scheduledWrapUpContextChars / scheduledWrapUpMaxReads trigger WrapUpPrompt
+//     before context saturates when MaxSteps == 0 (unlimited).
+const (
+	maxScheduledUnitBodyRunes   = 1500
+	scheduledWrapUpContextChars = 100000
+	scheduledWrapUpMaxReads     = 24
+)
+
+func scheduledMessagesChars(messages []any) int {
+	total := 0
+	for _, m := range messages {
+		if o, ok := m.(*pyjson.Object); ok {
+			total += len(orEmpty(o.Value("content")))
+		}
+	}
+	return total
+}
+
+func clampScheduledUnitOutput(name string, out *pyjson.Object) *pyjson.Object {
+	if name != "get_unit" || out == nil {
+		return out
+	}
+	unit, ok := out.Value("unit").(*pyjson.Object)
+	if !ok || unit == nil {
+		return out
+	}
+	body := orEmpty(unit.Value("body"))
+	if r := []rune(body); len(r) > maxScheduledUnitBodyRunes {
+		unit.Set("body", string(r[:maxScheduledUnitBodyRunes])+"\n… [truncated for scheduled run]")
+		unit.Set("body_truncated", true)
+	}
+	return out
+}
+
+func appendAssistantMsg(messages []any, content string, calls any, rawMsg *pyjson.Object) []any {
+	msg := pyjson.NewObject("role", "assistant", "content", content)
+	if calls != nil {
+		msg.Set("tool_calls", calls)
+		if rawMsg != nil {
+			if rc := rawMsg.Value("reasoning_content"); pyjson.Truthy(rc) {
+				msg.Set("reasoning_content", rc)
+			}
+		}
+	}
+	return append(messages, msg)
+}
+
 // ScheduledRun runs one scheduled task.  A provider error ends it with the
 // error; a cap ends it with Stopped set and the work done so far.
 func (e *Env) ScheduledRun(req ScheduledRequest) (*ScheduledResult, error) {
@@ -111,11 +165,9 @@ func (e *Env) ScheduledRun(req ScheduledRequest) (*ScheduledResult, error) {
 	if config == nil || !pyjson.Truthy(config.Value("api_key")) {
 		return nil, ErrNoModel
 	}
-	if req.MaxSteps <= 0 {
-		req.MaxSteps = 8
-	}
-	if req.MaxWrites <= 0 {
-		req.MaxWrites = 20
+	stepLimit := req.MaxSteps
+	if stepLimit <= 0 {
+		stepLimit = scheduledRunawaySteps
 	}
 	if req.MaxOutput > 0 {
 		config = config.Copy()
@@ -150,6 +202,8 @@ func (e *Env) ScheduledRun(req ScheduledRequest) (*ScheduledResult, error) {
 	refs, known := 0, map[string]bool{}
 	writes := 0
 	wrappedUp := false
+	lengthRetries := 0
+	lastContent := ""
 	finish := func(message string) *ScheduledResult {
 		res.Message = message
 		res.Transcript = messages
@@ -160,30 +214,38 @@ func (e *Env) ScheduledRun(req ScheduledRequest) (*ScheduledResult, error) {
 			req.MinProposals > 0 && len(res.Proposals) < req.MinProposals
 	}
 	for {
-		nearSteps := res.Steps >= req.MaxSteps-1
+		wrapAt := stepLimit - 1
+		if stepLimit >= 3 {
+			wrapAt = stepLimit - 2
+		}
+		nearSteps := res.Steps >= wrapAt
 		overTokens := req.MaxTokens > 0 && res.Tokens >= req.MaxTokens
 		nearTokens := req.MaxTokens > 0 && res.Tokens >= req.MaxTokens*75/100
+		nearContext := req.MaxSteps <= 0 && (res.Reads >= scheduledWrapUpMaxReads || scheduledMessagesChars(messages) >= scheduledWrapUpContextChars)
 
 		var roundTools []any
-		if (nearSteps || overTokens || nearTokens) && needWrapUp() {
+		if (nearSteps || overTokens || nearTokens || nearContext) && needWrapUp() {
 			wrappedUp = true
 			roundTools = writeOnlyTools
 			messages = append(messages, pyjson.NewObject("role", "user", "content", req.WrapUpPrompt))
 		} else {
-			if res.Steps >= req.MaxSteps {
+			if res.Steps >= stepLimit {
+				if wrappedUp && len(res.Proposals) >= req.MinProposals {
+					return finish(lastContent), nil
+				}
 				res.Stopped = "steps"
-				return finish("Stopped at the step limit (" + strconv.Itoa(req.MaxSteps) + " model calls)."), nil
+				return finish("Stopped at the step limit (" + strconv.Itoa(stepLimit) + " model calls)."), nil
 			}
 			if overTokens {
 				res.Stopped = "tokens"
 				return finish("Stopped at the token limit (" + pyjson.Str(req.MaxTokens) + ")."), nil
 			}
 			roundTools = tools
-			if res.Steps == req.MaxSteps-1 {
+			if res.Steps == stepLimit-1 {
 				roundTools = nil // the last call must answer
 			}
 		}
-		message, tokens, err := deepseekChatUsage(e.Ctx, messages, roundTools, config)
+		message, tokens, finishReason, err := deepseekChatFull(e.Ctx, messages, roundTools, config)
 		res.Steps++
 		res.Tokens += tokens
 		if err != nil {
@@ -216,14 +278,21 @@ func (e *Env) ScheduledRun(req ScheduledRequest) (*ScheduledResult, error) {
 				continue
 			}
 		}
+		// A reasoning model hitting finish_reason=length before emitting any
+		// content or tool call must not silently pass as a clean finish.
+		if len(calls) == 0 && content == "" && finishReason == "length" && roundTools != nil && lengthRetries < 1 && res.Steps < stepLimit {
+			lengthRetries++
+			messages = append(messages, pyjson.NewObject("role", "user", "content",
+				"Your previous reply hit the output length limit before emitting a tool call or summary. Keep reasoning concise and call the required tool directly now."))
+			continue
+		}
 		if len(calls) == 0 || roundTools == nil {
 			messages = append(messages, pyjson.NewObject("role", "assistant", "content", content))
-			if len(calls) == 0 && needWrapUp() && res.Steps < req.MaxSteps {
+			if len(calls) == 0 && needWrapUp() && res.Steps < stepLimit {
 				wrappedUp = true
 				messages = append(messages, pyjson.NewObject("role", "user", "content", req.WrapUpPrompt))
-				// Execute one forced write-only round via the next loop iteration.
-				// Use writeOnlyTools by jumping directly to that turn.
-				wMsg, wTok, wErr := deepseekChatUsage(e.Ctx, messages, writeOnlyTools, config)
+				// Execute one forced write-only round via writeOnlyTools.
+				wMsg, wTok, wFinish, wErr := deepseekChatFull(e.Ctx, messages, writeOnlyTools, config)
 				res.Steps++
 				res.Tokens += wTok
 				if wErr != nil {
@@ -242,7 +311,7 @@ func (e *Env) ScheduledRun(req ScheduledRequest) (*ScheduledResult, error) {
 					wContent = stripDSML(wContent)
 					wCalls, _ = dropCutCalls(wCalls)
 					if len(wCalls) > 0 {
-						messages = append(messages, pyjson.NewObject("role", "assistant", "content", wContent, "tool_calls", wCalls))
+						messages = appendAssistantMsg(messages, wContent, wCalls, wm)
 						for _, call := range wCalls {
 							co, _ := call.(*pyjson.Object)
 							if co == nil {
@@ -274,20 +343,46 @@ func (e *Env) ScheduledRun(req ScheduledRequest) (*ScheduledResult, error) {
 							}
 							messages = append(messages, toolMessage(id, answer))
 						}
+						if wContent == "" {
+							wContent = content
+						}
+						if len(res.Proposals) < req.MinProposals && res.Steps < stepLimit {
+							lastContent = wContent
+							continue
+						}
 						return finish(wContent), nil
 					}
 					if wContent != "" {
+						messages = append(messages, pyjson.NewObject("role", "assistant", "content", wContent))
 						content = wContent
+					} else if wFinish == "length" {
+						res.Stopped = "output_limit"
+						return finish("Model reached the output token limit before submitting a proposal."), nil
 					}
 				}
 			}
+			if len(res.Proposals) == 0 && req.Suggest && req.MinProposals > 0 {
+				if finishReason == "length" && content == "" {
+					res.Stopped = "output_limit"
+					return finish("Model reached the output token limit before submitting a proposal."), nil
+				}
+				if roundTools == nil {
+					res.Stopped = "steps"
+				} else if content == "" {
+					res.Stopped = "empty"
+					return finish("Model finished with an empty reply and no proposals."), nil
+				}
+			}
 			return finish(content), nil
+		}
+		if content != "" {
+			lastContent = content
 		}
 		var stored any = calls
 		if pyjson.Truthy(callsV) && cut == 0 {
 			stored = callsV
 		}
-		messages = append(messages, pyjson.NewObject("role", "assistant", "content", content, "tool_calls", stored))
+		messages = appendAssistantMsg(messages, content, stored, m)
 		for _, call := range calls {
 			co, _ := call.(*pyjson.Object)
 			if co == nil {
@@ -364,7 +459,7 @@ func (e *Env) scheduledTool(req ScheduledRequest, res *ScheduledResult, extra ma
 	case scheduledReadTools[name]:
 		res.Reads++
 		out, _, err := e.executeTool(name, args)
-		return out, err
+		return clampScheduledUnitOutput(name, out), err
 	case isExtra && !t.Write:
 		res.Reads++
 		out, err := t.Run(args)
@@ -377,7 +472,7 @@ func (e *Env) scheduledTool(req ScheduledRequest, res *ScheduledResult, extra ma
 		return out, nil
 	case !isWrite:
 		return pyjson.NewObject("error", "Unknown tool: "+name), nil
-	case *writes >= req.MaxWrites:
+	case req.MaxWrites > 0 && *writes >= req.MaxWrites:
 		return pyjson.NewObject("error", "the write limit of this task ("+strconv.Itoa(req.MaxWrites)+") is reached; summarise and stop"), nil
 	}
 	var checked *pyjson.Object

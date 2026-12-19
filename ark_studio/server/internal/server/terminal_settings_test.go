@@ -21,6 +21,7 @@ func setTerminals(t *testing.T, app *App, body map[string]any) map[string]any {
 // Terminals are off until an admin turns them on: the list says so, and
 // nothing starts through either terminal API.
 func TestTerminalsOffByDefault(t *testing.T) {
+	t.Parallel()
 	app, team := adminApp(t)
 	setIsolation(t, app, map[string]any{"enforced": false})
 	owner := as(app, "owner", team)
@@ -51,6 +52,7 @@ func TestTerminalsOffByDefault(t *testing.T) {
 // Only organization admins change the switch; never a member, an agent token
 // or a paired device. Changes are audited.
 func TestTerminalSettingsAccess(t *testing.T) {
+	t.Parallel()
 	app, team := adminApp(t)
 	for name, h := range map[string]map[string]string{
 		"project admin": as(app, "ana", team),
@@ -107,6 +109,7 @@ func TestTerminalNeverRoot(t *testing.T) {
 
 // Turning terminals off hangs up the open ones.
 func TestTerminalsOffHangsUp(t *testing.T) {
+	t.Parallel()
 	shellsSupported(t)
 	app, team := adminApp(t)
 	setIsolation(t, app, map[string]any{"enforced": false})

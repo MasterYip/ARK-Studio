@@ -35,8 +35,8 @@ func TestCatalogIsWellFormed(t *testing.T) {
 		if r.Kind == "required" && r.Scope != "ark" {
 			t.Fatalf("%s: required rules belong to ARK", r.ID)
 		}
-		if r.Kind == "preference" && r.Scope != "project" && r.Scope != "personal" && r.Scope != "both" {
-			t.Fatalf("%s: scope %q", r.ID, r.Scope)
+		if r.Kind == "preference" && r.Scope != "both" {
+			t.Fatalf("%s: preference rules must use unified scope \"both\", got %q", r.ID, r.Scope)
 		}
 		if r.Title.EN == "" || r.Title.ZH == "" {
 			t.Fatalf("%s: title in both languages", r.ID)
@@ -106,8 +106,9 @@ func TestDefaultsCompose(t *testing.T) {
 		"P5. One delivery, one review",
 		"P6. Parallelize independent work",
 		"P7. Periodic task-space Git sync",
+		"P8. Plain-language acceptance summaries",
 		"SELF-CHECK before every reply to me",
-		"P1-P7?",
+		"P1-P8?",
 	} {
 		if !strings.Contains(en, want) {
 			t.Fatalf("missing %q in\n%s", want, en)
@@ -167,7 +168,7 @@ func TestPreferencesChangeTextAndVersion(t *testing.T) {
 		"task-folder":      {Params: map[string]string{"folder_pattern": "YYYYMMDD_<PREFIX>-<NAME>-<serial>"}},
 		"no-kill-by-name":  {Enabled: on(true)},
 		"evidence-command": {Enabled: on(true)},
-		// A personal rule set on the project is ignored: each rule reads only its own scope.
+		// Project sets baseline true; personal overrides to false on top.
 		"plan-approval": {Enabled: on(true)},
 	}}
 	got := c.Compose(project, personal)
@@ -189,6 +190,16 @@ func TestPreferencesChangeTextAndVersion(t *testing.T) {
 			t.Fatalf("missing %q in\n%s", want, en)
 		}
 	}
+	byID := map[string]Effective{}
+	for _, x := range got.Rules {
+		byID[x.ID] = x
+	}
+	if byID["plan-approval"].Source != "personal" {
+		t.Fatalf("plan-approval source: want personal, got %q", byID["plan-approval"].Source)
+	}
+	if byID["no-kill-by-name"].Source != "project" || byID["task-folder"].Source != "project" {
+		t.Fatalf("project-only overrides should report project source: %+v %+v", byID["no-kill-by-name"], byID["task-folder"])
+	}
 	zh := strings.Join(got.Lines.ZH, "\n")
 	if !strings.Contains(zh, "Promo copy has no full stops.") {
 		t.Fatal("custom rule without Chinese text falls back to English")
@@ -202,8 +213,9 @@ func TestValidate(t *testing.T) {
 		s     Settings
 	}{
 		{"personal", Settings{Rules: map[string]RuleSetting{"progress-body": {Enabled: on(false)}}}},
+		{"project", Settings{Rules: map[string]RuleSetting{"progress-body": {Enabled: on(false)}}}},
 		{"personal", Settings{Rules: map[string]RuleSetting{"nope": {}}}},
-		{"project", Settings{Rules: map[string]RuleSetting{"plan-approval": {Enabled: on(false)}}}},
+		{"org", Settings{Rules: map[string]RuleSetting{"plan-approval": {Enabled: on(false)}}}},
 		{"personal", Settings{Rules: map[string]RuleSetting{"language": {Params: map[string]string{"records_language": "fr"}}}}},
 		{"project", Settings{Rules: map[string]RuleSetting{"task-folder": {Params: map[string]string{"folder_pattern": "a\nb"}}}}},
 		{"personal", Settings{Custom: []Custom{{ID: "Bad Id", Text: Text{EN: "x"}}}}},
@@ -214,8 +226,23 @@ func TestValidate(t *testing.T) {
 			t.Fatalf("case %d accepted", i)
 		}
 	}
+	// Every preference rule is valid in both project and personal scopes (D-0683).
+	allPrefs := Settings{Rules: map[string]RuleSetting{}}
+	for _, r := range c.Rules {
+		if r.Kind == "preference" {
+			allPrefs.Rules[r.ID] = RuleSetting{Enabled: on(!r.Default)}
+		}
+	}
+	for _, scope := range []string{"project", "personal"} {
+		if err := c.Validate(scope, allPrefs); err != nil {
+			t.Fatalf("%s rejected unified preference rules: %v", scope, err)
+		}
+	}
 	ok := Settings{Rules: map[string]RuleSetting{"plan-approval": {Enabled: on(false)}}, Custom: []Custom{{ID: "x-1", Text: Text{ZH: "规则"}}}}
 	if err := c.Validate("personal", ok); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate("project", ok); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -249,31 +276,26 @@ func TestGitPushRule(t *testing.T) {
 	if strings.Contains(strings.Join(base.Lines.EN, "\n"), "push the branch") {
 		t.Fatal("git-push is on by default")
 	}
-	// The person turns it on for every repository; the project narrows it.
-	personal := Settings{Rules: map[string]RuleSetting{"git-push": {Enabled: on(true)}}}
-	got := c.Compose(Settings{}, personal)
-	en := strings.Join(got.Lines.EN, "\n")
-	for _, want := range []string{"push the branch to its remote (origin,", "every git repository you commit to", "standing approval",
-		"your work branches only, never the default branch", "Never force-push"} {
-		if !strings.Contains(en, want) {
-			t.Fatalf("missing %q in\n%s", want, en)
-		}
-	}
-	if got.Version == base.Version {
-		t.Fatal("version unchanged")
-	}
-	project := Settings{Rules: map[string]RuleSetting{"git-push": {Params: map[string]string{
-		"git_repos": "ark-studio, agent-team-tasks", "git_branches": "both", "git_remote": "MasterYip/ARK-Studio-Dev"}}}}
-	got = c.Compose(project, personal)
+	// Project enables git-push with narrowed repos/branches/remote as the baseline.
+	project := Settings{Rules: map[string]RuleSetting{"git-push": {
+		Enabled: on(true),
+		Params: map[string]string{
+			"git_repos": "ark-studio, agent-team-tasks", "git_branches": "both", "git_remote": "MasterYip/ARK-Studio-Dev",
+		},
+	}}}
+	got := c.Compose(project, Settings{})
 	en, zh := strings.Join(got.Lines.EN, "\n"), strings.Join(got.Lines.ZH, "\n")
 	for _, want := range []string{"(MasterYip/ARK-Studio-Dev,", "the repositories ark-studio, agent-team-tasks",
-		"your work branches and the default branch"} {
+		"your work branches and the default branch", "standing approval", "Never force-push"} {
 		if !strings.Contains(en, want) {
 			t.Fatalf("missing %q in\n%s", want, en)
 		}
 	}
 	if !strings.Contains(zh, "仓库 ark-studio、agent-team-tasks；工作分支和默认分支") {
 		t.Fatalf("zh rendering:\n%s", zh)
+	}
+	if got.Version == base.Version {
+		t.Fatal("version unchanged")
 	}
 	var e Effective
 	for _, x := range got.Rules {
@@ -282,12 +304,34 @@ func TestGitPushRule(t *testing.T) {
 		}
 	}
 	if !e.Enabled || e.Source != "project" {
-		t.Fatalf("project should override personal: %+v", e)
+		t.Fatalf("project baseline should apply when personal is unset: %+v", e)
 	}
-	// The project switching it off wins over the person.
-	off := Settings{Rules: map[string]RuleSetting{"git-push": {Enabled: on(false)}}}
-	if strings.Contains(strings.Join(c.Compose(off, personal).Lines.EN, "\n"), "push the branch") {
-		t.Fatal("project off should win")
+	// Personal overrides remote on top of project's enabled/repos/branches baseline.
+	personalRemote := Settings{Rules: map[string]RuleSetting{"git-push": {Params: map[string]string{"git_remote": "my-fork"}}}}
+	got = c.Compose(project, personalRemote)
+	en = strings.Join(got.Lines.EN, "\n")
+	if !strings.Contains(en, "(my-fork,") || !strings.Contains(en, "the repositories ark-studio, agent-team-tasks") {
+		t.Fatalf("personal param override on project base failed:\n%s", en)
+	}
+	for _, x := range got.Rules {
+		if x.ID == "git-push" {
+			e = x
+		}
+	}
+	if !e.Enabled || e.Source != "personal" {
+		t.Fatalf("personal should override project: %+v", e)
+	}
+	// Personal switching it off overrides the project's enabled=true baseline.
+	personalOff := Settings{Rules: map[string]RuleSetting{"git-push": {Enabled: on(false)}}}
+	if strings.Contains(strings.Join(c.Compose(project, personalOff).Lines.EN, "\n"), "push the branch") {
+		t.Fatal("personal off should override project on")
+	}
+	// Personal turning it on overrides project off.
+	projectOff := Settings{Rules: map[string]RuleSetting{"git-push": {Enabled: on(false)}}}
+	personalOn := Settings{Rules: map[string]RuleSetting{"git-push": {Enabled: on(true)}}}
+	got = c.Compose(projectOff, personalOn)
+	if !strings.Contains(strings.Join(got.Lines.EN, "\n"), "every git repository you commit to") {
+		t.Fatal("personal on should override project off")
 	}
 	// "all" among named repositories means all.
 	all := Settings{Rules: map[string]RuleSetting{"git-push": {Enabled: on(true), Params: map[string]string{"git_repos": "ark-studio,all"}}}}
@@ -327,31 +371,46 @@ func TestTaskspaceGitSyncRule(t *testing.T) {
 	if !strings.Contains(zh, "已满 3 天") || !strings.Contains(zh, "不足 3 天") {
 		t.Fatalf("default ZH missing 3-day wording:\n%s", zh)
 	}
-	var e Effective
-	for _, x := range base.Rules {
-		if x.ID == "taskspace-git-sync" {
-			e = x
+	findRule := func(comp Composed, id string) Effective {
+		for _, x := range comp.Rules {
+			if x.ID == id {
+				return x
+			}
 		}
+		t.Fatalf("rule %s not found", id)
+		return Effective{}
 	}
+	e := findRule(base, "taskspace-git-sync")
 	if !e.Enabled || e.Source != "default" || e.Params["sync_days"] != "3" {
 		t.Fatalf("unexpected default effective rule: %+v", e)
 	}
-	// Personal changes interval to 5 days; project overrides to 7 days.
-	personal := Settings{Rules: map[string]RuleSetting{"taskspace-git-sync": {Params: map[string]string{"sync_days": "5"}}}}
+	// Project sets interval to 7 days; inherited when personal is unset.
 	project := Settings{Rules: map[string]RuleSetting{"taskspace-git-sync": {Params: map[string]string{"sync_days": "7"}}}}
+	gotProj := c.Compose(project, Settings{})
+	if !strings.Contains(strings.Join(gotProj.Lines.EN, "\n"), "at least 7 days have passed") {
+		t.Fatalf("project baseline failed:\n%s", strings.Join(gotProj.Lines.EN, "\n"))
+	}
+	if e = findRule(gotProj, "taskspace-git-sync"); e.Source != "project" || e.Params["sync_days"] != "7" {
+		t.Fatalf("expected project source: %+v", e)
+	}
+	// Personal overrides project's 7 days with 5 days (default -> project -> personal).
+	personal := Settings{Rules: map[string]RuleSetting{"taskspace-git-sync": {Params: map[string]string{"sync_days": "5"}}}}
 	got := c.Compose(project, personal)
-	if got.Version == base.Version {
-		t.Fatal("version did not change on interval override")
+	if got.Version == base.Version || got.Version == gotProj.Version {
+		t.Fatal("version did not change on personal interval override")
 	}
-	if !strings.Contains(strings.Join(got.Lines.EN, "\n"), "at least 7 days have passed") {
-		t.Fatalf("project interval override failed:\n%s", strings.Join(got.Lines.EN, "\n"))
+	if !strings.Contains(strings.Join(got.Lines.EN, "\n"), "at least 5 days have passed") {
+		t.Fatalf("personal interval override failed:\n%s", strings.Join(got.Lines.EN, "\n"))
 	}
-	if !strings.Contains(strings.Join(got.Lines.ZH, "\n"), "已满 7 天") {
-		t.Fatalf("project ZH interval override failed:\n%s", strings.Join(got.Lines.ZH, "\n"))
+	if !strings.Contains(strings.Join(got.Lines.ZH, "\n"), "已满 5 天") {
+		t.Fatalf("personal ZH interval override failed:\n%s", strings.Join(got.Lines.ZH, "\n"))
 	}
-	// Turning it off switches to explicit off_text.
-	off := Settings{Rules: map[string]RuleSetting{"taskspace-git-sync": {Enabled: on(false)}}}
-	gotOff := c.Compose(off, personal)
+	if e = findRule(got, "taskspace-git-sync"); e.Source != "personal" || e.Params["sync_days"] != "5" {
+		t.Fatalf("expected personal source: %+v", e)
+	}
+	// Project turns it off (personal unset) -> explicit off_text with source "project" (not "both").
+	projOff := Settings{Rules: map[string]RuleSetting{"taskspace-git-sync": {Enabled: on(false)}}}
+	gotOff := c.Compose(projOff, Settings{})
 	enOff := strings.Join(gotOff.Lines.EN, "\n")
 	zhOff := strings.Join(gotOff.Lines.ZH, "\n")
 	if !strings.Contains(enOff, "Do not commit or push task-space Git repositories on a periodic schedule") {
@@ -359,6 +418,26 @@ func TestTaskspaceGitSyncRule(t *testing.T) {
 	}
 	if !strings.Contains(zhOff, "不要按定期策略自动提交或推送任务空间 Git 仓库") {
 		t.Fatalf("expected off_text in ZH:\n%s", zhOff)
+	}
+	if e = findRule(gotOff, "taskspace-git-sync"); e.Source != "project" {
+		t.Fatalf("project off_text should report source=project, got %+v", e)
+	}
+	// Project turns it off, personal only sets sync_days (enabled omitted) -> stays off with source "project".
+	gotOffWithPersParam := c.Compose(projOff, personal)
+	if e = findRule(gotOffWithPersParam, "taskspace-git-sync"); e.Source != "project" || !strings.Contains(e.Text.EN, "Do not commit or push") {
+		t.Fatalf("project off with personal param only should keep project off source: %+v", e)
+	}
+	// Personal turns it off over project on -> off_text with source "personal".
+	persOff := Settings{Rules: map[string]RuleSetting{"taskspace-git-sync": {Enabled: on(false)}}}
+	gotPersOff := c.Compose(project, persOff)
+	if e = findRule(gotPersOff, "taskspace-git-sync"); e.Source != "personal" || !strings.Contains(e.Text.EN, "Do not commit or push") {
+		t.Fatalf("personal off_text should report source=personal, got %+v", e)
+	}
+	// Personal re-enables over project off -> on-text with source "personal".
+	persOn := Settings{Rules: map[string]RuleSetting{"taskspace-git-sync": {Enabled: on(true), Params: map[string]string{"sync_days": "2"}}}}
+	gotPersOn := c.Compose(projOff, persOn)
+	if e = findRule(gotPersOn, "taskspace-git-sync"); e.Source != "personal" || !strings.Contains(e.Text.EN, "at least 2 days") {
+		t.Fatalf("personal re-enable should override project off: %+v", e)
 	}
 	// Both scopes accept valid settings and reject invalid params.
 	for _, scope := range []string{"project", "personal"} {
@@ -370,5 +449,121 @@ func TestTaskspaceGitSyncRule(t *testing.T) {
 		if err := c.Validate("project", Settings{Rules: map[string]RuleSetting{"taskspace-git-sync": {Params: bad}}}); err == nil {
 			t.Fatalf("accepted %v", bad)
 		}
+	}
+}
+
+func TestPlainAcceptanceSummaryRule(t *testing.T) {
+	c := mustCatalog(t)
+	base := c.Compose(Settings{}, Settings{})
+	en := strings.Join(base.Lines.EN, "\n")
+	zh := strings.Join(base.Lines.ZH, "\n")
+	for _, want := range []string{
+		"P8. Plain-language acceptance summaries:",
+		"plain-language summary",
+		"straightforward, everyday wording",
+		"self-invented abbreviations",
+		"spell out its full name",
+	} {
+		if !strings.Contains(en, want) {
+			t.Fatalf("default EN missing %q in\n%s", want, en)
+		}
+	}
+	for _, want := range []string{
+		"P8. 验收时使用白话总结与朴实标题：",
+		"白话总结",
+		"朴实自然的日常文字",
+		"减少自行编造的缩写",
+		"括号写出全称",
+	} {
+		if !strings.Contains(zh, want) {
+			t.Fatalf("default ZH missing %q in\n%s", want, zh)
+		}
+	}
+	findRule := func(comp Composed) Effective {
+		for _, x := range comp.Rules {
+			if x.ID == "plain-acceptance-summary" {
+				return x
+			}
+		}
+		t.Fatal("plain-acceptance-summary not found")
+		return Effective{}
+	}
+	e := findRule(base)
+	if !e.Enabled || e.Source != "default" || e.Scope != "both" || e.Marker != "P8" {
+		t.Fatalf("unexpected default effective rule: %+v", e)
+	}
+	// Turning it off at project scope switches to explicit off_text with source=project and changes version.
+	off := Settings{Rules: map[string]RuleSetting{"plain-acceptance-summary": {Enabled: on(false)}}}
+	gotOff := c.Compose(off, Settings{})
+	if gotOff.Version == base.Version {
+		t.Fatal("version did not change when disabling plain-acceptance-summary")
+	}
+	enOff := strings.Join(gotOff.Lines.EN, "\n")
+	zhOff := strings.Join(gotOff.Lines.ZH, "\n")
+	if !strings.Contains(enOff, "concise technical wording and domain abbreviations are fine") {
+		t.Fatalf("expected off_text in EN:\n%s", enOff)
+	}
+	if !strings.Contains(zhOff, "简洁的技术表述和领域缩写") {
+		t.Fatalf("expected off_text in ZH:\n%s", zhOff)
+	}
+	if e = findRule(gotOff); e.Source != "project" {
+		t.Fatalf("project off source: want project, got %q", e.Source)
+	}
+	// Personal can override project's off back to on, or turn off the default on.
+	onSetting := Settings{Rules: map[string]RuleSetting{"plain-acceptance-summary": {Enabled: on(true)}}}
+	gotPersOn := c.Compose(off, onSetting)
+	if e = findRule(gotPersOn); e.Source != "personal" || !strings.Contains(e.Text.EN, "Plain-language acceptance summaries:") {
+		t.Fatalf("personal re-enable over project off failed: %+v", e)
+	}
+	gotPersOff := c.Compose(Settings{}, off)
+	if e = findRule(gotPersOff); e.Source != "personal" || !strings.Contains(e.Text.EN, "concise technical wording") {
+		t.Fatalf("personal off over default failed: %+v", e)
+	}
+	// Unified scope: accepted in both project and personal scopes (D-0683).
+	for _, scope := range []string{"project", "personal"} {
+		if err := c.Validate(scope, off); err != nil {
+			t.Fatalf("%s scope rejected valid setting: %v", scope, err)
+		}
+	}
+}
+
+func TestUnifiedInheritanceOrderAndOffTextDefaultSource(t *testing.T) {
+	// Synthetic catalog to also verify default-off rule with off_text keeps source="default".
+	cat := &Catalog{
+		Version: 1,
+		Header:  Text{EN: "H {{version}}", ZH: "头 {{version}}"},
+		Footer:  Text{EN: "F", ZH: "尾"},
+		Rules: []Rule{
+			{
+				ID:      "opt-off-default",
+				Kind:    "preference",
+				Scope:   "both",
+				Order:   10,
+				Default: false,
+				Title:   Text{EN: "Opt", ZH: "选项"},
+				Text:    Text{EN: "ON", ZH: "开"},
+				OffText: &Text{EN: "OFF", ZH: "关"},
+			},
+		},
+	}
+	gotDefault := cat.Compose(Settings{}, Settings{})
+	if gotDefault.Rules[0].Source != "default" || gotDefault.Rules[0].Text.EN != "OFF" {
+		t.Fatalf("default-off off_text should keep source=default: %+v", gotDefault.Rules[0])
+	}
+	projOn := Settings{Rules: map[string]RuleSetting{"opt-off-default": {Enabled: on(true)}}}
+	gotProj := cat.Compose(projOn, Settings{})
+	if gotProj.Rules[0].Source != "project" || gotProj.Rules[0].Text.EN != "ON" {
+		t.Fatalf("project override failed: %+v", gotProj.Rules[0])
+	}
+	persOff := Settings{Rules: map[string]RuleSetting{"opt-off-default": {Enabled: on(false)}}}
+	gotPers := cat.Compose(projOn, persOff)
+	if gotPers.Rules[0].Source != "personal" || gotPers.Rules[0].Text.EN != "OFF" {
+		t.Fatalf("personal override off failed: %+v", gotPers.Rules[0])
+	}
+	// Empty RuleSetting in personal does not clobber project source.
+	emptyPers := Settings{Rules: map[string]RuleSetting{"opt-off-default": {}}}
+	gotEmpty := cat.Compose(projOn, emptyPers)
+	if gotEmpty.Rules[0].Source != "project" || gotEmpty.Rules[0].Text.EN != "ON" {
+		t.Fatalf("empty personal entry should not override project source: %+v", gotEmpty.Rules[0])
 	}
 }

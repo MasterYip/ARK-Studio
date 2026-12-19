@@ -182,11 +182,10 @@ func (c *reqCtx) taskSpaceDecision(p *project.Project, env *setup.Env, v *setup.
 	}
 	var lines []string
 	lines = append(lines, taskText(lang,
-		fmt.Sprintf("This device (%s, `%s`) has no task space in the ARK setup. The agent does not choose a folder itself: "+
-			"pick one and ARK saves it in your setup for this device, then the agent continues. Task folders, intermediate "+
-			"files, downloads and artifacts of this project go only under it.", label, v.HostID),
-		fmt.Sprintf("本设备（%s，`%s`）在 ARK 配置中还没有任务空间。智能体不会自己选文件夹：请选一个，ARK 会把它保存到你在本设备上的配置中，"+
-			"然后智能体继续。本项目的任务文件夹、中间文件、下载和产物都只放在它下面。", label, v.HostID)), "", taskText(lang, "## Options", "## 选项"))
+		fmt.Sprintf("This device (%s, `%s`) has no **task space** configured yet. A task space holds per-task files (notes, scripts, reports, logs, downloads) **separate from your code repository**. Pick a permanent folder with free space and ARK will save it for this device before continuing; for versioned backup, a private Git repo from [`ark-taskspace-template`](https://github.com/MasterYip/ark-taskspace-template) is recommended.", label, v.HostID),
+		fmt.Sprintf("本设备（%s，`%s`）还没有配置**任务空间**。任务空间专门按任务存放笔记、脚本、报告、日志和下载产物，**和代码仓库分开**。请选一个空间充足、长期保留的目录，ARK 保存后智能体再继续；建议用私有 Git 仓维护备份（模板库 [`ark-taskspace-template`](https://github.com/MasterYip/ark-taskspace-template)）。", label, v.HostID)),
+		"", taskText(lang, "## Options", "## 选项"))
+	sameHost := env.SameHost(v.HostID, setup.MachineFingerprint())
 	for i, o := range options {
 		line := "- `" + o.Path + "`"
 		if o.Free != "" {
@@ -195,13 +194,20 @@ func (c *reqCtx) taskSpaceDecision(p *project.Project, env *setup.Env, v *setup.
 		if o.Note != "" {
 			line += " — " + o.Note
 		}
+		if sameHost && setup.IsLocalPath(o.Path) {
+			if _, err := os.Stat(o.Path + "/.git"); err == nil {
+				line += taskText(lang, " — existing Git task space", " — 已检测为 Git 任务空间")
+			} else if _, err := os.Stat(o.Path + "/.taskspace"); err == nil {
+				line += taskText(lang, " — task-space template detected", " — 已检测含模板骨架")
+			}
+		}
 		if i == rec {
 			line += taskText(lang, " (recommended)", "（推荐）")
 		}
 		lines = append(lines, line)
 	}
 	lines = append(lines, "", taskText(lang, "To use another folder, answer with its absolute path.",
-		"要用别的文件夹，直接回答它的绝对路径。"))
+		"要用其他文件夹，直接回复它的绝对路径即可。"))
 	if note := pytext.Strip(orStrV(body.Value("note"))); note != "" {
 		lines = append(lines, "", note)
 	}

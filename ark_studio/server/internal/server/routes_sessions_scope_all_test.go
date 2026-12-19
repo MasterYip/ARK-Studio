@@ -34,6 +34,7 @@ func sessionIDSet(t *testing.T, body map[string]any) map[string]map[string]any {
 }
 
 func TestAgentSessionsScopeAllAuthPermissionsAndIsolation(t *testing.T) {
+	t.Parallel()
 	app, projA := authDesktopApp(t)
 	setIsolation(t, app, map[string]any{"enforced": false})
 	ctx := context.Background()
@@ -219,6 +220,7 @@ func TestAgentSessionsScopeAllAuthPermissionsAndIsolation(t *testing.T) {
 }
 
 func TestAgentSessionsScopeAllLocalMode(t *testing.T) {
+	t.Parallel()
 	app, projA := localGPUApp(t)
 	projB := createNamedProject(t, app, nil, "Local Second")
 	projArchived := createNamedProject(t, app, nil, "Local Archived")

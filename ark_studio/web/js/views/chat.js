@@ -24,6 +24,10 @@ import {
   updateAssistantProposal,
   isAssistantUnconfigured,
   assistantModelLabel,
+  assistantAvailableModels,
+  assistantSelectedModel,
+  assistantDefaultModel,
+  setSelectedModel,
 } from "../assistant-store.js";
 
 // The harness label and note come from arkstudio/chat.py in English; show the
@@ -134,6 +138,7 @@ export function renderChat(host, ctx) {
     onSubmit: () => send(),
     onStop: () => stopStream(),
     onSteer: () => steer(),
+    onModelSelect: (m) => setSelectedModel(m, ctx),
     onModelClick: () => navigateSettings(ctx, "assistant"),
     onError: (msg) => ctx.toast?.(msg, "err"),
   });
@@ -254,7 +259,12 @@ export function renderChat(host, ctx) {
             onclick: () => navigateSettings(ctx, "assistant"),
           }, icon("key", "sm"), t("chat.configure_api_cta")))));
     }
-    composerUI.setModel(assistantModelLabel(st), { unconfigured });
+    composerUI.setModel(assistantModelLabel(st), {
+      unconfigured,
+      models: assistantAvailableModels(st),
+      selectedModel: assistantSelectedModel(st),
+      defaultModel: assistantDefaultModel(st),
+    });
   }
 
   function renderTools() {
@@ -423,6 +433,12 @@ export function renderChat(host, ctx) {
     const st = getAssistantState();
     composerUI.setBusy(st.busy);
     composerUI.setStopping(st.stopping);
+    composerUI.setModel(assistantModelLabel(st), {
+      unconfigured: isAssistantUnconfigured(st),
+      models: assistantAvailableModels(st),
+      selectedModel: assistantSelectedModel(st),
+      defaultModel: assistantDefaultModel(st),
+    });
   }
 
   async function stopStream() {
@@ -567,6 +583,8 @@ export function renderChat(host, ctx) {
         live.response.finish(change.message);
         live.el.classList.remove("streaming");
         live.el.querySelector(".chat-stream-badge")?.remove();
+        const metaB = live.el.querySelector(".chat-meta b");
+        if (metaB && change.message?.meta?.harness) metaB.textContent = change.message.meta.harness;
         live = null;
         visibleCount += 1;
       } else {

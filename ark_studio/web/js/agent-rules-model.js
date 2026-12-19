@@ -16,11 +16,10 @@ export function requiredRules(catalog) {
   return (catalog?.rules || []).filter((rule) => rule.kind === "required");
 }
 
-/** Preference rules a scope ("project" or "personal") sets; "both" rules
- * appear in each (the project's choice overrides the person's). */
-export function scopeRules(catalog, scope) {
-  return (catalog?.rules || []).filter((rule) => rule.kind === "preference"
-    && (rule.scope === scope || rule.scope === "both"));
+/** Preference rules (same complete set for both "project" and "personal" scopes;
+ * project provides the baseline and personal overrides on top). */
+export function scopeRules(catalog) {
+  return (catalog?.rules || []).filter((rule) => rule.kind === "preference");
 }
 
 /** The items of a multi param value ("a, b" -> ["a", "b"]). */
@@ -66,42 +65,78 @@ export function draftFrom(reply, scope) {
   };
 }
 
-export function ruleEnabled(draft, rule) {
-  const value = draft?.rules?.[rule.id]?.enabled;
-  return value === undefined ? Boolean(rule.default) : Boolean(value);
+/** Whether a settings layer explicitly sets a rule's toggle or any parameter. */
+export function hasRuleEntry(settings, rule) {
+  const entry = settings?.rules?.[rule.id];
+  if (!entry) return false;
+  if (entry.enabled !== undefined) return true;
+  return Boolean(entry.params && Object.keys(entry.params).length > 0);
 }
 
-export function ruleParam(draft, rule, param) {
+/** Which layer currently provides a rule's value in personal scope:
+ * "personal" (explicit override), "project" (inherited baseline), or "default". */
+export function ruleOrigin(draft, rule, base = null) {
+  if (hasRuleEntry(draft, rule)) return "personal";
+  if (hasRuleEntry(base, rule)) return "project";
+  return "default";
+}
+
+function baselineEnabled(rule, base) {
+  const inherited = base?.rules?.[rule.id]?.enabled;
+  return inherited === undefined ? Boolean(rule.default) : Boolean(inherited);
+}
+
+function baselineParam(rule, param, base) {
+  const inherited = base?.rules?.[rule.id]?.params?.[param.id];
+  return inherited === undefined ? param.default || "" : String(inherited);
+}
+
+export function ruleEnabled(draft, rule, base = null) {
+  const value = draft?.rules?.[rule.id]?.enabled;
+  return value === undefined ? baselineEnabled(rule, base) : Boolean(value);
+}
+
+export function ruleParam(draft, rule, param, base = null) {
   const value = draft?.rules?.[rule.id]?.params?.[param.id];
-  return value === undefined ? param.default || "" : String(value);
+  return value === undefined ? baselineParam(rule, param, base) : String(value);
 }
 
 function withRule(draft, id, change) {
   const rules = { ...(draft.rules || {}) };
-  rules[id] = change({ ...(rules[id] || {}) });
+  const next = change({ ...(rules[id] || {}) });
+  if (Object.keys(next).length) rules[id] = next;
+  else delete rules[id];
   return { ...draft, rules };
 }
 
-/** Switch a rule; going back to its default removes the stored choice. */
-export function setEnabled(draft, rule, enabled) {
+/** Switch a rule; going back to its baseline (project or default) removes the stored override. */
+export function setEnabled(draft, rule, enabled, base = null) {
   return withRule(draft, rule.id, (entry) => {
-    if (Boolean(enabled) === Boolean(rule.default)) delete entry.enabled;
+    if (Boolean(enabled) === baselineEnabled(rule, base)) delete entry.enabled;
     else entry.enabled = Boolean(enabled);
     return entry;
   });
 }
 
-/** Set a parameter; one line, trimmed; the default removes the stored value. */
-export function setParam(draft, rule, param, value) {
+/** Set a parameter; one line, trimmed; matching the baseline removes the stored override. */
+export function setParam(draft, rule, param, value, base = null) {
   const text = String(value ?? "").replace(/[\r\n]+/g, " ").trim();
+  const baseVal = baselineParam(rule, param, base);
   return withRule(draft, rule.id, (entry) => {
     const params = { ...(entry.params || {}) };
-    if (!text || text === param.default) delete params[param.id];
+    if (!text || text === baseVal) delete params[param.id];
     else params[param.id] = text;
     if (Object.keys(params).length) entry.params = params;
     else delete entry.params;
     return entry;
   });
+}
+
+/** Clear all stored overrides (toggle and parameters) for a rule so it inherits the baseline. */
+export function resetRule(draft, rule) {
+  const rules = { ...(draft.rules || {}) };
+  delete rules[rule.id];
+  return { ...draft, rules };
 }
 
 /** A new, empty custom rule with the next free id custom-<n>. */

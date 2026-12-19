@@ -61,8 +61,9 @@ async function load(file, extraGlobals = {}) {
     this.setExport("t", (key, vars) => (vars && Object.keys(vars).length ? `${key}${JSON.stringify(vars)}` : key));
   }, { context });
   const icons = new vm.SyntheticModule(["icon"], function () { this.setExport("icon", (name) => { const el = new El("svg"); el.className = `icon ${name}`; return el; }); }, { context });
+  const imeGuard = new vm.SourceTextModule(await readFile(web("js/ime-guard.js"), "utf8"), { context });
   const mod = new vm.SourceTextModule(await readFile(web(file), "utf8"), { context });
-  const modules = { "./dom.js": dom, "./i18n.js": i18n, "./icons.js": icons };
+  const modules = { "./dom.js": dom, "./i18n.js": i18n, "./icons.js": icons, "./ime-guard.js": imeGuard };
   await mod.link((specifier) => modules[specifier] || (() => { throw new Error(`unexpected import ${specifier}`); })());
   await mod.evaluate();
   return { ns: mod.namespace, store };
@@ -124,9 +125,10 @@ test("assistant composer: narrow-layout classes", async () => {
   const bar = find("ai-composer-bar")[0];
   assert.equal(bar.children.at(-1), ui.send, "send is the last item of the bar");
 
-  const css = (await readFile(web("css/app.css"), "utf8")).replace(/\s+/g, " ");
+  const css = await readFile(web("css/app.css"), "utf8");
   const rule = (selector) => {
-    const match = css.match(new RegExp(`(?:^|[}\\s])${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\{([^}]*)\\}`));
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = css.match(new RegExp(`(?:^|[}\\n])\\s*${escaped}\\{([^}]*)\\}`));
     return match ? match[1] : "";
   };
   assert.match(rule(".ai-composer"), /container-type:inline-size/);

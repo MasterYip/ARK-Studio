@@ -9,6 +9,7 @@ import {
   curveYAxisTicks, fmtTokens, formatBucketTimeRange, selectCurveHighlightPoints,
   sessionSeriesColor,
 } from "../home-widgets-model.js";
+import { tokenSeriesSessionId } from "../token-series-session.js";
 import { detectTouchCurve, openCurveWindowMenu, openDeckMenu, svgEl } from "./widget-shared.js";
 import { buildAgentItemMenuItems } from "./widget-menus.js";
 
@@ -258,7 +259,7 @@ export function attachCurveHover({
     clear(tooltip);
     tooltip.appendChild(h("div", { class: "hw-tip-head" },
       h("span", { class: "hw-tip-time" }, timeRange),
-      h("b", { class: "hw-tip-total" }, `${fmtTokens(bucketTotal)} tok`)));
+      h("b", { class: "hw-tip-total" }, `${fmtTokens(bucketTotal)} ${t("home.widget.unit_tok")}`)));
 
     if (seriesCurves.length > 1) {
       const maxRows = g.hgt < 100 ? 3 : 5;
@@ -397,6 +398,7 @@ export function buildCurveCanvas({
       let plot = { left: pad.left, right: pad.right, top: pad.top, bottom: hgt - pad.bottom, width: Math.max(1, w - pad.left - pad.right), height: Math.max(1, hgt - pad.top - pad.bottom) };
       for (let idx = 0; idx < series.length; idx++) {
         const s = series[idx];
+        const sid = tokenSeriesSessionId(s);
         const color = sessionSeriesColor(s.color_index ?? idx);
         const style = `--series-color:${color}`;
         const curve = buildCurvePath(s.buckets || [], pathOpts);
@@ -404,12 +406,12 @@ export function buildCurveCanvas({
         if (curve.plot) plot = curve.plot;
         const els = [];
         if (series.length === 1 && curve.area) {
-          const areaEl = svgEl("path", { class: "hw-curve-area is-session", d: curve.area, style, "data-session-id": s.id });
+          const areaEl = svgEl("path", { class: "hw-curve-area is-session", d: curve.area, style, "data-session-id": sid });
           targetSvg.appendChild(areaEl);
           els.push(areaEl);
         }
         if (curve.line) {
-          const lineEl = svgEl("path", { class: "hw-curve-line is-session", d: curve.line, style, "data-session-id": s.id });
+          const lineEl = svgEl("path", { class: "hw-curve-line is-session", d: curve.line, style, "data-session-id": sid });
           targetSvg.appendChild(lineEl);
           els.push(lineEl);
         }
@@ -420,13 +422,13 @@ export function buildCurveCanvas({
             cy: p.y,
             r: isSub ? 2.2 : 2.6,
             style,
-            "data-session-id": s.id,
+            "data-session-id": sid,
           });
           targetSvg.appendChild(dotEl);
           els.push(dotEl);
         }
         seriesEls.set(s.id, els);
-        seriesCurves.push({ id: s.id, title: s.title || s.id, color, style, points: curve.points });
+        seriesCurves.push({ id: s.id, sessionId: sid, title: s.title || s.id, color, style, points: curve.points });
       }
       const crosshair = svgEl("line", {
         class: "hw-curve-crosshair",
@@ -445,7 +447,7 @@ export function buildCurveCanvas({
           cy: hgt - pad.bottom,
           r: isSub ? 3.0 : 3.4,
           style: sc.style,
-          "data-session-id": sc.id,
+          "data-session-id": sc.sessionId || sc.id,
           "aria-hidden": "true",
         });
         targetSvg.appendChild(hd);
@@ -477,13 +479,16 @@ export function buildCurveCanvas({
   const legendItems = Array.isArray(legendSeries) && legendSeries.length ? legendSeries : series;
   const legend = h("div", { class: "hw-chart-legend" }, legendItems.map((s, idx) => {
     const color = sessionSeriesColor(s.color_index ?? idx);
+    const sid = tokenSeriesSessionId(s);
+    const modelTag = s.id !== sid && s.model && s.model !== "unknown" ? ` · ${s.model}` : "";
+    const label = `${s.title || sid}${modelTag}`;
     const plotted = seriesEls.has(s.id);
     const chipProps = {
       class: `hw-legend-chip${plotted ? "" : " is-legend-only"}`,
       type: "button",
-      dataset: { sessionId: s.id, colorIndex: String(s.color_index ?? idx), state: String(s.state || "idle").toLowerCase() },
+      dataset: { sessionId: sid, seriesId: s.id, colorIndex: String(s.color_index ?? idx), state: String(s.state || "idle").toLowerCase() },
       style: { "--series-color": color },
-      title: `${s.project_name ? `[${s.project_name}] ` : ""}${s.title || s.id} · ${fmtTokens(s.tokens_1h)}`,
+      title: `${s.project_name ? `[${s.project_name}] ` : ""}${label} · ${fmtTokens(s.tokens_1h)}`,
       onclick: (e) => {
         e?.stopPropagation?.();
         if (touchCurve && plotted && pinnedId !== s.id) {
@@ -491,7 +496,7 @@ export function buildCurveCanvas({
           setHovered(s.id);
           return;
         }
-        onOpenSession?.(s.id, s);
+        onOpenSession?.(sid, s);
       },
       oncontextmenu: agentBoardMenuItems
         ? (e) => openDeckMenu(e, buildAgentItemMenuItems(ctx, s, agentBoardMenuItems(), { onOpenSession }))
@@ -510,7 +515,7 @@ export function buildCurveCanvas({
       String(s.state || "").toLowerCase() === "running"
         ? h("span", { class: "hw-dot ok hw-legend-live", title: t("home.widget.state.running") })
         : null,
-      h("span", { class: "hw-legend-title" }, s.title || s.id),
+      h("span", { class: "hw-legend-title" }, label),
       s.project_name ? h("span", { class: "hw-legend-proj" }, s.project_name) : null,
       s.child_sessions > 0 ? h("span", {
         class: "hw-legend-child",

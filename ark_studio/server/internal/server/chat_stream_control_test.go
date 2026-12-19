@@ -45,6 +45,7 @@ func sseDelta(w http.ResponseWriter, fl http.Flusher, delta map[string]any, fini
 
 func newShortTimeoutChatApp(t *testing.T, timeout time.Duration, modelURL string) *App {
 	t.Helper()
+	isolateTestEnv(t)
 	t.Setenv("ARK_PRIVATE_DIR", t.TempDir())
 	t.Setenv("ARK_CHAT_MODE", "")
 	t.Setenv("ARK_DSH_COMMAND", "")

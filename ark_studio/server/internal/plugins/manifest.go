@@ -14,15 +14,15 @@ import (
 )
 
 const (
-	APIVersion         = 1
-	ManifestVersionV1  = 1
-	ManifestVersionV2  = 2
-	MaxNameLen         = 60
-	MaxTitleLen        = 40
-	MaxDescLen         = 300
-	MaxWhenLen         = 200
-	MaxContribItems    = 100
-	UserViewPrefix     = "u-"
+	APIVersion        = 1
+	ManifestVersionV1 = 1
+	ManifestVersionV2 = 2
+	MaxNameLen        = 60
+	MaxTitleLen       = 40
+	MaxDescLen        = 300
+	MaxWhenLen        = 200
+	MaxContribItems   = 100
+	UserViewPrefix    = "u-"
 )
 
 var (

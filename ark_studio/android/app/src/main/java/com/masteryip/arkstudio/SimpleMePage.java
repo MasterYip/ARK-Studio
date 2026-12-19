@@ -25,6 +25,8 @@ import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.HomePulseModel;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.platform.Notifications;
+import com.masteryip.arkstudio.ui.AdaptiveLayout;
+import com.masteryip.arkstudio.ui.AdaptiveWidth;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.ShimmerSkeletonView;
 import com.masteryip.arkstudio.ui.Ui;
@@ -49,6 +51,7 @@ final class SimpleMePage extends ShellActivity.Page implements View.OnClickListe
 
     SimpleMePage(ShellActivity activity) {
         super(activity);
+        AdaptiveLayout.centerScrollContent(scroll, AdaptiveWidth.Column.GRID);
         hydrateProfileFromCache();
     }
 
@@ -235,16 +238,17 @@ final class SimpleMePage extends ShellActivity.Page implements View.OnClickListe
         content.setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), Ui.dp(a, 32));
 
         // 1. Compact Profile Header Card
-        content.addView(buildCompactProfileCard(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
+        LinearLayout[] panes = AdaptiveLayout.panes(content, AdaptiveLayout.widthDp(scroll), Ui.dp(a, 12));
+        panes[0].addView(buildCompactProfileCard(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
 
         // 2. History & Bookmarks 2-column horizontal shortcut card
-        content.addView(buildHistoryAndBookmarksBar(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
+        panes[0].addView(buildHistoryAndBookmarksBar(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
 
         // 3. 「看板」 Card (live Project Monitor)
-        content.addView(buildSimpleBoardCard(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
+        panes[0].addView(buildSimpleBoardCard(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
 
         // 4. 「常用设置」 Card (grouped Zhihu/iOS-style rows with inline toggles)
-        content.addView(buildCommonSettingsCard(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 12));
+        panes[1].addView(buildCommonSettingsCard(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 12));
 
         // 5. Compact Account Footer Row + centered version
         content.addView(buildAccountFooter());

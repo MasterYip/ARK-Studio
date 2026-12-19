@@ -140,7 +140,13 @@ func (q *Queue) probe(cfg *pyjson.Object) ([]*pyjson.Object, error) {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			timeout, _ := server.Value("timeout_seconds").(int64)
-			results[i], errs[i] = q.backendFor(server).ProbeForQueue(context.Background(), server, int(timeout))
+			b := q.backendFor(server)
+			if mb, ok := b.(mountAwareQueueBackend); ok {
+				paths := DataPaths(cfg, pyjson.Str(server.Value("name")))
+				results[i], errs[i] = mb.ProbeForQueueWithPaths(context.Background(), server, int(timeout), paths)
+			} else {
+				results[i], errs[i] = b.ProbeForQueue(context.Background(), server, int(timeout))
+			}
 		}(i, server)
 	}
 	wg.Wait()
@@ -278,15 +284,18 @@ func selectPlacement(job *pyjson.Object, cfg *pyjson.Object, results []*pyjson.O
 				errKind = pyjson.Str(orEmpty(errObj.Value("kind")))
 			}
 			if errKind == "unreachable" || errKind == "timeout" || errKind == "auth_failed" ||
-				errKind == "worker_offline" || errKind == "worker_unavailable" {
+				errKind == "worker_offline" || errKind == "worker_unavailable" || errKind == "probe_busy" {
 				continue
 			}
+		}
+		if IsMountUnhealthy(result) {
+			continue
 		}
 		if pyjson.Truthy(jobServer) && result.Value("server") != jobServer {
 			continue
 		}
 		server := findServer(cfg, result.Value("server"))
-		if server == nil {
+		if server == nil || ServerNoDispatch(server) {
 			continue
 		}
 		if len(jobTags) > 0 && !tagsSubset(jobTags, server) {

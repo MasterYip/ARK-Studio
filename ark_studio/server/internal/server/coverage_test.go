@@ -18,6 +18,7 @@ import (
 // route probe (tests/python/contract/replay_probe.py) sends one request per
 // Python dispatch branch, so that fallback is exercised for every branch.
 func TestNotPortedHasOneCaller(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	pkgs, err := parser.ParseDir(fset, ".", func(fi os.FileInfo) bool {
 		return !strings.HasSuffix(fi.Name(), "_test.go")
@@ -56,6 +57,7 @@ func TestNotPortedHasOneCaller(t *testing.T) {
 // (docs/development/go-port/probe.json): no probe request may have answered
 // NOT_PORTED, and every dispatcher record of the contract must be probed.
 func TestRecordedProbeHasNoNotPorted(t *testing.T) {
+	t.Parallel()
 	docs := filepath.Join("..", "..", "..", "..", "docs", "development", "go-port")
 	raw, err := os.ReadFile(filepath.Join(docs, "probe.json"))
 	if err != nil {

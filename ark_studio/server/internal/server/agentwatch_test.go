@@ -44,6 +44,7 @@ func mustOK(t *testing.T, r gpuReply, what string) gpuReply {
 }
 
 func TestAgentUpdatesFeed(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "Watch", "")
 	// The agent creates a review node; nothing for it yet.
@@ -104,6 +105,7 @@ func TestAgentUpdatesFeed(t *testing.T) {
 }
 
 func TestAgentUpdatesLongPoll(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "Long poll", "")
 	created := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/units",
@@ -132,6 +134,7 @@ func TestAgentUpdatesLongPoll(t *testing.T) {
 }
 
 func TestAgentUpdatesWaitLimit(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	r := httptest.NewRequest("GET", "/api/agent/v1/updates", nil)
 	r.RemoteAddr = "127.0.0.1:50000"
@@ -159,6 +162,7 @@ func TestAgentUpdatesWaitLimit(t *testing.T) {
 }
 
 func TestAgentMessages(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "Messages", "")
 	created := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/units",
@@ -228,6 +232,7 @@ func TestAgentMessages(t *testing.T) {
 // The watcher scripts hold no secrets and are served without a token, also
 // in account mode, so the command that downloads them carries none.
 func TestWatcherScriptsArePublic(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	for _, path := range []string{"/api/agent/v1/watcher.sh", "/api/agent/v1/watcher.ps1"} {
 		r := gpuCall(t, app, "GET", path, nil, nil)

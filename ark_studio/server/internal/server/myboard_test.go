@@ -15,6 +15,7 @@ import (
 )
 
 func TestMeBoardGroupsPerProject(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	ownerID, _ := app.Org.UserIDFor(ctx, "owner")
@@ -95,6 +96,7 @@ func TestMeBoardGroupsPerProject(t *testing.T) {
 }
 
 func TestBoardDecisionsMarksOpenOnes(t *testing.T) {
+	t.Parallel()
 	cards := []store.NeedsCard{{Kind: "decision", Ref: "D-0002", Title: "Drop depth?"}, {Kind: "review", Ref: "T-0001"}}
 	got := boardDecisions(cards, []string{"D-0002", "D-0009"})
 	if len(got) != 2 {
@@ -107,6 +109,7 @@ func TestBoardDecisionsMarksOpenOnes(t *testing.T) {
 }
 
 func TestExcerptTailKeepsTheEnd(t *testing.T) {
+	t.Parallel()
 	if got := excerptTail("  short answer \n", 20); got != "short answer" {
 		t.Errorf("short: %q", got)
 	}
@@ -118,6 +121,7 @@ func TestExcerptTailKeepsTheEnd(t *testing.T) {
 }
 
 func TestMyBoardCrossProjectPairedPhoneAccess(t *testing.T) {
+	t.Parallel()
 	app, projA := authDesktopApp(t)
 	app.Bind("0.0.0.0", 8765)
 	owner := sessionCookie(app, "owner")
@@ -171,6 +175,7 @@ func TestMyBoardCrossProjectPairedPhoneAccess(t *testing.T) {
 }
 
 func TestMeBoardAndProjectIncludeFullMediaAndCommentCounts(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	owner := sessionCookie(app, "owner")
 	owner["X-ARK-Project"] = projectID

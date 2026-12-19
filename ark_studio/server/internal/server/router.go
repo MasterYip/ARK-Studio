@@ -150,6 +150,8 @@ func init() {
 		exact(branchesPath, (*reqCtx).branchesGet),
 		exact(branchSuggestPath, (*reqCtx).branchSuggestGet),
 		exact(branchTopicPath, (*reqCtx).branchTopicGet),
+		// Go only (routes_roadmap.go: the Map page's Roadmap view, T-0754).
+		exact(roadmapPath, (*reqCtx).roadmapGet),
 		// Go only (routes_gitgraph.go: Git Graph, read-only).
 		exact(gitGraphPath, (*reqCtx).gitGraphGet),
 		// Go only (routes_schedules.go: scheduled Assistant tasks).
@@ -176,6 +178,8 @@ func init() {
 		exact(sessionIsolationPath, (*reqCtx).sessionIsolationGet),
 		exact(terminalSettingsPath, (*reqCtx).terminalSettingsGet), // terminal_settings.go
 		exact(terminalAccountPath, (*reqCtx).terminalAccountGet),   // terminal_account.go
+		// Go only (routes_autoresearch.go, T-0711): before apiGetViews and reUnit.
+		when(isAutoResearchGetPath, (*reqCtx).autoResearchGet),
 		sub(func(c *reqCtx, _ string) (bool, error) {
 			ok, err := c.apiGetViews()
 			return ok || err != nil, err
@@ -189,6 +193,8 @@ func init() {
 			PortedRoute{"exact:/api/graph/bodies", "GET,HEAD"},
 			PortedRoute{"exact:/api/events", "GET,HEAD"}),
 		exact("/api/health", (*reqCtx).getHealth, PortedRoute{"exact:/api/health", "GET,HEAD"}),
+		// Go only (routes_diskguard.go, T-0722 / D-0568): disk headroom and write-shedding status.
+		exact(diskGuardPath, (*reqCtx).diskGuardGet),
 		exact("/api/project", (*reqCtx).getProject, PortedRoute{"exact:/api/project", "GET,HEAD"}),
 		exact("/api/resources/graph", func(c *reqCtx) error { return c.resourcesHandlers().Graph(c) }, PortedRoute{"exact:/api/resources/graph", "GET,HEAD"}),
 		// Go only (routes_resources.go: SSH connections of the graph's devices).
@@ -403,6 +409,8 @@ func init() {
 			PortedRoute{`regex:^/api/blackbox/([^/]+)/restore$`, "POST"}),
 		match(reHistoryRaw, func(c *reqCtx, m []string) error { return c.nodeHistoryWrite(m[1], m[2], c.body, c.writer) },
 			PortedRoute{`fullmatch:/api/units/([^/]+)/history(?:/([^/]+))?`, "POST"}),
+		// Go only (routes_autoresearch.go, T-0711): Auto-Research loop lifecycle & judgment.
+		when(isAutoResearchPostPath, func(c *reqCtx, path string) error { return c.autoResearchPost(path, c.body, c.writer) }),
 		// Go only (routes_reviews.go; ids in GoOnlyRoutes).
 		when(isReviewsPostPath, (*reqCtx).reviewsPost),
 		// Go only (routes_batch.go; ids in GoOnlyRoutes).
@@ -411,6 +419,8 @@ func init() {
 		match(reComments, (*reqCtx).postComment, PortedRoute{`regex:^/api/units/([^/]+)/comments$`, "POST"}),
 		match(reResolve, (*reqCtx).postResolve, PortedRoute{`regex:^/api/units/([^/]+)/comments/(\d+)/resolve$`, "POST"}),
 		exact(serverSettingsAssistantTestPath, (*reqCtx).serverSettingsAssistantTest),
+		exact(serverSettingsAssistantModelsPath, (*reqCtx).serverSettingsAssistantModels),
+		exact(assistantConfigModelsPath, (*reqCtx).assistantConfigModels),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.assistantConfigPost(path, c.body) }),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.resourcesHandlers().DevicePost(c, path, c.body) },
 			PortedRoute{"fullmatch:/api/resources/devices/([^/]+)", "POST"}),

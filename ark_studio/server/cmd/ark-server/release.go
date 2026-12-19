@@ -6,7 +6,7 @@ import "regexp"
 
 // release is the repository's VERSION file; scripts/release/version.mjs
 // --write keeps this copy in step.
-const release = "2.4.1"
+const release = "2.4.2"
 
 var semver = regexp.MustCompile(`^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`)
 

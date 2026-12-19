@@ -6,6 +6,7 @@
 package procx
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"syscall"
@@ -20,8 +21,12 @@ func killTree(cmd *exec.Cmd) error {
 	if cmd.Process == nil {
 		return nil
 	}
-	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
-		return cmd.Process.Kill()
+	pid := cmd.Process.Pid
+	if pid > 1 && pid != syscall.Getpgrp() {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	}
+	if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return err
 	}
 	return nil
 }
@@ -47,37 +52,72 @@ func exitCode(state *os.ProcessState) int {
 }
 
 func killProcessTree(pid int) {
-	pgid, err := syscall.Getpgid(pid)
-	if err != nil {
-		return
-	}
-	if pgid <= 1 || pgid == syscall.Getpgrp() {
-		syscall.Kill(pid, syscall.SIGTERM) //nolint:errcheck // Python falls back to proc.terminate()
-		return
-	}
-	if err := syscall.Kill(-pgid, syscall.SIGTERM); err != nil {
-		if err == syscall.EPERM {
-			syscall.Kill(pid, syscall.SIGTERM) //nolint:errcheck
-			if !waitGone(func() error { return syscall.Kill(pid, 0) }) {
-				syscall.Kill(pid, syscall.SIGKILL) //nolint:errcheck
-			}
-		}
-		return
-	}
-	if !waitGone(func() error { return syscall.Kill(-pgid, 0) }) {
-		syscall.Kill(-pgid, syscall.SIGKILL) //nolint:errcheck
-	}
+	_ = gracefulKillTree(pid, 4*time.Second)
 }
 
-func waitGone(probe func() error) bool {
-	deadline := time.Now().Add(4 * time.Second)
+func gracefulKillTree(pid int, grace time.Duration) bool {
+	if pid <= 1 || pid == os.Getpid() {
+		return true
+	}
+	if grace <= 0 {
+		grace = 4 * time.Second
+	}
+	selfPgrp := syscall.Getpgrp()
+	pgid, err := syscall.Getpgid(pid)
+	if err != nil {
+		// Leader already exited; still probe whether -pid process group has survivors.
+		if pid != selfPgrp && syscall.Kill(-pid, 0) != syscall.ESRCH {
+			pgid = pid
+		} else {
+			return true
+		}
+	}
+	if pgid <= 1 || pgid == selfPgrp {
+		if err := syscall.Kill(pid, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
+			return true
+		}
+		if waitGoneFor(grace, func() error { return syscall.Kill(pid, 0) }) {
+			return true
+		}
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		return waitGoneFor(2*time.Second, func() error { return syscall.Kill(pid, 0) })
+	}
+	if err := syscall.Kill(-pgid, syscall.SIGTERM); err != nil {
+		if errors.Is(err, syscall.ESRCH) && syscall.Kill(pid, 0) == syscall.ESRCH {
+			return true
+		}
+		if errors.Is(err, syscall.EPERM) {
+			_ = syscall.Kill(pid, syscall.SIGTERM)
+			if waitGoneFor(grace, func() error { return syscall.Kill(pid, 0) }) {
+				return true
+			}
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			return waitGoneFor(2*time.Second, func() error { return syscall.Kill(pid, 0) })
+		}
+	}
+	bothGone := func() error {
+		if err := syscall.Kill(-pgid, 0); err != syscall.ESRCH {
+			return err
+		}
+		return syscall.Kill(pid, 0)
+	}
+	if waitGoneFor(grace, bothGone) {
+		return true
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+	return waitGoneFor(2*time.Second, bothGone)
+}
+
+func waitGoneFor(timeout time.Duration, probe func() error) bool {
+	deadline := time.Now().Add(timeout)
 	for {
-		if err := probe(); err == syscall.ESRCH {
+		if err := probe(); errors.Is(err, syscall.ESRCH) {
 			return true
 		}
 		if time.Now().After(deadline) {
 			return false
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 }

@@ -1,0 +1,3 @@
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_opus_resend_2","model":"claude-opus-5-5"}}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_opus_resend_2","role":"assistant","content":[{"type":"text","text":"Almost done; still no marker."}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"Almost done.","session_id":"opus-t0783-work"}

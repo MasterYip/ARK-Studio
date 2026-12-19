@@ -22,6 +22,7 @@ const desktopPassword = "correct horse battery"
 // a member "ana" and a viewer "vic" with read access to it.
 func authDesktopApp(t *testing.T) (*App, string) {
 	t.Helper()
+	isolateTestEnv(t)
 	root := t.TempDir()
 	hash, err := auth.HashPassword(desktopPassword, 1000)
 	if err != nil {
@@ -94,6 +95,7 @@ func linkDesktop(t *testing.T, app *App, user string) (string, string) {
 }
 
 func TestDesktopLinkListsAndCreatesProjects(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	token, pairID := linkDesktop(t, app, "owner")
 	dev := mobileHeader(token)
@@ -149,6 +151,7 @@ func TestDesktopLinkListsAndCreatesProjects(t *testing.T) {
 }
 
 func TestDesktopLinkScopeIsMinimal(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	token, _ := linkDesktop(t, app, "owner")
 	dev := mobileHeader(token)
@@ -185,6 +188,7 @@ func TestDesktopLinkScopeIsMinimal(t *testing.T) {
 }
 
 func TestDesktopLinkNeedsSignInAndADesktopToken(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	if r := gpuCall(t, app, "POST", "/api/desktop/link", map[string]any{}, nil); r.code != 401 {
 		t.Errorf("signed out link: %d %s", r.code, r.raw)
@@ -215,6 +219,7 @@ func TestDesktopLinkNeedsSignInAndADesktopToken(t *testing.T) {
 }
 
 func TestDesktopLinkFollowsTheAccount(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	// A viewer sees the projects it may read and may not create.
 	viewer, _ := linkDesktop(t, app, "vic")
@@ -244,6 +249,7 @@ func TestDesktopLinkFollowsTheAccount(t *testing.T) {
 }
 
 func TestDesktopLinkIsRevocable(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	owner := sessionCookie(app, "owner")
 	token, pairID := linkDesktop(t, app, "owner")

@@ -10,7 +10,7 @@
 #   4. APK builds (assembleDirectPreview + assembleDirectDebug + assembleStoreDebug)
 #      + store merged-manifest compliance check (no REQUEST_INSTALL_PACKAGES)
 #   5. APK performance ratchet guard (static hazards, layouts, APK/DEX/asset payload)
-#   6. Playwright force-renderer & resources tests (if Node + Playwright available)
+#   6. Playwright force-renderer, resources & 3D tests (if Node + Playwright available)
 #   7. Public-export safety audit (when export audit script is available in private repo)
 
 set -euo pipefail
@@ -65,9 +65,9 @@ if command -v node >/dev/null 2>&1; then
     (
         cd "${ANDROID_DIR}/force-renderer"
         if [[ -n "${NODE_MODULES_HINT}" ]]; then
-            NODE_PATH="${NODE_MODULES_HINT}" node --test test.cjs resources-test.cjs
+            NODE_PATH="${NODE_MODULES_HINT}" node --test test.cjs resources-test.cjs three-test.cjs
         else
-            node --test test.cjs resources-test.cjs
+            node --test test.cjs resources-test.cjs three-test.cjs
         fi
     )
 else

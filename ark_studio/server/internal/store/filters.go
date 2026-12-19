@@ -6,6 +6,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"time"
 
 	"arkstudio/go/internal/platform/clock"
 
@@ -426,22 +427,59 @@ func (s *Store) listUnits(ctx context.Context, q sqlitedb.Querier, f Filters, in
 	var totalVal any
 	var rows []sqlitedb.Row
 	rankByRelevance := !sq.Empty() && (f.Sort == "" || f.Sort == "updated" || f.Sort == "relevance")
-	if rankByRelevance {
+	rankByOutcome := f.Sort == "outcome" && !rankByRelevance
+	if rankByRelevance || rankByOutcome {
 		idRows, err := sqlitedb.Query(ctx, q, "SELECT u.id, u.updated_at FROM units u WHERE "+where, args...)
 		if err != nil {
 			return nil, err
 		}
+		var outcomeMap map[int64]string
+		if rankByOutcome && len(idRows) > 0 {
+			idAnys := make([]any, len(idRows))
+			for i, r := range idRows {
+				idAnys[i] = r.Int("id")
+			}
+			if outcomeMap, err = outcomeTimesFor(ctx, q, idAnys); err != nil {
+				return nil, err
+			}
+		}
 		type rankedRow struct {
 			id        int64
 			score     float64
+			effAt     string
+			effTs     time.Time
 			updatedAt string
 		}
 		ranked := make([]rankedRow, len(idRows))
 		for i, r := range idRows {
 			id := r.Int("id")
-			ranked[i] = rankedRow{id: id, score: scoreMap[id], updatedAt: r.Str("updated_at")}
+			upd := r.Str("updated_at")
+			eff := upd
+			if rankByOutcome {
+				if ot := outcomeMap[id]; ot != "" {
+					eff = ot
+				}
+			}
+			var ts time.Time
+			if rankByOutcome && eff != "" {
+				ts, _ = time.Parse(time.RFC3339Nano, eff)
+			}
+			ranked[i] = rankedRow{id: id, score: scoreMap[id], effAt: eff, effTs: ts, updatedAt: upd}
 		}
 		sort.Slice(ranked, func(i, j int) bool {
+			if rankByOutcome {
+				iParsed, jParsed := !ranked[i].effTs.IsZero(), !ranked[j].effTs.IsZero()
+				if iParsed && jParsed {
+					if !ranked[i].effTs.Equal(ranked[j].effTs) {
+						return ranked[i].effTs.After(ranked[j].effTs)
+					}
+				} else if iParsed != jParsed {
+					return iParsed
+				} else if ranked[i].effAt != ranked[j].effAt {
+					return ranked[i].effAt > ranked[j].effAt
+				}
+				return ranked[i].id > ranked[j].id
+			}
 			if ranked[i].score != ranked[j].score {
 				return ranked[i].score > ranked[j].score
 			}

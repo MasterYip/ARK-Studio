@@ -386,4 +386,3 @@ func TestNudgeLiveSteerDeliversWhileRunning(t *testing.T) {
 		t.Fatalf("background notices should wait until Idle=true, got %d calls", bgCalls)
 	}
 }
-

@@ -1463,5 +1463,8 @@ func claudeStreamArgs(argv []string) []string {
 	if !contains(argv, "--verbose") {
 		out = append(out, "--verbose")
 	}
+	if claudePartialStreamEnabled() && !contains(argv, "--include-partial-messages") {
+		out = append(out, "--include-partial-messages")
+	}
 	return out
 }

@@ -74,13 +74,13 @@ export function centerEntries({ needs = [], assigned = [], replies = [], session
     }
   }
   for (const reply of Array.isArray(replies) ? replies : []) {
-    if (!reply?.key || !reply.new) continue; // read ones leave the list
+    if (!reply?.key || !(reply.new || reply.kept)) continue; // read ones leave the list (kept: at the next page, assistant-notices.js)
     const sub = reply.kind === "mention" || reply.kind === "agent_reply"
       ? reply.kind
       : (reply.kind === "owner_notice" && ["accepted", "sent_back", "decided"].includes(reply.action)
         ? `owner_${reply.action}` : "");
     out.push({ key: reply.key, kind: "reply", sub, uid: reply.uid || "", branches: lines(null, reply.uid),
-      at: reply.at || "", new: true, data: reply });
+      at: reply.at || "", new: Boolean(reply.new), data: reply });
   }
   for (const s of Array.isArray(sessions) ? sessions : []) {
     if (!s?.id) continue;

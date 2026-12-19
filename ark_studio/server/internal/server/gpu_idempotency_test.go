@@ -14,6 +14,7 @@ import (
 )
 
 func TestGPUHTTPIdempotencyDedupeAndRetryEndpoints(t *testing.T) {
+	t.Parallel()
 	app, projectPath := localGPUApp(t)
 	app.GPU().Replay = true
 	stateDir := filepath.Join(t.TempDir(), "http-gpu-state")

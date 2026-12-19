@@ -6,16 +6,23 @@
 package com.masteryip.arkstudio.ui;
 
 import android.app.Activity;
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.drawable.Animatable;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.util.LruCache;
-import android.widget.ImageView;
+import android.view.View;
 import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
+import android.widget.ImageView;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.data.PairingLink;
+import com.masteryip.arkstudio.model.MediaFormat;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -35,18 +42,18 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Authenticated image loading (token in header, same origin only) with an in-memory LRU cache,
- * bounded disk LRU cache ({@code cacheDir/img_cache}), and automatic server {@code /thumb} loading
- * for small thumbnails and video first frames.
+ * bounded disk LRU cache ({@code cacheDir/img_cache}), automatic server {@code /thumb} loading,
+ * and native multi-format support (SVG, animated GIF/WebP, HEIF/AVIF/BMP/ICO, PNG/JPEG).
  */
 public final class Images {
     private static final long DISK_CACHE_MAX_BYTES = 40L * 1024 * 1024;
@@ -69,8 +76,37 @@ public final class Images {
                     return size() > THUMB_UNAVAILABLE_MAX;
                 }
             });
-    private static final ConcurrentHashMap<String, CompletableFuture<Bitmap>> IN_FLIGHT =
+    private static final ConcurrentHashMap<String, CompletableFuture<LoadResult>> IN_FLIGHT =
             new ConcurrentHashMap<>();
+
+    /** Raw fetched media payload with HTTP Content-Type and magic-byte sniffed format. */
+    public static final class Payload {
+        public final byte[] data;
+        public final String contentType;
+        public final MediaFormat.Kind format;
+
+        Payload(byte[] data, String contentType, MediaFormat.Kind format) {
+            this.data = data == null ? new byte[0] : data;
+            this.contentType = contentType == null ? "" : contentType;
+            this.format = format == null ? MediaFormat.Kind.OTHER : format;
+        }
+    }
+
+    private static final class LoadResult {
+        final Bitmap bitmap;
+        final Drawable drawable;
+        final byte[] svgBytes;
+
+        private LoadResult(Bitmap bitmap, Drawable drawable, byte[] svgBytes) {
+            this.bitmap = bitmap;
+            this.drawable = drawable;
+            this.svgBytes = svgBytes;
+        }
+
+        static LoadResult ofBitmap(Bitmap b) { return b == null ? null : new LoadResult(b, null, null); }
+        static LoadResult ofDrawable(Drawable d) { return d == null ? null : new LoadResult(null, d, null); }
+        static LoadResult ofSvg(byte[] svg) { return svg == null || svg.length == 0 ? null : new LoadResult(null, null, svg); }
+    }
 
     /** Lazy holder so pure-Java helpers can be unit-tested on JVM without initializing LruCache. */
     private static final class MemoryCache {
@@ -82,7 +118,22 @@ public final class Images {
         };
     }
 
+    /** Small in-memory raw-byte cache for SVG / animated GIF / animated WebP payloads. */
+    private static final class RawCache {
+        static final LruCache<String, byte[]> INSTANCE = new LruCache<String, byte[]>(4 * 1024 * 1024) {
+            @Override
+            protected int sizeOf(String key, byte[] value) {
+                return value.length;
+            }
+        };
+    }
+
     private Images() {
+    }
+
+    /** Registers a hook called right after creating a WebView (e.g. {@code ThemeGuard::afterWebViewCreated}). */
+    public static void setWebViewHook(Consumer<Context> hook) {
+        MediaRenderers.setWebViewHook(hook);
     }
 
     /**
@@ -183,16 +234,39 @@ public final class Images {
         target.setTag(key);
         Bitmap cached = MemoryCache.INSTANCE.get(key);
         if (cached != null) {
+            MediaRenderers.clearInlineSvg(target);
+            target.setVisibility(View.VISIBLE);
             target.setImageBitmap(cached);
             if (onLoaded != null) onLoaded.run();
             return;
         }
+        byte[] rawCached = RawCache.INSTANCE.get(key);
+        if (rawCached != null && MediaFormat.detectByMagic(rawCached) == MediaFormat.Kind.SVG) {
+            if (MediaRenderers.mountInlineSvg(target, key, rawCached, maxPx)) {
+                if (onLoaded != null) onLoaded.run();
+                return;
+            }
+        }
         File cacheDir = diskCacheDir(owner);
-        Async.runImage(owner, () -> fetchCoalesced(cacheDir, key, api, url, maxPx, scopeProject), bitmap -> {
-            if (bitmap == null) return;
-            MemoryCache.INSTANCE.put(key, bitmap);
-            if (key.equals(target.getTag())) {
-                target.setImageBitmap(bitmap);
+        Async.runImage(owner, () -> fetchCoalesced(cacheDir, key, api, url, maxPx, scopeProject), result -> {
+            if (result == null || !key.equals(target.getTag())) return;
+            if (result.svgBytes != null) {
+                if (MediaRenderers.mountInlineSvg(target, key, result.svgBytes, maxPx) && onLoaded != null) {
+                    onLoaded.run();
+                }
+                return;
+            }
+            MediaRenderers.clearInlineSvg(target);
+            target.setVisibility(View.VISIBLE);
+            if (result.drawable != null) {
+                target.setImageDrawable(result.drawable);
+                if (result.drawable instanceof Animatable) {
+                    ((Animatable) result.drawable).start();
+                }
+                if (onLoaded != null) onLoaded.run();
+            } else if (result.bitmap != null) {
+                MemoryCache.INSTANCE.put(key, result.bitmap);
+                target.setImageBitmap(result.bitmap);
                 if (onLoaded != null) onLoaded.run();
             }
         }, error -> {
@@ -200,9 +274,29 @@ public final class Images {
         });
     }
 
-    /** Decode project-scoped attachments in the native client. Only inert pixels enter the local canvas. */
+    public static WebView createSvgWebView(Context ctx, byte[] svgBytes, boolean interactiveZoom, boolean lightBackdrop) {
+        return MediaRenderers.createSvgWebView(ctx, svgBytes, interactiveZoom, lightBackdrop);
+    }
+
+    /** Decode project-scoped attachments in the native client; preserves SVG and animated GIF/WebP safely. */
     public static WebResourceResponse raster(ArkClient api, String path, int maxPx, String project) throws Exception {
-        Bitmap bitmap = fetch(api, api.url(path), maxPx, project);
+        Payload payload = fetchPayload(api, api.url(path), project);
+        if (payload == null || payload.data.length == 0) return null;
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+        headers.put("Pragma", "no-cache");
+        headers.put("Vary", "X-ARK-Project");
+        if (payload.format == MediaFormat.Kind.SVG) {
+            headers.put("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+            return new WebResourceResponse("image/svg+xml", "utf-8", 200, "OK", headers,
+                    new ByteArrayInputStream(payload.data));
+        }
+        if (MediaFormat.isAnimated(payload.format)) {
+            return new WebResourceResponse(
+                    MediaFormat.mimeFor(payload.format, payload.contentType), null, 200, "OK", headers,
+                    new ByteArrayInputStream(payload.data));
+        }
+        Bitmap bitmap = decodeBitmap(payload.data, maxPx);
         if (bitmap == null) return null;
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try {
@@ -210,29 +304,55 @@ public final class Images {
         } finally {
             bitmap.recycle();
         }
-        Map<String, String> headers = new LinkedHashMap<>();
-        headers.put("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
-        headers.put("Pragma", "no-cache");
-        headers.put("Vary", "X-ARK-Project");
         return new WebResourceResponse("image/png", null, 200, "OK", headers,
                 new ByteArrayInputStream(bytes.toByteArray()));
     }
 
     public static Bitmap fetch(ArkClient api, String url, int maxPx, String expectedProject) throws Exception {
-        return fetchWithDiskCache(null, null, api, url, maxPx, expectedProject);
+        LoadResult res = fetchWithDiskCache(null, null, api, url, maxPx, expectedProject, false);
+        return res == null ? null : res.bitmap;
+    }
+
+    /** Fetches raw bytes + Content-Type + magic-byte format with disk caching for full-screen viewers. */
+    public static Payload fetchPayloadCached(
+            Activity owner, AccountSession session, ArkClient api, String projectId, String url) throws Exception {
+        String scope = (projectId == null || projectId.isEmpty())
+                ? (session == null ? "" : session.projectId) : projectId;
+        File cacheDir = diskCacheDir(owner);
+        String key = session == null ? null : cacheKey(session, scope, url, 0);
+        if (key != null) {
+            byte[] mem = RawCache.INSTANCE.get(key);
+            if (mem != null && mem.length > 0) {
+                return new Payload(mem, "", MediaFormat.detect("", url, mem));
+            }
+            if (cacheDir != null) {
+                byte[] disk = diskRead(cacheDir, key);
+                if (disk != null && disk.length > 0) {
+                    MediaFormat.Kind kind = MediaFormat.detect("", url, disk);
+                    if (MediaFormat.shouldPreserveRawBytes(kind)) RawCache.INSTANCE.put(key, disk);
+                    return new Payload(disk, "", kind);
+                }
+            }
+        }
+        Payload fetched = fetchPayload(api, url, scope);
+        if (fetched.data.length > 0 && key != null) {
+            if (MediaFormat.shouldPreserveRawBytes(fetched.format)) RawCache.INSTANCE.put(key, fetched.data);
+            if (cacheDir != null) diskWrite(cacheDir, key, fetched.data);
+        }
+        return fetched;
     }
 
     /** Deduplicates concurrent fetches for the same cache key so scrolling/repaints never download twice. */
-    private static Bitmap fetchCoalesced(File cacheDir, String key, ArkClient api, String url,
-                                         int maxPx, String expectedProject) throws Exception {
+    private static LoadResult fetchCoalesced(File cacheDir, String key, ArkClient api, String url,
+                                             int maxPx, String expectedProject) throws Exception {
         if (key == null) {
-            return fetchWithDiskCache(cacheDir, null, api, url, maxPx, expectedProject);
+            return fetchWithDiskCache(cacheDir, null, api, url, maxPx, expectedProject, true);
         }
         Bitmap mem = MemoryCache.INSTANCE.get(key);
-        if (mem != null) return mem;
+        if (mem != null) return LoadResult.ofBitmap(mem);
 
-        CompletableFuture<Bitmap> created = new CompletableFuture<>();
-        CompletableFuture<Bitmap> existing = IN_FLIGHT.putIfAbsent(key, created);
+        CompletableFuture<LoadResult> created = new CompletableFuture<>();
+        CompletableFuture<LoadResult> existing = IN_FLIGHT.putIfAbsent(key, created);
         if (existing != null) {
             try {
                 return existing.get(35, java.util.concurrent.TimeUnit.SECONDS);
@@ -245,12 +365,12 @@ public final class Images {
             }
         }
         try {
-            Bitmap bitmap = fetchWithDiskCache(cacheDir, key, api, url, maxPx, expectedProject);
-            if (bitmap != null) {
-                MemoryCache.INSTANCE.put(key, bitmap);
+            LoadResult res = fetchWithDiskCache(cacheDir, key, api, url, maxPx, expectedProject, true);
+            if (res != null && res.bitmap != null) {
+                MemoryCache.INSTANCE.put(key, res.bitmap);
             }
-            created.complete(bitmap);
-            return bitmap;
+            created.complete(res);
+            return res;
         } catch (Throwable t) {
             created.completeExceptionally(t);
             if (t instanceof Exception) throw (Exception) t;
@@ -260,25 +380,28 @@ public final class Images {
         }
     }
 
-    private static Bitmap fetchWithDiskCache(File cacheDir, String key, ArkClient api, String url,
-                                             int maxPx, String expectedProject) throws Exception {
+    private static LoadResult fetchWithDiskCache(File cacheDir, String key, ArkClient api, String url,
+                                                 int maxPx, String expectedProject, boolean allowRich) throws Exception {
         if (cacheDir != null && key != null) {
             byte[] cached = diskRead(cacheDir, key);
             if (cached != null) {
-                Bitmap decoded = decode(cached, maxPx);
-                if (decoded != null) return decoded;
+                LoadResult decoded = decodeLoadResult(cached, "", url, maxPx, allowRich);
+                if (decoded != null) {
+                    if (decoded.svgBytes != null) RawCache.INSTANCE.put(key, decoded.svgBytes);
+                    return decoded;
+                }
                 diskDelete(cacheDir, key);
             }
         }
         String thumbUrl = thumbCandidateUrl(url, maxPx);
         if (!thumbUrl.isEmpty() && !isThumbUnavailable(expectedProject, thumbUrl)) {
             try {
-                byte[] thumbData = bytes(api, thumbUrl, expectedProject,
+                Payload thumbPayload = fetchPayloadWithTimeout(api, thumbUrl, expectedProject,
                         THUMB_CONNECT_TIMEOUT_MS, THUMB_READ_TIMEOUT_MS);
-                Bitmap thumb = decode(thumbData, maxPx);
+                LoadResult thumb = decodeLoadResult(thumbPayload.data, thumbPayload.contentType, thumbUrl, maxPx, allowRich);
                 if (thumb != null) {
                     if (cacheDir != null && key != null) {
-                        diskWrite(cacheDir, key, thumbData);
+                        diskWrite(cacheDir, key, thumbPayload.data);
                     }
                     return thumb;
                 }
@@ -296,39 +419,64 @@ public final class Images {
         if (directThumb && isThumbUnavailable(expectedProject, url)) {
             return null;
         }
-        byte[] data;
+        Payload payload;
         try {
-            data = directThumb
-                    ? bytes(api, url, expectedProject, THUMB_CONNECT_TIMEOUT_MS, DIRECT_THUMB_READ_TIMEOUT_MS)
-                    : bytes(api, url, expectedProject, RAW_CONNECT_TIMEOUT_MS, RAW_READ_TIMEOUT_MS);
+            payload = directThumb
+                    ? fetchPayloadWithTimeout(api, url, expectedProject, THUMB_CONNECT_TIMEOUT_MS, DIRECT_THUMB_READ_TIMEOUT_MS)
+                    : fetchPayloadWithTimeout(api, url, expectedProject, RAW_CONNECT_TIMEOUT_MS, RAW_READ_TIMEOUT_MS);
         } catch (ApiException e) {
             if (directThumb && (e.getStatus() == 404 || e.getStatus() == 415 || e.getStatus() == 501)) {
                 markThumbUnavailable(expectedProject, url);
             }
             throw e;
         }
-        Bitmap bitmap = decode(data, maxPx);
-        if (bitmap != null && cacheDir != null && key != null) {
-            diskWrite(cacheDir, key, encodeForDisk(bitmap, data));
+        LoadResult result = decodeLoadResult(payload.data, payload.contentType, url, maxPx, allowRich);
+        if (result != null && cacheDir != null && key != null) {
+            if (MediaFormat.shouldPreserveRawBytes(payload.format)) {
+                RawCache.INSTANCE.put(key, payload.data);
+                diskWrite(cacheDir, key, payload.data);
+            } else if (result.bitmap != null) {
+                diskWrite(cacheDir, key, encodeForDisk(result.bitmap, payload.data));
+            }
         }
-        return bitmap;
+        return result;
     }
 
-    private static Bitmap decode(byte[] data, int maxPx) {
+    private static LoadResult decodeLoadResult(byte[] data, String contentType, String url, int maxPx, boolean allowRich) {
+        if (data == null || data.length == 0) return null;
+        MediaFormat.Kind kind = MediaFormat.detect(contentType, url, data);
+        if (kind == MediaFormat.Kind.SVG) {
+            return allowRich ? LoadResult.ofSvg(data) : null;
+        }
+        if (allowRich && MediaFormat.isAnimated(kind) && Build.VERSION.SDK_INT >= 28) {
+            Drawable animated = decodeDrawable(data, maxPx);
+            if (animated != null) return LoadResult.ofDrawable(animated);
+        }
+        return LoadResult.ofBitmap(decodeBitmap(data, maxPx));
+    }
+
+    public static Drawable decodeDrawable(byte[] data, int maxPx) {
+        return MediaRenderers.decodeDrawable(data, maxPx);
+    }
+
+    public static Bitmap decodeBitmap(byte[] data, int maxPx) {
         if (data == null || data.length == 0) return null;
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
-        int sample = 1;
-        if (maxPx > 0) {
-            while (bounds.outWidth / (sample * 2) >= maxPx || bounds.outHeight / (sample * 2) >= maxPx) {
-                sample *= 2;
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            int sample = 1;
+            if (maxPx > 0) {
+                while (bounds.outWidth / (sample * 2) >= maxPx || bounds.outHeight / (sample * 2) >= maxPx) {
+                    sample *= 2;
+                }
             }
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = sample;
+            Bitmap bm = BitmapFactory.decodeByteArray(data, 0, data.length, options);
+            if (bm != null) return bm;
         }
-        BitmapFactory.Options options = new BitmapFactory.Options();
-        options.inSampleSize = sample;
-        return BitmapFactory.decodeByteArray(data, 0, data.length, options);
+        return MediaRenderers.decodeModernBitmap(data, maxPx);
     }
 
     private static byte[] encodeForDisk(Bitmap bitmap, byte[] original) {
@@ -348,12 +496,21 @@ public final class Images {
         return original;
     }
 
+    public static Payload fetchPayload(ArkClient api, String url, String expectedProject) throws Exception {
+        return fetchPayloadWithTimeout(api, url, expectedProject, RAW_CONNECT_TIMEOUT_MS, RAW_READ_TIMEOUT_MS);
+    }
+
     public static byte[] bytes(ArkClient api, String url, String expectedProject) throws Exception {
         return bytes(api, url, expectedProject, RAW_CONNECT_TIMEOUT_MS, RAW_READ_TIMEOUT_MS);
     }
 
     public static byte[] bytes(ArkClient api, String url, String expectedProject,
                                int connectTimeoutMs, int readTimeoutMs) throws Exception {
+        return fetchPayloadWithTimeout(api, url, expectedProject, connectTimeoutMs, readTimeoutMs).data;
+    }
+
+    private static Payload fetchPayloadWithTimeout(ArkClient api, String url, String expectedProject,
+                                                   int connectTimeoutMs, int readTimeoutMs) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         boolean keepAlive = false;
         try {
@@ -381,6 +538,7 @@ public final class Images {
                 throw new ApiException(409, "PROJECT_MISMATCH",
                         "Media project mismatch (expected " + expectedProject + ", got " + servedProject + ")");
             }
+            String contentType = connection.getContentType();
             byte[] data;
             try (InputStream in = connection.getInputStream()) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -397,7 +555,8 @@ public final class Images {
                 data = out.toByteArray();
             }
             keepAlive = status != 204 && data.length > 0;
-            return data;
+            MediaFormat.Kind format = MediaFormat.detect(contentType, url, data);
+            return new Payload(data, contentType, format);
         } finally {
             if (!keepAlive) connection.disconnect();
         }

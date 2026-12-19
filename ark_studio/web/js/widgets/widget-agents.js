@@ -9,6 +9,7 @@ import {
   formatBucketTimeRange, groupTokenSeries, normalizeCurveWindow, normalizeTokenCurveGroup,
   selectCurveHighlightPoints, sessionSeriesColor,
 } from "../home-widgets-model.js";
+import { tokenSeriesSessionId } from "../token-series-session.js";
 import {
   agentStateLabel, fmtCount, openDeckMenu, renderDeckMoreButton,
   statusDotClass, svgEl, variantSwitcher,
@@ -118,11 +119,13 @@ export function renderTokenCurve(pulse, {
 
   const metaById = new Map((pulse.agents.items || []).map((it) => [it.id, it]));
   const allSeries = sortTokenSeriesSessions((pulse.token_series.sessions || []).map((s) => {
-    const m = metaById.get(s.id);
+    const sid = tokenSeriesSessionId(s);
+    const m = metaById.get(sid) || metaById.get(s.id);
     const bVals = Array.isArray(s.buckets) ? s.buckets : [];
     const tokWin = s.tokens_1h != null ? Math.max(0, Number(s.tokens_1h) || 0) : bVals.reduce((a, v) => a + (Number(v) || 0), 0);
     return {
       ...s,
+      session_id: sid,
       provider: s.provider || m?.provider || m?.platform || "",
       platform: s.platform || m?.platform || "",
       model: s.model || m?.model || "",
@@ -165,7 +168,7 @@ export function renderTokenCurve(pulse, {
     const tokenSummaryTitle = `${fmtTokens(sumTokens)} ${tokensWinLabel} · ${t("home.widget.events_n", { n: fmtCount(sumEvents) })}`;
     const tokenStatEl = h("span", { class: "hw-chart-stat", title: tokenSummaryTitle },
       h("b", null, fmtTokens(sumTokens)),
-      h("span", { class: "hw-chart-stat-unit" }, " tokens"),
+      h("span", { class: "hw-chart-stat-unit" }, ` ${t("home.widget.unit_tokens")}`),
       makeWindowPill());
     const eventsStatEl = h("span", { class: "hw-chart-stat hw-chart-stat-events muted" }, t("home.widget.events_n", { n: fmtCount(sumEvents) }));
 
@@ -350,7 +353,7 @@ export function renderTokenCurve(pulse, {
     h("div", { class: "hw-chart-stats" },
       h("span", { class: "hw-chart-stat" },
         h("b", null, fmtTokens(sumTokens)),
-        h("span", { class: "hw-chart-stat-unit" }, " tokens"),
+        h("span", { class: "hw-chart-stat-unit" }, ` ${t("home.widget.unit_tokens")}`),
         makeWindowPill()),
       h("span", { class: "hw-chart-stat muted" }, t("home.widget.events_n", { n: fmtCount(sumEvents) })),
       h("span", { class: "hw-chart-stat muted" }, `${t("home.widget.peak")} ${fmtTokens(Math.max(1, rawPeak))}`)),
@@ -382,11 +385,13 @@ export function renderAgentTimeline(pulse, {
   const bucketMin = pulse.token_series?.bucket_min || null;
   const metaById = new Map((pulse.agents.items || []).map((it) => [it.id, it]));
   const rawSeries = sortTokenSeriesSessions((pulse.token_series?.sessions || []).map((s, idx) => {
-    const m = metaById.get(s.id);
+    const sid = tokenSeriesSessionId(s);
+    const m = metaById.get(sid) || metaById.get(s.id);
     const bVals = Array.isArray(s.buckets) ? s.buckets : [];
     const tokWin = s.tokens_1h != null ? Math.max(0, Number(s.tokens_1h) || 0) : bVals.reduce((a, v) => a + (Number(v) || 0), 0);
     return {
       ...s,
+      session_id: sid,
       project_id: s.project_id || m?.project_id || "",
       project_name: s.project_name || m?.project_name || "",
       state: s.state || m?.state || "idle",
@@ -416,7 +421,7 @@ export function renderAgentTimeline(pulse, {
       nowLabel: t("home.widget.curve.now"),
       compact: true,
     });
-    const viewAll = onOpenSessions || (series[0] ? () => onOpenSession?.(series[0].id, series[0]) : null);
+    const viewAll = onOpenSessions || (series[0] ? () => onOpenSession?.(tokenSeriesSessionId(series[0]), series[0]) : null);
 
     return h("div", {
       class: `hw-timeline is-segmented ${isNarrow ? "is-narrow" : ""} ${windowLoading ? "is-loading" : ""}`.trim(),
@@ -425,27 +430,30 @@ export function renderAgentTimeline(pulse, {
       h("div", { class: "hw-lane-toolbar" },
         h("span", { class: "hw-chart-stat" },
           h("b", null, fmtTokens(sumTokens)),
-          h("span", { class: "hw-chart-stat-unit" }, " tokens"),
+          h("span", { class: "hw-chart-stat-unit" }, ` ${t("home.widget.unit_tokens")}`),
           winPill),
         h("span", { class: "hw-lane-peak muted" }, `${t("home.widget.peak")} ${fmtTokens(globalPeak)}`)),
       ...lanes.map(({ session: item, cells }, idx) => {
+        const sid = tokenSeriesSessionId(item);
         const seriesColor = sessionSeriesColor(item.color_index ?? idx);
         const isRunning = String(item.state || "").toLowerCase() === "running";
         const cellSum = cells.reduce((a, c) => a + c.value, 0);
         const tok = Array.isArray(item.buckets) && item.buckets.length ? cellSum : (Number(item.tokens_1h) || 0);
-        const fullTitle = `${item.project_name ? `[${item.project_name}] ` : ""}${item.title || item.id}`;
+        const modelTag = item.id !== sid && item.model && item.model !== "unknown" ? ` · ${item.model}` : "";
+        const laneTitle = `${item.title || sid}${modelTag}`;
+        const fullTitle = `${item.project_name ? `[${item.project_name}] ` : ""}${laneTitle}`;
         return h("button", {
           class: "hw-lane hw-lane-segmented",
           type: "button",
-          dataset: { sessionId: item.id, colorIndex: String(item.color_index ?? idx), state: item.state },
+          dataset: { sessionId: sid, seriesId: item.id, colorIndex: String(item.color_index ?? idx), state: item.state },
           style: { "--series-color": seriesColor },
-          onclick: () => onOpenSession?.(item.id, item),
+          onclick: () => onOpenSession?.(sid, item),
           oncontextmenu: (e) => openDeckMenu(e, buildAgentItemMenuItems(ctx, item, agentBoardMenuItems(), { onOpenSession })),
         },
           h("span", { class: "hw-lane-head" },
             h("span", { class: "hw-lane-label", title: fullTitle },
               h("span", { class: `hw-lane-dot ${isRunning ? "is-live" : ""}`.trim(), title: agentStateLabel(item) }),
-              h("span", { class: "hw-lane-name" }, item.title || item.id),
+              h("span", { class: "hw-lane-name" }, laneTitle),
               item.project_name ? h("span", { class: "hw-proj-chip", title: item.project_name }, item.project_name) : null,
               item.child_sessions > 0 ? h("span", {
                 class: "hw-child-badge",

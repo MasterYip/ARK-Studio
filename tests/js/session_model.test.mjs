@@ -245,7 +245,7 @@ test("worktree grouping, labels and provider status are explicit", () => {
   assert.equal(model.providerStatusLabel("whatever"), "unknown");
 });
 
-test("thread blocks group consecutive tools and separate user turns", () => {
+test("thread blocks group consecutive tools and reasoning, separate user turns", () => {
   const items = [
     { id: "m-1", type: "message", role: "user", text: "fix it", at: "2026-11-03T08:00:00Z" },
     { id: "c1", type: "tool", name: "shell", input: { command: "git status" }, status: "ok", output: "M a" },
@@ -259,9 +259,13 @@ test("thread blocks group consecutive tools and separate user turns", () => {
   ];
   const blocks = model.threadBlocks(items);
   assert.deepEqual(blocks.map((block) => block.kind),
-    ["separator", "user", "tools", "assistant", "tools", "separator", "user", "error", "reasoning"]);
+    ["separator", "user", "tools", "assistant", "tools", "separator", "user", "error", "tools"]);
   assert.equal(blocks[2].key, "tools-c1");
   assert.deepEqual(blocks[2].items.map((item) => item.id), ["c1", "c2"]);
+  assert.deepEqual(blocks[2].thoughts, []);
+  assert.deepEqual(blocks[8].thoughts.map((item) => item.id), ["n-1"]);
+  assert.deepEqual(blocks[8].items, []);
+  assert.deepEqual(blocks[8].steps.map((item) => item.id), ["n-1"]);
   const summary = model.toolGroupSummary(blocks[4].items);
   assert.equal(summary.counts.edit, 2);
   assert.deepEqual(summary.files, ["a.js", "b.css"]);

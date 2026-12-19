@@ -19,7 +19,7 @@ test("overall board: projects fold (remembered), lines fold inside as in Needs y
   assert.match(board, /ark\.globalBoardFold:/);
   assert.match(board, /needs-fold-bar mb-fold-bar/);
   // Each project shows Home's panel: its line tree, fold bar and L1 / L2.
-  assert.match(board, /homeCenterPanel\(p, \{\}\)/);
+  assert.match(board, /homeCenterPanel\(p, \{\s*onlyUnread\s*\}\)/);
 });
 
 test("Execute tab is named Tasks", () => {

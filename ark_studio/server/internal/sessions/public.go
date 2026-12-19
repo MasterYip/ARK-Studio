@@ -351,13 +351,19 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 			Set("live_steer", true).
 			Set("turn_state", or(meta.Value("turn_state"), ""))
 	}
+	if tp := m.throughputSnapshotLocked(s, meta); tp != nil {
+		payload.Set("throughput", tp)
+	}
 	return payload
 }
 
 func steerPublic(r *pyjson.Object) *pyjson.Object {
 	return pyjson.NewObject("id", r.Value("id"), "text", or(r.Value("text"), ""), "status", or(r.Value("status"), "queued"),
 		"channel", or(r.Value("channel"), "next_turn"), "created_at", r.Value("created_at"),
-		"delivered_at", r.Value("delivered_at"), "edited_at", r.Value("edited_at"), "error", or(r.Value("error"), ""))
+		"delivered_at", r.Value("delivered_at"), "edited_at", r.Value("edited_at"), "error", or(r.Value("error"), ""),
+		"source", r.Value("source"), "uptake", r.Value("uptake"), "uptake_source", r.Value("uptake_source"), "uptake_at", r.Value("uptake_at"),
+		"marked", pyjson.Truthy(r.Value("marked")), "tag", r.Value("tag"), "confirm", r.Value("confirm"),
+		"confirmed_at", r.Value("confirmed_at"), "confirm_reason", r.Value("confirm_reason"), "resends", r.Value("resends"))
 }
 
 // invertTime is _invert_time.

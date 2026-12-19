@@ -86,11 +86,12 @@ func (a *App) gpu() *gpu.Service {
 		return s.(*gpu.Service)
 	}
 	s, _ := gpuServices.LoadOrStore(a, &gpu.Service{
-		Replay:       os.Getenv("ARK_REPLAY_CLOCK") == "1",
-		AllowedFor:   a.gpuQueueScope,
-		OnFinished:   a.gpuJobFinished,
-		WorkerBridge: &workerHubBridge{app: a},
-		AdapterEnv:   a.gpuAdapterEnv,
+		ConfigPathOverride: a.Cfg.GPUConfigPath,
+		Replay:             os.Getenv("ARK_REPLAY_CLOCK") == "1",
+		AllowedFor:         a.gpuQueueScope,
+		OnFinished:         a.gpuJobFinished,
+		WorkerBridge:       &workerHubBridge{app: a},
+		AdapterEnv:         a.gpuAdapterEnv,
 	})
 	return s.(*gpu.Service)
 }

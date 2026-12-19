@@ -21,6 +21,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.model.ReviewHistoryModel;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
@@ -60,9 +61,9 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
     private static final String FILTER_REPLY = "reply";
 
     private static final String UNITS_HISTORY_SINGLE_PATH =
-            "/api/units?tags=needs:accepted,needs:sent-back,needs:decided,needs:dismissed&limit=150&slim=1&sort=updated";
+            "/api/units?tags=needs:accepted,needs:sent-back,needs:decided,needs:dismissed&limit=150&slim=1&sort=outcome";
     private static final String UNITS_HISTORY_MULTI_PATH =
-            "/api/units?tags=needs:accepted,needs:sent-back,needs:decided,needs:dismissed&limit=60&slim=1&sort=updated";
+            "/api/units?tags=needs:accepted,needs:sent-back,needs:decided,needs:dismissed&limit=60&slim=1&sort=outcome";
     private static final String NEEDS_HISTORY_PATH = "/api/needs/history";
     private static final int MAX_ALL_PROJECTS = 12;
     static final int MAX_HISTORY_ITEMS = 100;
@@ -89,7 +90,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         final String projectId;
         final String projectName;
         final String kind;       // review | decision | assigned | reply | mention
-        final String outcome;    // accepted | sent-back | decided | dismissed | answered | resolved | done | read | cleared
+        final String outcome;    // accepted | sent-back | partial | decided | dismissed | answered | resolved | done | read | cleared
         final String uid;
         final String title;
         final String unitType;
@@ -99,10 +100,21 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         final String at;
         final long timestampMs;
         final JSONObject rawJson;
+        final boolean isReviewGroup;
+        final String reviewKind;
+        final List<ReviewHistoryModel.MemberInfo> members;
 
         HistoryEntry(String projectId, String projectName, String kind, String outcome,
                      String uid, String title, String unitType,
                      String status, String body, String who, String at, JSONObject rawJson) {
+            this(projectId, projectName, kind, outcome, uid, title, unitType, status, body, who, at,
+                    rawJson, false, "", Collections.emptyList());
+        }
+
+        HistoryEntry(String projectId, String projectName, String kind, String outcome,
+                     String uid, String title, String unitType,
+                     String status, String body, String who, String at, JSONObject rawJson,
+                     boolean isReviewGroup, String reviewKind, List<ReviewHistoryModel.MemberInfo> members) {
             this.projectId = projectId == null ? "" : projectId.trim();
             String cleanProjName = projectName == null ? "" : projectName.trim();
             this.projectName = cleanProjName.isEmpty() ? this.projectId : cleanProjName;
@@ -118,6 +130,9 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
             this.at = at == null ? "" : at.trim();
             this.timestampMs = SimpleFeedModel.parseTimestampMs(this.at);
             this.rawJson = rawJson;
+            this.isReviewGroup = isReviewGroup;
+            this.reviewKind = reviewKind == null ? "" : reviewKind.trim();
+            this.members = members == null ? Collections.emptyList() : members;
         }
     }
 
@@ -149,7 +164,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         scopeProjectId = session == null ? "" : session.projectId;
         scopeProjectName = session == null ? "" : session.projectName;
         updateScopeSubtitle();
-        addIconAction(R.drawable.ic_web_refresh, getString(R.string.refresh), Async.click(this::refreshNow));
+        addIconAction(R.drawable.ic_web_refresh, getString(R.string.refresh), Async.click(Links.refreshRun(this)));
         applyZhihuChrome();
         scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> maybeAppendMoreOnScroll());
         lastMutationVersion = SimpleFeedDetailActivity.mutationVersion;
@@ -474,7 +489,10 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         }
 
         List<HistoryEntry> out = new ArrayList<>();
-        parseUnitHistory(pid, pname, unitsResp, out);
+        List<ReviewHistoryModel.GroupEntry> reviewGroups = ReviewHistoryModel.parseReviewGroups(noticesResp);
+        Map<String, List<Long>> coveredMembers = ReviewHistoryModel.indexGroupMemberTimestamps(reviewGroups);
+        parseUnitHistory(pid, pname, unitsResp, coveredMembers, out);
+        parseReviewGroupHistory(pid, pname, reviewGroups, out);
         parseNeedsHistory(pid, pname, noticesResp, out);
         AutoApprovalUi.fetchProjectRecordsSync(scoped, session, pid, forceFresh);
         return out;
@@ -494,7 +512,8 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         return e;
     }
 
-    private static void parseUnitHistory(String pid, String pname, JSONObject resp, List<HistoryEntry> out) {
+    private static void parseUnitHistory(String pid, String pname, JSONObject resp,
+                                         Map<String, List<Long>> coveredMembers, List<HistoryEntry> out) {
         if (resp == null) return;
         JSONArray arr = resp.optJSONArray("items");
         if (arr == null) arr = resp.optJSONArray("units");
@@ -508,6 +527,10 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
             String outcome = extractNeedsOutcome(u.optJSONArray("tags"));
             String title = u.optString("title", "").trim();
             String at = firstNonEmpty(u.optString("outcome_at"), u.optString("updated_at"), u.optString("created_at"));
+            long atMs = SimpleFeedModel.parseTimestampMs(at);
+            if (ReviewHistoryModel.shouldFoldUnit(kind, uid, atMs, coveredMembers)) {
+                continue;
+            }
             String body = firstNonEmpty(
                     u.optString("review_note"),
                     u.optString("excerpt_plain"),
@@ -521,7 +544,22 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
                 }
             }
             String status = u.optString("status", "").trim();
-            out.add(new HistoryEntry(pid, pname, kind, outcome, uid, title, type, status, body, who, at, u));
+            String reviewKind = u.optString("review_kind", "").trim();
+            out.add(new HistoryEntry(pid, pname, kind, outcome, uid, title, type, status, body, who, at, u,
+                    false, reviewKind, Collections.emptyList()));
+        }
+    }
+
+    private static void parseReviewGroupHistory(String pid, String pname,
+                                                List<ReviewHistoryModel.GroupEntry> groups, List<HistoryEntry> out) {
+        if (groups == null || groups.isEmpty()) return;
+        for (ReviewHistoryModel.GroupEntry g : groups) {
+            if (g == null || g.id.isEmpty()) continue;
+            out.add(new HistoryEntry(
+                    pid, pname, FILTER_REVIEW, g.outcome,
+                    g.id, g.title, "review_group", g.outcome,
+                    g.note, g.who, g.at, g.rawJson,
+                    true, g.reviewKind, g.members));
         }
     }
 
@@ -716,10 +754,12 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         LinearLayout topRow = Ui.row(this);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        topRow.addView(buildKindPill(entry.kind), Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+        topRow.addView(SimpleReviewHistoryUi.buildKindPill(this, entry.kind, entry.isReviewGroup),
+                Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
 
         if (!entry.outcome.isEmpty()) {
-            topRow.addView(buildOutcomePill(entry.outcome), Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+            topRow.addView(SimpleReviewHistoryUi.buildOutcomePill(this, entry.outcome, entry.reviewKind),
+                    Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
         }
 
         topRow.addView(new View(this), Ui.lp(0, 1, 1f));
@@ -761,9 +801,19 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
             card.addView(bodyTv, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
         }
 
-        AutoApprovalUi.mountHistoryStrip(this, card, entry.projectId, entry.uid, entry.outcome, this::reload);
+        // Optional clickable member pills strip for review-group history cards
+        if (entry.isReviewGroup && !entry.members.isEmpty()) {
+            card.addView(SimpleReviewHistoryUi.buildGroupMembersStrip(this, entry.members, m -> openMemberDetail(entry, m)),
+                    Ui.lp(Ui.MATCH, Ui.WRAP));
+        }
+
+        AutoApprovalUi.mountHistoryStrip(this, card, entry.projectId, entry.uid, entry.outcome, Links.reloadRun(this));
         if (!entry.uid.isEmpty()) {
-            Runnable openEntry = () -> openDetail(entry);
+            Runnable openEntry = entry.isReviewGroup
+                    ? () -> {
+                        if (!entry.members.isEmpty()) openMemberDetail(entry, entry.members.get(0));
+                    }
+                    : () -> openDetail(entry);
             Ui.clickable(card, Async.click(openEntry));
             com.masteryip.arkstudio.ui.ActionSheet.bindLongPress(card, () -> {
                 JSONObject raw = entry.rawJson != null ? entry.rawJson : new JSONObject();
@@ -778,114 +828,13 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
                 String entryPname = !entry.projectName.isEmpty() ? entry.projectName
                         : (session == null ? "" : session.projectName);
                 if (entry.uid.toUpperCase(java.util.Locale.ROOT).startsWith("RG-")) {
-                    NodeMenu.showForReviewGroup(this, entryPid, entryPname, raw, openEntry, this::reload);
+                    NodeMenu.showForReviewGroup(this, entryPid, entryPname, raw, openEntry, Links.reloadRun(this));
                 } else {
-                    NodeMenu.showForProject(this, entryPid, entryPname, raw, true, openEntry, null, this::reload);
+                    NodeMenu.showForProject(this, entryPid, entryPname, raw, true, openEntry, null, Links.reloadRun(this));
                 }
             });
         }
         return card;
-    }
-
-    private TextView buildKindPill(String kind) {
-        boolean dark = Ui.isDark(this);
-        String label;
-        int fg;
-        int bg;
-        switch (kind) {
-            case FILTER_DECISION:
-                label = getString(R.string.simple_history_kind_decision);
-                fg = dark ? 0xFFA78BFA : 0xFF7C3AED;
-                bg = ColorUtils.setAlphaComponent(fg, dark ? 44 : 22);
-                break;
-            case FILTER_ASSIGNED:
-                label = getString(R.string.simple_history_kind_assigned);
-                fg = dark ? 0xFF38BDF8 : 0xFF0284C7;
-                bg = ColorUtils.setAlphaComponent(fg, dark ? 44 : 22);
-                break;
-            case "mention":
-                label = getString(R.string.simple_history_kind_mention);
-                fg = dark ? 0xFFF472B6 : 0xFFDB2777;
-                bg = ColorUtils.setAlphaComponent(fg, dark ? 44 : 22);
-                break;
-            case FILTER_REPLY:
-                label = getString(R.string.simple_history_kind_reply);
-                fg = dark ? 0xFF34D399 : 0xFF059669;
-                bg = ColorUtils.setAlphaComponent(fg, dark ? 44 : 22);
-                break;
-            default:
-                label = getString(R.string.simple_history_kind_review);
-                fg = ZhihuReviewCardView.zhihuBlue(this);
-                bg = ZhihuReviewCardView.zhihuBlueSoft(this);
-                break;
-        }
-        return pill(label, fg, bg);
-    }
-
-    private TextView buildOutcomePill(String outcome) {
-        String label;
-        int fg;
-        int bg;
-        switch (outcome) {
-            case "accepted":
-                label = getString(R.string.simple_history_outcome_accepted);
-                fg = Ui.ok(this);
-                bg = Ui.okSoft(this);
-                break;
-            case "sent-back":
-                label = getString(R.string.simple_history_outcome_sent_back);
-                fg = Ui.warn(this);
-                bg = Ui.warnSoft(this);
-                break;
-            case "decided":
-                label = getString(R.string.simple_history_outcome_decided);
-                fg = ZhihuReviewCardView.zhihuBlue(this);
-                bg = ZhihuReviewCardView.zhihuBlueSoft(this);
-                break;
-            case "dismissed":
-                label = getString(R.string.simple_history_outcome_dismissed);
-                fg = ZhihuReviewCardView.zhihuMuted(this);
-                bg = ZhihuReviewCardView.zhihuPillBg(this);
-                break;
-            case "answered":
-                label = getString(R.string.simple_history_outcome_answered);
-                fg = ZhihuReviewCardView.zhihuBlue(this);
-                bg = ZhihuReviewCardView.zhihuBlueSoft(this);
-                break;
-            case "resolved":
-                label = getString(R.string.simple_history_outcome_resolved);
-                fg = Ui.ok(this);
-                bg = Ui.okSoft(this);
-                break;
-            case "done":
-                label = getString(R.string.simple_history_outcome_done);
-                fg = Ui.ok(this);
-                bg = Ui.okSoft(this);
-                break;
-            case "read":
-                label = getString(R.string.simple_history_outcome_read);
-                fg = ZhihuReviewCardView.zhihuMuted(this);
-                bg = ZhihuReviewCardView.zhihuPillBg(this);
-                break;
-            case "cleared":
-                label = getString(R.string.simple_history_outcome_cleared);
-                fg = ZhihuReviewCardView.zhihuMuted(this);
-                bg = ZhihuReviewCardView.zhihuPillBg(this);
-                break;
-            default:
-                label = Labels.of(this, outcome);
-                fg = ZhihuReviewCardView.zhihuMuted(this);
-                bg = ZhihuReviewCardView.zhihuPillBg(this);
-                break;
-        }
-        return pill(label, fg, bg);
-    }
-
-    private TextView pill(String text, int fg, int bg) {
-        TextView tv = Ui.oneLine(Ui.mediumLabel(this, text, 11f, fg));
-        tv.setBackground(Ui.rounded(bg, 0, this, 999));
-        tv.setPadding(Ui.dp(this, 7), Ui.dp(this, 2), Ui.dp(this, 7), Ui.dp(this, 2));
-        return tv;
     }
 
     private String buildMetaLine(HistoryEntry entry) {
@@ -897,7 +846,10 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
             if (sb.length() > 0) sb.append("  ·  ");
             sb.append(entry.uid);
         }
-        if (!entry.unitType.isEmpty()) {
+        if (entry.isReviewGroup && !entry.members.isEmpty()) {
+            if (sb.length() > 0) sb.append("  ·  ");
+            sb.append(getString(R.string.simple_history_group_members_count, entry.members.size()));
+        } else if (!entry.unitType.isEmpty()) {
             if (sb.length() > 0) sb.append("  ·  ");
             sb.append(Labels.of(this, entry.unitType));
         }
@@ -906,6 +858,15 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
             sb.append(entry.who);
         }
         return sb.toString();
+    }
+
+    private void openMemberDetail(HistoryEntry groupEntry, ReviewHistoryModel.MemberInfo member) {
+        if (groupEntry == null || member == null || member.uid.isEmpty()) return;
+        HistoryEntry synthetic = new HistoryEntry(
+                groupEntry.projectId, groupEntry.projectName, FILTER_REVIEW, member.outcome,
+                member.uid, member.title.isEmpty() ? member.uid : member.title,
+                member.unitType, member.status, "", groupEntry.who, groupEntry.at, null);
+        openDetail(synthetic);
     }
 
     private void openDetail(HistoryEntry entry) {

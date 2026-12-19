@@ -998,6 +998,11 @@ For documents the user owns (replies, paper text, reports):
   wakes you ("Work that ends wakes you too"); do not poll. The queue has no
   job-to-job dependencies; make a dependent step a job whose command checks
   its input before it starts, so nothing waits on a laptop.
+- **Detached runs live as long as your session.** On Linux with cgroup v2,
+  ARK runs each session in its own scope. A run you start with `nohup`,
+  `setsid` or `&` keeps going after your turn or process ends, but stops
+  when a person stops, closes or deletes the session, and it does not wake
+  you when it ends. Prefer the GPU queue for long runs.
 - **ARK child sessions for work that must outlive the turn.** Codex's own
   sub-agents end with the turn (see "Work that ends wakes you too"); a
   sub-agent that has to keep working after your turn ends is an ARK child

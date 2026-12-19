@@ -25,6 +25,7 @@ import (
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/compat/pyurl"
+	"arkstudio/go/internal/diskguard"
 	"arkstudio/go/internal/nodehist"
 	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/project"
@@ -200,7 +201,10 @@ func (c *reqCtx) handleError(err error) {
 	var ie *pyerr.InternalError
 	var sett *settings.Error
 	var we *workspace.Error
+	var lowSpace *diskguard.LowSpaceError
 	switch {
+	case errors.As(err, &lowSpace):
+		c.fail(http.StatusInsufficientStorage, lowSpace.Error(), diskguard.CodeDiskSpaceLow)
 	case errors.As(err, &api):
 		if api.Status == 302 {
 			c.redirect(api.Message, 302, nil)

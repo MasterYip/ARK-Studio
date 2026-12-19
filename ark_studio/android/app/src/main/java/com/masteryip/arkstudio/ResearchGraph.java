@@ -13,6 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.model.RoadmapScope;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
@@ -91,6 +92,7 @@ final class ResearchGraph implements GraphCanvas.Listener {
                         + ref
                         + (preview == null ? "|" + owner.exact : "");
         mode = preview == null ? owner.graphMode : GraphModel.Mode.FORCE;
+        if (mode == GraphModel.Mode.ROADMAP) mode = GraphModel.Mode.FORCE;
         HorizontalScrollView strip = new HorizontalScrollView(owner);
         strip.setHorizontalScrollBarEnabled(false);
         controls = Ui.row(owner);
@@ -112,7 +114,8 @@ final class ResearchGraph implements GraphCanvas.Listener {
         clearSurface();
         scene = null;
         controls.removeAllViews();
-        String[] modes = owner.getResources().getStringArray(R.array.graph_modes);
+        String[] allModes = owner.getResources().getStringArray(R.array.graph_modes);
+        String[] modes = java.util.Arrays.copyOf(allModes, Math.min(allModes.length, 5));
         modeButton =
                 owner.button(
                         controls,
@@ -133,7 +136,7 @@ final class ResearchGraph implements GraphCanvas.Listener {
                 });
         owner.button(controls, R.string.graph_find, this::find);
         if (preview == null)
-            owner.button(controls, R.string.rs_open_graph, () -> owner.startActivity(fullGraph()));
+            owner.button(controls, R.string.rs_open_graph, com.masteryip.arkstudio.ui.Async.start(owner, fullGraph()));
         final View surface;
         boolean shared = GraphModel.webLayout(mode) != null;
         ((View) controls.getParent())
@@ -240,7 +243,10 @@ final class ResearchGraph implements GraphCanvas.Listener {
 
     private Intent fullGraph() {
         if ("idea".equals(owner.page)) return GraphActivity.map(owner).putExtra("type", "idea");
-        return GraphActivity.topic(owner, ref, owner.exact);
+        JSONObject topic = owner.detail == null ? null : owner.detail.optJSONObject("topic");
+        String scope = RoadmapScope.forTopic(
+                ref, topic != null && topic.optBoolean("virtual"), owner.branches);
+        return GraphActivity.topic(owner, ref, owner.exact).putExtra("roadmap_scope", scope);
     }
 
     private void switchMode(GraphModel.Mode next) {
@@ -359,16 +365,14 @@ final class ResearchGraph implements GraphCanvas.Listener {
                     .add(ActionSheet.Item.of("open", owner.getString(R.string.graph_open),
                             R.drawable.ic_web_overview, 1, () -> open(node)))
                     .add(ActionSheet.Item.of("copy", owner.getString(R.string.ni_copy),
-                            R.drawable.ic_web_copy, 2, () -> {
-                                ActionSheet.copyToClipboard(owner, "UID", node.uid);
-                                owner.toast(owner.getString(R.string.ni_copied_uid, node.uid));
-                            }))
+                            R.drawable.ic_web_copy, 2,
+                            ActionSheet.copyAction(owner, "UID", node.uid, owner.getString(R.string.ni_copied_uid, node.uid))))
                     .show();
             return;
         }
         List<ActionSheet.Item> extraTop = new ArrayList<>();
         extraTop.add(ActionSheet.Item.of("open_graph", owner.getString(R.string.rs_open_graph),
-                R.drawable.ic_web_map, 0, () -> owner.startActivity(fullGraph())));
+                R.drawable.ic_web_map, 0, com.masteryip.arkstudio.ui.Async.start(owner, fullGraph())));
         if (!owner.session.isReadOnly()) {
             extraTop.add(ActionSheet.Item.of("rename", owner.getString(R.string.graph_rename),
                     R.drawable.ic_web_edit, 0, () -> renameNode(node)));

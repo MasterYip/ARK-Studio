@@ -62,11 +62,21 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.check:
         sys.path.insert(0, str(HERE))
+        import sqlite3
         from serverctl import recorded_fixture
+
         for mode in MODES:
             with tempfile.TemporaryDirectory() as tmp:
                 fixture = recorded_fixture(Path(tmp) / "f", mode)
-                assert (Path(fixture["data_dir"]) / "org.sqlite3").is_file(), mode
+                data_dir = Path(fixture["data_dir"])
+                org = data_dir / "org.sqlite3"
+                assert org.is_file(), mode
+                con = sqlite3.connect(str(org))
+                try:
+                    row = con.execute("SELECT path FROM projects").fetchone()
+                finally:
+                    con.close()
+                assert row is not None and Path(row[0]).is_dir(), (mode, row)
         print("fixtures ok:", ", ".join(MODES))
         return 0
     for mode, auth in MODES.items():

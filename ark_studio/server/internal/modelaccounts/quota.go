@@ -120,6 +120,9 @@ type QuotaSummary struct {
 	Health              string   `json:"health"`
 	ShortLabel          string   `json:"short_label"`
 	MinRemainingPercent *float64 `json:"min_remaining_percent,omitempty"`
+	// ShowRemaining (T-0740): ARK knows a real remaining value (upstream windows,
+	// a credit balance, or a local budget cap). False: clients show no remaining bar.
+	ShowRemaining bool `json:"show_remaining"`
 }
 
 // Public returns the JSON representation of QuotaSummary.
@@ -128,7 +131,7 @@ func (s QuotaSummary) Public() *pyjson.Object {
 	if health == "" {
 		health = QuotaHealthUnknown
 	}
-	out := pyjson.NewObject("health", health, "short_label", s.ShortLabel)
+	out := pyjson.NewObject("health", health, "short_label", s.ShortLabel, "show_remaining", s.ShowRemaining)
 	if s.MinRemainingPercent != nil {
 		out.Set("min_remaining_percent", *s.MinRemainingPercent)
 	}
@@ -294,6 +297,7 @@ func RefreshAccountQuota(d Data, a Account, root string, getenv func(string) str
 		getenv = func(string) string { return "" }
 	}
 	key := QuotaKey(a.Harness, a.ID)
+	dropForeignQuota(a, key)
 	q := runQuotaProbe(prober, QuotaProbeInput{
 		Data:   d,
 		Acct:   a,
@@ -317,6 +321,7 @@ func EnsureAccountQuota(d Data, a Account, root string, getenv func(string) stri
 		getenv = func(string) string { return "" }
 	}
 	key := QuotaKey(a.Harness, a.ID)
+	dropForeignQuota(a, key)
 	now := Now()
 	quotaCache.Lock()
 	loadPersistedQuotasLocked()

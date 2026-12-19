@@ -68,9 +68,9 @@ final class EditorNodeFields {
                     String next = ids.get(index);
                     if (next.equals(current)) return;
                     owner.setEnabled(false);
-                    Async.run(a, () -> a.api.patch("/api/units/" + ArkClient.enc(b.key),
-                                    new JSONObject().put("assignee", next.isEmpty() ? JSONObject.NULL : next)).getJSONObject("unit"),
-                            saved -> { b.unitInfo = saved; paint.run(); },
+                    Async.run(a, Async.patchKv(a.api, "/api/units/" + ArkClient.enc(b.key),
+                                    "assignee", next.isEmpty() ? JSONObject.NULL : next),
+                            saved -> { JSONObject u = saved.optJSONObject("unit"); if (u != null) b.unitInfo = u; paint.run(); },
                             error -> { paint.run(); a.toastError(error); });
                 });
             });

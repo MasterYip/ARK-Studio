@@ -316,3 +316,50 @@ func TestOwnerNoticeCards(t *testing.T) {
 		t.Fatalf("expected review group accept notice for owner on %v, got %+v", uRG1.Value("uid"), rgNotice)
 	}
 }
+
+func TestUnitEffectiveAssigneesDirectAndInherited(t *testing.T) {
+	ctx := context.Background()
+	st := chatStore(t)
+
+	create := func(obj *pyjson.Object) string {
+		t.Helper()
+		u, err := st.CreateUnit(ctx, obj, "human:owner", Who{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pyjson.Str(u.Value("uid"))
+	}
+
+	uDirect := create(pyjson.NewObject("type", "task", "title", "Done Direct", "status", "done", "assignee", "MasterYip"))
+	uParent := create(pyjson.NewObject("type", "task", "title", "Parent", "status", "active", "assignee", "Bob"))
+	uChild := create(pyjson.NewObject("type", "task", "title", "Child", "status", "done", "assignee", nil,
+		"links", []any{pyjson.NewObject("target", uParent, "relation", "part_of")}))
+	uGrand := create(pyjson.NewObject("type", "task", "title", "Grandchild", "status", "active", "assignee", nil,
+		"links", []any{pyjson.NewObject("target", uChild, "relation", "part_of")}))
+	uUnassigned := create(pyjson.NewObject("type", "task", "title", "Unassigned", "status", "done", "assignee", nil))
+	uArchived := create(pyjson.NewObject("type", "task", "title", "Archived", "status", "done", "assignee", "Charlie"))
+	if _, err := st.ArchiveUnit(ctx, uArchived, "human:owner"); err != nil {
+		t.Fatal(err)
+	}
+
+	var got map[string]string
+	if err := st.DB.Read(ctx, func(q sqlitedb.Querier) error {
+		var err error
+		got, err = UnitEffectiveAssignees(ctx, q)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got[uDirect] != "MasterYip" {
+		t.Fatalf("direct done unit: got %q, want MasterYip", got[uDirect])
+	}
+	if got[uParent] != "Bob" || got[uChild] != "Bob" || got[uGrand] != "Bob" {
+		t.Fatalf("inherited part_of chain: got parent=%q child=%q grand=%q, want Bob", got[uParent], got[uChild], got[uGrand])
+	}
+	if _, ok := got[uUnassigned]; ok {
+		t.Fatalf("unassigned unit should be omitted, got %q", got[uUnassigned])
+	}
+	if _, ok := got[uArchived]; ok {
+		t.Fatalf("archived unit should be omitted, got %q", got[uArchived])
+	}
+}

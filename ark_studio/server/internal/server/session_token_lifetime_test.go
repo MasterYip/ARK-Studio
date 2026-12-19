@@ -14,6 +14,7 @@ import (
 )
 
 func TestSessionTokenSurvivesTurnFinishInspectAndRestartUntilClosed(t *testing.T) {
+	t.Parallel()
 	app, team := permApp(t)
 	s := startEcho(t, app, as(app, "owner", team), nil)
 	id := s["id"].(string)
@@ -68,6 +69,7 @@ func TestSessionTokenSurvivesTurnFinishInspectAndRestartUntilClosed(t *testing.T
 }
 
 func TestSessionTokenRevokedOnDeleteEvent(t *testing.T) {
+	t.Parallel()
 	app, team := permApp(t)
 	s := startEcho(t, app, as(app, "owner", team), nil)
 	id := s["id"].(string)
@@ -96,8 +98,9 @@ func TestSessionTokenRevokedOnDeleteEvent(t *testing.T) {
 
 // TestTurnInspectEndToEndPreservesTokenAndUpdatesNotices exercises the real
 // cross-package chain without mocking onSessionChange:
-//   Sessions.PatrolTurnEnds -> App.inspectSessionTurn -> EventTurnEnded
-//   -> App.onSessionChange -> live token remains valid & Finishes reflects waiting.
+//
+//	Sessions.PatrolTurnEnds -> App.inspectSessionTurn -> EventTurnEnded
+//	-> App.onSessionChange -> live token remains valid & Finishes reflects waiting.
 func TestTurnInspectEndToEndPreservesTokenAndUpdatesNotices(t *testing.T) {
 	app, team := permApp(t)
 	s := startEcho(t, app, as(app, "owner", team), nil)

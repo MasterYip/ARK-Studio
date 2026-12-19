@@ -571,7 +571,7 @@ final class TasksPage extends ShellActivity.Page {
         if (!ago.isEmpty()) footer.add(ago);
         if (!due.isEmpty()) footer.add(due.substring(0, Math.min(10, due.length())));
         if (!footer.isEmpty()) card.addView(Ui.label(a, TextUtils.join("  ·  ", footer), 11, Ui.faint(a), false));
-        Ui.clickable(card, v -> a.startActivity(TaskActivity.intent(a, task.optString("uid"))));
+        Ui.clickable(card, com.masteryip.arkstudio.ui.Async.startClick(a, TaskActivity.intent(a, task.optString("uid"))));
         NodeMenu.attach(a, card, task);
         return card;
     }

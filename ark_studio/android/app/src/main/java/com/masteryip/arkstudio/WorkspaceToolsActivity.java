@@ -263,7 +263,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                         String title = getString(labels[i]), candidate = routes[i];
                         if (title.toLowerCase(java.util.Locale.ROOT)
                                 .contains(query.toLowerCase(java.util.Locale.ROOT)))
-                            button(hits, title, () -> WorkspaceMenu.open(this, candidate));
+                            button(hits, title, WorkspaceMenu.openRun(this, candidate));
                     }
                     String params =
                             "?q="
@@ -276,18 +276,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                         hits.addView(section);
                         Async.run(
                                 this,
-                                () ->
-                                        api.get(
-                                                (files
-                                                                ? "/api/workspace/grep"
-                                                                : "/api/search/nodes")
-                                                        + params
-                                                        + (files
-                                                                ? "&include="
-                                                                        + ArkClient.enc(include)
-                                                                        + "&exclude="
-                                                                        + ArkClient.enc(exclude)
-                                                                : "")),
+                                Async.get(api, (files ? "/api/workspace/grep" : "/api/search/nodes") + params + (files ? "&include=" + ArkClient.enc(include) + "&exclude=" + ArkClient.enc(exclude) : "")),
                                 data -> {
                                     if (ticket != generation) return;
                                     JSONArray items = data.optJSONArray(files ? "files" : "nodes");
@@ -353,10 +342,8 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                                                                 com.masteryip.arkstudio.ui.Async.start(this, EditorActivity.intent(this,
                                                                         "#/editor?path=" + Uri.encode(filePath)))))
                                                         .add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
-                                                                R.drawable.ic_web_copy, 2, () -> {
-                                                                    ActionSheet.copyToClipboard(this, "Path", filePath);
-                                                                    toast(getString(R.string.cm_copied, filePath));
-                                                                }))
+                                                                R.drawable.ic_web_copy, 2,
+                                                                ActionSheet.copyAction(this, "Path", filePath, getString(R.string.cm_copied, filePath))))
                                                         .show());
                                             }
                                         } else {
@@ -366,7 +353,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                                 },
                                 e -> {
                                     if (ticket == generation)
-                                        section.addView(stateView(this, e, this::reload));
+                                        section.addView(stateView(this, e, Links.reloadRun(this)));
                                 });
                     }
                 };
@@ -534,7 +521,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
             case "setup": WorkspaceMenu.open(this, "#/settings/setupResources"); break;
             case "checks": TaskBoardActions.graphChecks(this); break;
             case "launch": if (!session.isReadOnly()) new SessionDialogs(this).launch(); break;
-            case "newTask": if (!session.isReadOnly()) WorkspaceForms.create(this, "task", this::reload); break;
+            case "newTask": if (!session.isReadOnly()) WorkspaceForms.create(this, "task", Links.reloadRun(this)); break;
             case "resourceInventory":
                 if (resourceInventory != null) resources(resourceInventory);
                 break;
@@ -604,7 +591,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                     inventory,
                     h.optString("label", h.optString("id")),
                     text,
-                    gpu == null ? null : () -> WorkspaceMenu.open(this, WebRoutes.GPU));
+                    gpu == null ? null : WorkspaceMenu.openRun(this, WebRoutes.GPU));
         }
         JSONObject library = data.optJSONObject("library");
         if (library != null) {
@@ -628,7 +615,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                 inventory,
                 getString(R.string.web_files),
                 com.masteryip.arkstudio.ui.Async.start(this, WorkspaceFilesActivity.intent(this)));
-        button(inventory, getString(R.string.nav_gpu), () -> WorkspaceMenu.open(this, WebRoutes.GPU));
+        button(inventory, getString(R.string.nav_gpu), WorkspaceMenu.openRun(this, WebRoutes.GPU));
         new AlertDialog.Builder(this).setTitle(R.string.shell_resources).setView(scroll)
                 .setPositiveButton(android.R.string.ok, null).show();
     }

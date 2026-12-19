@@ -152,7 +152,7 @@ public final class OutputActivity extends BaseActivity {
                     false,
                     () ->
                             WorkspaceForms.create(
-                                    this, distribution ? "outreach" : "production", this::reload));
+                                    this, distribution ? "outreach" : "production", Links.reloadRun(this)));
         action(actions, getString(R.string.ri_checks), false, () -> ResearchIdeas.checks(this));
         action(actions, getString(R.string.oe_filter), filterOpen, () -> { filterOpen = !filterOpen; paint(); });
         if (filterOpen) search();
@@ -320,7 +320,7 @@ public final class OutputActivity extends BaseActivity {
         pager(list.size());
         LinearLayout story = panel(R.string.ew_story, "");
         action(story, getString(R.string.ew_see_all), false,
-                () -> WorkspaceMenu.open(this, "#/research/story"));
+                WorkspaceMenu.openRun(this, "#/research/story"));
         LinearLayout recent = panel(R.string.ew_recent, "");
         int count = 0;
         for (JSONObject row : units) {
@@ -331,7 +331,7 @@ public final class OutputActivity extends BaseActivity {
             if (rowAgo.isEmpty()) rowAgo = text(row, "updated_at");
             recent.addView(Ui.small(this, Labels.of(this, text(row, "status"))
                     + (rowAgo.isEmpty() ? "" : ("  ·  " + rowAgo))));
-            Ui.clickable(label, v -> ReviewUi.openUnit(this,text(row,"uid"),"production"));
+            Ui.clickable(label, ReviewUi.openUnitClick(this,text(row,"uid"),"production"));
             NodeMenu.attach(this, label, row);
             if (++count == 6) break;
         }
@@ -341,8 +341,9 @@ public final class OutputActivity extends BaseActivity {
     private void report(JSONObject item) {
         String uid = text(item, "uid");
         call(
-                () -> api.get("/api/units/" + ArkClient.enc(uid)).getJSONObject("unit"),
-                full -> {
+                Async.get(api, "/api/units/" + ArkClient.enc(uid)),
+                res -> {
+                    JSONObject full = res.optJSONObject("unit") != null ? res.optJSONObject("unit") : res;
                     LinearLayout document = Ui.card(this);
                     ScrollView scroller = new ScrollView(this);
                     scroller.addView(document);
@@ -493,7 +494,7 @@ public final class OutputActivity extends BaseActivity {
                                 getString(R.string.oe_risk),
                                 Ui.warn(this),
                                 Ui.warnSoft(this)));
-            Ui.clickable(card, v -> ReviewUi.openUnit(this, text(item, "uid"), text(item, "type")));
+            Ui.clickable(card, ReviewUi.openUnitClick(this, text(item, "uid"), text(item, "type")));
             NodeMenu.attach(this, card, item);
             content.addView(card);
         }

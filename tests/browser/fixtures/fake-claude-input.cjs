@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // A fake long-lived Claude Code process (claude -p --input-format
 // stream-json) for browser tests: every user message on stdin is one turn
 // that ends with a `result`.  "start background" leaves a background

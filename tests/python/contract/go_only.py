@@ -95,6 +95,10 @@ ROUTES = {
     # tests branches_test.go, internal/server/routes_branches_test.go)
     "goonly:exact:/api/project/branches": "lines of work (branch:<name> tags): size, Needs you items, last activity, "
                                           "sessions, status and the topic that shows each line",
+    # ark_studio/server/internal/server/routes_roadmap.go, ark_studio/server/internal/store/roadmap.go
+    # (T-0754; test internal/server/routes_roadmap_test.go). Table project_roadmap, created on first write.
+    "goonly:exact:/api/project/roadmap": "the project's roadmap: up to 7 questions and 40 turning points (Roadmap graph layout)",
+    "goonly:exact:/api/agent/v1/roadmap": "the roadmap for agents: read it, or replace it with {base_revision, roadmap}",
     "goonly:exact:/api/agent/v1/branches": "lines of work for agents (same reply as /api/project/branches)",
     "goonly:exact:/api/agent/v1/project/branches": "a project admin's agent sets the line tag namespace (settings.branches)",
     # ark_studio/server/internal/server/routes_schedules.go, ark_studio/server/internal/schedules,
@@ -180,11 +184,16 @@ ROUTES = {
     # ark_studio/server/internal/server/routes_serversettings.go, ark_studio/server/internal/assistcfg
     # (test internal/server/routes_serversettings_test.go)
     "goonly:exact:/api/server/settings": "Settings › Server: the global Assistant layer and the server environment (read-only, org admins)",
+    # ark_studio/server/internal/server/routes_assistant_models.go, internal/chat/models_probe.go (T-0727)
+    "goonly:exact:/api/assistant/config/models": "probe available models from an Assistant API endpoint (draft or effective config)",
+    "goonly:exact:/api/server/settings/assistant/models": "probe available models from the global server Assistant API endpoint (server operators)",
     # ark_studio/server/internal/server/projectmedia.go (D-0062): images of the project without a unit
     "goonly:exact:/api/media/project/upload": "upload an image of the project that belongs to no unit (base64 JSON)",
     "goonly:exact:/api/agent/v1/media/project/upload": "an agent uploads an image of the project that belongs to no unit",
     r"goonly:regex:^/api/media/project/(\d+)/raw$": "one image of the project (read access)",
     r"goonly:regex:^/api/agent/v1/media/project/(\d+)/raw$": "an agent downloads one image of the project",
+    # ark_studio/server/internal/server/routes_diskguard.go, internal/diskguard (T-0722 / D-0568)
+    "goonly:exact:/api/system/disk-guard": "disk space guard status, thresholds, and watched mount headroom",
 }
 
 # Go-only query parameter (no reply difference on any replayed request: the
@@ -342,6 +351,7 @@ def _chain(*strips):
 
 
 AUGMENTED = {
+    "/api/health": lambda body: _strip_member(body, "disk_guard"),  # routes_diskguard.go / routes.go (T-0722)
     "/api/agent/v1/interface": _strip_interface_docs,  # routes_agentdocs.go agentInterfaceEncoded
     # ark_studio/server/internal/gpu/storage.go (ProbeServer "storage"; test storage_test.go),
     # ark_studio/server/internal/gpu/scope.go ("registration"; test scope_test.go)
@@ -362,8 +372,8 @@ AUGMENTED = {
 # The Go system query ends with a read-only df section (ark_studio/server/internal/gpu/
 # storage.go StorageCommand); the GPU replay's fake ssh compares the argv
 # both servers sent after removing it (replay_gpu.fake_ssh_problems).
-GO_ONLY_SSH_SUFFIX = ("\necho __ARK_DF__; df -PB1 -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null "
-                      "|| df -PB1 2>/dev/null || true")
+GO_ONLY_SSH_SUFFIX = ("\necho __ARK_DF__; timeout -k 1 -s KILL 2 df -PlB1 -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null "
+                      "|| timeout -k 1 -s KILL 2 df -PlB1 2>/dev/null || true")
 
 
 def ssh_call_canonical(argv: list) -> list:

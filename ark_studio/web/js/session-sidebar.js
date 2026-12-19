@@ -32,7 +32,7 @@ import { defaultSessionAccess } from "./profile.js";
 import { closeDeleteItems } from "./session-menu.js";
 import { readImages, releaseImages, imageTray, bindImageInput, imagePicker, turnImages } from "./session-images.js";
 import {
-  threadBlocks, blockSignature, liveActivity, isActiveSession, shownStatus, busyReason, pendingSteerItems, toolGroupSummary, modelOptions,
+  threadBlocks, blockSignature, liveActivity, isActiveSession, shownStatus, busyReason, toolGroupSummary, modelOptions,
   modelEfforts, hasNextTurnChanges, composerMode as composerModeEn, sessionTitle as sessionTitleEn, sessionLaunchBlock,
   permissionModeLabel as permissionModeLabelEn, permissionModeDescription as permissionModeDescriptionEn,
   sessionPermissionModes, sessionAccessMode,
@@ -47,6 +47,7 @@ import {
 } from "./remote-worker-card.js";
 import { createActivityChips } from "./session-activity.js";
 import { createSessionJumpPill } from "./session-jump-pill.js";
+import { createLiveThroughputNode, pickThroughput } from "./session-throughput.js";
 import { blockKeyFor } from "./session-activity-model.js";
 import { fmtDuration, renderToolGroup as renderToolGroupRow, inlineRename } from "./session-thread-parts.js";
 import {
@@ -62,6 +63,7 @@ import {
 import { createAgentConversation } from "./agent-conversation.js";
 import { externalTarget, externalValue } from "./agent-conversation-model.js";
 import { sessionSteerMode } from "./session-steer-pref.js";
+import { pendingSteerItems, steerCanAct, steerQueueHead, steerQueueSignature, steerRetryKey, steerUptakeLabel } from "./session-steer-uptake.js";
 
 export const SESSIONS_VIEW = "sessions";
 const UNIT_REF = /\b([A-Z]{1,4}-\d{3,5})\b/g;
@@ -1073,7 +1075,7 @@ export function createSessionSidebar(ctx) {
     const cur = current(), pid = sessionProjectId(cur);
     const opts = { sessionEnded: !isActiveSession(cur), turnActive: turnRunning(cur) };
     return renderToolGroupRow(block, {
-      openSet: openTools, summary: toolGroupSummary(block.items, opts), ...opts, extraClass: "ssb-act",
+      openSet: openTools, summary: toolGroupSummary(block.items, opts), renderThought: assistantRichText, ...opts, extraClass: "ssb-act",
       onToggle: (open) => {
         const entry = blockNodes.get(block.key);
         if (entry) entry.signature = `${blockSignature(block)}#${open ? "open" : ""}:${opts.sessionEnded ? 0 : 1}:${opts.turnActive ? 1 : 0}`;
@@ -1101,8 +1103,8 @@ export function createSessionSidebar(ctx) {
     const tick = () => {
       if (!el.isConnected || liveRow.hidden) { stopLive(); return; }
       clear(liveRow);
-      liveRow.append(h("span", { class: "sw-live-dot" }), h("span", { class: "sw-live-label" }, t(`tasks.thread.phase_${phase}`)),
-        h("span", { class: "ssb-muted" }, live.since ? fmtDuration(live.since) : ""));
+      liveRow.append(...[h("span", { class: "sw-live-dot" }), h("span", { class: "sw-live-label" }, t(`tasks.thread.phase_${phase}`)),
+        h("span", { class: "ssb-muted" }, live.since ? fmtDuration(live.since) : ""), createLiveThroughputNode(pickThroughput(current(), transcript), { h, t })].filter(Boolean));
     };
     tick();
     if (!liveTimer) liveTimer = setInterval(() => { if (visible()) tick(); }, 1000);
@@ -1762,7 +1764,6 @@ export function createSessionSidebar(ctx) {
     sessionImages.set(selectedId || "", [...images(), ...added]);
     paintComposer(true);
   }
-
   function paintTray() {
     clear(tray);
     const node = imageTray(images(), (image) => {
@@ -1773,33 +1774,30 @@ export function createSessionSidebar(ctx) {
     if (node) tray.appendChild(node);
   }
 
-  // Queued messages of a running turn, each with "Send now".
+  // Queued messages and delivered steers awaiting confirmation.
   function paintQueue() {
     clear(queueHost);
-    const session = current();
-    const queued = pendingSteerItems(session || {});
+    const session = current(), queued = pendingSteerItems(session || {});
     if (!queued.length) return;
-    const interrupt = sendNowMode(session) === "interrupt" && isActiveSession(session);
-    queueHost.append(h("div", { class: "ssb-queue-head" }, icon("send", "sm"), t("session.steer.queue_waiting", { n: queued.length })),
-      ...queued.map((item) => h("div", { class: "ssb-queue-item" },
-        h("span", { class: `ssb-queue-text ${item.status}`.trim(), title: item.error || item.text }, item.text),
-        h("button", {
-          class: "btn sm ghost", type: "button", "data-steer-now": item.id,
-          title: item.status === "failed" ? (item.error || t("session.steer.retry")) : t(interrupt ? "session.steer.send_now_interrupt" : "session.steer.send_now_hint"),
-          onclick: async (event) => {
-            event.currentTarget.disabled = true;
-            try {
-              const data = await sendQueuedNow(session.id, item.id, { project: sessionProjectId(session) });
-              ctx.toast?.(t(data.mode === "interrupt" ? "session.toast.sent_now_interrupt" : "session.toast.sent_now"), "ok");
-              jumpPill.jumpToBottom(false);
-            } catch (err) { ctx.toast?.(err.message, "err"); }
-          },
-        }, t(item.status === "failed" ? "session.steer.retry" : interrupt ? "session.steer.send_now_interrupt_short" : "session.steer.send_now")),
-        item.status === "failed" ? h("button", {
-          class: "icon-btn", type: "button", title: t("session.steer.remove"), "aria-label": t("session.steer.remove"),
-          onclick: () => removeQueuedSteer(session.id, item.id, { project: sessionProjectId(session) })
-            .catch((err) => ctx.toast?.(err.message, "err")),
-        }, icon("x", "sm")) : null)));
+    const head = steerQueueHead(queued), interrupt = sendNowMode(session) === "interrupt" && isActiveSession(session);
+    queueHost.append(h("div", { class: "ssb-queue-head" }, icon("send", "sm"), t(head.key, { n: head.n })),
+      ...queued.map((item) => {
+        const retry = steerRetryKey(item), canAct = steerCanAct(item);
+        // Delivered steers keep their state label even when Resend is shown.
+        const uptake = item.status === "delivered" ? steerUptakeLabel(item, withT) : "";
+        const sendLabel = t(retry || (item.status === "failed" ? "session.steer.retry" : interrupt ? "session.steer.send_now_interrupt_short" : "session.steer.send_now"));
+        const sendTitle = retry ? t(retry) : item.status === "failed" ? (item.error || t("session.steer.retry")) : t(interrupt ? "session.steer.send_now_interrupt" : "session.steer.send_now_hint");
+        const onSend = async (e) => {
+          e.currentTarget.disabled = true;
+          try { const d = await sendQueuedNow(session.id, item.id, { project: sessionProjectId(session) }); ctx.toast?.(t(d.mode === "interrupt" ? "session.toast.sent_now_interrupt" : "session.toast.sent_now"), "ok"); jumpPill.jumpToBottom(false); }
+          catch (err) { ctx.toast?.(err.message, "err"); }
+        };
+        return h("div", { class: "ssb-queue-item" },
+          h("span", { class: `ssb-queue-text ${item.status}`.trim(), title: item.error || item.text }, item.text),
+          uptake ? h("span", { class: "ssb-queue-meta", title: uptake }, uptake) : null,
+          canAct ? h("button", { class: "btn sm ghost", type: "button", "data-steer-now": item.id, title: sendTitle, onclick: onSend }, sendLabel) : null,
+          item.status === "failed" || item.status === "delivered" ? h("button", { class: "icon-btn", type: "button", title: t(item.status === "delivered" ? "session.steer.remove_record" : "session.steer.remove"), "aria-label": t("session.steer.remove"), onclick: () => removeQueuedSteer(session.id, item.id, { project: sessionProjectId(session) }).catch((err) => ctx.toast?.(err.message, "err")) }, icon("x", "sm")) : null);
+      }));
   }
 
   function paintComposer(force = false) {
@@ -1814,7 +1812,7 @@ export function createSessionSidebar(ctx) {
       cur ? `${cur.platform}:${cur.model_account}:${cur.account_explicit ? 1 : 0}:${cur.model}:${cur.effort}:${cur.access_mode}:${cur.worker_id || ""}:${cur.worker_explicit ? 1 : 0}:${cur.dirty ? 1 : 0}` : "",
       launchBlock()?.code || "", sessionSteerMode(),
       images().map((image) => image.id).join(","),
-      (session?.steer_queue || []).map((item) => `${item.id}:${item.status}`).join(","),
+      steerQueueSignature(session?.steer_queue),
       attached().map((item) => item.id).join(","), candidates().map((item) => item.uid).join(","),
     ].join("|");
     if (!force && signature === composerSignature) return;

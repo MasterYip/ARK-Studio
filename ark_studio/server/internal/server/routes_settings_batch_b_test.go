@@ -14,6 +14,7 @@ import (
 
 func noProjectLocalApp(t *testing.T) *App {
 	t.Helper()
+	isolateTestEnv(t)
 	root := t.TempDir()
 	t.Setenv("ARK_PRIVATE_DIR", filepath.Join(root, "private"))
 	app, err := NewApp(Config{

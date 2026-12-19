@@ -27,7 +27,115 @@ const (
 	PermissionReadWrite   = "read_write"
 	PermissionFullAccess  = "full_access"
 	DefaultPermissionMode = PermissionReadWrite
+
+	MaxModelNameLen = 120
+	MaxModelsCount  = 100
 )
+
+// ValidModelName trims and validates one model identifier.
+func ValidModelName(raw string) (string, error) {
+	s := strip(raw)
+	if s == "" {
+		return "", &Error{"ValueError", "model name must not be empty"}
+	}
+	if pytext.Len(s) > MaxModelNameLen {
+		return "", &Error{"ValueError", fmt.Sprintf("model name must be at most %d characters", MaxModelNameLen)}
+	}
+	for _, r := range s {
+		if pytext.IsSpace(r) || r < 0x20 || r == 0x7f {
+			return "", &Error{"ValueError", "model name must not contain whitespace or control characters"}
+		}
+	}
+	return s, nil
+}
+
+// CleanModels validates, trims, and deduplicates a list of model names while preserving order.
+func CleanModels(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, item := range raw {
+		name, err := ValidModelName(item)
+		if err != nil {
+			return nil, err
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+		if len(out) > MaxModelsCount {
+			return nil, &Error{"ValueError", fmt.Sprintf("at most %d models may be configured", MaxModelsCount)}
+		}
+	}
+	return out, nil
+}
+
+// ParseModelsAny strictly validates a decoded JSON value for `models` ([]any, []string, or nil).
+func ParseModelsAny(v any) ([]string, error) {
+	if v == nil {
+		return nil, nil
+	}
+	switch xs := v.(type) {
+	case []string:
+		return CleanModels(xs)
+	case []any:
+		raw := make([]string, 0, len(xs))
+		for _, item := range xs {
+			s, ok := item.(string)
+			if !ok {
+				return nil, &Error{"ValueError", "models must be a list of strings"}
+			}
+			raw = append(raw, s)
+		}
+		return CleanModels(raw)
+	default:
+		return nil, &Error{"ValueError", "models must be a list of model names"}
+	}
+}
+
+// ReadModels leniently extracts valid, deduplicated model names from stored JSON values.
+func ReadModels(v any) []string {
+	var raw []string
+	switch xs := v.(type) {
+	case []string:
+		raw = xs
+	case []any:
+		raw = make([]string, 0, len(xs))
+		for _, item := range xs {
+			if s, ok := item.(string); ok {
+				raw = append(raw, s)
+			}
+		}
+	default:
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, item := range raw {
+		name, err := ValidModelName(item)
+		if err != nil || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+		if len(out) >= MaxModelsCount {
+			break
+		}
+	}
+	return out
+}
+
+// ModelsToAny converts a slice of model names to []any for pyjson.Object serialization.
+func ModelsToAny(models []string) []any {
+	out := make([]any, len(models))
+	for i, m := range models {
+		out[i] = m
+	}
+	return out
+}
 
 // ValidPermissionMode reports whether v is an accepted Assistant permission_mode.
 func ValidPermissionMode(v string) bool {
@@ -159,17 +267,22 @@ func Load() (*pyjson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pyjson.NewObject("api_key", apiKey, "base_url", base, "model", model,
-		"reasoning_effort", effort, "timeout", timeout, "permission_mode", permMode), nil
+	out := pyjson.NewObject("api_key", apiKey, "base_url", base, "model", model,
+		"reasoning_effort", effort, "timeout", timeout, "permission_mode", permMode)
+	if models := ReadModels(fv.Value("models")); len(models) > 0 {
+		out.Set("models", ModelsToAny(models))
+	}
+	return out, nil
 }
 
 // Layer describes where each value of the global Assistant layer comes from,
 // for Settings › Server (read-only): "file" (assistant.json), "env" (the
 // named environment variable) or "default".  It never returns the key.
 type Layer struct {
-	Values      *pyjson.Object    // base_url, model, reasoning_effort, timeout
+	Values      *pyjson.Object    // base_url, model, reasoning_effort, timeout (+ optional models)
 	Sources     map[string]string // field -> file | env | default
 	EnvNames    map[string]string // field -> the environment variable read
+	Models      []string
 	HasKey      bool
 	KeySource   string // file | env | none
 	KeyEnv      string // the variable the key came from (KeySource "env")
@@ -202,6 +315,11 @@ func Describe() (Layer, error) {
 		default:
 			out.Sources[key] = "default"
 		}
+	}
+	if models := ReadModels(fv.Value("models")); len(models) > 0 {
+		out.Models = models
+		out.Values.Set("models", ModelsToAny(models))
+		out.Sources["models"] = "file"
 	}
 	if pyjson.Truthy(loaded.Value("api_key")) {
 		out.HasKey = true
@@ -248,6 +366,22 @@ func Save(patch *pyjson.Object) error {
 			cur.Delete("model")
 		} else {
 			cur.Set("model", v)
+		}
+	}
+	if patch.Has("models") {
+		raw := patch.Value("models")
+		if raw == nil {
+			cur.Delete("models")
+		} else {
+			models, err := ParseModelsAny(raw)
+			if err != nil {
+				return err
+			}
+			if len(models) == 0 {
+				cur.Delete("models")
+			} else {
+				cur.Set("models", ModelsToAny(models))
+			}
 		}
 	}
 	if patch.Has("reasoning_effort") {

@@ -947,7 +947,7 @@ public class SimpleBookmarksActivity extends BaseActivity {
                     : (session == null ? "" : session.projectName);
             com.masteryip.arkstudio.ui.ActionSheet.bindLongPress(card, () -> NodeMenu.showForProject(
                     this, entryPid, entryPname, unitObj, true,
-                    () -> openDetail(entry), null, this::reload));
+                    () -> openDetail(entry), null, Links.reloadRun(this)));
         }
         return card;
     }

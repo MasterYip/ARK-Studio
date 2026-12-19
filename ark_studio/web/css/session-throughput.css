@@ -1,0 +1,42 @@
+/* Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * Session real-time & settled throughput (tok/s) badges, live-row indicator, and detail rows.
+ */
+
+.sw-tps{display:inline-flex;align-items:center;gap:4px;font:500 var(--fs-2xs)/1.25 var(--mono);font-variant-numeric:tabular-nums;color:var(--mute);white-space:nowrap;cursor:pointer;padding:1px 6px;border-radius:999px;border:1px solid transparent;background:transparent;transition:background .14s ease,color .14s ease,border-color .14s ease,opacity .14s ease}
+.sw-tps[hidden]{display:none}
+.sw-tps:hover{background:var(--card);color:var(--ink);border-color:var(--line)}
+.sw-tps .icon{width:11px;height:11px;flex:0 0 auto}
+.sw-tps-val{letter-spacing:-.01em}
+
+.sw-tps.live-reported{color:var(--accent-2);background:color-mix(in srgb,var(--accent) 11%,transparent);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
+.sw-tps.live-reported:hover{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent-2);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+
+.sw-tps.live-estimated{color:var(--amber);background:color-mix(in srgb,var(--amber) 10%,transparent);border-color:color-mix(in srgb,var(--amber) 32%,transparent)}
+.sw-tps.live-estimated:hover{background:color-mix(in srgb,var(--amber) 16%,transparent);color:var(--amber);border-color:color-mix(in srgb,var(--amber) 48%,transparent)}
+
+.sw-tps.frozen{color:var(--mute);background:color-mix(in srgb,var(--line) 30%,transparent);border-color:var(--line-soft);opacity:.88}
+.sw-tps.stalled{color:var(--mute);border-color:var(--line);border-style:dashed;opacity:.76}
+.sw-tps.settled{color:var(--sub);background:transparent;border-color:transparent}
+
+.sw-head-status .sw-tps{font-size:var(--fs-xs);padding:1px 7px}
+.sw-head-status .sw-tps.settled{padding:0 4px;color:var(--mute)}
+.sw-composer-tools .sw-tps,.sw-composer-selectors .sw-tps{flex:0 0 auto;font-size:var(--fs-2xs)}
+
+@container swmain (max-width:640px){
+  .sw-head-status .sw-tps{display:none}
+}
+
+.sw-live-tps{font:var(--fs-sm) var(--mono);font-variant-numeric:tabular-nums;color:var(--sub);white-space:nowrap}
+.sw-live-tps[hidden]{display:none}
+.sw-live-tps.live-reported{color:var(--accent-2)}
+.sw-live-tps.live-estimated{color:var(--amber)}
+.sw-live-tps.stalled{color:var(--mute);opacity:.78}
+.ssb-live .sw-live-tps{font-size:var(--fs-xs)}
+
+.sw-tps-detail{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line-soft);display:flex;flex-direction:column;gap:6px}
+.sw-tps-detail[hidden]{display:none}
+.sw-tps-detail:first-child{margin-top:0;padding-top:0;border-top:0}
+.sw-side .sw-fact .v.sw-tps-val-live{color:var(--accent-2);font-weight:600}
+.sw-side .sw-fact .v.sw-tps-val-estimated{color:var(--amber);font-weight:600}
+.sw-side .sw-fact .v.sw-tps-val-frozen,.sw-side .sw-fact .v.sw-tps-val-stalled{color:var(--mute)}

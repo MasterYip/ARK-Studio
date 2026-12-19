@@ -5,6 +5,7 @@ package sessions
 import (
 	"arkstudio/go/internal/secretredact"
 	"bufio"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"arkstudio/go/internal/platform/cgroup"
 	"arkstudio/go/internal/platform/textfile"
 
 	"arkstudio/go/internal/compat/pyjson"
@@ -34,6 +36,7 @@ type process struct {
 	stdout, stderr *os.File
 	relay          *relayClient
 	childPID       int
+	scope          cgroup.Scope
 	exited         atomic.Bool
 	stdinClosed    atomic.Bool
 	done           chan struct{} // closed once the monitor has finished the session
@@ -72,14 +75,24 @@ func (p *process) writeStdin(payload []byte) error {
 	return err
 }
 
-// killTree ends the process and its descendants.
+// killTree ends the process and its descendants (full scope + /dev/shm).
 func (p *process) killTree() {
 	if p.relay != nil {
 		p.relay.kill(p.childPID)
+		if p.scope.Unit != "" || p.scope.CgroupPath != "" || p.scope.SHMDir != "" || p.scope.LinuxAccount != "" {
+			cgroup.Reclaim(context.Background(), p.scope, stopReclaimGrace)
+		}
 		return
 	}
-	if err := procx.KillTree(p.cmd); err != nil {
-		_ = p.cmd.Process.Kill()
+	sc := p.scope
+	if sc.FallbackPID <= 1 {
+		sc.FallbackPID = p.pid()
+	}
+	res := cgroup.Reclaim(context.Background(), sc, stopReclaimGrace)
+	if !res.Empty && p.cmd != nil {
+		if err := procx.KillTree(p.cmd); err != nil && p.cmd.Process != nil {
+			_ = p.cmd.Process.Kill()
+		}
 	}
 }
 
@@ -170,16 +183,34 @@ func decodeLine(raw []byte) string {
 }
 
 // startProcess starts one turn's process: relayed (it survives a server
-// restart) when the manager runs relays, else with pipes owned by the server.
+// restart in its own independent cgroup scope) when the manager runs relays,
+// else with pipes owned by the server inside a transient scope when available.
 func (m *Manager) startProcess(s *Session, argv []string, dir string, env []string) (*process, error) {
 	if runtime.GOOS == "windows" { // an npm-installed CLI (npmshim.go)
 		argv = npmShimArgv(argv, func(name string) (string, error) { return lookProgram(name, env) },
 			func(name string) string { return pathFile(name, env) })
 	}
+	spec := m.nextScopeSpec(s.ID)
+	acct := m.sessionLinuxAccount(s)
+	owner := m.scopeOwnerTag()
+	var (
+		p   *process
+		err error
+	)
 	if m.Relay {
-		return startRelay(s.Folder, s.ID, argv, dir, env)
+		p, err = startRelayWithOpts(s.Folder, s.ID, argv, dir, env, relayLaunchOpts{
+			Spec:         spec,
+			LinuxAccount: acct,
+			OwnerTag:     owner,
+		})
+	} else {
+		p, err = startScopedProcess(spec, acct, owner, argv, dir, env)
 	}
-	return startProcess(argv, dir, env)
+	if err != nil {
+		return nil, err
+	}
+	m.recordScopeMeta(s, p.scope)
+	return p, nil
 }
 
 func (m *Manager) startReaders(s *Session, p *process) {
@@ -227,6 +258,10 @@ func (m *Manager) handleLine(s *Session, name string, raw []byte) {
 	if name == "stdout" && m.isCodexApp(s) {
 		// The app server's JSON-RPC, recorded as Codex exec events (codex_app.go).
 		m.touch(s, len(raw))
+		func() {
+			defer func() { _ = recover() }()
+			m.observeThroughputRaw(s, "codex_app", text)
+		}()
 		var lines []string
 		var after func()
 		func() {
@@ -252,6 +287,10 @@ func (m *Manager) handleLine(s *Session, name string, raw []byte) {
 	if name == "stdout" && m.isAntigravityACP(s) {
 		// The Antigravity ACP server's JSON-RPC, recorded as agy stream-json events (antigravity_acp.go).
 		m.touch(s, len(raw))
+		func() {
+			defer func() { _ = recover() }()
+			m.observeThroughputRaw(s, "acp", text)
+		}()
 		var lines []string
 		var after func()
 		func() {
@@ -274,8 +313,24 @@ func (m *Manager) handleLine(s *Session, name string, raw []byte) {
 		}
 		return
 	}
+	if name == "stdout" && isClaudeStreamEventLine(text) {
+		// Claude `--include-partial-messages` stream_event: consume in memory only (0 stdout.jsonl bloat).
+		func() {
+			defer func() { _ = recover() }()
+			m.observeThroughputRaw(s, "claude_stream", text)
+			m.observeSteerStreamEvent(s, text) // a new API call (steer_uptake.go)
+		}()
+		m.touch(s, len(raw))
+		return
+	}
 	m.appendEvent(s, name, text, "")
 	m.touch(s, len(raw))
+	if name == "stdout" {
+		func() {
+			defer func() { _ = recover() }()
+			m.observeThroughputRaw(s, "", text)
+		}()
+	}
 	func() {
 		defer func() { _ = recover() }()
 		m.observeNativeID(s, text)
@@ -322,9 +377,18 @@ func (m *Manager) monitor(s *Session, p *process, wg *sync.WaitGroup) {
 	p.exited.Store(true)
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
+	m.afterAgentExit(s, p)
 	select {
 	case <-done:
-	case <-time.After(4 * time.Second): // two readers joined with timeout=2 each
+	case <-time.After(300 * time.Millisecond):
+		// A background child the agent left running may still hold the
+		// stdout/stderr pipes: close our ends so the readers finish.
+		_ = p.stdout.Close()
+		_ = p.stderr.Close()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+		}
 	}
 	p.closeStdin()
 	_ = p.stdout.Close()
@@ -457,6 +521,7 @@ func (m *Manager) finish(s *Session, code *int) {
 	// one (a new session started in that window would use the rejected
 	// flags again).
 	rejected := (code == nil || *code != 0) && m.stderrRejectsStream(s)
+	m.settleUptakeOnExit(s) // steers of a turn that never ended (steer_uptake.go)
 	if m.isAntigravityACP(s) {
 		// An ACP server that never opened its session: fall back to `agy -p`.
 		if retry := m.antigravityACPFallback(s); retry != nil {
@@ -588,6 +653,9 @@ func (m *Manager) finish(s *Session, code *int) {
 		setTurnEndDoneLocked(s, lastText)
 	}
 	revokeReadTokenLocked(s)
+	if tpSum := m.finishThroughput(s, !stopped || s.stopRequested || stalled != ""); tpSum != nil {
+		s.Meta.Set("throughput_summary", tpSum)
+	}
 	// Messages queued during the turn start the next one (queue_drain.go).
 	// After a stalled Codex turn too (D-0067).
 	next := (stopped || stalled != "") && !s.stopRequested && geminiFailed == "" && queuedNextLocked(s)
@@ -601,9 +669,17 @@ func (m *Manager) finish(s *Session, code *int) {
 	}
 }
 
-// terminate is SessionManager._terminate.
+// terminate is SessionManager._terminate. Even when !p.running(), any recorded
+// scope or /dev/shm directory is still reclaimed so background children cannot
+// outlive a stop (A1).
 func (m *Manager) terminate(p *process) {
+	if p == nil {
+		return
+	}
 	if !p.running() {
+		if p.scope.Unit != "" || p.scope.CgroupPath != "" || p.scope.SHMDir != "" || p.scope.FallbackPID > 1 {
+			cgroup.Reclaim(context.Background(), p.scope, stopReclaimGrace)
+		}
 		return
 	}
 	p.killTree()
@@ -614,8 +690,11 @@ func (m *Manager) terminate(p *process) {
 	if p.running() {
 		if p.relay != nil {
 			p.relay.kill(p.childPID)
-		} else {
+		} else if p.cmd != nil && p.cmd.Process != nil {
 			_ = p.cmd.Process.Kill()
 		}
+	}
+	if p.scope.Unit != "" || p.scope.CgroupPath != "" || p.scope.SHMDir != "" || p.scope.FallbackPID > 1 {
+		cgroup.Reclaim(context.Background(), p.scope, stopReclaimGrace)
 	}
 }

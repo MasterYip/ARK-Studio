@@ -372,7 +372,7 @@ public class ShellActivity extends BaseActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        setIntent(intent);
+        setIntent(MapScopeRequest.keepReturn(getIntent(), intent));
         overridePendingTransition(0, 0);
         pendingProjectManager = intent.getBooleanExtra("manage_projects", false);
         pendingProjectSwitcher = intent.getBooleanExtra(EXTRA_SWITCH_PROJECT, false);
@@ -639,6 +639,15 @@ public class ShellActivity extends BaseActivity {
         return BadgeStore.get().launcherUnreadCount();
     }
 
+    void syncHomeBadgesInPlace() {
+        memoHomeBadge = null; memoMsgBadge = null;
+        if (simpleMode && pages != null && pages.length > SIMPLE_TAB_FEED && pages[SIMPLE_TAB_FEED] instanceof SimpleFeedPage) {
+            ((SimpleFeedPage) pages[SIMPLE_TAB_FEED]).syncBadgesInPlace();
+        } else applyBadges();
+        int unread = currentLauncherUnread();
+        com.masteryip.arkstudio.platform.LauncherBadges.syncForce(this, unread); BoardWidgetProvider.syncUnread(this, unread);
+    }
+
     void refreshHomeFeedAfterUnreadToggle() {
         memoHomeBadge = null;
         memoMsgBadge = null;
@@ -828,14 +837,14 @@ public class ShellActivity extends BaseActivity {
                 .add(com.masteryip.arkstudio.ui.ActionSheet.Item.of(
                         "idea", getString(R.string.simple_add_idea),
                         R.drawable.ic_web_bulb, 1,
-                        () -> WorkspaceForms.create(this, "idea", this::refreshNow))
+                        () -> WorkspaceForms.create(this, "idea", Links.refreshRun(this)))
                         .withSubtitle(getString(R.string.simple_add_idea_sub))
                         .withEnabled(writable))
                 .add(assistantItem)
                 .add(com.masteryip.arkstudio.ui.ActionSheet.Item.of(
                         "task", getString(R.string.simple_add_task),
                         R.drawable.ic_pulse_tasks, 2,
-                        () -> WorkspaceForms.create(this, "task", this::refreshNow))
+                        () -> WorkspaceForms.create(this, "task", Links.refreshRun(this)))
                         .withSubtitle(getString(R.string.simple_add_task_sub))
                         .withEnabled(writable))
                 .add(com.masteryip.arkstudio.ui.ActionSheet.Item.of(

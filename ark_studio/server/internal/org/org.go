@@ -24,7 +24,6 @@ import (
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/rnd"
 	"arkstudio/go/internal/sqlitedb"
-	"arkstudio/go/internal/store"
 )
 
 // Constants from org.py.
@@ -176,72 +175,16 @@ func Open(path string, readers int) (*Manager, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
+	if mgr, ok, err := tryOpenOrgFromTemplate(path, readers); err != nil {
+		return nil, err
+	} else if ok {
+		return mgr, nil
+	}
 	db, err := sqlitedb.Open(path, sqlitedb.Options{Journal: "DELETE", Readers: readers, ForeignKeys: true})
 	if err != nil {
 		return nil, err
 	}
-	if err := db.Exec(store.OrgSchema); err != nil {
-		db.Close()
-		return nil, err
-	}
-	ctx := context.Background()
-	err = db.Write(ctx, func(q sqlitedb.Querier) error {
-		rows, err := sqlitedb.Query(ctx, q, "PRAGMA table_info(users)")
-		if err != nil {
-			return err
-		}
-		have := map[string]bool{}
-		for _, r := range rows {
-			have[r.Str("name")] = true
-		}
-		for _, col := range store.UserProfileColumns {
-			if !have[col[0]] {
-				if _, err := q.ExecContext(ctx, "ALTER TABLE users ADD COLUMN "+col[0]+" "+col[1]); err != nil {
-					return err
-				}
-			}
-		}
-		_, err = q.ExecContext(ctx, "INSERT INTO meta(key,value) VALUES('schema_version',?) "+
-			"ON CONFLICT(key) DO UPDATE SET value=excluded.value", strconv.Itoa(store.OrgSchemaVersion))
-		return err
-	}, nil)
-	if err == nil {
-		err = db.Exec(store.AgentTokenSchema)
-	}
-	if err == nil {
-		err = db.Exec(lastWriterSchema) // Go only (people.go)
-	}
-	if err == nil {
-		err = ensureLastWriterColumns(ctx, db)
-	}
-	if err == nil {
-		err = db.Exec(reviewSeenSchema) // Go only (reviewseen.go)
-	}
-	if err == nil {
-		err = db.Exec(sessionSeenSchema) // Go only (sessionseen.go)
-	}
-	if err == nil {
-		err = db.Exec(inviteSchema) // Go only (invites.go)
-	}
-	if err == nil {
-		err = ensureCapabilitiesColumns(ctx, db) // T-0495 (capabilities.go)
-	}
-	if err == nil {
-		err = db.Exec(starterSecretSchema) // Go only (starter_tokens.go)
-	}
-	if err == nil {
-		err = db.Exec(inboxSchema) // Go only (inbox.go)
-	}
-	if err == nil {
-		err = migrateInbox(ctx, db)
-	}
-	if err == nil {
-		err = db.Exec(assistantChatSchema) // Go only (assistant_chat.go, T-0415)
-	}
-	if err == nil {
-		err = migrateSessionIsolation(ctx, db) // T-0542 / AUD-06: keep isolation on for upgraded orgs
-	}
-	if err != nil {
+	if err := initOrgSchema(db); err != nil {
 		db.Close()
 		return nil, err
 	}

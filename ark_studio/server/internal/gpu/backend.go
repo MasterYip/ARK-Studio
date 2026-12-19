@@ -8,7 +8,7 @@ package gpu
 
 import (
 	"context"
-	"errors"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,16 +20,19 @@ import (
 
 // LaunchResult describes the outcome of submitting/starting a job on a Backend.
 type LaunchResult struct {
-	Status         string // "running" | "queued" | "starting" | "errored"
+	Status         string // "running" | "queued" | "starting" | "errored" | "completed" | "canceled"
 	PID            int64
 	PGID           int64
 	ExternalID     string
 	ExternalState  string
+	GPUIndices     []int
+	ExitCode       *int64
 	LogPath        string
 	LogTail        string
 	Error          string
 	TelemetryLevel string
 	Reconciled     bool
+	TimedOut       bool
 }
 
 // PollResult describes the live state of a launched job on a Backend.
@@ -37,7 +40,9 @@ type PollResult struct {
 	Unknown       bool   // transient poll failure; caller keeps current status
 	Status        string // "queued" | "starting" | "running" | "completed" | "errored" | "canceled"
 	PID           int64
+	ExternalID    string
 	ExternalState string
+	GPUIndices    []int
 	ExitCode      *int64
 	Error         string
 	LogTail       string
@@ -167,6 +172,7 @@ func buildJobScript(cfg, job, server *pyjson.Object, gpuIndices []int) (string, 
 		exports[i] = k + "=" + ShlexQuote(mapped[k])
 	}
 	lines = append(lines, "export "+strings.Join(exports, " "))
+	lines = append(lines, `export ARK_SHM_DIR="${ARK_SHM_DIR:-`+jobShmDirShellExpr(id)+`}"`)
 	lines = append(lines, `trap 'code=$?; [ -f "$ARK_GPU_JOB_STATUS" ] || { tmp="${ARK_GPU_JOB_STATUS}.tmp.$$"; printf '\''%s\n'\'' "$code" > "$tmp" && mv -f "$tmp" "$ARK_GPU_JOB_STATUS"; }' EXIT`)
 	lines = append(lines, mapText(pyjson.Str(job.Value("command")), maps, serverName))
 	lines = append(lines, "code=$?", `tmp="${ARK_GPU_JOB_STATUS}.tmp.$$"; printf '%s\n' "$code" > "$tmp" && mv -f "$tmp" "$ARK_GPU_JOB_STATUS"`, `exit "$code"`)
@@ -210,30 +216,8 @@ func parseLaunchPID(stdout string) (int64, error) {
 func launchShellProcess(ctx context.Context, server, job, cfg *pyjson.Object, gpuIndices []int, telemetry string, run shellRunner) (LaunchResult, error) {
 	jobID := pyjson.Str(job.Value("id"))
 	state, body := buildJobScript(cfg, job, server, gpuIndices)
-	logPath, pidPath, launchPath, lockPath := state+"/job.log", state+"/pid", state+"/launch.sh", state+"/launch.lock"
-	statusPath := state + "/status"
-	qPid, qLock, qLaunch, qLog := ShlexQuote(pidPath), ShlexQuote(lockPath), ShlexQuote(launchPath), ShlexQuote(logPath)
-	qNeedle := ShlexQuote("ARK_GPU_JOB_ID=" + jobID)
-	launcher := "#!/usr/bin/env bash\n" +
-		"export ARK_GPU_JOB_ID=" + ShlexQuote(jobID) + "\n" +
-		"tmp=" + qPid + ".tmp.$$\n" +
-		`echo $$ > "$tmp" && mv -f "$tmp" ` + qPid + "\n" +
-		"exec bash " + ShlexQuote(state) + "/job.sh\n"
-	qs := ShlexQuote(state)
-	cmd := "mkdir -p " + qs + " && ( " +
-		"if command -v flock >/dev/null 2>&1; then exec 9>" + qLock + "; flock -w 10 9 || exit 73; fi; " +
-		"if [ -s " + qPid + " ]; then existing=$(cat " + qPid + " 2>/dev/null | tr -dc '0-9'); " +
-		`if [ -n "$existing" ] && kill -0 "$existing" 2>/dev/null; then ` +
-		`if [ ! -r "/proc/$existing/environ" ] || tr '\0' '\n' < "/proc/$existing/environ" 2>/dev/null | grep -Fqx ` + qNeedle + `; then ` +
-		`echo "__ARK_PID__:$existing"; exit 0; fi; fi; fi; ` +
-		"rm -f " + qPid + " " + ShlexQuote(statusPath) + " && " +
-		"printf '%s' " + ShlexQuote(body) + " > " + qs + "/job.sh && " +
-		"printf '%s' " + ShlexQuote(launcher) + " > " + qLaunch + " && " +
-		"chmod +x " + qs + "/job.sh " + qLaunch + " && " +
-		"ARK_GPU_JOB_ID=" + ShlexQuote(jobID) + " setsid -f bash " + qLaunch + " </dev/null > " + qLog + " 2>&1 9>&-; " +
-		"for i in $(seq 1 50); do [ -s " + qPid + " ] && break; sleep 0.1; done; " +
-		"pid=$(cat " + qPid + " 2>/dev/null | tr -dc '0-9'); " +
-		`if [ -n "$pid" ]; then echo "__ARK_PID__:$pid"; fi )`
+	logPath := state + "/job.log"
+	cmd := buildScopedLaunchCommand(state, jobID, body)
 	result := run(ctx, cmd, 20)
 	pid, err := parseLaunchPID(result.Stdout)
 	if err != nil {
@@ -278,20 +262,21 @@ func pollShellProcess(ctx context.Context, server, job, cfg *pyjson.Object, run 
 		p := strconv.FormatInt(pid, 10)
 		command = "if [ -f " + statusPath + " ]; then code=$(cat " + statusPath + " 2>/dev/null | tr -dc '0-9-'); echo \"__ARK_POLL__:DONE:$code\"; " +
 			`if [ "$code" != 0 ]; then ` + failureTail + "; fi; " +
-			"else p=" + p + `; if kill -0 "$p" 2>/dev/null; then ` +
+			"else p=" + p + `; if _pid_live "$p"; then ` +
 			`if [ ! -r "/proc/$p/environ" ] || tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -Fqx ` + qNeedle + `; then echo "__ARK_POLL__:RUNNING:$p"; else echo "__ARK_POLL__:LOST"; ` + failureTail + "; fi; " +
-			`elif kill -0 -"$p" 2>/dev/null; then echo "__ARK_POLL__:RUNNING:$p"; ` +
+			`elif _pg_live "$p"; then echo "__ARK_POLL__:RUNNING:$p"; ` +
 			`else echo "__ARK_POLL__:LOST"; ` + failureTail + "; fi; fi"
 	} else {
 		command = "if [ -f " + statusPath + " ]; then code=$(cat " + statusPath + " 2>/dev/null | tr -dc '0-9-'); echo \"__ARK_POLL__:DONE:$code\"; " +
 			`if [ "$code" != 0 ]; then ` + failureTail + "; fi; " +
 			"elif [ -s " + pidPath + " ]; then p=$(cat " + pidPath + " 2>/dev/null | tr -dc '0-9'); " +
-			`if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then ` +
+			`if [ -n "$p" ] && _pid_live "$p"; then ` +
 			`if [ ! -r "/proc/$p/environ" ] || tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -Fqx ` + qNeedle + `; then echo "__ARK_POLL__:RUNNING:$p"; else echo "__ARK_POLL__:LOST"; ` + failureTail + "; fi; " +
-			`elif [ -n "$p" ] && kill -0 -"$p" 2>/dev/null; then echo "__ARK_POLL__:RUNNING:$p"; ` +
+			`elif [ -n "$p" ] && _pg_live "$p"; then echo "__ARK_POLL__:RUNNING:$p"; ` +
 			`else echo "__ARK_POLL__:LOST"; ` + failureTail + "; fi; " +
 			`else echo "__ARK_POLL__:LOST"; ` + failureTail + "; fi"
 	}
+	command = reclaimLiveHelpers + command // a zombie-only group has ended (T-0736)
 	result := run(ctx, command, 12)
 	if !result.OK() {
 		return PollResult{Unknown: true, Error: result.Message, LogPath: logPath}, nil
@@ -345,66 +330,15 @@ func pollShellProcess(ctx context.Context, server, job, cfg *pyjson.Object, run 
 }
 
 func killShellCommand(pid int64, pidPath, jobID string, graceDecisec int) string {
-	if graceDecisec < 1 {
-		graceDecisec = 1
+	stateDir := ""
+	if pidPath != "" {
+		stateDir = strings.TrimSuffix(pidPath, "/pid")
 	}
-	var pInit string
-	if pid > 0 {
-		pInit = "p=" + strconv.FormatInt(pid, 10)
-	} else if pidPath != "" {
-		pInit = "p=$(cat " + ShlexQuote(pidPath) + " 2>/dev/null | tr -dc '0-9')"
-	} else {
-		return `echo "__ARK_KILLED__"`
-	}
-	guard := ""
-	if jobID != "" {
-		qNeedle := ShlexQuote("ARK_GPU_JOB_ID=" + jobID)
-		guard = `if [ -r "/proc/$p/environ" ] && tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -Fq "ARK_GPU_JOB_ID=" && ! tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -Fqx ` + qNeedle + `; then echo "__ARK_KILLED__"; exit 0; fi; `
-	}
-	return pInit + `; ` +
-		`if [ -z "$p" ] || [ "$p" = "0" ]; then echo "__ARK_KILLED__"; exit 0; fi; ` +
-		guard +
-		`if ! kill -0 -"$p" 2>/dev/null && ! kill -0 "$p" 2>/dev/null; then echo "__ARK_KILLED__"; exit 0; fi; ` +
-		`kill -TERM -"$p" 2>/dev/null || true; kill -TERM "$p" 2>/dev/null || true; ` +
-		`for i in $(seq 1 ` + strconv.Itoa(graceDecisec) + `); do ` +
-		`if ! kill -0 -"$p" 2>/dev/null && ! kill -0 "$p" 2>/dev/null; then echo "__ARK_KILLED__"; exit 0; fi; ` +
-		`sleep 0.1; done; ` +
-		`kill -KILL -"$p" 2>/dev/null || true; kill -KILL "$p" 2>/dev/null || true; ` +
-		`for i in $(seq 1 10); do ` +
-		`if ! kill -0 -"$p" 2>/dev/null && ! kill -0 "$p" 2>/dev/null; then echo "__ARK_KILLED__"; exit 0; fi; ` +
-		`sleep 0.05; done; ` +
-		`if ! kill -0 -"$p" 2>/dev/null && ! kill -0 "$p" 2>/dev/null; then echo "__ARK_KILLED__"; else echo "__ARK_STILL_ALIVE__"; fi`
+	return reclaimShellCommand(pid, stateDir, jobID, graceDecisec)
 }
 
 func cancelShellProcess(ctx context.Context, server, job, cfg *pyjson.Object, run shellRunner) error {
-	pid, hasPID := pgidOf(job)
-	if !hasPID {
-		pid, hasPID = pidOf(job)
-	}
-	jobID := pyjson.Str(orEmpty(job.Value("id")))
-	pidPath := ""
-	if cfg != nil && jobID != "" {
-		if qObj, ok := cfg.Value("queue").(*pyjson.Object); ok {
-			pidPath = ServerStateDir(server, qObj) + "/" + jobID + "/pid"
-		}
-	}
-	if !hasPID && pidPath == "" {
-		return nil
-	}
-	grace := killGraceDecisec
-	timeout := max(15, grace/10+10)
-	res := run(ctx, killShellCommand(pid, pidPath, jobID, grace), timeout)
-	if !res.OK() {
-		msg := res.Message
-		if msg == "" {
-			msg = "cancel command failed"
-		}
-		return errors.New(msg)
-	}
-	if strings.Contains(res.Stdout, "__ARK_STILL_ALIVE__") {
-		return errors.New("remote process group still alive after SIGKILL")
-	}
-	return nil
+	return reclaimShellProcess(ctx, server, job, cfg, killGraceDecisec, run)
 }
 
 func logsShellProcess(ctx context.Context, job *pyjson.Object, tail int, run shellRunner) (*pyjson.Object, error) {
@@ -436,8 +370,13 @@ func probeSystemOnly(ctx context.Context, server *pyjson.Object, backend string,
 		"backend", backend,
 		"telemetry_level", "process",
 	)
-	res := run(ctx, SystemOnlyCommand, limit)
+	cmd := SystemOnlyCommandForPaths(dataPaths)
+	res := run(ctx, cmd, limit)
 	payload.Set("duration_ms", max(res.DurationMS, time.Since(started).Milliseconds()))
+	if IsProbeBusy(res.Stdout) {
+		payload.Set("error", pyjson.NewObject("kind", "probe_busy", "message", probeBusyMessage))
+		return payload, nil
+	}
 	if !res.OK() {
 		kind, message := res.ErrorKind, res.Message
 		if kind == "" {
@@ -458,6 +397,7 @@ func probeSystemOnly(ctx context.Context, server *pyjson.Object, backend string,
 	if storage := ParseStorage(res.Stdout, dataPaths); len(storage) > 0 {
 		payload.Set("storage", storage)
 	}
+	attachMountHealth(payload, res.Stdout)
 	payload.Set("ok", true)
 	return payload, nil
 }
@@ -495,14 +435,25 @@ func (b *sshGPUBackend) Probe(ctx context.Context, server *pyjson.Object, timeou
 }
 
 func (b *sshGPUBackend) ProbeForQueue(ctx context.Context, server *pyjson.Object, timeout int) (*pyjson.Object, error) {
+	return b.ProbeForQueueWithPaths(ctx, server, timeout, nil)
+}
+
+func (b *sshGPUBackend) ProbeForQueueWithPaths(ctx context.Context, server *pyjson.Object, timeout int, dataPaths []string) (*pyjson.Object, error) {
 	if !ServerHasGPU(server) {
 		return probeSystemOnly(ctx, server, "ssh_gpu", timeout, func(c context.Context, cmd string, limit int) CommandResult {
 			return b.deps.runRemote(c, server, cmd, limit)
-		}, nil)
+		}, dataPaths)
 	}
 	runner := b.deps.AllocRunner
-	if runner == nil {
-		runner = RunRemoteAllocation
+	if runner == nil || (len(dataPaths) > 0 && reflect.ValueOf(runner).Pointer() == reflect.ValueOf(RunRemoteAllocation).Pointer()) {
+		if len(dataPaths) > 0 {
+			cmd := AllocationCommandForPaths(dataPaths)
+			runner = func(srv *pyjson.Object, limit int) CommandResult {
+				return b.deps.runRemote(ctx, srv, cmd, limit)
+			}
+		} else {
+			runner = RunRemoteAllocation
+		}
 	}
 	return ProbeServerContext(ctx, server, runner, timeout, nil)
 }
@@ -525,6 +476,12 @@ func (b *sshGPUBackend) Cancel(ctx context.Context, server, job, cfg *pyjson.Obj
 	})
 }
 
+func (b *sshGPUBackend) Reclaim(ctx context.Context, server, job, cfg *pyjson.Object) error {
+	return reclaimShellProcess(ctx, server, job, cfg, reclaimGraceDecisec, func(c context.Context, cmd string, limit int) CommandResult {
+		return b.deps.runRemote(c, server, cmd, limit)
+	})
+}
+
 func (b *sshGPUBackend) Logs(ctx context.Context, server, job, cfg *pyjson.Object, tail int) (*pyjson.Object, error) {
 	return logsShellProcess(ctx, job, tail, func(c context.Context, cmd string, limit int) CommandResult {
 		return b.deps.runRemote(c, server, cmd, limit)
@@ -537,8 +494,8 @@ type sshExecBackend struct {
 	deps BackendDeps
 }
 
-func (b *sshExecBackend) Kind() string                                { return "ssh_exec" }
-func (b *sshExecBackend) TelemetryLevel(_ *pyjson.Object) string      { return "process" }
+func (b *sshExecBackend) Kind() string                           { return "ssh_exec" }
+func (b *sshExecBackend) TelemetryLevel(_ *pyjson.Object) string { return "process" }
 
 func (b *sshExecBackend) Probe(ctx context.Context, server *pyjson.Object, timeout int, dataPaths ...string) (*pyjson.Object, error) {
 	return probeSystemOnly(ctx, server, "ssh_exec", timeout, func(c context.Context, cmd string, limit int) CommandResult {
@@ -550,12 +507,16 @@ func (b *sshExecBackend) Probe(ctx context.Context, server *pyjson.Object, timeo
 }
 
 func (b *sshExecBackend) ProbeForQueue(ctx context.Context, server *pyjson.Object, timeout int) (*pyjson.Object, error) {
+	return b.ProbeForQueueWithPaths(ctx, server, timeout, nil)
+}
+
+func (b *sshExecBackend) ProbeForQueueWithPaths(ctx context.Context, server *pyjson.Object, timeout int, dataPaths []string) (*pyjson.Object, error) {
 	return probeSystemOnly(ctx, server, "ssh_exec", timeout, func(c context.Context, cmd string, limit int) CommandResult {
 		if b.deps.SystemRunner != nil {
 			return b.deps.SystemRunner(c, server, limit)
 		}
 		return b.deps.runRemote(c, server, cmd, limit)
-	}, nil)
+	}, dataPaths)
 }
 
 func (b *sshExecBackend) Launch(ctx context.Context, server, job, cfg *pyjson.Object, gpuIndices []int) (LaunchResult, error) {
@@ -572,6 +533,12 @@ func (b *sshExecBackend) Poll(ctx context.Context, server, job, cfg *pyjson.Obje
 
 func (b *sshExecBackend) Cancel(ctx context.Context, server, job, cfg *pyjson.Object) error {
 	return cancelShellProcess(ctx, server, job, cfg, func(c context.Context, cmd string, limit int) CommandResult {
+		return b.deps.runRemote(c, server, cmd, limit)
+	})
+}
+
+func (b *sshExecBackend) Reclaim(ctx context.Context, server, job, cfg *pyjson.Object) error {
+	return reclaimShellProcess(ctx, server, job, cfg, reclaimGraceDecisec, func(c context.Context, cmd string, limit int) CommandResult {
 		return b.deps.runRemote(c, server, cmd, limit)
 	})
 }
@@ -598,9 +565,13 @@ func (b *localExecBackend) Probe(ctx context.Context, server *pyjson.Object, tim
 }
 
 func (b *localExecBackend) ProbeForQueue(ctx context.Context, server *pyjson.Object, timeout int) (*pyjson.Object, error) {
+	return b.ProbeForQueueWithPaths(ctx, server, timeout, nil)
+}
+
+func (b *localExecBackend) ProbeForQueueWithPaths(ctx context.Context, server *pyjson.Object, timeout int, dataPaths []string) (*pyjson.Object, error) {
 	return probeSystemOnly(ctx, server, "local_exec", timeout, func(c context.Context, cmd string, limit int) CommandResult {
 		return b.deps.runLocal(c, cmd, limit)
-	}, nil)
+	}, dataPaths)
 }
 
 func (b *localExecBackend) Launch(ctx context.Context, server, job, cfg *pyjson.Object, gpuIndices []int) (LaunchResult, error) {
@@ -617,6 +588,12 @@ func (b *localExecBackend) Poll(ctx context.Context, server, job, cfg *pyjson.Ob
 
 func (b *localExecBackend) Cancel(ctx context.Context, server, job, cfg *pyjson.Object) error {
 	return cancelShellProcess(ctx, server, job, cfg, func(c context.Context, cmd string, limit int) CommandResult {
+		return b.deps.runLocal(c, cmd, limit)
+	})
+}
+
+func (b *localExecBackend) Reclaim(ctx context.Context, server, job, cfg *pyjson.Object) error {
+	return reclaimShellProcess(ctx, server, job, cfg, reclaimGraceDecisec, func(c context.Context, cmd string, limit int) CommandResult {
 		return b.deps.runLocal(c, cmd, limit)
 	})
 }

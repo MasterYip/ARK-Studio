@@ -157,8 +157,8 @@
 ],
 "GET /api/agent-sessions/presets": [
 "exact:/api/agent-sessions/presets",
-200,
-200
+"open",
+"open"
 ],
 "GET /api/agent-sessions/x": [
 "regex:^/api/agent-sessions/([^/]+)$",
@@ -247,8 +247,8 @@
 ],
 "GET /api/agent/v1/gpu/jobs [token]": [
 "exact:/api/agent/v1/gpu/jobs",
-422,
-422
+200,
+200
 ],
 "GET /api/agent/v1/gpu/jobs/x": [
 "regex:^/api/agent/v1/gpu/jobs/([^/]+)(/logs)?$",
@@ -547,13 +547,13 @@
 ],
 "GET /api/gpu/dashboard": [
 "exact:/api/gpu/dashboard",
-409,
-409
+200,
+"open"
 ],
 "GET /api/gpu/jobs": [
 "exact:/api/gpu/jobs",
-422,
-422
+200,
+200
 ],
 "GET /api/gpu/jobs/x": [
 "regex:^/api/gpu/jobs/([^/]+)$",
@@ -882,8 +882,8 @@
 ],
 "GET /api/task-agent/v1/context [token]": [
 "exact:/api/task-agent/v1/context",
-200,
-200
+401,
+401
 ],
 "GET /api/task-agent/v1/gpu/jobs": [
 "exact:/api/task-agent/v1/gpu/jobs",
@@ -892,8 +892,8 @@
 ],
 "GET /api/task-agent/v1/gpu/jobs [token]": [
 "exact:/api/task-agent/v1/gpu/jobs",
-422,
-422
+401,
+401
 ],
 "GET /api/task-agent/v1/gpu/jobs/x": [
 "regex:^/api/task-agent/v1/gpu/jobs/([^/]+)$",
@@ -902,8 +902,8 @@
 ],
 "GET /api/task-agent/v1/gpu/jobs/x [token]": [
 "regex:^/api/task-agent/v1/gpu/jobs/([^/]+)$",
-404,
-404
+401,
+401
 ],
 "GET /api/task-agent/v1/gpu/jobs/x/logs": [
 "regex:^/api/task-agent/v1/gpu/jobs/([^/]+)/logs$",
@@ -912,8 +912,8 @@
 ],
 "GET /api/task-agent/v1/gpu/jobs/x/logs [token]": [
 "regex:^/api/task-agent/v1/gpu/jobs/([^/]+)/logs$",
-404,
-404
+401,
+401
 ],
 "GET /api/task-agent/v1/links": [
 "exact:/api/task-agent/v1/links",
@@ -922,8 +922,8 @@
 ],
 "GET /api/task-agent/v1/links [token]": [
 "exact:/api/task-agent/v1/links",
-200,
-200
+401,
+401
 ],
 "GET /api/task-agent/v1/project": [
 "exact:/api/task-agent/v1/project",
@@ -932,8 +932,8 @@
 ],
 "GET /api/task-agent/v1/project [token]": [
 "exact:/api/task-agent/v1/project",
-200,
-200
+401,
+401
 ],
 "GET /api/task-agent/v1/session": [
 "exact:/api/task-agent/v1/session",
@@ -942,8 +942,8 @@
 ],
 "GET /api/task-agent/v1/session [token]": [
 "exact:/api/task-agent/v1/session",
-200,
-200
+401,
+401
 ],
 "GET /api/task-agent/v1/snapshot": [
 "exact:/api/task-agent/v1/snapshot",
@@ -952,8 +952,8 @@
 ],
 "GET /api/task-agent/v1/snapshot [token]": [
 "exact:/api/task-agent/v1/snapshot",
-200,
-200
+401,
+401
 ],
 "GET /api/task-agent/v1/units": [
 "exact:/api/task-agent/v1/units",
@@ -962,8 +962,8 @@
 ],
 "GET /api/task-agent/v1/units [token]": [
 "exact:/api/task-agent/v1/units",
-200,
-200
+401,
+401
 ],
 "GET /api/task-agent/v1/units/x": [
 "regex:^/api/task-agent/v1/units/([^/]+)$",
@@ -972,8 +972,8 @@
 ],
 "GET /api/task-agent/v1/units/x [token]": [
 "regex:^/api/task-agent/v1/units/([^/]+)$",
-400,
-400
+401,
+401
 ],
 "GET /api/task-agent/v1/units/x/comments": [
 "regex:^/api/task-agent/v1/units/([^/]+)/comments$",
@@ -982,8 +982,8 @@
 ],
 "GET /api/task-agent/v1/units/x/comments [token]": [
 "regex:^/api/task-agent/v1/units/([^/]+)/comments$",
-400,
-400
+401,
+401
 ],
 "GET /api/task-agent/v1/x": [
 "prefix:/api/task-agent/v1/",
@@ -992,8 +992,8 @@
 ],
 "GET /api/task-agent/v1/x [token]": [
 "prefix:/api/task-agent/v1/",
-404,
-404
+401,
+401
 ],
 "GET /api/task-agent/v1/x/y/zz-unknown": [
 "nearmiss:/api/task-agent/v1/",
@@ -1002,8 +1002,8 @@
 ],
 "GET /api/task-agent/v1/x/y/zz-unknown [token]": [
 "nearmiss:/api/task-agent/v1/",
-404,
-404
+401,
+401
 ],
 "GET /api/task-agent/v1/x/zz-unknown": [
 "nearmiss:/api/task-agent/v1/",
@@ -1012,8 +1012,8 @@
 ],
 "GET /api/task-agent/v1/x/zz-unknown [token]": [
 "nearmiss:/api/task-agent/v1/",
-404,
-404
+401,
+401
 ],
 "GET /api/task-agent/v1/zz-unknown": [
 "nearmiss:/api/task-agent/v1/",
@@ -1022,8 +1022,8 @@
 ],
 "GET /api/task-agent/v1/zz-unknown [token]": [
 "nearmiss:/api/task-agent/v1/",
-404,
-404
+401,
+401
 ],
 "GET /api/timeline": [
 "exact:/api/timeline",
@@ -1182,18 +1182,18 @@
 ],
 "GET /download/ARK-Studio-android.apk": [
 "exact:/download/ARK-Studio-android.apk",
-404,
-404
+302,
+302
 ],
 "GET /download/ARK-Studio-webapp.apk": [
 "exact:/download/ARK-Studio-webapp.apk",
-404,
-404
+302,
+302
 ],
 "GET /download/ark.apk": [
 "exact:/download/ark.apk",
-404,
-404
+302,
+302
 ],
 "GET /index.html": [
 "static:/* ; derived:_static:rel",
@@ -1337,8 +1337,8 @@
 ],
 "HEAD /api/agent/v1/gpu/jobs [token]": [
 "exact:/api/agent/v1/gpu/jobs",
-422,
-422
+200,
+200
 ],
 "HEAD /api/agent/v1/gpu/jobs/x": [
 "regex:^/api/agent/v1/gpu/jobs/([^/]+)(/logs)?$",
@@ -1597,13 +1597,13 @@
 ],
 "HEAD /api/gpu/dashboard": [
 "exact:/api/gpu/dashboard",
-409,
-409
+200,
+200
 ],
 "HEAD /api/gpu/jobs": [
 "exact:/api/gpu/jobs",
-422,
-422
+200,
+200
 ],
 "HEAD /api/gpu/jobs/x": [
 "regex:^/api/gpu/jobs/([^/]+)$",
@@ -1887,8 +1887,8 @@
 ],
 "HEAD /api/task-agent/v1/context [token]": [
 "exact:/api/task-agent/v1/context",
-200,
-200
+401,
+401
 ],
 "HEAD /api/task-agent/v1/gpu/jobs": [
 "exact:/api/task-agent/v1/gpu/jobs",
@@ -1897,8 +1897,8 @@
 ],
 "HEAD /api/task-agent/v1/gpu/jobs [token]": [
 "exact:/api/task-agent/v1/gpu/jobs",
-422,
-422
+401,
+401
 ],
 "HEAD /api/task-agent/v1/gpu/jobs/x": [
 "regex:^/api/task-agent/v1/gpu/jobs/([^/]+)$",
@@ -1907,8 +1907,8 @@
 ],
 "HEAD /api/task-agent/v1/gpu/jobs/x [token]": [
 "regex:^/api/task-agent/v1/gpu/jobs/([^/]+)$",
-404,
-404
+401,
+401
 ],
 "HEAD /api/task-agent/v1/gpu/jobs/x/logs": [
 "regex:^/api/task-agent/v1/gpu/jobs/([^/]+)/logs$",
@@ -1917,8 +1917,8 @@
 ],
 "HEAD /api/task-agent/v1/gpu/jobs/x/logs [token]": [
 "regex:^/api/task-agent/v1/gpu/jobs/([^/]+)/logs$",
-404,
-404
+401,
+401
 ],
 "HEAD /api/task-agent/v1/links": [
 "exact:/api/task-agent/v1/links",
@@ -1927,8 +1927,8 @@
 ],
 "HEAD /api/task-agent/v1/links [token]": [
 "exact:/api/task-agent/v1/links",
-200,
-200
+401,
+401
 ],
 "HEAD /api/task-agent/v1/project": [
 "exact:/api/task-agent/v1/project",
@@ -1937,8 +1937,8 @@
 ],
 "HEAD /api/task-agent/v1/project [token]": [
 "exact:/api/task-agent/v1/project",
-200,
-200
+401,
+401
 ],
 "HEAD /api/task-agent/v1/session": [
 "exact:/api/task-agent/v1/session",
@@ -1947,8 +1947,8 @@
 ],
 "HEAD /api/task-agent/v1/session [token]": [
 "exact:/api/task-agent/v1/session",
-200,
-200
+401,
+401
 ],
 "HEAD /api/task-agent/v1/snapshot": [
 "exact:/api/task-agent/v1/snapshot",
@@ -1957,8 +1957,8 @@
 ],
 "HEAD /api/task-agent/v1/snapshot [token]": [
 "exact:/api/task-agent/v1/snapshot",
-200,
-200
+401,
+401
 ],
 "HEAD /api/task-agent/v1/units": [
 "exact:/api/task-agent/v1/units",
@@ -1967,8 +1967,8 @@
 ],
 "HEAD /api/task-agent/v1/units [token]": [
 "exact:/api/task-agent/v1/units",
-200,
-200
+401,
+401
 ],
 "HEAD /api/task-agent/v1/units/x": [
 "regex:^/api/task-agent/v1/units/([^/]+)$",
@@ -1977,8 +1977,8 @@
 ],
 "HEAD /api/task-agent/v1/units/x [token]": [
 "regex:^/api/task-agent/v1/units/([^/]+)$",
-400,
-400
+401,
+401
 ],
 "HEAD /api/task-agent/v1/units/x/comments": [
 "regex:^/api/task-agent/v1/units/([^/]+)/comments$",
@@ -1987,8 +1987,8 @@
 ],
 "HEAD /api/task-agent/v1/units/x/comments [token]": [
 "regex:^/api/task-agent/v1/units/([^/]+)/comments$",
-400,
-400
+401,
+401
 ],
 "HEAD /api/task-agent/v1/x": [
 "prefix:/api/task-agent/v1/",
@@ -1997,8 +1997,8 @@
 ],
 "HEAD /api/task-agent/v1/x [token]": [
 "prefix:/api/task-agent/v1/",
-404,
-404
+401,
+401
 ],
 "HEAD /api/task-agent/v1/x/y/zz-unknown": [
 "nearmiss:/api/task-agent/v1/",
@@ -2007,8 +2007,8 @@
 ],
 "HEAD /api/task-agent/v1/x/y/zz-unknown [token]": [
 "nearmiss:/api/task-agent/v1/",
-404,
-404
+401,
+401
 ],
 "HEAD /api/task-agent/v1/x/zz-unknown": [
 "nearmiss:/api/task-agent/v1/",
@@ -2017,8 +2017,8 @@
 ],
 "HEAD /api/task-agent/v1/x/zz-unknown [token]": [
 "nearmiss:/api/task-agent/v1/",
-404,
-404
+401,
+401
 ],
 "HEAD /api/task-agent/v1/zz-unknown": [
 "nearmiss:/api/task-agent/v1/",
@@ -2027,8 +2027,8 @@
 ],
 "HEAD /api/task-agent/v1/zz-unknown [token]": [
 "nearmiss:/api/task-agent/v1/",
-404,
-404
+401,
+401
 ],
 "HEAD /api/timeline": [
 "exact:/api/timeline",
@@ -2182,18 +2182,18 @@
 ],
 "HEAD /download/ARK-Studio-android.apk": [
 "exact:/download/ARK-Studio-android.apk",
-404,
-404
+302,
+302
 ],
 "HEAD /download/ARK-Studio-webapp.apk": [
 "exact:/download/ARK-Studio-webapp.apk",
-404,
-404
+302,
+302
 ],
 "HEAD /download/ark.apk": [
 "exact:/download/ark.apk",
-404,
-404
+302,
+302
 ],
 "HEAD /index.html": [
 "static:/*",
@@ -2402,8 +2402,8 @@
 ],
 "POST /api/agent/v1/gpu/jobs [token]": [
 "exact:/api/agent/v1/gpu/jobs",
-422,
-422
+400,
+400
 ],
 "POST /api/agent/v1/gpu/jobs/x/cancel": [
 "regex:^/api/agent/v1/gpu/jobs/([^/]+)/cancel$",
@@ -2414,6 +2414,16 @@
 "regex:^/api/agent/v1/gpu/jobs/([^/]+)/cancel$",
 404,
 404
+],
+"POST /api/agent/v1/gpu/workflows": [
+"exact:/api/agent/v1/gpu/workflows",
+401,
+401
+],
+"POST /api/agent/v1/gpu/workflows [token]": [
+"exact:/api/agent/v1/gpu/workflows",
+400,
+400
 ],
 "POST /api/agent/v1/links": [
 "exact:/api/agent/v1/links",
@@ -2707,8 +2717,8 @@
 ],
 "POST /api/assistant/config/test": [
 "exact:/api/assistant/config/test",
-409,
-409
+400,
+400
 ],
 "POST /api/assistant/extract": [
 "exact:/api/assistant/extract",
@@ -2742,13 +2752,13 @@
 ],
 "POST /api/gpu/dispatch/prepare": [
 "exact:/api/gpu/dispatch/prepare",
-409,
-409
+400,
+400
 ],
 "POST /api/gpu/jobs": [
 "exact:/api/gpu/jobs",
-422,
-422
+400,
+400
 ],
 "POST /api/gpu/jobs/x/cancel": [
 "regex:^/api/gpu/jobs/([^/]+)/cancel$",
@@ -2757,8 +2767,13 @@
 ],
 "POST /api/gpu/probe": [
 "exact:/api/gpu/probe",
-409,
-409
+"open",
+"open"
+],
+"POST /api/gpu/workflows": [
+"exact:/api/gpu/workflows",
+400,
+400
 ],
 "POST /api/import/infohub": [
 "exact:/api/import/infohub",
@@ -2907,8 +2922,8 @@
 ],
 "POST /api/providers/refresh": [
 "exact:/api/providers/refresh",
-200,
-200
+"open",
+"open"
 ],
 "POST /api/resources/devices/x": [
 "fullmatch:/api/resources/devices/([^/]+)",
@@ -3332,8 +3347,8 @@
 ],
 "POST /api/task-agent/v1/gpu/jobs [token]": [
 "exact:/api/task-agent/v1/gpu/jobs",
-403,
-403
+401,
+401
 ],
 "POST /api/task-agent/v1/gpu/jobs/x/cancel": [
 "regex:^/api/task-agent/v1/gpu/jobs/([^/]+)/cancel$",
@@ -3342,8 +3357,18 @@
 ],
 "POST /api/task-agent/v1/gpu/jobs/x/cancel [token]": [
 "regex:^/api/task-agent/v1/gpu/jobs/([^/]+)/cancel$",
-403,
-403
+401,
+401
+],
+"POST /api/task-agent/v1/gpu/workflows": [
+"exact:/api/task-agent/v1/gpu/workflows",
+401,
+401
+],
+"POST /api/task-agent/v1/gpu/workflows [token]": [
+"exact:/api/task-agent/v1/gpu/workflows",
+401,
+401
 ],
 "POST /api/task-agent/x": [
 "prefix:/api/task-agent/",
@@ -3472,8 +3497,8 @@
 ],
 "POST /api/workspace/terminals": [
 "exact:/api/workspace/terminals",
-400,
-400
+403,
+403
 ],
 "POST /api/workspace/terminals/x/cancel": [
 "regex:^/api/workspace/terminals/([^/]+)/cancel$",
@@ -3537,8 +3562,8 @@
 ],
 "PUT /api/units": [
 "extra",
-501,
-501
+404,
+404
 ]
 }
 }

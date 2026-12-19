@@ -37,12 +37,12 @@ import (
 // to those, so other JSON-emitting agents keep their notices.
 
 var (
-	taskNotificationRe = regexp.MustCompile(`(?s)<task-notification>(.*?)</task-notification>`)
-	taskTagRe          = regexp.MustCompile(`(?s)<([a-z_-]+)>(.*?)</[a-z_-]+>`)
-	taskUsageKVRe      = regexp.MustCompile(`(?m)^\s*([a-z_]+)\s*:\s*(\d+)\s*$`)
-	streamLineRe       = regexp.MustCompile(`^\{\s*"(type|parent_tool_use_id|session_id|uuid)"\s*:`)
-	brokenTypeRe       = regexp.MustCompile(`^\{\s*"type"\s*:\s*"([a-z_]+)"`)
-	brokenToolUseRe    = regexp.MustCompile(`"tool_use_id"\s*:\s*"([A-Za-z0-9_-]+)"`)
+	taskNotificationRe        = regexp.MustCompile(`(?s)<task-notification>(.*?)</task-notification>`)
+	taskTagRe                 = regexp.MustCompile(`(?s)<([a-z_-]+)>(.*?)</[a-z_-]+>`)
+	taskUsageKVRe             = regexp.MustCompile(`(?m)^\s*([a-z_]+)\s*:\s*(\d+)\s*$`)
+	streamLineRe              = regexp.MustCompile(`^\{\s*"(type|parent_tool_use_id|session_id|uuid)"\s*:`)
+	brokenTypeRe              = regexp.MustCompile(`^\{\s*"type"\s*:\s*"([a-z_]+)"`)
+	brokenToolUseRe           = regexp.MustCompile(`"tool_use_id"\s*:\s*"([A-Za-z0-9_-]+)"`)
 	brokenContentRe           = regexp.MustCompile(`"content":"((?:[^"\\]|\\.)*)`)
 	claudeUnrecognizedModelRe = regexp.MustCompile(`^\s*\[claude-code:unrecognized_model\](?:\s|$)`)
 )

@@ -109,12 +109,17 @@ func TestBusyWindowBoundsScan(t *testing.T) {
 // T-0541 acceptance: an oversized live transcript still answers a new line
 // under 50 ms; the old code rescanned every item (~200 ms for 150 MB).
 func TestBusyLargeTranscriptWarmUnder50ms(t *testing.T) {
+	t.Parallel()
 	m, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	raw := buildPerfRatchetMixedTranscript(30000, 0)
+	lines := 30000
+	if testing.Short() {
+		lines = 4000
+	}
+	raw := buildPerfRatchetMixedTranscript(lines, 0)
 	if err := os.WriteFile(filepath.Join(dir, "stdout.jsonl"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}

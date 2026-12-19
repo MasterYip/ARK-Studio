@@ -56,9 +56,10 @@ import com.masteryip.arkstudio.model.ReviewNote;
 import com.masteryip.arkstudio.model.SimpleCommentModel;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.feed.FeedMediaExtractor;
-import com.masteryip.arkstudio.model.feed.FeedResearchLines;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.ui.ActionSheet;
+import com.masteryip.arkstudio.ui.AdaptiveLayout;
+import com.masteryip.arkstudio.ui.AdaptiveWidth;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.FlowLayout;
 import com.masteryip.arkstudio.ui.Fmt;
@@ -163,6 +164,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     JSONObject loadedReview;
     JSONObject loadedReviewGroup;
     private JSONObject loadedReviewGroupMemberUnit;
+    private JSONArray loadedReviewGroupMemberUnits;
     final List<JSONObject> loadedAutoGroupMembers = new ArrayList<>();
     private NeedsCards.Card loadedAutoGroupCard;
     private boolean autoGroupLoaded = false;
@@ -345,6 +347,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }
         String barTitle = targetProjectName.isEmpty() ? getString(R.string.simple_nav_feed) : targetProjectName;
         buildFrame(barTitle, true);
+        AdaptiveLayout.centerScrollContent(scroll, AdaptiveWidth.Column.READING);
         int surface = ZhihuReviewCardView.zhihuSurface(this);
         int chrome = ZhihuReviewCardView.zhihuChrome(this);
         getWindow().setStatusBarColor(chrome);
@@ -501,7 +504,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         stickyBar.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
         stickyBar.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 10));
         stickyBar.setVisibility(View.GONE);
-        root.addView(stickyBar, Ui.lp(Ui.MATCH, Ui.WRAP));
+        root.addView(AdaptiveLayout.centered(stickyBar, AdaptiveWidth.Column.READING), Ui.lp(Ui.MATCH, Ui.WRAP));
     }
 
     private void updateScrollJumpState() {
@@ -529,6 +532,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         String reboundProjectName = "";
         NeedsCards.Card autoGroupCard;
         List<JSONObject> autoGroupMembers;
+        JSONArray memberUnits;
     }
 
     @Override
@@ -578,6 +582,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 }
             }
             bundle.reviewGroup = rg;
+            if (rg != null) bundle.memberUnits = DetailScopeStrip.fetchMemberUnits(client, rg.optJSONArray("members"));
             // GET /api/reviews/{id} omits created_by_label/session; backfill the real Agent session
             // name & session ID from the first member unit's activity[] when needed (T-0385 / T-0386).
             if (rg != null) {
@@ -618,6 +623,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             }
             loadedReviewGroup = bundle.reviewGroup;
             loadedReviewGroupMemberUnit = bundle.unit;
+            loadedReviewGroupMemberUnits = bundle.memberUnits;
             BadgeStore.get().markUnitOpenedForProject(session, api, effectiveProjectId(), "rg:" + requestedRgId);
             renderLoadedReviewGroup();
         }, error -> {
@@ -1043,9 +1049,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
             boolean isApproval = SimpleFeedModel.KIND_APPROVAL.equals(initialKind);
             if (ACTION_APPROVE.equals(action) || ACTION_ACCEPT.equals(action)) {
-                postActionIfAlive(() -> showReviewGroupDialog(true, isApproval), 140);
+                postActionIfAlive(new ReviewOp(this, 0, true, isApproval), 140);
             } else if (ACTION_SEND_BACK.equals(action)) {
-                postActionIfAlive(() -> showReviewGroupDialog(false, isApproval), 140);
+                postActionIfAlive(new ReviewOp(this, 0, false, isApproval), 140);
             }
             return;
         }
@@ -1057,9 +1063,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             List<JSONObject> pending = pendingAutoGroupMembers();
             boolean isApproval = isAutoGroupApproval(pending);
             if (ACTION_APPROVE.equals(action) || ACTION_ACCEPT.equals(action)) {
-                postActionIfAlive(() -> showAutoGroupBatchDialog(true, isApproval), 140);
+                postActionIfAlive(new ReviewOp(this, 1, true, isApproval), 140);
             } else if (ACTION_SEND_BACK.equals(action)) {
-                postActionIfAlive(() -> showAutoGroupBatchDialog(false, isApproval), 140);
+                postActionIfAlive(new ReviewOp(this, 1, false, isApproval), 140);
             } else if (ACTION_REPLY.equals(action)) {
                 postActionIfAlive(this::showAutoGroupBatchCommentDialog, 140);
             }
@@ -1069,20 +1075,12 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         boolean approval = "approval".equalsIgnoreCase(unit.optString("review_kind", ""))
                 || SimpleFeedModel.KIND_APPROVAL.equals(initialKind);
         if (ACTION_APPROVE.equals(action) || ACTION_ACCEPT.equals(action)) {
-            postActionIfAlive(() -> showUnitActionDialog(
-                    approval ? R.string.simple_action_approve : R.string.simple_action_accept,
-                    R.string.needs_accept_note, true, "accepted",
-                    approval ? "active" : "done", null), 140);
+            postActionIfAlive(unitActionOp(approval ? R.string.simple_action_approve : R.string.simple_action_accept, R.string.needs_accept_note, true, "accepted", approval ? "active" : "done", null, ""), 140);
         } else if (ACTION_SEND_BACK.equals(action)) {
-            postActionIfAlive(() -> showUnitActionDialog(
-                    R.string.simple_action_send_back,
-                    R.string.needs_send_back_reason, false, "sent_back",
-                    approval ? "open" : "active", null), 140);
+            postActionIfAlive(unitActionOp(R.string.simple_action_send_back, R.string.needs_send_back_reason, false, "sent_back", approval ? "open" : "active", null, ""), 140);
         } else if (ACTION_DECIDE.equals(action)) {
             List<String> options = InlineReview.options(unit.optString("body", ""));
-            postActionIfAlive(() -> showUnitActionDialog(
-                    R.string.simple_action_decide,
-                    R.string.needs_decide_answer, false, "decided", "done", options), 140);
+            postActionIfAlive(unitActionOp(R.string.simple_action_decide, R.string.needs_decide_answer, false, "decided", "done", options, ""), 140);
         }
     }
 
@@ -1209,7 +1207,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     rg.put("title", initialTitle);
                 }
             } catch (JSONException ignored) {}
-            NodeMenu.showForReviewGroup(this, projId, projName, rg, null, this::reload);
+            NodeMenu.showForReviewGroup(this, projId, projName, rg, null, Links.reloadRun(this));
             return;
         }
         if (targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP) { AutoApprovalDialogs.openAutoGroupDetailMenu(this); return; }
@@ -1225,7 +1223,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             }
         } catch (JSONException ignored) {}
         if (!unit.optString("uid", "").isEmpty()) {
-            NodeMenu.showForProject(this, projId, projName, unit, false, null, AutoApprovalDialogs.detailMenuItems(this, projId, unit, this::reload), this::reload);
+            NodeMenu.showForProject(this, projId, projName, unit, false, null, AutoApprovalDialogs.detailMenuItems(this, projId, unit, Links.reloadRun(this)), Links.reloadRun(this));
         }
     }
 
@@ -1347,11 +1345,11 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         FlowLayout metaFlow = new FlowLayout(this, 6, 5);
         int pillBg = ZhihuReviewCardView.zhihuPillBg(this);
         int muted = ZhihuReviewCardView.zhihuMuted(this);
-        // T-0583: research line chip first; with lines the project is muted text, not a #pill.
-        List<String> lines = FeedResearchLines.forDetail(loadedUnit, initialRawItem, members);
-        if (!lines.isEmpty()) metaFlow.addView(FeedLinePill.detail(this, lines));
+        // T-0583: research line (and topic) chips first; with either the project is muted text, not a #pill.
+        boolean scoped = DetailScopeStrip.addTo(this, metaFlow,
+                loadedUnit, initialRawItem, members, loadedReviewGroupMemberUnits);
         if (!projDisplay.isEmpty() && !projDisplay.equals(who)) {
-            metaFlow.addView(lines.isEmpty() ? buildAuthorMetaChip("#" + projDisplay, muted, pillBg)
+            metaFlow.addView(!scoped ? buildAuthorMetaChip("#" + projDisplay, muted, pillBg)
                     : buildAuthorMetaChip(projDisplay, muted, Color.TRANSPARENT));
         }
         if (!displayUid.isEmpty()) {
@@ -1541,9 +1539,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             row.addView(aaBadge, Ui.margins(this, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
             row.addView(Ui.mediumLabel(this, "›", 16f, ZhihuReviewCardView.zhihuBlue(this)),
                     Ui.margins(this, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
-            Ui.clickable(row, v -> showUnitActionDialog(
-                    R.string.simple_action_decide,
-                    R.string.needs_decide_answer, false, "decided", "done", options, opt));
+            Ui.clickable(row, unitActionOp(R.string.simple_action_decide, R.string.needs_decide_answer, false, "decided", "done", options, opt));
             optionRows.add(row);
             optionBadges.add(aaBadge);
             box.addView(row, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, i < options.size() - 1 ? 6 : 0));
@@ -1732,7 +1728,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                         this, targetProjectId, targetProjectName, mUid, mTitle, mType));
                 Ui.clickable(card, Async.click(openMember));
                 ActionSheet.bindLongPress(card, () -> NodeMenu.showForProject(
-                        this, targetProjectId, targetProjectName, m, true, openMember, null, this::reload));
+                        this, targetProjectId, targetProjectName, m, true, openMember, null, Links.reloadRun(this)));
             }
             box.addView(card, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, i < members.length() - 1 ? 8 : 0));
         }
@@ -1842,10 +1838,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     ZhihuReviewCardView.zhihuBlue(this),
                     ZhihuReviewCardView.zhihuBlueSoft(this),
                     true,
-                    () -> showUnitActionDialog(
-                            approval ? R.string.simple_action_approve : R.string.simple_action_accept,
-                            R.string.needs_accept_note, true, "accepted",
-                            approval ? "active" : "done", null));
+                    unitActionOp(approval ? R.string.simple_action_approve : R.string.simple_action_accept, R.string.needs_accept_note, true, "accepted", approval ? "active" : "done", null, ""));
             autoApproval.bindPrimaryAction(approveCapsule, "accept");
             stickyBar.addView(approveCapsule, Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 6, 0));
 
@@ -1855,10 +1848,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     ZhihuReviewCardView.zhihuMuted(this),
                     ZhihuReviewCardView.zhihuPillBg(this),
                     false,
-                    () -> showUnitActionDialog(
-                            R.string.simple_action_send_back,
-                            R.string.needs_send_back_reason, false, "sent_back",
-                            approval ? "open" : "active", null)),
+                    unitActionOp(R.string.simple_action_send_back, R.string.needs_send_back_reason, false, "sent_back", approval ? "open" : "active", null, "")),
                     Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 8, 0));
         } else if (openDecision) {
             List<String> options = InlineReview.options(bodyForOptions);
@@ -1868,9 +1858,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     ZhihuReviewCardView.zhihuBlue(this),
                     ZhihuReviewCardView.zhihuBlueSoft(this),
                     true,
-                    () -> showUnitActionDialog(
-                            R.string.simple_action_decide,
-                            R.string.needs_decide_answer, false, "decided", "done", options));
+                    unitActionOp(R.string.simple_action_decide, R.string.needs_decide_answer, false, "decided", "done", options, ""));
             autoApproval.bindPrimaryAction(decideCapsule, "decide");
             stickyBar.addView(decideCapsule, Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 8, 0));
         } else if (SimpleFeedModel.KIND_QUESTION.equals(initialKind) || "question".equals(type)) {
@@ -2304,6 +2292,23 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     private View zhihuCapsule(int iconRes, String label, int fg, int bg, boolean bold, Runnable onClick) {
         return SimpleDetailReviewActions.zhihuCapsule(this, iconRes, label, fg, bg, bold, onClick);
     }
+
+    private static final class ReviewOp implements Runnable, View.OnClickListener {
+        private final SimpleFeedDetailActivity a;
+        private final int mode, titleRes, hintRes;
+        private final boolean f1, f2;
+        private final String s1, s2, prefill;
+        private final List<String> opts;
+        ReviewOp(SimpleFeedDetailActivity a, int mode, boolean f1, boolean f2) { this.a = a; this.mode = mode; this.f1 = f1; this.f2 = f2; titleRes = 0; hintRes = 0; s1 = null; s2 = null; prefill = ""; opts = null; }
+        ReviewOp(SimpleFeedDetailActivity a, int t, int h, boolean opt, String ck, String ns, List<String> o, String pf) { this.a = a; this.mode = 2; titleRes = t; hintRes = h; f1 = opt; f2 = false; s1 = ck; s2 = ns; opts = o; prefill = pf; }
+        @Override public void run() {
+            if (mode == 0) a.showReviewGroupDialog(f1, f2);
+            else if (mode == 1) a.showAutoGroupBatchDialog(f1, f2);
+            else a.showUnitActionDialog(titleRes, hintRes, f1, s1, s2, opts, prefill);
+        }
+        @Override public void onClick(View v) { run(); }
+    }
+    private ReviewOp unitActionOp(int t, int h, boolean opt, String ck, String ns, List<String> o, String pf) { return new ReviewOp(this, t, h, opt, ck, ns, o, pf); }
 
     private void showUnitActionDialog(
             int titleRes,

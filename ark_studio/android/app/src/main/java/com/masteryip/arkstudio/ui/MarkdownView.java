@@ -498,12 +498,14 @@ public final class MarkdownView {
         figure.setBackground(Ui.rounded(Ui.codeBg(c), Ui.border(c), c, 8));
         figure.setPadding(Ui.dp(c, 6), Ui.dp(c, 6), Ui.dp(c, 6), Ui.dp(c, 6));
         figure.setLayoutParams(Ui.margins(c, Ui.MATCH, Ui.WRAP, 0, 4, 0, 6));
+        android.widget.FrameLayout mediaBox = new android.widget.FrameLayout(c);
         ImageView preview = new ImageView(c);
         preview.setAdjustViewBounds(true);
         preview.setMaxHeight(Ui.dp(c, 210));
         preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         preview.setContentDescription(caption.isEmpty() ? c.getString(R.string.image) : caption);
-        figure.addView(preview, Ui.lp(Ui.MATCH, Ui.WRAP));
+        mediaBox.addView(preview, new android.widget.FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+        figure.addView(mediaBox, Ui.lp(Ui.MATCH, Ui.WRAP));
         if (!caption.isEmpty()) {
             TextView cap = Ui.small(c, caption);
             cap.setPadding(Ui.dp(c, 2), Ui.dp(c, 4), Ui.dp(c, 2), 0);

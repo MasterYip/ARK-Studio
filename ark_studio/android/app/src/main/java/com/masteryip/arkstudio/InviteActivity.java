@@ -74,10 +74,7 @@ public final class InviteActivity extends BaseActivity {
                                 join.setEnabled(false);
                                 Async.run(
                                         this,
-                                        () ->
-                                                api.post(
-                                                        "/api/mobile/session/invite",
-                                                        new JSONObject().put("token", token)),
+                                        Async.postKv(api, "/api/mobile/session/invite", "token", token),
                                         result -> {
                                             JSONObject project = result.optJSONObject("project");
                                             String id =

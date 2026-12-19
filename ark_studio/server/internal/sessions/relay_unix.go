@@ -7,6 +7,7 @@ package sessions
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -24,8 +25,15 @@ import (
 	"syscall"
 	"time"
 
+	"arkstudio/go/internal/platform/cgroup"
 	"arkstudio/go/internal/platform/procx"
 )
+
+type relayLaunchOpts struct {
+	Spec         cgroup.Spec
+	LinuxAccount string
+	OwnerTag     string
+}
 
 // relaySupported: relays run by default on Linux; ARK_SESSION_RELAY=0
 // turns them off, =1 turns them on elsewhere (macOS).
@@ -39,14 +47,18 @@ func relaySupported() bool {
 	return runtime.GOOS == "linux"
 }
 
-// relayExe is the running server binary; /proc/self/exe keeps working after
-// a deploy replaced the file.
-func relayExe() string {
+// relayExe resolves the running server binary; concrete path (never raw
+// "/proc/self/exe") when available so `systemd-run --scope -- <exe>` executes
+// ark-server rather than itself.
+func relayExe() (string, bool) {
+	if exe, err := cgroup.ResolveSelfExecutable(); err == nil && exe != "" && exe != "/proc/self/exe" {
+		return exe, true
+	}
 	if runtime.GOOS == "linux" {
-		return "/proc/self/exe"
+		return "/proc/self/exe", false
 	}
 	exe, _ := os.Executable()
-	return exe
+	return exe, exe != ""
 }
 
 // relaySocketPath is <session>/relay.sock, or a short path under the temp
@@ -75,6 +87,10 @@ func killGroup(pid int) {
 // startRelay starts argv under a relay in its own session and waits until
 // the agent runs (or failed to start).
 func startRelay(folder, id string, argv []string, dir string, env []string) (*process, error) {
+	return startRelayWithOpts(folder, id, argv, dir, env, relayLaunchOpts{})
+}
+
+func startRelayWithOpts(folder, id string, argv []string, dir string, env []string, opts relayLaunchOpts) (*process, error) {
 	name, err := lookProgram(argv[0], env)
 	if err != nil {
 		return nil, err
@@ -91,34 +107,121 @@ func startRelay(folder, id string, argv []string, dir string, env []string) (*pr
 		return nil, err
 	}
 	defer logf.Close()
-	args := append([]string{"session-relay", "--id", id, "--dir", folder, "--sock", sock, "--", name}, argv[1:]...)
-	cmd := exec.Command(relayExe(), args...)
-	cmd.Dir, cmd.Env = dir, env
-	cmd.Stderr = logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	hs, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
+
+	exe, concreteExe := relayExe()
+	childEnv := append([]string(nil), env...)
+	shmDir := cgroup.EnsureSHMDir(opts.Spec.SHMDir)
+	opts.Spec.SHMDir = shmDir
+	if shmDir != "" {
+		childEnv = cgroup.WithEnvVar(childEnv, cgroup.SHMDirEnvKey, shmDir)
 	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
+	if opts.OwnerTag != "" {
+		childEnv = cgroup.WithEnvVar(childEnv, cgroup.OwnerEnvKey, opts.OwnerTag)
 	}
-	lines := make(chan string, 1)
-	go func() {
-		line, _ := bufio.NewReader(hs).ReadString('\n')
-		lines <- strings.TrimRight(line, "\r\n")
-	}()
-	var line string
-	select {
-	case line = <-lines:
-	case <-time.After(20 * time.Second):
-		_ = cmd.Process.Kill()
-		line = <-lines
+
+	buildRelayArgs := func(sc cgroup.Scope) []string {
+		a := []string{"session-relay", "--id", id, "--dir", folder, "--sock", sock}
+		if sc.Slice != "" {
+			a = append(a, "--slice", sc.Slice)
+		}
+		if sc.Unit != "" {
+			a = append(a, "--scope", sc.Unit)
+		}
+		if sc.CgroupPath != "" {
+			a = append(a, "--cgroup", sc.CgroupPath)
+		}
+		if opts.LinuxAccount != "" {
+			a = append(a, "--linux-account", opts.LinuxAccount)
+		}
+		if shmDir != "" {
+			a = append(a, "--shm-dir", shmDir)
+		}
+		a = append(a, "--", name)
+		return append(a, argv[1:]...)
 	}
-	go func() { _ = cmd.Wait() }() // reaps the relay while this server runs
+
+	runHandshake := func(cmdArgv []string, cmdEnv []string) (string, error) {
+		cmd := exec.Command(cmdArgv[0], cmdArgv[1:]...)
+		cmd.Dir, cmd.Env = dir, cmdEnv
+		cmd.Stderr = logf
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		hs, herr := cmd.StdoutPipe()
+		if herr != nil {
+			return "", herr
+		}
+		if serr := cmd.Start(); serr != nil {
+			return "", serr
+		}
+		lines := make(chan string, 1)
+		go func() {
+			l, _ := bufio.NewReader(hs).ReadString('\n')
+			lines <- strings.TrimRight(l, "\r\n")
+		}()
+		var line string
+		select {
+		case line = <-lines:
+		case <-time.After(20 * time.Second):
+			_ = cmd.Process.Kill()
+			line = <-lines
+		}
+		go func() { _ = cmd.Wait() }() // reaps the relay while this server runs
+		return line, nil
+	}
+
+	var (
+		line   string
+		scope  cgroup.Scope
+		scoped bool
+	)
+	if concreteExe && opts.Spec.Unit != "" && cgroup.SystemdUserAvailable() {
+		expectedScope := cgroup.Scope{
+			Slice:        opts.Spec.Slice,
+			Unit:         cgroup.NormalizeUnit(opts.Spec.Unit),
+			CgroupPath:   cgroup.ScopeCgroupPath(opts.Spec.Slice, opts.Spec.Unit),
+			LinuxAccount: opts.LinuxAccount,
+			SHMDir:       shmDir,
+			StartedAt:    time.Now(),
+		}
+		relayArgv := append([]string{exe}, buildRelayArgs(expectedScope)...)
+		wrapped, wrappedScope, used := cgroup.WrapCommand(opts.Spec, relayArgv)
+		if used {
+			wrappedScope.LinuxAccount = opts.LinuxAccount
+			wrappedScope.SHMDir = shmDir
+			l, rerr := runHandshake(wrapped, cgroup.EnsureSystemdEnv(childEnv))
+			if rerr == nil && (strings.HasPrefix(l, "ok ") || strings.HasPrefix(l, "err ")) {
+				line, scope, scoped = l, wrappedScope, true
+			} else {
+				fmt.Fprintf(logf, "session relay: scope launch fallback (%v, handshake=%q)\n", rerr, l)
+				_ = resetRelayFiles(folder)
+			}
+		}
+	}
+	if !scoped {
+		scope = cgroup.Scope{
+			Slice:        opts.Spec.Slice,
+			LinuxAccount: opts.LinuxAccount,
+			SHMDir:       shmDir,
+			StartedAt:    time.Now(),
+		}
+		directArgv := append([]string{exe}, buildRelayArgs(scope)...)
+		l, rerr := runHandshake(directArgv, childEnv)
+		if rerr != nil {
+			return nil, rerr
+		}
+		line = l
+	}
 	if rest, ok := strings.CutPrefix(line, "ok "); ok {
 		pid, _ := strconv.Atoi(rest)
-		return &process{relay: &relayClient{sock: sock}, childPID: pid, done: make(chan struct{})}, nil
+		scope.FallbackPID = pid
+		if info, ok := readRelayInfo(folder); ok {
+			if info.ScopeUnit != "" {
+				scope.Unit = cgroup.NormalizeUnit(info.ScopeUnit)
+			}
+			if info.CgroupPath != "" {
+				scope.CgroupPath = info.CgroupPath
+			}
+		}
+		return &process{relay: &relayClient{sock: sock}, childPID: pid, scope: scope, done: make(chan struct{})}, nil
 	}
 	if rest, ok := strings.CutPrefix(line, "err "); ok {
 		return nil, errors.New(rest)
@@ -128,7 +231,7 @@ func startRelay(folder, id string, argv []string, dir string, env []string) (*pr
 
 // RelayMain is `ark-server session-relay`:
 //
-//	session-relay --id ID --dir FOLDER --sock PATH -- PROGRAM ARGS...
+//	session-relay --id ID --dir FOLDER --sock PATH [--scope UNIT ...] -- PROGRAM ARGS...
 //	session-relay stop-all SESSIONS-ROOT
 func RelayMain(args []string) int {
 	if len(args) > 0 && args[0] == "stop-all" {
@@ -138,6 +241,11 @@ func RelayMain(args []string) int {
 	id := fs.String("id", "", "session id")
 	dir := fs.String("dir", "", "session folder")
 	sock := fs.String("sock", "", "unix socket path")
+	sliceName := fs.String("slice", "", "systemd slice name")
+	scopeUnit := fs.String("scope", "", "systemd scope unit")
+	cgPath := fs.String("cgroup", "", "cgroup v2 directory path")
+	linuxAccount := fs.String("linux-account", "", "linux isolation account")
+	shmDir := fs.String("shm-dir", "", "per-session /dev/shm directory")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -148,22 +256,61 @@ func RelayMain(args []string) int {
 	}
 	// A write to a closed handshake pipe must not kill the relay.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE, syscall.SIGHUP)
-	r := &relay{id: *id, folder: *dir, exited: make(chan struct{})}
+	r := &relay{
+		id:           *id,
+		folder:       *dir,
+		slice:        *sliceName,
+		scopeUnit:    cgroup.NormalizeUnit(*scopeUnit),
+		cgroupPath:   *cgPath,
+		linuxAccount: *linuxAccount,
+		shmDir:       *shmDir,
+		startedAt:    time.Now(),
+		exited:       make(chan struct{}),
+	}
 	return r.run(*sock, argv)
 }
 
 type relay struct {
-	id, folder  string
-	mu          sync.Mutex
-	stdin       *os.File
-	stdinClosed bool
-	cmd         *exec.Cmd
-	code        *int
-	exited      chan struct{}
-	replies     sync.WaitGroup
+	id, folder   string
+	slice        string
+	scopeUnit    string
+	cgroupPath   string
+	linuxAccount string
+	shmDir       string
+	startedAt    time.Time
+	mu           sync.Mutex
+	stdin        *os.File
+	stdinClosed  bool
+	cmd          *exec.Cmd
+	code         *int
+	exited       chan struct{}
+	replies      sync.WaitGroup
+}
+
+func (r *relay) reclaimScope() cgroup.Scope {
+	childPID := 0
+	if r.cmd != nil && r.cmd.Process != nil {
+		childPID = r.cmd.Process.Pid
+	}
+	return cgroup.Scope{
+		Slice:        r.slice,
+		Unit:         r.scopeUnit,
+		CgroupPath:   r.cgroupPath,
+		FallbackPID:  childPID,
+		LinuxAccount: r.linuxAccount,
+		SHMDir:       r.shmDir,
+		StartedAt:    r.startedAt,
+		ExcludeSelf:  true,
+	}
 }
 
 func (r *relay) run(sock string, argv []string) int {
+	_ = cgroup.EnableSubreaper()
+	if actualCg := cgroup.SelfCgroupPath(); actualCg != "" {
+		if r.scopeUnit != "" && strings.HasSuffix(actualCg, "/"+r.scopeUnit) {
+			r.cgroupPath = actualCg
+		}
+	}
 	handshake := func(line string) {
 		fmt.Fprintln(os.Stdout, line)
 		_ = os.Stdout.Close()
@@ -204,11 +351,23 @@ func (r *relay) run(sock string, argv []string) int {
 		handshake("err " + osErrorText(err, argv[0]))
 		return 1
 	}
+	agentWaited := startOrphanReaper(cmd.Process.Pid) // adopted orphans (T-0736)
 	inR.Close()
 	out.Close()
 	errf.Close()
 	r.cmd, r.stdin = cmd, inW
-	info := relayInfo{V: 1, Session: r.id, Sock: sock, RelayPID: os.Getpid(), ChildPID: cmd.Process.Pid, StartedAt: NowISO()}
+	info := relayInfo{
+		V:            2,
+		Session:      r.id,
+		Sock:         sock,
+		RelayPID:     os.Getpid(),
+		ChildPID:     cmd.Process.Pid,
+		StartedAt:    NowISO(),
+		ScopeUnit:    r.scopeUnit,
+		CgroupPath:   r.cgroupPath,
+		LinuxAccount: r.linuxAccount,
+		SHMDir:       r.shmDir,
+	}
 	raw, _ := json.Marshal(info)
 	if err := writeFileAtomic(filepath.Join(r.folder, relayInfoFile), raw); err != nil {
 		fmt.Fprintln(os.Stderr, "session relay: relay.json:", err)
@@ -216,6 +375,7 @@ func (r *relay) run(sock string, argv []string) int {
 	handshake("ok " + strconv.Itoa(cmd.Process.Pid))
 	go r.serve(ln)
 	_ = cmd.Wait()
+	agentWaited()
 	code := procx.ExitCode(cmd.ProcessState)
 	r.mu.Lock()
 	r.code = &code
@@ -233,6 +393,9 @@ func (r *relay) run(sock string, argv []string) int {
 	case <-done:
 	case <-time.After(3 * time.Second):
 	}
+	// Background jobs the agent started (nohup/setsid) keep running: the
+	// server reclaims the scope only when a person stops, closes or deletes
+	// the session (D-0651).
 	return 0
 }
 
@@ -292,7 +455,7 @@ func (r *relay) handle(conn net.Conn) {
 		r.closeStdinLocked()
 		r.mu.Unlock()
 	case "kill":
-		killGroup(r.cmd.Process.Pid)
+		cgroup.Reclaim(context.Background(), r.reclaimScope(), stopReclaimGrace)
 	case "wait":
 		r.replies.Add(1)
 		defer r.replies.Done()
@@ -305,6 +468,8 @@ func (r *relay) handle(conn net.Conn) {
 	reply.StdinClosed = r.stdinClosed
 	reply.Code = r.code
 	r.mu.Unlock()
+	reply.ScopeUnit = r.scopeUnit
+	reply.CgroupPath = r.cgroupPath
 	reply.Exited = r.isExited()
 	line, _ := json.Marshal(reply)
 	_, _ = conn.Write(append(line, '\n'))
@@ -323,7 +488,11 @@ func relayStopAll(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	var live []*relayClient
+	type liveRelay struct {
+		client *relayClient
+		info   relayInfo
+	}
+	var live []liveRelay
 	for _, e := range entries {
 		info, ok := readRelayInfo(filepath.Join(args[0], e.Name()))
 		if !ok {
@@ -331,21 +500,31 @@ func relayStopAll(args []string) int {
 		}
 		c := &relayClient{sock: info.Sock}
 		if r, err := c.call(relayRequest{Op: "close"}, 3*time.Second); err == nil && r.OK && !r.Exited {
-			live = append(live, c)
+			live = append(live, liveRelay{client: c, info: info})
 		}
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	killed := 0
-	for _, c := range live {
+	for _, item := range live {
 		for time.Now().Before(deadline) {
-			if r, err := c.call(relayRequest{Op: "ping"}, 3*time.Second); err != nil || r.Exited {
+			if r, err := item.client.call(relayRequest{Op: "ping"}, 3*time.Second); err != nil || r.Exited {
 				break
 			}
 			time.Sleep(200 * time.Millisecond)
 		}
-		if r, err := c.call(relayRequest{Op: "ping"}, 3*time.Second); err == nil && !r.Exited {
-			c.kill(r.ChildPID)
+		if r, err := item.client.call(relayRequest{Op: "ping"}, 3*time.Second); err == nil && !r.Exited {
+			item.client.kill(r.ChildPID)
 			killed++
+		}
+		if item.info.ScopeUnit != "" || item.info.CgroupPath != "" || item.info.SHMDir != "" {
+			cgroup.Reclaim(context.Background(), cgroup.Scope{
+				Slice:        cgroup.SessionsSlice,
+				Unit:         item.info.ScopeUnit,
+				CgroupPath:   item.info.CgroupPath,
+				FallbackPID:  item.info.ChildPID,
+				LinuxAccount: item.info.LinuxAccount,
+				SHMDir:       item.info.SHMDir,
+			}, stopReclaimGrace)
 		}
 	}
 	fmt.Printf("stopped %d session(s), %d killed after the grace period\n", len(live), killed)

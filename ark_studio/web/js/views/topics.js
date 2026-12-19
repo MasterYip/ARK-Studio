@@ -26,6 +26,7 @@ import {
 import { branchTopicEntries, lineLabel } from "../needs-model.js";
 import { topicsExplorer, topicTitle, DEFAULT_TITLES, TOPICS_VIEW } from "../topic-explorer.js";
 import { shellActive, revealView, showView } from "../workbench.js";
+import { topicLayout, rememberTopicLayout } from "./topic-layout.js";
 import {
   outlineRows, foldCommand, ancestorKeys, lineAssociations, isCombinedRef, lineRefs, combinedRef, laneLines,
 } from "../topic-explorer-model.js";
@@ -231,23 +232,6 @@ export function renderTopics(host, ctx, { defaultKey = null } = {}) {
   load();
 }
 
-// The graph's layout of the topic pages: one choice for every topic and
-// research line of the project, so switching topics keeps it.  Force until
-// another one (Node: the topic's saved arrangement, Mind, Timeline) is
-// picked in the graph toolbar.
-const LAYOUT_KEY = "ark.topic.layout.v2";
-
-function topicLayout(ctx) {
-  try {
-    const saved = localStorage.getItem(`${LAYOUT_KEY}:${ctx.S.project?.path || ""}`);
-    return ["force", "mind", "node", "timeline"].includes(saved) ? saved : "force";
-  } catch { return "force"; }
-}
-
-function rememberTopicLayout(ctx, layout) {
-  try { localStorage.setItem(`${LAYOUT_KEY}:${ctx.S.project?.path || ""}`, layout); } catch { /* storage unavailable */ }
-}
-
 // The document view: scroll to a member's section, unfolding the way to it
 // (the topic's own uid: its level-0 section).
 function revealSection(article, uid) {
@@ -321,6 +305,9 @@ async function openTopicMain(ctx, host, ref, state, { reuse = false } = {}) {
   const linkedTopic = topic.virtual && !combined ? state.topicOfLine?.get(topic.uid) || null : null;
   const linkedLines = topic.virtual ? [] : state.linesOfTopic?.get(topic.uid) || [];
   const linkedLine = linkedLines[0] || null;
+  // The roadmap of a line (a stored topic with the line's tag shares it) or
+  // of a stored topic; several lines shown together have none.
+  const roadmapScope = combined ? "" : lineTag ? `line:${lineTag}` : topic.virtual ? "" : `topic:${topic.uid}`;
   const design = async (body, { quiet = false } = {}) => {
     try {
       let next;
@@ -360,7 +347,7 @@ async function openTopicMain(ctx, host, ref, state, { reuse = false } = {}) {
   const counts = h("span", { class: "count" });
 
   // Auto layout arranges the Node and Mind layouts; Force lays itself out.
-  const layout = topicLayout(ctx);
+  const layout = topicLayout(ctx, { roadmap: Boolean(roadmapScope) });
   const autoLayoutBtn = hasGraph ? h("button", {
     class: `btn sm ghost ${["node", "mind"].includes(layout) ? "" : "hidden"}`.trim(), title: t("topic.auto_layout_hint"),
     dataset: { topicAutoLayout: "1" }, onclick: () => { state.graph?.autoLayout(); },
@@ -446,6 +433,9 @@ async function openTopicMain(ctx, host, ref, state, { reuse = false } = {}) {
     const graph = new GraphView(canvasHost, {
       ...base,
       layout,
+      roadmap: Boolean(roadmapScope),
+      roadmapScope,
+      onOpenSettings: () => ctx.openSettingsAt?.("schedules"),
       onLayoutChange: (next) => {
         rememberTopicLayout(ctx, next);
         autoLayoutBtn?.classList.toggle("hidden", !["node", "mind"].includes(next));

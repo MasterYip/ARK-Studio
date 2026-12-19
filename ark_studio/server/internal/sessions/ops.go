@@ -38,6 +38,8 @@ func (m *Manager) RequestStop(id string) (*pyjson.Object, error) {
 	if p == nil || !p.running() {
 		active := activeStatuses[strOr(s.Meta.Value("status"))]
 		m.mu.Unlock()
+		// A1: always reclaim any recorded scope/SHM even after leader exit.
+		m.reclaimSession(s, p, stopReclaimGrace)
 		if active {
 			var code *int
 			if p != nil {

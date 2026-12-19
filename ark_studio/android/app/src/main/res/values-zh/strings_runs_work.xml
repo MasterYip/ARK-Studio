@@ -13,6 +13,8 @@
     <string name="run_deny">拒绝</string>
     <string name="run_request_decided">已提交决定</string>
     <string name="run_save_copy">保存副本</string>
+    <string name="text_preview_empty">这个文件是空的。</string>
+    <string name="text_preview_truncated">文件较大，仅显示开头部分。</string>
     <string name="run_download_instead">此文件无法预览文本，可保存副本后用其他应用打开。</string>
     <string name="run_file_saved">文件已保存</string>
     <string name="run_write_failed">无法写入所选位置。</string>

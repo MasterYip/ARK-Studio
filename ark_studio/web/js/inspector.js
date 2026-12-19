@@ -8,6 +8,7 @@ import { createImageViewer, mediaFilename, openImageLightbox, openMediaLightbox 
 import { isSameOriginDownloadUrl, saveDownloadAs } from "./download-link.js";
 import { attachImageContextMenu } from "./image-copy.js";
 import { collapsibleReadBodySection, inspectorRichBody } from "./inspector-body.js";
+import { buildAutoResearchStrip } from "./auto-research-ui.js";
 import { attachVideoPreview } from "./video-preview.js";
 import { fileExtensionInfo } from "./media-ext.js";
 import { api, mediaUrl } from "./api.js";
@@ -379,19 +380,19 @@ function renderInspector(ctx, unit, {
 
   // Tags editor
   const tagWrap = h("div", { class: "tag-editor" });
-  const tagInput = h("input", {
+  const addTag = () => { const value = tagInput.value.trim().replace(/,+$/, ""); if (value && !tags.includes(value)) { tags.push(value); renderTags(); markDirty(); } tagInput.value = ""; };
+  const tagInput = h("input", { class: "tag-input", type: "text", "aria-label": t("inspector.add_tag"),
     placeholder: t("inspector.add_tag"),
     onkeydown: (e) => {
       if (e.key === "Enter" || e.key === ",") {
         e.preventDefault();
-        const value = e.target.value.trim().replace(/,+$/, "");
-        if (value && !tags.includes(value)) { tags.push(value); renderTags(); markDirty(); }
-        e.target.value = "";
+        addTag();
       } else if (e.key === "Backspace" && !e.target.value && tags.length) {
         tags.pop(); renderTags(); markDirty();
       }
     },
   });
+  const addTagBtn = h("button", { class: "btn sm ghost tag-add", type: "button", onclick: addTag }, icon("plus", "sm"), t("inspector.add_tag"));
   const renderTags = () => {
     clear(tagWrap);
     // Markers have their own row (markerWrap below).
@@ -399,7 +400,7 @@ function renderInspector(ctx, unit, {
       tagWrap.appendChild(h("span", { class: "tag" }, tag,
         h("button", { title: t("action.remove"), onclick: () => { tags = tags.filter((x) => x !== tag); renderTags(); markDirty(); } }, "×")));
     }
-    tagWrap.appendChild(tagInput);
+    tagWrap.append(tagInput, addTagBtn);
     if (tags.some((item) => !isMarkerTag(item))) {
       tagWrap.appendChild(h("button", {
         class: "tag-clear", type: "button", title: t("inspector.clear_tags"),
@@ -602,9 +603,8 @@ function renderInspector(ctx, unit, {
         })),
         index: idx,
         title: unit.title || unit.uid || "",
-        srcOf: mediaUrl,
-        onOpen: (m) => openMediaExternal(m),
-      });
+        srcOf: mediaUrl, onOpen: (m) => openMediaExternal(m),
+        onEdit: ctx.openInEditor ? (m) => openMediaInEditor(m, { preview: true }) : undefined, });
     };
 
     const track = h("div", { class: "inspector-media-track", "data-inspector-media-carousel": "1" });
@@ -1130,6 +1130,7 @@ function renderInspector(ctx, unit, {
       },
     }, unit.title),
     hideReview ? null : reviewPanel(ctx, unit),
+    preview ? null : buildAutoResearchStrip(ctx, unit),
     hideMetadata ? null : h("div", { class: "read-facts" },
       readFact(t("common.type"), typeLabel(unit.type)), readFact(t("common.status"), statusLabel(unit.status)),
       readFact(t("common.importance"), impLabel(unit.importance)), readFact(t("assignee.label"), assigneeLabel(unit)),

@@ -464,3 +464,152 @@ queue:
 		}
 	}
 }
+
+func TestComputeGPUSlotOwnershipDualKeyExternalIDAndEmptyIndices(t *testing.T) {
+	srvJobs := []activeGPUJob{
+		{
+			id:         "gpu_a76b6f040cad4695",
+			externalID: "j_20261215T013346_11184742",
+			server:     "qz-h200-4x",
+			gpuIndices: nil, // external_script before gpu_indices populated
+			label:      "t0248-v5-4xh200-rlinf-r4",
+		},
+		{
+			id:         "gpu_other",
+			externalID: "ext_other",
+			server:     "qz-h200-4x",
+			gpuIndices: []int64{3},
+			label:      "allocated-only-job",
+		},
+	}
+	procs := []any{
+		pyjson.NewObject("gpu_index", int64(1), "job_id", "j_20261215T013346_11184742", "memory_mb", int64(100000), "sm_pct", int64(94)),
+		pyjson.NewObject("gpu_index", int64(1), "job_id", "gpu_a76b6f040cad4695", "memory_mb", int64(20000), "sm_pct", int64(4)),
+	}
+
+	// GPU 1: empty gpu_indices, matched via external_id + canonical id -> normalized, single label.
+	own1 := computeGPUSlotOwnership(1, 98, 120000, 143771, procs, srvJobs, true)
+	if !own1.isOurs || own1.ownMemMb != 120000 || own1.ownUtilPct != 98 || own1.utilEstimated {
+		t.Fatalf("GPU 1 ownership mismatch: %+v", own1)
+	}
+	if len(own1.taskLabels) != 1 || own1.taskLabels[0] != "t0248-v5-4xh200-rlinf-r4" {
+		t.Fatalf("GPU 1 taskLabels mismatch: %v", own1.taskLabels)
+	}
+
+	// GPU 3: no processes, allocated-only fallback preserved.
+	own3 := computeGPUSlotOwnership(3, 50, 10000, 143771, procs, srvJobs, true)
+	if !own3.isOurs || own3.ownMemMb != 0 || len(own3.taskLabels) != 1 || own3.taskLabels[0] != "allocated-only-job" {
+		t.Fatalf("GPU 3 allocated-only mismatch: %+v", own3)
+	}
+
+	// GPU 0: neither process nor allocation -> not ours.
+	own0 := computeGPUSlotOwnership(0, 10, 1000, 143771, procs, srvJobs, true)
+	if own0.isOurs || len(own0.taskLabels) != 0 {
+		t.Fatalf("GPU 0 should not be ours: %+v", own0)
+	}
+}
+
+func TestRuntimePulseExternalScriptBlueBarWithEmptyGPUIndices(t *testing.T) {
+	root := t.TempDir()
+	scriptPath := filepath.Join(root, "mock-qz-adapter.sh")
+	scriptBody := `#!/bin/sh
+action="$1"
+case "$action" in
+  probe)
+    cat <<'EOF'
+{"ok":true,"telemetry_level":"rich","gpus":[{"index":0,"name":"H200","memory_total_mb":143771,"memory_used_mb":130000,"free_memory_mb":13771,"utilization_pct":98},{"index":1,"name":"H200","memory_total_mb":143771,"memory_used_mb":128000,"free_memory_mb":15771,"utilization_pct":96}],"system":{"process_util_available":true,"processes":[{"pid":101,"gpu_index":0,"memory_mb":125000,"sm_pct":95,"job_id":"j_20261215T013346_11184742"},{"pid":102,"gpu_index":1,"memory_mb":124000,"sm_pct":94,"job_id":"j_20261215T013346_11184742"}]}}
+EOF
+    ;;
+  submit)
+    cat <<'EOF'
+{"ok":true,"external_id":"j_20261215T013346_11184742","status":"running","external_state":"RUNNING","telemetry_level":"rich"}
+EOF
+    ;;
+  poll)
+    cat <<'EOF'
+{"ok":true,"external_id":"j_20261215T013346_11184742","status":"running","external_state":"RUNNING"}
+EOF
+    ;;
+  *)
+    echo '{"ok":true}'
+    ;;
+esac
+`
+	if err := os.WriteFile(scriptPath, []byte(scriptBody), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(root, "gpu_servers.yaml")
+	cfg := "enabled: true\nservers:\n  - name: qz-h200-4x\n    backend: external_script\n    backend_config:\n      script: " + scriptPath + "\n      timeout_seconds: 30\n      submit_timeout_seconds: 180\n      probe: true\nqueue:\n  enabled: true\n  poll_seconds: 300\n"
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ARK_GPU_SERVERS_CONFIG", cfgPath)
+	t.Setenv("ARK_GPU_QUEUE_DB", filepath.Join(root, "queue.sqlite3"))
+	t.Setenv("ARK_GPU_PROBE", "")
+	app, err := NewApp(Config{
+		Root:         filepath.Join(root, "projects"),
+		NoDemo:       true,
+		SessionsRoot: filepath.Join(root, "sessions"),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	t.Cleanup(func() { app.gpu().Close() })
+	app.Bind("127.0.0.1", 8765)
+
+	created := mustOK(t, gpuCall(t, app, "POST", "/api/projects", map[string]any{"name": "PulseExtBlue"}, nil), "create project")
+	summary := created.body["summary"].(map[string]any)
+	registerGPU(t, summary["path"].(string), "qz-h200-4x")
+
+	// Probe and dispatch job (submit intentionally omits gpu_indices so gpu_jobs.gpu_indices stays []).
+	mustOK(t, gpuCall(t, app, "POST", "/api/gpu/probe", map[string]any{"fresh": true}, nil), "probe")
+	mustOK(t, gpuCall(t, app, "POST", "/api/gpu/jobs", map[string]any{
+		"server": "qz-h200-4x", "job": "t0248-v5-4xh200-rlinf-r4", "command": "train.sh",
+	}, nil), "submit job")
+	q := app.gpu().QueueIfStarted()
+	if q == nil {
+		t.Fatal("expected gpu queue to be started after job submission")
+	}
+	// Tick() uses TryLock() and returns nil immediately if the background loop
+	// already holds tickMu; poll briefly until dispatch records external_id.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if err := q.Tick(); err != nil {
+			t.Fatal(err)
+		}
+		jobsRes := mustOK(t, gpuCall(t, app, "GET", "/api/gpu/jobs", nil, nil), "list jobs")
+		jobs, _ := jobsRes.body["jobs"].([]any)
+		if len(jobs) > 0 {
+			if j, ok := jobs[0].(map[string]any); ok && j["status"] == "running" {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("job did not reach running state within 5s: %s", jobsRes.raw)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	ov := mustOK(t, gpuCall(t, app, "GET", "/api/project/overview", nil, nil), "overview")
+	pulse := ov.body["runtime_pulse"].(map[string]any)
+	g := pulse["gpu"].(map[string]any)
+	servers := g["servers"].([]any)
+	if len(servers) != 1 {
+		t.Fatalf("expected 1 server in pulse, got %d", len(servers))
+	}
+	srv := servers[0].(map[string]any)
+	slots := srv["slots"].([]any)
+	if len(slots) != 2 {
+		t.Fatalf("expected 2 GPU slots, got %d", len(slots))
+	}
+	for i, raw := range slots {
+		slot := raw.(map[string]any)
+		if slot["ours"] != true || slot["state"] != "ours" {
+			t.Fatalf("slot %d should be ours with empty gpu_indices: %v", i, slot)
+		}
+		if int64(slot["own_mem_pct"].(float64)) <= 0 || int64(slot["own_util_pct"].(float64)) <= 0 {
+			t.Fatalf("slot %d missing blue bar shares: %v", i, slot)
+		}
+	}
+}

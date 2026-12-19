@@ -32,18 +32,19 @@ import (
 // FileName is the task file in the project folder.
 const FileName = "schedules.json"
 
-// Limits.
+// Limits. Zero for steps/writes/tokens means unlimited (D-0681); explicit
+// positive caps remain bounded by MaxSteps/MaxWrites/MaxTokens.
 const (
 	MaxTasks      = 20
 	MaxRuns       = 60
 	MaxPrompt     = 6000
 	MaxName       = 80
-	DefaultSteps  = 8
-	MaxSteps      = 24
-	DefaultWrites = 20
-	MaxWrites     = 100
-	DefaultTokens = 60000
-	MaxTokens     = 400000
+	DefaultSteps  = 0
+	MaxSteps      = 200
+	DefaultWrites = 0
+	MaxWrites     = 500
+	DefaultTokens = 0
+	MaxTokens     = 5_000_000
 	// StaleRun: a run marked running for longer is taken as lost (the
 	// server stopped during it).
 	StaleRun = 30 * time.Minute
@@ -87,25 +88,30 @@ type State struct {
 
 // Run is one logged run.
 type Run struct {
-	ID         string   `json:"id"`
-	Task       string   `json:"task"`
-	Name       string   `json:"name"`
-	Trigger    string   `json:"trigger"` // schedule | manual
-	Mode       string   `json:"mode"`
-	Owner      string   `json:"owner"`
-	StartedAt  string   `json:"started_at"`
-	FinishedAt string   `json:"finished_at,omitempty"`
-	Status     string   `json:"status"` // running | ok | failed | stopped
-	Summary    string   `json:"summary,omitempty"`
-	Error      string   `json:"error,omitempty"`
-	Touched    []string `json:"touched,omitempty"`
-	Review     string   `json:"review,omitempty"` // the review unit of a dry run
-	Steps      int      `json:"steps"`
-	Tokens     int64    `json:"tokens"`
-	Writes     int      `json:"writes"`
-	Proposals  int      `json:"proposals"`
-	Stopped    string   `json:"stopped,omitempty"`
-	Model      string   `json:"model,omitempty"`
+	ID              string   `json:"id"`
+	Task            string   `json:"task"`
+	Name            string   `json:"name"`
+	Trigger         string   `json:"trigger"` // schedule | manual
+	Mode            string   `json:"mode"`
+	Owner           string   `json:"owner"`
+	StartedAt       string   `json:"started_at"`
+	FinishedAt      string   `json:"finished_at,omitempty"`
+	Status          string   `json:"status"` // running | ok | failed | stopped
+	Summary         string   `json:"summary,omitempty"`
+	Error           string   `json:"error,omitempty"`
+	Touched         []string `json:"touched,omitempty"`
+	Review          string   `json:"review,omitempty"`           // the review unit of a dry run
+	ProposalSummary string   `json:"proposal_summary,omitempty"` // concise summary of dry-run proposals
+	CanApplyRoadmap bool     `json:"can_apply_roadmap,omitempty"`
+	AppliedAt       string   `json:"applied_at,omitempty"`
+	AppliedRevision int64    `json:"applied_revision,omitempty"`
+	AppliedScope    string   `json:"applied_scope,omitempty"`
+	Steps           int      `json:"steps"`
+	Tokens          int64    `json:"tokens"`
+	Writes          int      `json:"writes"`
+	Proposals       int      `json:"proposals"`
+	Stopped         string   `json:"stopped,omitempty"`
+	Model           string   `json:"model,omitempty"`
 }
 
 // File is the whole task file.
@@ -206,18 +212,20 @@ func Normalize(t *Task) error {
 	if err := t.Spec.Check(); err != nil {
 		return err
 	}
-	clampInt := func(v *int, def, hi int) {
-		if *v <= 0 {
-			*v = def
-		}
-		if *v > hi {
-			*v = hi
-		}
+	if t.MaxSteps < 0 {
+		return errors.New("max_steps must be 0 (unlimited) or a positive integer")
 	}
-	clampInt(&t.MaxSteps, DefaultSteps, MaxSteps)
-	clampInt(&t.MaxWrites, DefaultWrites, MaxWrites)
-	if t.MaxTokens <= 0 {
-		t.MaxTokens = DefaultTokens
+	if t.MaxSteps > MaxSteps {
+		t.MaxSteps = MaxSteps
+	}
+	if t.MaxWrites < 0 {
+		return errors.New("max_writes must be 0 (unlimited) or a positive integer")
+	}
+	if t.MaxWrites > MaxWrites {
+		t.MaxWrites = MaxWrites
+	}
+	if t.MaxTokens < 0 {
+		return errors.New("max_tokens must be 0 (unlimited) or a positive integer")
 	}
 	if t.MaxTokens > MaxTokens {
 		t.MaxTokens = MaxTokens
@@ -240,22 +248,37 @@ func Exists(dir string) bool {
 	return err == nil
 }
 
-func read(dir string) (*File, error) {
+// migrateLegacyPrompts upgrades saved built-in tasks whose prompt still exactly
+// matches an old default prompt (the person never edited it). Customized prompts
+// and non-roadmap tasks are left unchanged.
+func migrateLegacyPrompts(f *File) bool {
+	migrated := false
+	for i := range f.Tasks {
+		t := &f.Tasks[i]
+		if t.Template == RoadmapTemplate && t.Prompt == legacyRoadmapPrompt {
+			t.Prompt = roadmapPrompt
+			migrated = true
+		}
+	}
+	return migrated
+}
+
+func read(dir string) (*File, bool, error) {
 	f := &File{State: map[string]State{}}
 	raw, err := os.ReadFile(filepath.Join(dir, FileName))
 	if errors.Is(err, os.ErrNotExist) {
-		return f, nil
+		return f, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := json.Unmarshal(raw, f); err != nil {
-		return nil, fmt.Errorf("%s: %w", FileName, err)
+		return nil, false, fmt.Errorf("%s: %w", FileName, err)
 	}
 	if f.State == nil {
 		f.State = map[string]State{}
 	}
-	return f, nil
+	return f, migrateLegacyPrompts(f), nil
 }
 
 func write(dir string, f *File) error {
@@ -273,12 +296,20 @@ func write(dir string, f *File) error {
 	return os.Rename(tmp, filepath.Join(dir, FileName))
 }
 
-// Load reads the task file.
+// Load reads the task file, persisting any legacy-prompt migration on the way
+// (a failed persistence still returns the migrated in-memory tasks).
 func Load(dir string) (*File, error) {
 	mu := lockFor(dir)
 	mu.Lock()
 	defer mu.Unlock()
-	return read(dir)
+	f, migrated, err := read(dir)
+	if err != nil {
+		return nil, err
+	}
+	if migrated {
+		_ = write(dir, f)
+	}
+	return f, nil
 }
 
 // Update changes the task file under its lock.
@@ -286,7 +317,7 @@ func Update(dir string, fn func(f *File) error) error {
 	mu := lockFor(dir)
 	mu.Lock()
 	defer mu.Unlock()
-	f, err := read(dir)
+	f, _, err := read(dir)
 	if err != nil {
 		return err
 	}

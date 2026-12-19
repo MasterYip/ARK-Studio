@@ -84,6 +84,10 @@ export function hotHeatValue(item, nowMs = Date.now()) {
 
 export function matchesChannel(item, channel) {
   if (!item) return false;
+  // What the person's own Assistant handled stays where it waited (T-0717).
+  if (item.byAssistant) {
+    return channel === "all" || channel === (item.noticeAction === "decided" ? "decision" : item.reviewKind === "approval" ? "approval" : "acceptance");
+  }
   const isComment = Boolean(commentSubKind(item));
   if (channel === "comment") return isComment;
   // Isolate comment items strictly inside the Comment channel.

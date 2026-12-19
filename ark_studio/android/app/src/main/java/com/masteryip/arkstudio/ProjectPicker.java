@@ -523,10 +523,7 @@ final class ProjectPicker {
                                             if (result.optJSONObject("project") != null)
                                                 open.accept(result.optJSONObject("project"));
                                         },
-                                        error -> {
-                                            create.getButton(-1).setEnabled(true);
-                                            a.toastError(error);
-                                        });
+                                        Async.enableOnFail(create.getButton(-1), a));
                             });
         }
     }
@@ -603,10 +600,7 @@ final class ProjectPicker {
                                 a.getString(R.string.cm_copy_project_id),
                                 R.drawable.ic_web_copy,
                                 3,
-                                () -> {
-                                    ActionSheet.copyToClipboard(a, "Project ID", id);
-                                    a.toast(a.getString(R.string.cm_copied, id));
-                                }))
+                                ActionSheet.copyAction(a, "Project ID", id, a.getString(R.string.cm_copied, id))))
                 .show();
     }
 

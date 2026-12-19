@@ -17,6 +17,7 @@ import (
 // send-back comments; an agent of the session re-reads its start in
 // GET /api/agent/v1/context.
 func TestSessionStartPoint(t *testing.T) {
+	t.Parallel()
 	app, _ := localGPUApp(t)
 	ctx := context.Background()
 	got := gpuCall(t, app, "GET", "/api/agent-sessions/start", nil, nil)

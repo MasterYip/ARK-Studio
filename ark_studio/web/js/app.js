@@ -17,7 +17,7 @@ import { installPullToSync } from "./pull-to-sync.js";
 import { cacheRoute, prefetchPlan, slowConnection } from "./client-cache-model.js";
 import { UNIT_SAVED_EVENT, offerReviewNote, syncUnitLocally } from "./unit-edit.js";
 import { S, setTab, persistFilters, resetFilters, saveFiltersAsDefault, clearFilterDefault, setLanguage, toggleTheme, activeFilterCount, filtersActive, filtersToParams, baseTypes, routeKey, PLAN_SUBS, emptyFilters, toggleTypeFilter, toggleStatusFilter, toggleImportanceFilter, RECENT_DAYS, minLinksValue, TIME_MODES, activityFilterOn, activityMinValue } from "./state.js";
-import { applyProjectPalette } from "./appearance.js";
+import { applyEffectiveStyle, initStyleSystem, isStylePreviewLocked } from "./style-system.js";
 import { appearanceOverrides, resolveAppearance, APPEARANCE_CHANGED } from "./appearance-overrides.js";
 import { t, getLang } from "./i18n.js";
 import { h, clear, copyText, fmtDate, relativeTime, typeColor, typeBadge, slug, registerImageLightboxLoader } from "./dom.js";
@@ -26,7 +26,7 @@ import { desktopDeviceId } from "./location-size.js";
 import { installArkLinks, openSessionContextFromUrl, setArkLinkHosts } from "./ark-links.js";
 import { exportFileName, installDownloadLinks, saveDownload, saveDownloadAs, setDownloadText } from "./download-link.js";
 import { installMediaFallback } from "./media-fallback.js";
-import { icon } from "./icons.js";
+import { icon } from "./icons.js"; import { registerAssistantOpener } from "./concept-help.js";
 import {
   MOBILE_PRIMARY_TABS, MOBILE_SECONDARY_TABS, parsePairHash,
 } from "./mobile-core.js";
@@ -115,7 +115,7 @@ import { initLayoutPresets, openLayoutMenu, presetCommands } from "./layout-pres
 import { assigneeMatches } from "./filter-store.js";
 import { setUserDirectory } from "./users.js";
 import {
-  accountMenuButton, homeFilterQuery, initProfilePrefs, mindLayoutEntry, saveMindLayoutEntry, PROFILE_REFRESHED,
+  accountMenuButton, homeFilterQuery, initProfilePrefs, mindLayoutEntry, saveMindLayoutEntry, saveAppearanceOverride, PROFILE_REFRESHED,
 } from "./profile.js";
 import { trackActivationPoint } from "./floating-position.js";
 import { installDesktopShell } from "./desktop-shell.js";
@@ -133,8 +133,10 @@ import { watchUpdates } from "./update-state.js";
 import { draftOwnerFrom, draftProjectFrom } from "./drafts.js";
 import { settingsTarget } from "./settings-tabs.js";
 import { settingsNeedsRepaint, settingsViewKey } from "./settings-sync-model.js";
+import { createSettingsKeep } from "./settings-keep.js";
 import { rememberMode } from "./read-edit-mode.js";
 import { installStandby, refreshStandby, standbyChip } from "./standby.js";
+import { installDiskGuard, refreshDiskGuard } from "./disk-guard.js";
 import { inboxButton, openInbox } from "./inbox.js";
 import { getCurveWindow } from "./home-widgets.js";
 
@@ -160,6 +162,7 @@ watchUpdates().catch(() => { /* browser or server page */ });
 // A load right after the page hung (or crashed), or with ?safe=1, starts at
 // Home instead of reopening the view that hung it (reload-guard.js).
 const startGuard = startReloadGuard();
+initStyleSystem({ recovery: { onClearCss: () => saveAppearanceOverride({ style: { ...(appearanceOverrides().style || {}), custom_css: "" } }).catch(() => {}) } });
 if (startGuard.safe && !parsePairHash(location.hash)) {
   try { history.replaceState(null, "", safeUrl(location.href)); } catch { /* ignore */ }
 } else startGuard.safe = false;
@@ -227,15 +230,12 @@ function navigatePluginTab(pluginId, tabId = "", opts = null) {
   renderRoute();
 }
 
-function confirmLeaveDirtySettings(onConfirmed) {
-  if (S.tab !== "settings" || !ctx.settingsPage?.mounted() || !ctx.settingsPage.dirty()) return false;
-  confirmDialog(t("settings.unsaved_leave_confirm"), {
-    title: t("settings.unsaved"),
-    confirmLabel: t("settings.unsaved_leave"),
-    danger: true,
-  }).then((ok) => { if (ok) onConfirmed(); });
-  return true;
-}
+const settingsKeep = createSettingsKeep({
+  page: () => (S.tab === "settings" ? ctx.settingsPage : null),
+  confirm: (kind) => confirmDialog(t(`settings.unsaved_${kind}_confirm`), {
+    title: t("settings.unsaved"), confirmLabel: t(`settings.unsaved_${kind}`), danger: true }),
+});
+const confirmLeaveDirtySettings = (onConfirmed) => settingsKeep.guard(onConfirmed);
 
 function navigateWorkspace(workspace, detail = null, opts = null) {
   if (!guardDemoPreview(ctx, { workspace })) return;
@@ -330,6 +330,7 @@ const ctx = {
     for (const unit of units || []) if (unit) syncUnitLocally(ctx, unit);
     return refreshData();
   },
+  settingsKeep,
   changeLanguage: (lang) => changeLanguage(lang),
   renderTopbar: () => renderTopbar(),
   get graphs() { return graphs; },
@@ -365,7 +366,7 @@ const ctx = {
   isSessionSidebarOpen: () => Boolean(shellActive() && isViewDisplayed("sessions")),
   canOpenSessionSidebar: () => Boolean(shellActive() && sessionSidebar && !sessionSidebar.listMode),
   openSessionInSidebar: (id, opts = {}) => openSessionInSidebar(id, opts),
-  openAssistantSidebar: () => openAssistantSidebar(),
+  openAssistantSidebar: () => openAssistantSidebar(), // also registered for universal Ask AI buttons
   isWorkbenchContainerVisible: (name) => Boolean(containerState(name).visible),
   setWorkbenchContainerVisible: (name, visible) => toggleWorkbenchContainer(name, Boolean(visible)),
   navigateWorkspace: (workspace, detail = null, opts = null) => navigateWorkspace(workspace, detail, opts),
@@ -645,7 +646,7 @@ const ctx = {
   refreshMyBoard: null, // assigned by globalBoard while #/myboard is mounted
   applyProject: (data, opts) => applyProject(data, opts),
   applySettings: (data) => applySettings(data),
-  applyPalette: (palette) => applyProjectPalette(palette),
+  applyPalette: (palette) => applyEffectiveStyle({ style: appearanceOverrides().style, palette, preview: true, skipHealthCheck: true }),
   applyAppearance: () => applyEffectiveAppearance(),
   renderTopbar,
   updateTopbar: () => syncTopbar(),
@@ -1601,7 +1602,7 @@ async function bootWorkbench() {
     renderTopbar();
     renderMobileNav();
     renderWorkbench();
-    renderRoute({ keepScroll: true });
+    settingsKeep.render(() => renderRoute({ keepScroll: true }));
   });
   window.addEventListener("keydown", onKeyDown);
   // Ctrl+wheel over the editor and Markdown text: its text size (text-zoom.js).
@@ -1693,7 +1694,7 @@ function renderNoProjectState() {
 
 function applyViewQuery() {
   const value = new URLSearchParams(location.search).get("view");
-  if (value && ["list", "graph", "split", "outline", "timeline", "gantt", "board", "sessions", "gpu", "resources", "agents", "library"].includes(value)) {
+  if (value && ["list", "graph", "split", "outline", "timeline", "gantt", "roadmap", "board", "sessions", "gpu", "resources", "agents", "library"].includes(value)) {
     S.view = value;
     if (S.tab === "tasks" && ["sessions", "gpu", "resources", "board", "timeline", "agents", "library"].includes(value)) {
       S.taskView = value;
@@ -1785,7 +1786,7 @@ function applyBootstrap(raw, reset = false, { targetHash = "", keepPage = false,
     });
     prefetchScheduler.markFresh(S.project.id);
   }
-  if (!S.booted) installStandby({ rerender: () => renderTopbar() });
+  if (!S.booted) { installStandby({ rerender: () => renderTopbar() }); installDiskGuard(); }
   S.booted = true;
   applyEffectiveAppearance();
   const switched = Boolean(reset || (previous && S.project?.id && previous !== S.project.id));
@@ -2166,8 +2167,7 @@ window.addEventListener("pagehide", () => mindNodeStore.flush());
 // Mind card widths and pins than the cached one: the next graph data uses it.
 window.addEventListener(PROFILE_REFRESHED, () => mindNodeStore.reset());
 
-// Project palette, graph physics, line ends and graph display settings,
-// with this person's overrides on top.
+// Project style/palette, graph physics, line ends and display settings, with personal overrides on top.
 function applyEffectiveAppearance() {
   const effective = resolveAppearance(S.project?.settings, appearanceOverrides());
   setActiveGraphPhysics(effective.graph);
@@ -2191,7 +2191,7 @@ function applyEffectiveAppearance() {
   if (before.agentPresence !== after.agentPresence) setPresenceEnabled(after.agentPresence);
   // The project's marker groups (Settings › Appearance › Node markers).
   if (setMarkerGroups(S.project?.settings?.markers)) for (const graph of graphs) graph._draw?.();
-  applyProjectPalette(effective.palette);
+  if (!isStylePreviewLocked()) applyEffectiveStyle({ style: effective.style, palette: effective.palette });
 }
 
 window.addEventListener(APPEARANCE_CHANGED, () => {
@@ -2405,7 +2405,7 @@ function navigate(tab, sub = null, filters = null, opts = null) {
     persistFilters();
   }
   S.workspace = workspaceForTab(tab);
-  const hash = workspaceHashForRoute(tab, sub);
+  const hash = opts && typeof opts === "object" && opts.hash ? String(opts.hash) : workspaceHashForRoute(tab, sub);
   if (location.hash !== hash) {
     if (replace) history.replaceState(null, "", hash);
     else history.pushState(null, "", hash);
@@ -2771,16 +2771,6 @@ async function loadRouteData({ fresh = false } = {}) {
     };
   }
   const base = baseTypes(S.tab, S.sub);
-  if (S.tab === "map" && S.view === "list") {
-    const query = currentGraphQuery();
-    const [snapshot, metadata] = await Promise.all([
-      api.graphSnapshot(opts), api.units({ ...query, limit: 1, facets: 1 }, opts),
-    ]);
-    const graphIndex = await graphIndexFor(snapshot);
-    const data = graphIndex.filter(query, S.session?.user || "", { all: true });
-    return { units: data.nodes, total: data.total, facets: linkAwareFacets(graphIndex, query, metadata.facets), graphIndex,
-      graph: { nodes: [], edges: [], context_count: 0 } };
-  }
   const params = filtersToParams(S.filters, {
     types: S.filters.types.length ? S.filters.types : base,
     limit: 600,
@@ -3076,19 +3066,6 @@ async function applyFiltersIncremental({ silent = false, repaintRail = true, rem
     await api.graphBodies().then((bodies) => S.graphIndex?.attachBodies(bodies)).catch(() => {});
     if (seq !== filterRequestSeq) return;
   }
-  if (S.tab === "map" && S.view === "list" && S.graphIndex) {
-    const query = currentGraphQuery();
-    const data = S.graphIndex.filter(query, S.session?.user || "", { all: true });
-    S.units = data.nodes;
-    S.total = data.total;
-    if (repaintRail && browserOnlyFilters()) {
-      S.facets = linkAwareFacets(S.graphIndex, query, S.facets);
-      const rail = document.querySelector(".rail");
-      if (rail) renderFilterRail(rail, ctx);
-    }
-    renderCurrentOnly();
-    return;
-  }
   if (!graphTarget) {
     // Lists/tables filter against the already-loaded unit set immediately.
     // No server round trip is needed to repaint a local list; the backend is
@@ -3362,7 +3339,7 @@ function mobileMenuSheet(act) {
       }, icon(S.theme === "dark" ? "sun" : "moon", "sm"), t("app.mobile.theme")),
       h("button", {
         class: "btn ghost",
-        onclick: act(() => changeLanguage(getLang() === "zh" ? "en" : "zh")),
+        onclick: act(() => settingsKeep.ask(() => changeLanguage(getLang() === "zh" ? "en" : "zh"))),
       }, icon("globe", "sm"), getLang() === "zh" ? "English" : "中文"), // i18n-ignore: language names shown in their own language
       h("button", { class: "btn ghost", onclick: act(() => openExport()) }, icon("download", "sm"), t("action.export")),
       S.tab === "tasks" ? h("button", {
@@ -3726,7 +3703,7 @@ function renderTopbar() {
     h("button", {
       class: "lang-toggle top-ctl", type: "button", lang: getLang() === "zh" ? "zh" : "en",
       title: t("topbar.lang_switch"), "aria-label": t("topbar.lang_switch"),
-      onclick: () => changeLanguage(getLang() === "zh" ? "en" : "zh"),
+      onclick: () => settingsKeep.ask(() => changeLanguage(getLang() === "zh" ? "en" : "zh")),
     }, getLang() === "zh" ? "中" : "EN"), // i18n-ignore: language codes
     workspaceButton("settings", "settings-top-btn top-ctl"),
     account,
@@ -4034,6 +4011,7 @@ function setupWorkbench() {
       // The list is how the page is used: open its view; show the properties when their bar is open.
       requestAnimationFrame(() => { showView("sessions", true); revealView("sessionprops"); });
     },
+    openProps: () => showView("sessionprops", true),
   };
   registerBuiltinView("sessions", panelPlugin(sessionSidebar), {
     tooltip: () => t("session.sidebar.tooltip"),
@@ -4155,15 +4133,10 @@ function openSessionInSidebar(id, { projectId = "", unit = "" } = {}) {
 }
 
 function openAssistantSidebar() {
-  if (shellActive()) {
-    showView("assistant", true);
-    S.sessionDock = true;
-    mountSessionDock(ctx, { force: true });
-    focusSessionDock();
-  } else {
-    navigate("chat");
-  }
+  if (shellActive()) { showView("assistant", true); S.sessionDock = true; mountSessionDock(ctx, { force: true }); focusSessionDock(); }
+  else navigate("chat");
 }
+registerAssistantOpener(() => openAssistantSidebar(), () => ctx);
 
 // Ctrl+Shift+F: Search view (prefilled with the selected text); F4 /
 // Shift+F4 step through its results.
@@ -4207,7 +4180,7 @@ async function onWorkbenchChange({ reason }) {
     // re-place the filter rail, the inspector and the assistant dock.
     if (shellActive()) syncPanelFlags();
     mountSessionDock(ctx);
-    await renderRoute({ keepScroll: true });
+    await settingsKeep.render(() => renderRoute({ keepScroll: true }));
     if (S.drawerOpen && (S.multi || S.detail?.id)) await reopenInspector();
     renderTopbar();
     return;
@@ -4351,11 +4324,12 @@ window.addEventListener("ark:lang-loaded", (event) => {
 async function changeLanguage(lang) {
   setLanguage(lang);
   refreshStandby();
+  refreshDiskGuard();
   renderMobileNav();
   renderTopbar();
   relocalizeSessionDock(ctx);
   sessionSidebar?.relocalize();
-  await renderRoute({ keepScroll: true });
+  await settingsKeep.render(() => renderRoute({ keepScroll: true }));
   // The inspector lives outside the route; rebuild it so its labels follow the language.
   if (S.drawerOpen && S.selectedId) await ctx.reloadDetail();
   ctx.guidance?.relocalize();
@@ -4443,9 +4417,9 @@ function openPalette() {
     { id: "assistant", label: t("palette.cmd.assistant"), cat: t("palette.commands"), run: () => { if (guardDemoPreview(ctx, { workspace: "assistant", action: "assistant" })) openAssistant(ctx); } },
     { id: "sessions-view", label: t("palette.cmd.sessions_view"), cat: t("palette.commands"), run: () => openSessionSidebar() },
     { id: "theme", label: t("palette.cmd.theme"), cat: t("palette.commands"), run: () => { toggleTheme(); renderTopbar(); } },
-    { id: "ui-mode", label: t("palette.cmd.ui_mode"), cat: t("palette.commands"), run: () => { if (!guardDemoPreview(ctx, { action: "ui_mode" })) return; if (document.documentElement?.dataset?.onboardingLock === "1") return void toast(t("onboard.demo_preview.blocked_toast"), "info"); const next = getUiMode(S.session?.user) === "simple" ? "full" : "simple"; setUiMode(next, S.session?.user); toast(t(`ui_mode.toast.${next}`), "ok"); } },
+    { id: "ui-mode", label: t("palette.cmd.ui_mode"), cat: t("palette.commands"), run: () => { if (!guardDemoPreview(ctx, { action: "ui_mode" })) return; if (document.documentElement?.dataset?.onboardingLock === "1") return void toast(t("onboard.demo_preview.blocked_toast"), "info"); const next = getUiMode(S.session?.user) === "simple" ? "full" : "simple"; settingsKeep.ask(() => { setUiMode(next, S.session?.user); toast(t(`ui_mode.toast.${next}`), "ok"); }); } },
     { id: "onboarding", label: t("palette.cmd.onboarding"), cat: t("palette.commands"), run: () => restartOnboardingWalkthrough(ctx) },
-    { id: "lang", label: t("palette.cmd.lang"), cat: t("palette.commands"), run: () => changeLanguage(getLang() === "zh" ? "en" : "zh") },
+    { id: "lang", label: t("palette.cmd.lang"), cat: t("palette.commands"), run: () => settingsKeep.ask(() => changeLanguage(getLang() === "zh" ? "en" : "zh")) },
     { id: "export", label: t("palette.cmd.export"), cat: t("palette.commands"), run: () => { if (guardDemoPreview(ctx, { action: "export" })) openExport(); } },
     ...presetCommands(t("workbench.preset.menu")),
     ...projectMoveCommands(ctx),

@@ -152,6 +152,7 @@ func shellsSupported(t *testing.T) {
 }
 
 func TestShellOverWebSocket(t *testing.T) {
+	t.Parallel()
 	shellsSupported(t)
 	app, team := adminApp(t)
 	setIsolation(t, app, map[string]any{"enforced": false})
@@ -297,6 +298,7 @@ func waitAudit(t *testing.T, app *App, action string) {
 }
 
 func TestShellPermissions(t *testing.T) {
+	t.Parallel()
 	app, team := adminApp(t)
 	setIsolation(t, app, map[string]any{"enforced": false})
 	setTerminals(t, app, map[string]any{"enabled": true})

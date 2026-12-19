@@ -13,10 +13,11 @@ move them between folders and devices without breaking the links in ARK.
 
 - **One git repo per project.** Every device that works on the project clones
   the same repo at its registered task-space path. Start the repo from the
-  template `ark-taskspace-template`.
+  public template [`MasterYip/ark-taskspace-template`](https://github.com/MasterYip/ark-taskspace-template)
+  (or start with a plain empty folder and adopt the template later).
 - **Git keeps what people and agents write.** Downloads, environments, caches,
   weights, data arrays, media, archives and logs are ignored. A pre-commit hook
-  refuses files over 20 MB and obvious secrets.
+  refuses files over 5 MB (`max_mb` in `.taskspace`, adjustable) and obvious secrets.
 - **Large files are backed up only when they matter.** They are listed in
   `LARGE_FILES.tsv`, and the important ones are copied to a store such as a NAS
   folder. Everything else gets at most a note on where it came from.
@@ -58,11 +59,10 @@ The template repository holds:
 - an empty `LARGE_FILES.tsv`;
 - a task-folder skeleton (`_template/`).
 
-Create the project's repo once, from the template, as a private repo named
-`<owner>/<project>-taskspace`:
+Create the project's repo once, from the public template [`MasterYip/ark-taskspace-template`](https://github.com/MasterYip/ark-taskspace-template) (click **Use this template** on GitHub, or run `gh`), as a private repo named `<owner>/<project>-taskspace`:
 
 ```bash
-gh repo create <owner>/<project>-taskspace --private --template <owner>/ark-taskspace-template
+gh repo create <owner>/<project>-taskspace --private --template MasterYip/ark-taskspace-template
 ```
 
 Then connect each device's task space to it.

@@ -19,6 +19,7 @@ func noteRequired(t *testing.T, r gpuReply, what string) {
 }
 
 func TestReviewNoteRequiredForAgents(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "Notes", "")
 	agent := agentHeaders(app)
@@ -83,6 +84,7 @@ func TestReviewNoteRequiredForAgents(t *testing.T) {
 }
 
 func TestReviewNoteRequiredForGroups(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "GroupNotes", "")
 	agent := agentHeaders(app)

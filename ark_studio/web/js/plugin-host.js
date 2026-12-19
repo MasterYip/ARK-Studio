@@ -27,7 +27,7 @@ import {
 } from "./view-plugins.js";
 import {
   createWriteGrants, authorizeWrite, applyWriteOps, summarizeWriteOps, createEventHub, createPluginStorage,
-  createRateLimits, publicNodeDetail, publicTheme, publicComments, publicReview, MAX_MEDIA_BYTES,
+  createRateLimits, publicNodeDetail, readPublicTheme, publicComments, publicReview, MAX_MEDIA_BYTES,
 } from "./plugin-api.js";
 import { listPlugins, userPluginsEnabled, pluginDataBackend } from "./plugin-store.js";
 import {
@@ -59,6 +59,7 @@ function hostState(record) {
     location: record.manifest.location,
     tab: S.tab || "",
     selection,
+    themeVars: readPublicTheme().vars,
   };
 }
 
@@ -950,12 +951,10 @@ const HANDLERS = {
   "events.unsubscribe": (record, params, plugin) => ({ events: pluginEvents.unsubscribe(plugin.viewId, params.events) }),
   "project.get": () => {
     const S = hostCtx?.S || {};
-    const css = getComputedStyle(document.documentElement);
-    const mode = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     return {
       project: { id: projectId(), name: String(S.project?.name || "") },
       user: { name: String(S.session?.user || ""), role: String(S.session?.role || ""), permission: String(S.session?.project_permission || "") },
-      theme: publicTheme(mode, (name) => css.getPropertyValue(name)),
+      theme: readPublicTheme(),
       lang: getLang(),
     };
   },

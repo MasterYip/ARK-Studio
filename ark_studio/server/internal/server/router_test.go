@@ -16,6 +16,7 @@ import (
 // `ark-server routes --json` of 4ccf2a8+carry-overs).  A new route must be
 // added to the golden file deliberately.
 func TestPortedMatchesGolden(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/ported_golden.json")
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +64,7 @@ func TestPortedMatchesGolden(t *testing.T) {
 }
 
 func TestDispatchOrderAndMatchers(t *testing.T) {
+	t.Parallel()
 	var hit []string
 	rec := func(name string) func(*reqCtx) error {
 		return func(*reqCtx) error { hit = append(hit, name); return nil }

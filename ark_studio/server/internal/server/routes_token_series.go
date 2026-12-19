@@ -233,9 +233,9 @@ func (c *reqCtx) buildMultiWindowTokenSeries(
 		}
 	}
 
-	var multiBuckets map[string][][]sessions.TokenBucket
+	var multiModelBuckets map[string]map[string][][]sessions.TokenBucket
 	if c.app.Sessions != nil && len(sessIDs) > 0 {
-		multiBuckets = c.app.Sessions.SessionTokenBucketsMultiWindow(sessIDs, winReqs)
+		multiModelBuckets = c.app.Sessions.SessionTokenBucketsByModelMultiWindow(sessIDs, winReqs)
 	}
 
 	type sessMetaInfo struct {
@@ -328,6 +328,7 @@ func (c *reqCtx) buildMultiWindowTokenSeries(
 
 		type rootAcc struct {
 			root      *sessMetaInfo
+			model     string
 			projID    string
 			projName  string
 			running   bool
@@ -340,66 +341,91 @@ func (c *reqCtx) buildMultiWindowTokenSeries(
 		}
 		groups := make(map[string]*rootAcc, len(metas))
 		order := make([]string, 0, len(metas))
+		roots := make(map[string]*sessMetaInfo, len(metas))
+		for i := range metas {
+			if metas[i].sid == metas[i].rootID {
+				roots[metas[i].rootID] = &metas[i]
+			}
+		}
 		for i := range metas {
 			m := &metas[i]
-			g := groups[m.rootID]
-			if g == nil {
-				g = &rootAcc{projID: m.projID, projName: m.projName, buckets: make([]tokenSeriesBucketAcc, bucketCnt)}
-				groups[m.rootID] = g
-				order = append(order, m.rootID)
-			}
-			if m.sid == m.rootID {
-				g.root = m
-				g.projID = m.projID
-				g.projName = m.projName
-			} else {
-				g.children++
-			}
-			if m.isRunning {
-				g.running = true
-			}
-			g.totTok += m.totTok
-
-			hasData := false
-			if winList := multiBuckets[m.sid]; wi < len(winList) {
-				tb := winList[wi]
-				for bi := 0; bi < len(tb) && bi < bucketCnt; bi++ {
-					if tb[bi].Total > 0 || tb[bi].Events > 0 {
-						hasData = true
-						bt := tb[bi].Total
-						if bt < tb[bi].Input+tb[bi].Output {
-							bt = tb[bi].Input + tb[bi].Output
-						}
-						g.buckets[bi].in += tb[bi].Input
-						g.buckets[bi].out += tb[bi].Output
-						g.buckets[bi].cache += tb[bi].CacheRead
-						g.buckets[bi].total += bt
-						g.buckets[bi].events += tb[bi].Events
-						totBuckets[bi].in += tb[bi].Input
-						totBuckets[bi].out += tb[bi].Output
-						totBuckets[bi].cache += tb[bi].CacheRead
-						totBuckets[bi].total += bt
-						totBuckets[bi].events += tb[bi].Events
+			modelBuckets := multiModelBuckets[m.sid]
+			models := make([]string, 0, len(modelBuckets))
+			for model, winList := range modelBuckets {
+				if wi >= len(winList) {
+					continue
+				}
+				for _, tb := range winList[wi] {
+					if tb.Total > 0 || tb.Events > 0 {
+						models = append(models, model)
+						break
 					}
 				}
 			}
-			if !hasData && !m.lastT.IsZero() && !m.lastT.Before(req.BucketStart) {
-				idx := int(m.lastT.Sub(req.BucketStart) / req.Span)
-				if idx >= 0 && idx < bucketCnt {
-					bt := m.totTok
-					if bt < m.inTok+m.outTok {
-						bt = m.inTok + m.outTok
+			if len(models) == 0 {
+				models = []string{""}
+			}
+			for _, model := range models {
+				key := m.rootID + "\x00" + model
+				g := groups[key]
+				if g == nil {
+					g = &rootAcc{root: roots[m.rootID], model: model, projID: m.projID, projName: m.projName, buckets: make([]tokenSeriesBucketAcc, bucketCnt)}
+					groups[key] = g
+					order = append(order, key)
+				}
+				if m.sid == m.rootID {
+					g.root = m
+					g.projID = m.projID
+					g.projName = m.projName
+				} else {
+					g.children++
+				}
+				if m.isRunning {
+					g.running = true
+				}
+				hasData := false
+				if winList := modelBuckets[model]; wi < len(winList) {
+					tb := winList[wi]
+					for bi := 0; bi < len(tb) && bi < bucketCnt; bi++ {
+						if tb[bi].Total > 0 || tb[bi].Events > 0 {
+							hasData = true
+							bt := tb[bi].Total
+							if bt < tb[bi].Input+tb[bi].Output {
+								bt = tb[bi].Input + tb[bi].Output
+							}
+							g.buckets[bi].in += tb[bi].Input
+							g.buckets[bi].out += tb[bi].Output
+							g.buckets[bi].cache += tb[bi].CacheRead
+							g.buckets[bi].total += bt
+							g.buckets[bi].events += tb[bi].Events
+							g.totTok += bt
+							totBuckets[bi].in += tb[bi].Input
+							totBuckets[bi].out += tb[bi].Output
+							totBuckets[bi].cache += tb[bi].CacheRead
+							totBuckets[bi].total += bt
+							totBuckets[bi].events += tb[bi].Events
+						}
 					}
-					g.buckets[idx].in += m.inTok
-					g.buckets[idx].out += m.outTok
-					g.buckets[idx].cache += m.cacheTok
-					g.buckets[idx].total += bt
-					g.buckets[idx].events++
-					totBuckets[idx].in += m.inTok
-					totBuckets[idx].out += m.outTok
-					totBuckets[idx].cache += m.cacheTok
-					totBuckets[idx].total += bt
-					totBuckets[idx].events++
+				}
+				if !hasData && len(modelBuckets) == 0 && !m.lastT.IsZero() && !m.lastT.Before(req.BucketStart) {
+					idx := int(m.lastT.Sub(req.BucketStart) / req.Span)
+					if idx >= 0 && idx < bucketCnt {
+						bt := m.totTok
+						if bt < m.inTok+m.outTok {
+							bt = m.inTok + m.outTok
+						}
+						g.buckets[idx].in += m.inTok
+						g.buckets[idx].out += m.outTok
+						g.buckets[idx].cache += m.cacheTok
+						g.buckets[idx].total += bt
+						g.buckets[idx].events++
+						g.totTok += bt
+						totBuckets[idx].in += m.inTok
+						totBuckets[idx].out += m.outTok
+						totBuckets[idx].cache += m.cacheTok
+						totBuckets[idx].total += bt
+						totBuckets[idx].events++
+					}
 				}
 			}
 		}
@@ -447,7 +473,10 @@ func (c *reqCtx) buildMultiWindowTokenSeries(
 			if cands[i].totTok != cands[j].totTok {
 				return cands[i].totTok > cands[j].totTok
 			}
-			return cands[i].root.sid < cands[j].root.sid
+			if cands[i].root.sid != cands[j].root.sid {
+				return cands[i].root.sid < cands[j].root.sid
+			}
+			return cands[i].model < cands[j].model
 		})
 
 		tokBucketsJSON := make([]any, 0, bucketCnt)
@@ -466,6 +495,13 @@ func (c *reqCtx) buildMultiWindowTokenSeries(
 		for idx := 0; idx < len(cands) && idx < sessionLimit; idx++ {
 			g := cands[idx]
 			s := g.root.obj
+			model := g.model
+			seriesID := pyjson.Str(s.Value("id"))
+			if model == "" {
+				model = "unknown"
+			} else {
+				seriesID += "::model:" + model
+			}
 			bVals := make([]any, bucketCnt)
 			for bi := 0; bi < bucketCnt; bi++ {
 				bt := g.buckets[bi].total
@@ -475,13 +511,14 @@ func (c *reqCtx) buildMultiWindowTokenSeries(
 				bVals[bi] = bt
 			}
 			sessJSON = append(sessJSON, pyjson.NewObject(
-				"id", s.Value("id"),
+				"id", seriesID,
+				"session_id", s.Value("id"),
 				"title", s.Value("title"),
 				"project_id", g.projID,
 				"project_name", g.projName,
 				"provider", pulseSessionProvider(s),
 				"platform", pulseStrVal(s.Value("platform")),
-				"model", pulseStrVal(s.Value("model")),
+				"model", model,
 				"state", g.state,
 				"stalled", g.stalled,
 				"child_sessions", g.children,

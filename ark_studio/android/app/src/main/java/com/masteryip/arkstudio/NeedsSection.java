@@ -186,7 +186,11 @@ final class NeedsSection {
         }
         card.addView(badgeRow);
         LinearLayout title = titleRow(a, "", item.optString("title", uid));
-        Ui.clickable(title, v -> ReviewUi.openUnit(a, uid, item.optString("type")));
+        Ui.clickable(title, v -> {
+            if (MapScopeRequest.openRoadmapProposal(a, item, item.optString("project_id"),
+                    item.optString("project_name"))) return;
+            ReviewUi.openUnit(a, uid, item.optString("type"));
+        });
         card.addView(title);
         card.addView(metaRow(a, item.optInt("review_round"), item.optInt("comments_open"),
                 Fmt.updatedAgo(a, item)));
@@ -215,7 +219,7 @@ final class NeedsSection {
         } else {
             card.addView(ReviewUi.actionBar(a, Collections.singletonList(
                     new ReviewUi.Action(R.drawable.ic_web_external, a.getString(R.string.needs_open), false,
-                            v -> ReviewUi.openUnit(a, uid, item.optString("type"))))));
+                            ReviewUi.openUnitClick(a, uid, item.optString("type"))))));
         }
         if (!uid.isEmpty()) NodeMenu.attach(a, card, item, itemExtra);
         card.setTag("needs:" + uid);
@@ -238,7 +242,7 @@ final class NeedsSection {
         card.addView(topRow);
         LinearLayout title = titleRow(a, "", group.title + "  ·  " + ReviewUi.countLabel(a, group.members));
         String parent = group.parent == null ? "" : group.parent.optString("uid");
-        Ui.clickable(title, v -> ReviewUi.openUnit(a, parent.isEmpty() ? group.uid() : parent,
+        Ui.clickable(title, ReviewUi.openUnitClick(a, parent.isEmpty() ? group.uid() : parent,
                 parent.isEmpty() ? group.item.optString("type") : "task"));
         card.addView(title);
         String newest = "";
@@ -298,7 +302,7 @@ final class NeedsSection {
         if (!primaryUid.isEmpty()) {
             sheet.add(ActionSheet.Item.of("open", a.getString(R.string.ni_details),
                     R.drawable.ic_web_overview, 1,
-                    () -> ReviewUi.openUnit(a, primaryUid, primaryType)));
+                    ReviewUi.openUnitRun(a, primaryUid, primaryType)));
         }
         if (!"read_only".equals(a.session.permission) && !group.members.isEmpty()) {
             sheet.add(ActionSheet.Item.of(
@@ -334,10 +338,8 @@ final class NeedsSection {
         }
         if (!primaryUid.isEmpty()) {
             sheet.add(ActionSheet.Item.of("copy_uid", a.getString(R.string.ni_copy),
-                    R.drawable.ic_web_copy, 3, () -> {
-                        ActionSheet.copyToClipboard(a, "UID", primaryUid);
-                        a.toast(a.getString(R.string.ni_copied_uid, primaryUid));
-                    }));
+                    R.drawable.ic_web_copy, 3,
+                    ActionSheet.copyAction(a, "UID", primaryUid, a.getString(R.string.ni_copied_uid, primaryUid))));
         }
         sheet.show();
     }

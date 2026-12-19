@@ -3,10 +3,8 @@
 package chat
 
 import (
-	"bytes"
 	"context"
 	"os"
-	"os/exec"
 	"runtime"
 	"strings"
 	"time"
@@ -18,6 +16,10 @@ import (
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/compat/pyurl"
 )
+
+const dshMaxOutputBytes = 4 << 20
+
+var defaultDSHPool = procx.NewPool(4)
 
 // textOut is subprocess text-mode output: decoded with errors="replace",
 // universal newlines.
@@ -76,11 +78,11 @@ func (e *Env) runDSH(text string, status *pyjson.Object) (*pyjson.Object, error)
 	if runtime.GOOS == "windows" {
 		input = strings.ReplaceAll(prompt, "\n", "\r\n") // text-mode stdin
 	}
-	ctx, cancel := context.WithTimeout(e.Ctx, time.Duration(seconds)*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, parts[0], parts[1:]...)
-	procx.SetArgvCmdline(cmd, parts)
-	cmd.Dir = e.ProjectPath
+	ctx := e.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var env []string
 	if !allowServerToken {
 		filtered := make([]string, 0, len(os.Environ()))
 		for _, kv := range os.Environ() {
@@ -89,17 +91,28 @@ func (e *Env) runDSH(text string, status *pyjson.Object) (*pyjson.Object, error)
 			}
 			filtered = append(filtered, kv)
 		}
-		cmd.Env = filtered
+		env = filtered
 	}
-	cmd.Stdin = strings.NewReader(input)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, nil // OSError, TimeoutExpired or a non-zero exit
+	pool := e.Subprocess
+	if pool == nil {
+		pool = defaultDSHPool
 	}
-	output := pytext.Strip(textOut(stdout.Bytes()))
+	res, err := pool.RunSpec(ctx, procx.Spec{
+		Timeout:   time.Duration(seconds) * time.Second,
+		Stdin:     []byte(input),
+		MaxOutput: dshMaxOutputBytes,
+		Env:       env,
+		Dir:       e.ProjectPath,
+		Name:      parts[0],
+		Args:      parts[1:],
+		CmdLine:   pyos.List2Cmdline(parts),
+	})
+	if err != nil || res.ExitCode != 0 {
+		return nil, nil // OSError, TimeoutExpired, output cap, or non-zero exit
+	}
+	output := pytext.Strip(textOut(res.Stdout))
 	if output == "" {
-		output = pytext.Strip(textOut(stderr.Bytes()))
+		output = pytext.Strip(textOut(res.Stderr))
 	}
 	if output == "" {
 		output = "DeepSeek Harness finished without a message."

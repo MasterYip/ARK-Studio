@@ -24,13 +24,13 @@ import (
 //   - session/new / session/resume -> sessionId + availableModels
 //   - session/set_model / session/set_mode -> {}
 //   - session/prompt:
-//     * "slow …" runs a simulated 4s tool call; if a second session/prompt
-//       arrives while it runs, the first prompt resolves immediately (~5ms)
-//       with stopReason="end_turn" WITHOUT killing the tool, the tool completes,
-//       and the second prompt replies with "STEER_ACK: <text>".
-//     * "perm" sends `session/request_permission` and records the client's answer.
-//     * "subagent" emits an `invoke_subagent` tool_call + completed tool_call_update
-//       with conversationId + logAbsoluteUri.
+//   - "slow …" runs a simulated 4s tool call; if a second session/prompt
+//     arrives while it runs, the first prompt resolves immediately (~5ms)
+//     with stopReason="end_turn" WITHOUT killing the tool, the tool completes,
+//     and the second prompt replies with "STEER_ACK: <text>".
+//   - "perm" sends `session/request_permission` and records the client's answer.
+//   - "subagent" emits an `invoke_subagent` tool_call + completed tool_call_update
+//     with conversationId + logAbsoluteUri.
 //   - session/cancel cancels an active slow prompt with stopReason="cancelled"
 //     while keeping the ACP server alive.
 //   - ARK_FAKE_AGY_ACP_FAIL_INIT=1 makes initialize return an error and exit
@@ -362,6 +362,7 @@ func agyACPManager(t *testing.T) (*Manager, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.Relay = false
 	exe, _ := os.Executable()
 	m.Presets = []*pyjson.Object{pyjson.NewObject("id", PlatformAntigravity, "label", "Antigravity CLI", "available", true,
 		"command", []any{exe, "-p", "{prompt}"}, "prompt_mode", "arg", "followup", false,

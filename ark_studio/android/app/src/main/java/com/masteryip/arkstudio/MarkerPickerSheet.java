@@ -303,7 +303,7 @@ final class MarkerPickerSheet {
                     List<String> serverTags = NodeMarkers.tagsFromJson(updated);
                     rememberTags(pid, unitUid, serverTags);
                 }
-            }, err -> a.toastError(err));
+            }, a);
         };
 
         Runnable openComposer = () -> {
@@ -647,7 +647,7 @@ final class MarkerPickerSheet {
                     foldersRef.set(merged);
                     if (dialog.isShowing()) repaint[0].run();
                 }
-            }, err -> { /* silent best-effort discovery */ });
+            }, Async.ignoreErr());
         }
     }
 

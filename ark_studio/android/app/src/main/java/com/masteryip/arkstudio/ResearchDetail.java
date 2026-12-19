@@ -10,6 +10,7 @@ import static com.masteryip.arkstudio.ResearchModel.*;
 import android.widget.*;
 
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.model.RoadmapScope;
 import com.masteryip.arkstudio.ui.*;
 
 import org.json.*;
@@ -24,6 +25,8 @@ final class ResearchDetail {
         if (topic == null) return;
         String ref = topic.optString("uid"), title = text(topic, "title");
         boolean line = topic.optBoolean("virtual"), multi = line && ref.contains(" ");
+        String roadmapScope = RoadmapScope.forTopic(ref, line, a.branches);
+        String activeView = "roadmap".equals(a.view) && roadmapScope.isEmpty() ? "graph" : a.view;
         a.titleView.setText(R.string.shell_topics);
         LinearLayout titleBar = Ui.row(a);
         titleBar.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -113,16 +116,21 @@ final class ResearchDetail {
         }
         LinearLayout nav = Ui.row(a);
         a.content.addView(nav, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 6, 0, 4));
-        for (String mode : Arrays.asList("graph", "document", "timeline")) {
+        for (String mode : Arrays.asList("graph", "document", "timeline", "roadmap")) {
+            if ("roadmap".equals(mode) && roadmapScope.isEmpty()) continue;
             int label =
                     "graph".equals(mode)
                             ? R.string.graph_map
-                            : "document".equals(mode) ? R.string.rs_document : R.string.rs_timeline;
+                            : "document".equals(mode)
+                                    ? R.string.rs_document
+                                    : "timeline".equals(mode)
+                                            ? R.string.rs_timeline
+                                            : R.string.simple_map_mode_roadmap;
             nav.addView(
                     TopicWorkspace.control(
                             a,
                             a.getString(label),
-                            a.view.equals(mode),
+                            activeView.equals(mode),
                             () -> {
                                 a.view = mode;
                                 a.resetScroll();
@@ -150,7 +158,7 @@ final class ResearchDetail {
             toolsHead.addView(exact);
         }
         toolsHead.addView(new android.view.View(a), Ui.lp(0, 1, 1));
-        Button more = TopicWorkspace.control(a, "⋯", false, () -> {});
+        Button more = TopicWorkspace.control(a, "⋯", false, com.masteryip.arkstudio.ui.Async.NOOP);
         more.setContentDescription(a.getString(R.string.nav_more));
         more.setOnClickListener(
                 v -> {
@@ -170,7 +178,9 @@ final class ResearchDetail {
                                     a.getString(R.string.rs_open_graph),
                                     0,
                                     0,
-                                    com.masteryip.arkstudio.ui.Async.start(a, GraphActivity.topic(a, ref, a.exact))));
+                                    com.masteryip.arkstudio.ui.Async.start(a,
+                                            GraphActivity.topic(a, ref, a.exact)
+                                                    .putExtra("roadmap_scope", roadmapScope))));
                     if (a.topicGraph != null) {
                         sheet.add(
                                 ActionSheet.Item.of(
@@ -205,7 +215,11 @@ final class ResearchDetail {
                 });
         toolsHead.addView(more, Ui.lp(Ui.dp(a, 42), Ui.WRAP));
         a.content.addView(toolsHead);
-        if ("graph".equals(a.view)) {
+        if ("roadmap".equals(activeView)) {
+            renderRoadmap(a, roadmapScope);
+            return;
+        }
+        if ("graph".equals(activeView)) {
             ResearchGraph.render(a, ref);
             return;
         }
@@ -412,7 +426,7 @@ final class ResearchDetail {
             if (!a.session.isReadOnly() && !multi) {
                 String associated = lineTag(ref, a.branches);
                 if (associated.isEmpty() || hasTag(m, associated)) {
-                    Button memberMenu = TopicWorkspace.control(a, "⋯", false, () -> {});
+                    Button memberMenu = TopicWorkspace.control(a, "⋯", false, com.masteryip.arkstudio.ui.Async.NOOP);
                     memberMenu.setContentDescription(
                             a.getString(R.string.board_task_actions, text(m, "title")));
                     memberMenu.setOnClickListener(
@@ -447,6 +461,25 @@ final class ResearchDetail {
             article.addView(Ui.divider(a));
         }
         a.paging(shown.size(), false);
+    }
+
+    private static void renderRoadmap(ResearchActivity a, String scope) {
+        FrameLayout host = new FrameLayout(a);
+        int height = Math.max(350, a.getResources().getConfiguration().screenHeightDp - 260);
+        a.content.addView(host, Ui.lp(Ui.MATCH, Ui.dp(a, height)));
+        if (a.roadmapPanel == null) {
+            a.roadmapPanel = new RoadmapPanel(a, unit -> ReviewUi.openUnit(a, unit.uid, ""), scope);
+        } else {
+            a.roadmapPanel.setScope(scope);
+        }
+        if (a.roadmapPanel.getParent() instanceof android.view.ViewGroup) {
+            ((android.view.ViewGroup) a.roadmapPanel.getParent()).removeView(a.roadmapPanel);
+        }
+        host.addView(a.roadmapPanel, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        a.roadmapPanel.setVisibility(android.view.View.VISIBLE);
+        boolean force = a.roadmapForceRefresh;
+        a.roadmapForceRefresh = false;
+        a.roadmapPanel.load(force);
     }
 
     private static void confirmRemoveMember(

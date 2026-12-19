@@ -145,7 +145,7 @@ public final class SessionMenu {
         boolean readOnly = a.session.isReadOnly();
         SessionDialogs dialogs = new SessionDialogs(a);
 
-        Runnable reload = onChanged != null ? onChanged : a::reload;
+        Runnable reload = onChanged != null ? onChanged : Links.reloadRun(a);
         Runnable afterDelete = onDeleted != null ? onDeleted : reload;
 
         List<ActionSheet.Item> specs = buildItems(run, offerOpen, readOnly, context != null);
@@ -187,13 +187,7 @@ public final class SessionMenu {
                                                             title,
                                                             name ->
                                                                     a.call(
-                                                                            () ->
-                                                                                    a.api.patch(
-                                                                                            path,
-                                                                                            new JSONObject()
-                                                                                                    .put(
-                                                                                                            "title",
-                                                                                                            name)),
+                                                                            com.masteryip.arkstudio.ui.Async.patchKv(a.api, path, "title", name),
                                                                             com.masteryip.arkstudio.ui.Async.then(reload)))));
                     break;
                 case ID_STOP:
@@ -255,10 +249,7 @@ public final class SessionMenu {
                             spec.withIcon(R.drawable.ic_web_copy)
                                     .withLabel(a.getString(R.string.sw_copy_id))
                                     .withAction(
-                                            () -> {
-                                                ActionSheet.copyToClipboard(a, "Session ID", id);
-                                                a.toast(a.getString(R.string.cm_copied, id));
-                                            }));
+                                            ActionSheet.copyAction(a, "Session ID", id, a.getString(R.string.cm_copied, id))));
                     break;
                 case ID_CLOSE:
                     hydrated.add(
@@ -271,13 +262,7 @@ public final class SessionMenu {
                                                             title,
                                                             () ->
                                                                     a.call(
-                                                                            () ->
-                                                                                    a.api.patch(
-                                                                                            path,
-                                                                                            new JSONObject()
-                                                                                                    .put(
-                                                                                                            "closed",
-                                                                                                            true)),
+                                                                            com.masteryip.arkstudio.ui.Async.patchKv(a.api, path, "closed", true),
                                                                             com.masteryip.arkstudio.ui.Async.then(reload)))));
                     break;
                 case ID_DELETE:
@@ -350,10 +335,7 @@ public final class SessionMenu {
                         a.getString(R.string.sw_copy_id),
                         R.drawable.ic_web_copy,
                         2,
-                        () -> {
-                            ActionSheet.copyToClipboard(a, "Session ID", id);
-                            a.toast(a.getString(R.string.cm_copied, id));
-                        }));
+                        ActionSheet.copyAction(a, "Session ID", id, a.getString(R.string.cm_copied, id))));
         if (!a.session.isReadOnly()
                 && record.optBoolean("can_manage")
                 && !record.optBoolean("active")) {
@@ -448,10 +430,7 @@ public final class SessionMenu {
                         a.getString(R.string.sw_copy_id),
                         R.drawable.ic_web_copy,
                         2,
-                        () -> {
-                            ActionSheet.copyToClipboard(a, "Session ID", id);
-                            a.toast(a.getString(R.string.cm_copied, id));
-                        }));
+                        ActionSheet.copyAction(a, "Session ID", id, a.getString(R.string.cm_copied, id))));
         builder.show();
     }
 

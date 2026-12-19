@@ -100,7 +100,11 @@ func dsn(path string, opts Options, readOnly bool) string {
 	if opts.ForeignKeys {
 		q.Add("_pragma", "foreign_keys(1)")
 	}
-	q.Add("_pragma", "synchronous(NORMAL)")
+	if os.Getenv("ARK_SQLITE_SYNC_OFF") == "1" {
+		q.Add("_pragma", "synchronous(OFF)")
+	} else {
+		q.Add("_pragma", "synchronous(NORMAL)")
+	}
 	// Reads: a memory map on the read-only connections (they then share the
 	// OS page cache instead of each warming a private one) plus a larger
 	// page cache.  With SQLite's defaults a full scan of a 10k-unit project

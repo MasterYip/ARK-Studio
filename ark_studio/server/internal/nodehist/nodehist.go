@@ -9,7 +9,6 @@ package nodehist
 
 import (
 	"arkstudio/go/internal/platform/procx"
-	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -30,8 +29,27 @@ type Error struct{ Message string }
 
 func (e *Error) Error() string { return e.Message }
 
-// Slots bounds concurrent git processes for the whole server.
-var Slots = make(chan struct{}, 8)
+// Slots bounds concurrent git processes for legacy callers; new code runs
+// through GitPool / RunGit for process-group isolation, WaitDelay, and output caps.
+var (
+	Slots   = make(chan struct{}, 8)
+	GitPool = procx.NewPool(8)
+)
+
+// DefaultGitMaxOutput caps stdout/stderr per git subprocess invocation (A9).
+const DefaultGitMaxOutput = 16 << 20
+
+// RunGit executes a bounded git subprocess under the shared GitPool with
+// process-group isolation, killTree on timeout/cancel, WaitDelay=2s, and capped output.
+func RunGit(ctx context.Context, spec procx.Spec) (procx.Result, error) {
+	if spec.MaxOutput <= 0 {
+		spec.MaxOutput = DefaultGitMaxOutput
+	}
+	if spec.Timeout <= 0 {
+		spec.Timeout = Timeout
+	}
+	return GitPool.RunSpec(ctx, spec)
+}
 
 // CommitTime, when set and reporting ok, pins the Git author/committer date
 // (differential replay only: the server sets it under ARK_REPLAY_CLOCK=1).
@@ -91,41 +109,31 @@ func (h *History) git(ctx context.Context, data []byte, actor string, args ...st
 		"GIT_AUTHOR_EMAIL=ark@localhost", "GIT_COMMITTER_EMAIL=ark@localhost")
 	full := append([]string{"--no-pager", "-c", "core.hooksPath=" + null, "-c", "core.attributesFile=" + null,
 		"-c", "core.fsmonitor=false", "--git-dir=" + h.Path}, args...)
-	select {
-	case Slots <- struct{}{}:
-	case <-ctx.Done():
-		return "", &Error{"Could not access node history: " + ctx.Err().Error()}
-	}
-	defer func() { <-Slots }()
-	cctx, cancel := context.WithTimeout(context.Background(), Timeout)
-	defer cancel()
-	cmd := exec.CommandContext(cctx, "git", full...)
-	procx.HideWindow(cmd)
-	cmd.Env = env
-	if data != nil {
-		cmd.Stdin = bytes.NewReader(data)
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	if cctx.Err() != nil {
-		return "", &Error{"Could not access node history: Command '" + strings.Join(append([]string{"git"}, full...), "', '") + "' timed out after 20 seconds"}
-	}
-	var exitErr *exec.ExitError
-	if err != nil && !errors.As(err, &exitErr) {
+	res, err := RunGit(ctx, procx.Spec{
+		Timeout:   Timeout,
+		Stdin:     data,
+		MaxOutput: DefaultGitMaxOutput,
+		Env:       env,
+		Name:      "git",
+		Args:      full,
+	})
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return "", &Error{"Could not access node history: Command '" + strings.Join(append([]string{"git"}, full...), "', '") + "' timed out after 20 seconds"}
+		}
 		return "", &Error{"Could not access node history: " + err.Error()}
 	}
-	if err != nil {
-		msg := strings.TrimFunc(strings.ToValidUTF8(stderr.String(), "�"), unicode.IsSpace)
+	if res.ExitCode != 0 {
+		msg := strings.TrimFunc(strings.ToValidUTF8(string(res.Stderr), "�"), unicode.IsSpace)
 		if utf8.RuneCountInString(msg) > 500 {
 			msg = string([]rune(msg)[:500])
 		}
 		return "", &Error{"Git node history failed: " + msg}
 	}
-	if !utf8.Valid(stdout.Bytes()) {
+	if !utf8.Valid(res.Stdout) {
 		return "", &Error{"'utf-8' codec can't decode git output"}
 	}
-	return stdout.String(), nil
+	return string(res.Stdout), nil
 }
 
 func isPrintable(r rune) bool {

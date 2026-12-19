@@ -5,13 +5,49 @@ package schedules
 // Template is a built-in starting point; the person edits name, prompt and
 // schedule before saving.
 type Template struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	NameEN string `json:"name_en"`
-	Prompt string `json:"prompt"`
-	Spec   Spec   `json:"schedule"`
-	Mode   string `json:"mode"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	NameEN   string `json:"name_en"`
+	Prompt   string `json:"prompt"`
+	Spec     Spec   `json:"schedule"`
+	Mode     string `json:"mode"`
+	Optional bool   `json:"optional,omitempty"`
+	// Builtin: every project lists it as a task that is off until an admin
+	// switches it on (saved with Template set to this id).
+	Builtin bool `json:"builtin,omitempty"`
 }
+
+// RoadmapTemplate keeps the roadmap (Map page) up to date.
+const RoadmapTemplate = "roadmap"
+
+// LineRoadmapTemplate is the legacy template id for line-level roadmap tasks
+// (kept as a constant so previously saved tasks remain compatible; it is no
+// longer listed as a separate built-in template alongside RoadmapTemplate).
+const LineRoadmapTemplate = "line-roadmaps"
+
+// roadmapPrompt is the built-in default prompt for the roadmap task.
+// Style (T-0834): plain, direct wording; proper nouns and common domain
+// terms are allowed as-is; avoid self-invented abbreviations and explain any
+// abbreviation on first use.
+const roadmapPrompt = "维护本项目的路线图（地图页的“路线图”）：一行是一个研究问题，点是关键转折（start 开始、ok 成功、fail 失败、turn 转向），从左到右按时间。\n" +
+	"1. 调用 get_roadmap 读取当前路线图、revision 和 limits。limits 是适合本项目规模的行数、点数和支线数（随项目变大而放宽，是建议，不是硬上限）。\n" +
+	"2. 用 branch_status、search_units 和 get_unit 找出上次更新之后的新结果：实验结论、做出的决定、方向的改变。只收关键转折，日常进展不收。\n" +
+	"3. 在原路线图上增量修改，已有点的 id 不要改：补上新的转折点，更新各行的 now 和 next。每个点的 sources 写 1 到 8 个真实节点，from 写它承接的、不晚于它的点。还没有路线图时，按研究问题建行，从项目开始画起。\n" +
+	"4. 规模尽量不超过 limits；超过时合并次要的点或相近的问题，不要删掉关键转折。\n" +
+	"5. 有改动时只调用一次 save_roadmap，roadmap 写完整文档，base_revision 用读到的 revision；它返回 warnings 时按提示精简后再调用。没有新的转折就不要调用，只回复“路线图无需更新”。\n" +
+	"6. 最后总结：新增和修改了哪些点，各行现在的状态。\n" +
+	"用语：语言平实、直接，少用晦涩行话和自行编造的缩写。专有名词和通用领域术语（如 DAgger、BC、PPO 等）可以原样使用，不要强行翻译或回避。控制缩写：如果必须使用缩写，第一次出现时用括号写出全称或解释清楚（类似论文首次出现时给出全称）。路线图的行名、问题、now/next，以及点的标题、说明和最后总结都按这个要求写。"
+
+// legacyRoadmapPrompt is the earlier default roadmap prompt (567 characters).
+// It is kept only to migrate saved roadmap tasks whose prompt still exactly
+// equals this default; customized prompts are never touched.
+const legacyRoadmapPrompt = "维护本项目的路线图（地图页的“路线图”）：一行是一个研究问题，点是关键转折（start 开始、ok 成功、fail 失败、turn 转向），从左到右按时间。\n" +
+	"1. 调用 get_roadmap 读取当前路线图、revision 和 limits。limits 是适合本项目规模的行数、点数和支线数（随项目变大而放宽，是建议，不是硬上限）。\n" +
+	"2. 用 branch_status、search_units 和 get_unit 找出上次更新之后的新结果：实验结论、做出的决定、方向的改变。只收关键转折，日常进展不收。\n" +
+	"3. 在原路线图上增量修改，已有点的 id 不要改：补上新的转折点，更新各行的 now 和 next。每个点的 sources 写 1 到 8 个真实节点，from 写它承接的、不晚于它的点。还没有路线图时，按研究问题建行，从项目开始画起。\n" +
+	"4. 规模尽量不超过 limits；超过时合并次要的点或相近的问题，不要删掉关键转折。\n" +
+	"5. 有改动时只调用一次 save_roadmap，roadmap 写完整文档，base_revision 用读到的 revision；它返回 warnings 时按提示精简后再调用。没有新的转折就不要调用，只回复“路线图无需更新”。\n" +
+	"6. 最后总结：新增和修改了哪些点，各行现在的状态。"
 
 // Templates are the built-in tasks.
 var Templates = []Template{
@@ -41,6 +77,11 @@ var Templates = []Template{
 			"2. 如果没有停滞的研究线，不要创建任何节点，只回复“没有停滞的研究线”。\n" +
 			"3. 如果有，创建一个决策节点（create_unit，type decision，status open），标题“停滞的研究线：<日期>”，正文按研究线列出：研究线名、待处理事项（用 get_unit 读标题）、最近活动时间，并给出选项：继续推进 / 暂停 / 关闭这条研究线。\n" +
 			"4. 不修改其他节点。",
+	},
+	{
+		ID: RoadmapTemplate, Name: "维护路线图", NameEN: "Maintain the roadmap", Mode: "suggest", Builtin: true,
+		Spec:   Spec{Kind: "weekly", At: "09:00", Weekday: 1, TZOffset: 480},
+		Prompt: roadmapPrompt,
 	},
 	{
 		ID: "agent-patrol", Name: "Agent 会话轮巡", NameEN: "Agent session patrol", Mode: "suggest",

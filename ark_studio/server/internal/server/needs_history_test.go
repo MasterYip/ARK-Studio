@@ -9,6 +9,9 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
+
+	"arkstudio/go/internal/platform/clock"
 )
 
 func TestNeedsHistory(t *testing.T) {
@@ -135,5 +138,153 @@ func TestNeedsHistory(t *testing.T) {
 	}
 	if secondOutcome != firstOutcome {
 		t.Fatalf("outcome_at drifted after non-outcome body edit: %q -> %q", firstOutcome, secondOutcome)
+	}
+}
+
+func TestNeedsHistoryReviewGroupsAndOutcomeSort(t *testing.T) {
+	app, projectID := authDesktopApp(t)
+	ctx := context.Background()
+	ownerID, _ := app.Org.UserIDFor(ctx, "owner")
+	anaID, _ := app.Org.UserIDFor(ctx, "ana")
+	if err := app.Org.SetProjectGrant(ctx, projectID, anaID, "write", ownerID); err != nil {
+		t.Fatal(err)
+	}
+	as := func(user string) map[string]string {
+		h := sessionCookie(app, user)
+		h["X-ARK-Project"] = projectID
+		return h
+	}
+	owner, ana := as("owner"), as("ana")
+	unit := func(who map[string]string, body map[string]any) string {
+		r := mustOK(t, gpuCall(t, app, "POST", "/api/units", body, who), "create")
+		return r.body["unit"].(map[string]any)["uid"].(string)
+	}
+
+	// 1. P6-style review group: members are active/open (NOT status=review).
+	mTask := unit(ana, map[string]any{"type": "task", "title": "Group task", "status": "active", "body": "# Report\nDetails", "tags": []any{"branch:review/hist"}})
+	mArt := unit(ana, map[string]any{"type": "artifact", "title": "Group artifact", "status": "active", "body": "# Proof\nDone", "tags": []any{"branch:review/hist"}})
+	rgRes := mustOK(t, gpuCall(t, app, "POST", "/api/reviews", map[string]any{
+		"title":       "Delivery RG-1",
+		"review_note": "Check [Report](" + mTask + "#report) and [Proof](" + mArt + "#proof).",
+		"members":     []any{mTask, mArt},
+	}, ana), "create review group")
+	rgID := rgRes.body["review"].(map[string]any)["id"].(string)
+	mustOK(t, gpuCall(t, app, "POST", "/api/reviews/"+rgID+"/decide", map[string]any{
+		"action": "accept",
+		"note":   "Looks solid",
+	}, owner), "accept review group")
+
+	// Both P6 non-review members must now carry needs:accepted and outcome_at.
+	for _, uid := range []string{mTask, mArt} {
+		got := mustOK(t, gpuCall(t, app, "GET", "/api/units/"+uid, nil, owner), "get "+uid).body["unit"].(map[string]any)
+		foundTag := false
+		for _, rawTag := range got["tags"].([]any) {
+			if rawTag == "needs:accepted" {
+				foundTag = true
+			}
+		}
+		if !foundTag {
+			t.Fatalf("%s missing needs:accepted tag after review-group accept: %v", uid, got["tags"])
+		}
+	}
+
+	// 2. Partial send-back + open decision member must NOT lose its pending needs:decision tag.
+	pAcc := unit(ana, map[string]any{"type": "task", "title": "Partial accept", "status": "active", "body": "# A\n1"})
+	pBack := unit(ana, map[string]any{"type": "task", "title": "Partial back", "status": "active", "body": "# B\n2"})
+	pDec := unit(ana, map[string]any{"type": "decision", "title": "Open choice", "status": "open", "body": "# C\nChoose"})
+	rg2Res := mustOK(t, gpuCall(t, app, "POST", "/api/reviews", map[string]any{
+		"title":       "Mixed RG-2",
+		"review_note": "Check [A](" + pAcc + "#a), [B](" + pBack + "#b), [C](" + pDec + "#c).",
+		"members":     []any{pAcc, pBack, pDec},
+	}, ana), "create partial review group")
+	rg2ID := rg2Res.body["review"].(map[string]any)["id"].(string)
+	mustOK(t, gpuCall(t, app, "POST", "/api/reviews/"+rg2ID+"/decide", map[string]any{
+		"action":  "accept",
+		"note":    "Need revision on B",
+		"members": map[string]any{pBack: "send_back"},
+	}, owner), "partial decide")
+
+	// Open decision keeps needs:decision; pBack gets needs:sent-back.
+	decUnit := mustOK(t, gpuCall(t, app, "GET", "/api/units/"+pDec, nil, owner), "get open decision").body["unit"].(map[string]any)
+	hasDecTag := false
+	for _, rawTag := range decUnit["tags"].([]any) {
+		if rawTag == "needs:decision" {
+			hasDecTag = true
+		}
+		if rawTag == "needs:accepted" {
+			t.Fatalf("open decision should not have pending needs:decision overwritten: %v", decUnit["tags"])
+		}
+	}
+	if !hasDecTag {
+		t.Fatalf("open decision lost needs:decision tag: %v", decUnit["tags"])
+	}
+	backUnit := mustOK(t, gpuCall(t, app, "GET", "/api/units/"+pBack, nil, owner), "get sent-back").body["unit"].(map[string]any)
+	hasSentBack := false
+	for _, rawTag := range backUnit["tags"].([]any) {
+		if rawTag == "needs:sent-back" {
+			hasSentBack = true
+		}
+	}
+	if !hasSentBack {
+		t.Fatalf("sent-back review-group member missing needs:sent-back: %v", backUnit["tags"])
+	}
+
+	// 3. GET /api/needs/history exposes review_groups in top-level field without polluting items.
+	hist := mustOK(t, gpuCall(t, app, "GET", "/api/needs/history", nil, owner), "needs history").body
+	if items, _ := hist["items"].([]any); len(items) != 0 {
+		t.Fatalf("review groups must not pollute legacy items array: %v", items)
+	}
+	rgs, ok := hist["review_groups"].([]any)
+	if !ok || len(rgs) != 2 {
+		t.Fatalf("expected 2 review_groups in history, got %v", hist["review_groups"])
+	}
+	byID := map[string]map[string]any{}
+	for _, raw := range rgs {
+		m := raw.(map[string]any)
+		byID[m["id"].(string)] = m
+	}
+	if byID[rgID]["state"] != "accepted" {
+		t.Fatalf("RG-1 state = %v, want accepted", byID[rgID]["state"])
+	}
+	if byID[rg2ID]["state"] != "partial" {
+		t.Fatalf("RG-2 state = %v, want partial", byID[rg2ID]["state"])
+	}
+	if mems, _ := byID[rgID]["members"].([]any); len(mems) != 2 {
+		t.Fatalf("RG-1 members len = %d, want 2", len(mems))
+	}
+
+	// 4. GET /api/units?sort=outcome sorts and paginates by outcome_at, immune to later updated_at edits and unit id order.
+	// Create laterAccepted (smaller id) before earlierAccepted (larger id), accept earlierAccepted first,
+	// accept laterAccepted strictly later, then mutate earlierAccepted so its updated_at is the newest of all.
+	laterAccepted := unit(ana, map[string]any{"type": "task", "title": "Newer accepted (smaller id)", "status": "review", "body": "# New\nv1"})
+	earlierAccepted := unit(ana, map[string]any{"type": "task", "title": "Older accepted (larger id)", "status": "review", "body": "# Old\nv1"})
+	baseTime := time.Now().UTC().Truncate(time.Second)
+	t.Cleanup(func() { clock.SetReplay(nil) })
+	t1 := baseTime.Add(2 * time.Second)
+	clock.SetReplay(&t1)
+	mustOK(t, gpuCall(t, app, "PATCH", "/api/units/"+earlierAccepted, map[string]any{"status": "done"}, owner), "accept earlierAccepted")
+	t2 := baseTime.Add(4 * time.Second)
+	clock.SetReplay(&t2)
+	mustOK(t, gpuCall(t, app, "PATCH", "/api/units/"+laterAccepted, map[string]any{"status": "done"}, owner), "accept laterAccepted")
+	t3 := baseTime.Add(6 * time.Second)
+	clock.SetReplay(&t3)
+	mustOK(t, gpuCall(t, app, "PATCH", "/api/units/"+earlierAccepted, map[string]any{"body": "# Old\nv2 post-accept edit"}, ana), "edit earlierAccepted")
+	clock.SetReplay(nil)
+
+	page1 := mustOK(t, gpuCall(t, app, "GET", "/api/units?tags=needs:accepted&sort=outcome&limit=1&offset=0&slim=1", nil, owner), "outcome page 1").body
+	p1Items := page1["items"].([]any)
+	if len(p1Items) != 1 || p1Items[0].(map[string]any)["uid"] != laterAccepted {
+		t.Fatalf("sort=outcome page 1 want %s, got %v", laterAccepted, p1Items)
+	}
+	page2 := mustOK(t, gpuCall(t, app, "GET", "/api/units?tags=needs:accepted&sort=outcome&limit=1&offset=1&slim=1", nil, owner), "outcome page 2").body
+	p2Items := page2["items"].([]any)
+	if len(p2Items) != 1 || p2Items[0].(map[string]any)["uid"] != earlierAccepted {
+		t.Fatalf("sort=outcome page 2 want %s, got %v", earlierAccepted, p2Items)
+	}
+	// Verify default sort=updated would put earlierAccepted first (confirming sort=outcome actually changed order).
+	updPage1 := mustOK(t, gpuCall(t, app, "GET", "/api/units?tags=needs:accepted&sort=updated&limit=1&offset=0&slim=1", nil, owner), "updated page 1").body
+	updItems := updPage1["items"].([]any)
+	if len(updItems) != 1 || updItems[0].(map[string]any)["uid"] != earlierAccepted {
+		t.Fatalf("sort=updated control page 1 want %s, got %v", earlierAccepted, updItems)
 	}
 }

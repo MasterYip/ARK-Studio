@@ -89,6 +89,7 @@ func TestHandoffPreservesBoundaryToolsAndAncestors(t *testing.T) {
 }
 
 func TestHandoffSwitchBoundsLargeStdoutAndSkipsBgTaskNoise(t *testing.T) {
+	t.Parallel()
 	m := &Manager{}
 	s := &Session{
 		ID:     "s_big_switch",
@@ -113,18 +114,22 @@ func TestHandoffSwitchBoundsLargeStdoutAndSkipsBgTaskNoise(t *testing.T) {
 		"line", `{"event":"ark_agy_bg_task","conversation_id":"conv-1","task_id":"conv-1/task-1","description":"bg-noise-snapshot","status":"running","live":true}`,
 	))
 	bgLine = append(bgLine, '\n')
-	for i := 0; i < 2000; i++ {
+	bgCount, bulkRepeat, bulkCount := 2000, 120, 2500
+	if testing.Short() {
+		bgCount, bulkRepeat, bulkCount = 200, 600, 500
+	}
+	for i := 0; i < bgCount; i++ {
 		if _, err := fh.Write(bgLine); err != nil {
 			t.Fatal(err)
 		}
 	}
-	bulkPayload := strings.Repeat("MIDDLE_TOOL_LOG_CHUNK_", 120) // ~2.6 KB per line
+	bulkPayload := strings.Repeat("MIDDLE_TOOL_LOG_CHUNK_", bulkRepeat)
 	bulkLine := pyjson.Dumps(pyjson.NewObject(
 		"t", "2026-12-08T10:00:02Z",
 		"line", `{"type":"user","message":{"content":[{"type":"tool_result","content":"`+bulkPayload+`"}]}}`,
 	))
 	bulkLine = append(bulkLine, '\n')
-	for i := 0; i < 2500; i++ { // ~6.5 MiB
+	for i := 0; i < bulkCount; i++ { // ~6.5 MiB
 		if _, err := fh.Write(bulkLine); err != nil {
 			t.Fatal(err)
 		}

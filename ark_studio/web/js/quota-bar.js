@@ -7,17 +7,17 @@ import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import {
-  canRefreshQuota, formatCompactTokens, quotaBarModel, lowQuotaWarning, parseBudgetInput,
+  canRefreshQuota, formatCompactTokens, quotaBarModel, lowQuotaWarning, parseBudgetInput, quotaNotReported,
 } from "./quota-bar-model.js";
 
-export { canRefreshQuota, quotaBarModel, lowQuotaWarning, parseBudgetInput };
+export { canRefreshQuota, quotaBarModel, lowQuotaWarning, parseBudgetInput, quotaNotReported };
 
 /**
  * Crisp visual Quota Bar for account rows (window progress bars, credit balance,
  * local token budget, source chip, last-checked relative time, reset countdown,
  * graceful unsupported hint, and optional inline refresh button).
  */
-export function quotaBar(item = {}, { onRefresh = null } = {}) {
+export function quotaBar(item = {}, { onRefresh = null, unsupportedHint = "model_accounts.quota.unsupported_hint" } = {}) {
   const model = quotaBarModel(item, { t });
   const refreshBtn = onRefresh ? h("button", {
     class: "btn xs ghost quota-refresh-btn",
@@ -43,15 +43,17 @@ export function quotaBar(item = {}, { onRefresh = null } = {}) {
     return null;
   }
 
-  if (model.unsupported && !model.bars.length) {
-    return h("div", { class: "quota-bar quota-bar-unsupported", "data-quota-bar": "unsupported" },
-      h("span", { class: "quota-unsupported-hint" }, t("model_accounts.quota.unsupported_hint")),
+  if ((model.unsupported || model.notReported) && !model.bars.length) {
+    // T-0740: one small "relay doesn't report quota" line, never a bar.
+    return h("div", { class: "quota-bar quota-bar-unsupported", "data-quota-bar": model.notReported ? "not-reported" : "unsupported" },
+      h("span", { class: "quota-unsupported-hint", title: model.error || null },
+        t(model.notReported ? "model_accounts.quota.not_reported" : unsupportedHint)),
       refreshBtn);
   }
 
   const rows = model.bars.map((bar) => h("div", { class: "quota-bar-row", "data-quota-health": bar.health },
     h("span", { class: "quota-bar-label" }, bar.label),
-    h("span", { class: "quota-bar-track", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(bar.percent)) },
+    bar.meter === false ? null : h("span", { class: "quota-bar-track", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(bar.percent)) },
       h("span", { class: `quota-bar-fill ${bar.health}`, style: { width: `${Math.max(0, Math.min(100, bar.percent))}%` } })),
     h("span", { class: `quota-bar-detail ${bar.health}` }, bar.detail),
     bar.resetText ? h("span", { class: "quota-bar-reset" }, bar.resetText) : null));

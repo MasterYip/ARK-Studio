@@ -238,7 +238,7 @@ export function isReviewableKind(kind) {
  * Returns "" for non-comment items.
  */
 export function commentSubKind(item) {
-  if (!item) return "";
+  if (!item || item.byAssistant) return ""; // listed where the item itself was (feed-search.js)
   if (item.kind === "comment") {
     const rk = String(item.replyKind || "").toLowerCase();
     if (rk === "mention") return "mention";

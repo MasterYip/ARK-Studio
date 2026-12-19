@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"arkstudio/go/internal/assistcfg"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/compat/pyurl"
@@ -19,7 +20,7 @@ import (
 
 // assistantFields are accepted in a PATCH; timeout and enabled are retired
 // (D-0055) and dropped so older clients still get 200.
-var assistantFields = map[string]bool{"base_url": true, "model": true, "reasoning_effort": true, "timeout": true,
+var assistantFields = map[string]bool{"base_url": true, "model": true, "models": true, "reasoning_effort": true, "timeout": true,
 	"api_key_env": true, "enabled": true}
 
 // InternalError is a Python exception outside SettingsError/ValueError: the
@@ -86,6 +87,15 @@ func normalizeAssistantStrict(value any) (*pyjson.Object, error) {
 				"ARK_PROJECT_ASSISTANT_KEY_ENVS"}
 		}
 		out.Set("api_key_env", text)
+	}
+	if !absent(source, "models") {
+		models, err := assistcfg.ParseModelsAny(source.Value("models"))
+		if err != nil {
+			return nil, &Error{"assistant " + err.Error()}
+		}
+		if len(models) > 0 {
+			out.Set("models", assistcfg.ModelsToAny(models))
+		}
 	}
 	return out, nil
 }

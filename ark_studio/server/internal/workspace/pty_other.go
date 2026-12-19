@@ -8,6 +8,8 @@ package workspace
 import (
 	"errors"
 	"os/exec"
+
+	"arkstudio/go/internal/platform/cgroup"
 )
 
 // PTYAvailability reports no PTY backend on this platform.
@@ -26,6 +28,10 @@ type ptyProcess interface {
 
 func startPTY(string, string, []string, int, int) (ptyProcess, error) {
 	return nil, errors.New("no PTY backend")
+}
+
+func startScopedPTY(cgroup.Spec, string, string, []string, int, int) (ptyProcess, cgroup.Scope, error) {
+	return nil, cgroup.Scope{}, errors.New("no PTY backend")
 }
 
 func openShellPTY([]string, string, []string, int, int) (ptyConn, error) {

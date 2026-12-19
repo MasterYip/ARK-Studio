@@ -60,22 +60,13 @@ final class ResearchLineMove {
         input.getButton(-1).setEnabled(false);
         Async.run(
                 owner,
-                () ->
-                        owner.api.post(
-                                PATH,
-                                new JSONObject()
-                                        .put("from", source)
-                                        .put("to", target)
-                                        .put("dry_run", true)),
+                Async.postKv(owner.api, PATH, "from", source, "to", target, "dry_run", true),
                 result -> {
                     if (!input.isShowing()) return;
                     input.getButton(-1).setEnabled(true);
                     confirm(target, result);
                 },
-                error -> {
-                    input.getButton(-1).setEnabled(true);
-                    owner.toastError(error);
-                });
+                Async.enableOnFail(input.getButton(-1), owner));
     }
 
     private void confirm(String target, JSONObject result) {
@@ -106,12 +97,7 @@ final class ResearchLineMove {
                         (d, i) -> {
                             input.dismiss();
                             owner.call(
-                                    () ->
-                                            owner.api.post(
-                                                    PATH,
-                                                    new JSONObject()
-                                                            .put("from", source)
-                                                            .put("to", target)),
+                                    Async.postKv(owner.api, PATH, "from", source, "to", target),
                                     done -> offerUndo(target, done));
                         })
                 .show();
@@ -133,13 +119,7 @@ final class ResearchLineMove {
                         R.string.rs_undo,
                         (d, i) ->
                                 owner.call(
-                                        () ->
-                                                owner.api.post(
-                                                        PATH,
-                                                        new JSONObject()
-                                                                .put("from", target)
-                                                                .put("to", source)
-                                                                .put("units", new JSONArray(ids))),
+                                        Async.postKv(owner.api, PATH, "from", target, "to", source, "units", new JSONArray(ids)),
                                         restored -> update(target, source)))
                 .show();
     }

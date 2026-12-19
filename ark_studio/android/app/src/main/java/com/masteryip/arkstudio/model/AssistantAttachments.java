@@ -114,7 +114,8 @@ public final class AssistantAttachments {
         if (m.startsWith("image/")) return true;
         String n = name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
         return n.endsWith(".png") || n.endsWith(".jpg") || n.endsWith(".jpeg")
-                || n.endsWith(".gif") || n.endsWith(".webp") || n.endsWith(".bmp")
+                || n.endsWith(".gif") || n.endsWith(".webp") || n.endsWith(".svg")
+                || n.endsWith(".bmp") || n.endsWith(".avif") || n.endsWith(".ico")
                 || n.endsWith(".heic") || n.endsWith(".heif");
     }
 
@@ -126,6 +127,11 @@ public final class AssistantAttachments {
         if (n.endsWith(".jpg") || n.endsWith(".jpeg")) return "image/jpeg";
         if (n.endsWith(".gif")) return "image/gif";
         if (n.endsWith(".webp")) return "image/webp";
+        if (n.endsWith(".svg")) return "image/svg+xml";
+        if (n.endsWith(".avif")) return "image/avif";
+        if (n.endsWith(".heic") || n.endsWith(".heif")) return "image/heif";
+        if (n.endsWith(".bmp")) return "image/bmp";
+        if (n.endsWith(".ico")) return "image/x-icon";
         if (n.endsWith(".pdf")) return "application/pdf";
         if (n.endsWith(".md") || n.endsWith(".markdown")) return "text/markdown";
         if (n.endsWith(".json")) return "application/json";

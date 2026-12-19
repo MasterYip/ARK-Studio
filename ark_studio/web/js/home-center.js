@@ -33,6 +33,7 @@ import {
   needsFilterBar, needsFilterFor, needsProjectKey, saveNeedsFilter, closeNeedsFilters,
   refreshAssigned, refreshBranches, refreshNeedsNew, registerLineTree, replyRow, watchNeedsSeen, REVIEW_SEEN, markNoticesRead,
 } from "./needs-ui.js";
+import { withKeptNotices } from "./assistant-notices-model.js";
 import { sharedAutoApprovalTracker, AUTO_APPROVAL_CHANGED } from "./auto-approval-ui.js";
 import {
   cardKeys, cardUnseen, countBubble, groupNeeds, groupNeedsTree, lineLabel, treeItems, needsFacets, needsFacetValues,
@@ -242,14 +243,14 @@ export function homeCenterPanel(ctx, opts = {}) {
   }
   const sessions = boardSessions(ctx);
   const uids = [
-    ...(S.needsReplies || []).filter((r) => r?.new).map((r) => r.uid),
+    ...(S.needsReplies || []).map((r) => r?.uid),
     ...(S.needsAssigned || []).flatMap((b) => (b?.units || []).map((u) => u.uid)),
     ...sessions.items.map((x) => x.task_ref),
   ];
   const all = stabilizePanelEntries(panelKey, sortEntries(centerEntries({
     needs: S.needsYou || [],
     assigned: S.needsAssigned || [],
-    replies: S.needsReplies || [],
+    replies: withKeptNotices(panelKey, S.needsReplies || []),
     sessions: sessions.items,
     linesOf: linesIndex(ctx, uids),
     isNew: (item) => cardUnseen(cardKeys(item), fresh),
@@ -318,7 +319,7 @@ export function homeCenterPanel(ctx, opts = {}) {
     h("div", { class: "hc-bar" },
       opts.barLead ? opts.barLead([...needsShown, ...noticesShown]) : null,
       h("div", { class: "hc-chips", role: "toolbar", "aria-label": t("mb.filter") },
-        ...["all", ...CENTER_KINDS].map(chip),
+        ...["all", ...CENTER_KINDS].map(chip), // i18n-ignore: kind ids, labels from t()
         utilBtn("bookmarks", "star", "bookmarks.tab_title"),
         utilBtn("history", "clock", "history.tab_title")))); // i18n-ignore: kind ids, labels from t()
   // Row 2: Needs you's filters, then the layout switch (its tooltip names
@@ -393,14 +394,14 @@ export function projectCenterEntries(pCtx, { onlyUnread = false, sessions = null
   if (!fresh) refreshNeedsNew(pCtx);
   const sessItems = Array.isArray(sessions) ? sessions : boardSessions(pCtx).items;
   const uids = [
-    ...(S.needsReplies || []).filter((r) => r?.new).map((r) => r.uid),
+    ...(S.needsReplies || []).map((r) => r?.uid),
     ...(S.needsAssigned || []).flatMap((b) => (b?.units || []).map((u) => u.uid)),
     ...sessItems.map((x) => x.task_ref),
   ];
   const all = sortEntries(centerEntries({
     needs: S.needsYou || [],
     assigned: S.needsAssigned || [],
-    replies: S.needsReplies || [],
+    replies: withKeptNotices(needsProjectKey(pCtx), S.needsReplies || []),
     sessions: sessItems,
     linesOf: linesIndex(pCtx, uids),
     isNew: (item) => cardUnseen(cardKeys(item), fresh),

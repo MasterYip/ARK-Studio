@@ -252,35 +252,25 @@ var (
 	gitRoots   = map[string]gitRootHit{}
 )
 
+var rgPool = procx.NewPool(8)
+
 func runGit(root string, stdin []byte, timeout time.Duration, args ...string) ([]byte, int, bool) {
 	path, err := exec.LookPath("git")
 	if err != nil {
 		return nil, 0, false
 	}
-	nodehist.Slots <- struct{}{}
-	defer func() { <-nodehist.Slots }()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Dir = root
-	procx.HideWindow(cmd)
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
-	}
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	err = cmd.Run()
-	if ctx.Err() != nil {
+	res, err := nodehist.RunGit(context.Background(), procx.Spec{
+		Timeout:   timeout,
+		Stdin:     stdin,
+		MaxOutput: nodehist.DefaultGitMaxOutput,
+		Dir:       root,
+		Name:      path,
+		Args:      args,
+	})
+	if err != nil {
 		return nil, 0, false
 	}
-	if err != nil {
-		ee, ok := err.(*exec.ExitError)
-		if !ok {
-			return nil, 0, false
-		}
-		return stdout.Bytes(), ee.ExitCode(), true
-	}
-	return stdout.Bytes(), 0, true
+	return res.Stdout, res.ExitCode, true
 }
 
 // inGitWorkTree is _in_git_work_tree (cached for 30 s per root).
@@ -395,45 +385,42 @@ func rgCandidates(root, query string, caseSensitive bool, cancelled func() bool)
 		args = append(args, "--regexp", "İ", "--regexp", "ı")
 	}
 	args = append(args, "--", ".")
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, rg, args...)
-	cmd.Dir = root
-	procx.HideWindow(cmd)
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	if err := cmd.Start(); err != nil {
+	if cancelled != nil {
+		stopWatch := make(chan struct{})
+		defer close(stopWatch)
+		go func() {
+			tick := time.NewTicker(50 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-stopWatch:
+					return
+				case <-tick.C:
+					if cancelled() {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	}
+	res, err := rgPool.RunSpec(ctx, procx.Spec{
+		Timeout:   20 * time.Second,
+		MaxOutput: 16 << 20,
+		Dir:       root,
+		Name:      rg,
+		Args:      args,
+	})
+	if err != nil {
 		return nil
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	var err error
-wait:
-	for {
-		select {
-		case err = <-done:
-			break wait
-		case <-time.After(50 * time.Millisecond):
-			if (cancelled != nil && cancelled()) || ctx.Err() != nil {
-				cmd.Process.Kill() //nolint:errcheck
-				<-done
-				return nil
-			}
-		}
-	}
-	code := 0
-	if err != nil {
-		ee, ok := err.(*exec.ExitError)
-		if !ok {
-			return nil
-		}
-		code = ee.ExitCode()
-	}
-	if code != 0 && code != 1 {
+	if res.ExitCode != 0 && res.ExitCode != 1 {
 		return nil
 	}
 	found := map[string]bool{}
-	for _, raw := range bytes.Split(stdout.Bytes(), []byte("\n")) {
+	for _, raw := range bytes.Split(res.Stdout, []byte("\n")) {
 		rel := strings.ReplaceAll(strings.TrimSpace(string(raw)), `\`, "/")
 		rel = strings.TrimPrefix(rel, "./")
 		if rel != "" {

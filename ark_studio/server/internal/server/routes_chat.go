@@ -116,10 +116,17 @@ func (c *reqCtx) chatHandlers() *chatapi.Handlers {
 			}
 			return ""
 		},
-		LocalMode: localMode,
-		Scope:     func(ctx context.Context, _ api.Ctx, p *project.Project) *chat.Scope { return c.detached(ctx).assistantScope(p) },
-		Sessions:  func(ctx context.Context, _ api.Ctx, p *project.Project) chat.SessionBridge { return c.assistantSessionBridge(ctx, p) },
-		API:       func(ctx context.Context, _ api.Ctx, p *project.Project) chat.APIBridge { return c.assistantAPIBridge(ctx, p) },
+		LocalMode:  localMode,
+		Subprocess: c.app.Subprocess,
+		Scope: func(ctx context.Context, _ api.Ctx, p *project.Project) *chat.Scope {
+			return c.detached(ctx).assistantScope(p)
+		},
+		Sessions: func(ctx context.Context, _ api.Ctx, p *project.Project) chat.SessionBridge {
+			return c.assistantSessionBridge(ctx, p)
+		},
+		API: func(ctx context.Context, _ api.Ctx, p *project.Project) chat.APIBridge {
+			return c.assistantAPIBridge(ctx, p)
+		},
 		Proposals: c.app.Proposals,
 		Who:       func(ctx context.Context, _ api.Ctx, p *project.Project) store.Who { return c.detached(ctx).who(p) },
 		Runs:      c.app.ChatRuns,

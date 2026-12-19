@@ -36,7 +36,7 @@ const COMMAND_TOOLS = new Set([
   "run_command", "schedule",
   "run_shell_command",
 ]);
-const KILL_TOOLS = new Set(["killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent", "codex.close_agent"]);
+const KILL_TOOLS = new Set(["killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent", "codex.close_agent", "job_kill"]);
 const OUTPUT_TOOLS = new Set(["bashoutput", "taskoutput", "bash_output", "task_output"]);
 const DIRECT_AGY_BG_RE = /^(?:(?:Created|Completed) At:[^\n]*\n)*Tool is running as a background task with task id:\s*([^\s"'<>]+)/i;
 const GEMINI_BG_PIDS_RE = /(?:^|\n)Background PIDs:\s*(.+)/i;
@@ -44,7 +44,7 @@ const ACTIVE_SESSION = ["starting", "running", "idle", "stopping"];
 const STATUS_ORDER = { running: 0, failed: 1, stopped: 2, completed: 3 };
 // The ARK update watcher (feed listener) is plumbing: it shows in the
 // background-task chip but does not keep a session busy.
-const WATCHER_RE = /ark[-_ ]?watch|ark[-_ ]?server(?:\.exe)?\s+agent\s+watch|\/api\/agent\/v1\/updates|agentwatch|ark_wake/i;
+const WATCHER_RE = /ark[-_ ]?watch|ark[-_ ]?server(?:\.exe)?["']?\s+agent\s+watch|\/api\/agent\/v1\/updates|agentwatch|ark_wake/i;
 
 /** Is this background entry the ARK watcher? */
 export function isWatcherEntry(entry) {
@@ -152,7 +152,7 @@ function extractJsonArray(value) {
 function extractSubagentListSnapshot(value) {
   const text = textOf(value).trim();
   const rows = extractJsonArray(text);
-  if (!text || text.includes("<truncated") || text.includes("The tool's output was truncated")) {
+  if (!text || text.includes("<truncated") || text.includes("The tool's output was truncated")) { // i18n-ignore: protocol truncation sentinel
     return { rows, complete: false };
   }
   const m = text.match(/You have (\d+) active subagent/i);
@@ -177,7 +177,7 @@ const AGY_TASK_NOTICE_RE = /Task id "([^"]+)" (finished with result:|was cancel+
 const AGY_NONZERO_EXIT_RE = /Command exited with code\s+(?!0\b)-?\d+/i;
 
 function applySystemTaskNotices(text, at, byTask, finish) {
-  if (!text || !text.includes("Task")) return;
+  if (!text || !text.includes("Task")) return; // i18n-ignore: fast pre-check for AGY_TASK_NOTICE_RE
   const matches = [...text.matchAll(AGY_TASK_NOTICE_RE)];
   for (let i = 0; i < matches.length; i++) {
     const m = matches[i];
@@ -199,7 +199,7 @@ function targetId(input) {
   return String(
     src.shell_id || src.bash_id || src.task_id || src.TaskId || src.taskId
     || src.agent_id || src.conversation_id || src.conversationId || src.ConversationId
-    || src.id || ""
+    || src.job_id || src.jobId || src.id || ""
   );
 }
 
@@ -537,7 +537,7 @@ export function blockKeyFor(blocks = [], itemId = "") {
   if (!itemId) return "";
   for (const block of blocks) {
     if (block.key === itemId || block.item?.id === itemId) return block.key;
-    if (block.items?.some((item) => item.id === itemId)) return block.key;
+    if ((block.steps || block.items || []).some((item) => item.id === itemId)) return block.key;
   }
   return "";
 }

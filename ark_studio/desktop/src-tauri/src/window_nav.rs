@@ -110,9 +110,21 @@ pub(crate) fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .min_inner_size(900.0, 600.0)
         .center()
         .on_new_window(move |url, _features| {
-            // Links that ask for a new window (target=_blank, window.open,
-            // and plain links to other sites via shell.js) open in the system
-            // browser; the local server needs a fresh claim there.
+            // A page of the remote server the window shows (attachments,
+            // media, API links opened in a new window): only the window has
+            // a session there, so it opens here instead of the browser.
+            let remote = match &*state(&handle).current.lock().unwrap() {
+                Current::Remote(u) => Url::parse(u).ok(),
+                _ => None,
+            };
+            if let Some(in_app) = remote.as_ref().and_then(|server| external::same_server(&url, server)) {
+                let h = handle.clone();
+                std::thread::spawn(move || open_main(&h, in_app));
+                return NewWindowResponse::Deny;
+            }
+            // Other links that ask for a new window (target=_blank,
+            // window.open, and plain links to other sites via shell.js) open
+            // in the system browser; the local server needs a fresh claim there.
             let target = {
                 let st = state(&handle);
                 let guard = st.sidecar.lock().unwrap();

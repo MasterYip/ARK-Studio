@@ -25,6 +25,55 @@ var skillsPorted = []PortedRoute{
 
 var reSkillsPost = pyRe(`^/api/skills/([^/]+)/([a-z][a-z-]*)$`, false)
 
+// isReadOnlyComputeSkillPost reports pure-compute, side-effect-free skill POST
+// endpoints for RRSI and Auto-Research (T-0709). Mutating skill routes such as
+// /api/skills/setup/confirm or /api/skills/agent-team/tasks are never matched.
+func isReadOnlyComputeSkillPost(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/api/agent/v1/skills/")
+	if !ok {
+		rest, ok = strings.CutPrefix(path, "/api/skills/")
+		if !ok {
+			return false
+		}
+	}
+	skill, action, found := strings.Cut(rest, "/")
+	if !found || strings.Contains(action, "/") {
+		return false
+	}
+	switch skill {
+	case "rrsi":
+		switch action {
+		case "render", "validate", "round", "history", "leakage":
+			return true
+		}
+	case "auto-research":
+		switch action {
+		case "render", "validate", "decide", "round", "history", "leakage":
+			return true
+		}
+	case "repo-maintenance":
+		switch action {
+		case "render", "validate":
+			return true
+		}
+	}
+	return false
+}
+
+// agentSkillsPost exposes read-only pure-compute RRSI and Auto-Research skill
+// actions under /api/agent/v1/skills/<skill>/<action> (T-0709), while keeping
+// mutating skill routes (such as /setup/confirm) strictly blocked.
+func (c *reqCtx) agentSkillsPost(path string, body *pyjson.Object, actor string) (bool, error) {
+	rest, ok := strings.CutPrefix(path, "/api/agent/v1/skills/")
+	if !ok {
+		return false, nil
+	}
+	if !isReadOnlyComputeSkillPost(path) {
+		return true, apiErr(403, "Only read-only compute skill actions are allowed via /api/agent/v1/skills/.", "SKILL_ACTION_FORBIDDEN")
+	}
+	return true, c.skillsPost("/api/skills/"+rest, body, actor)
+}
+
 // skillsError maps skillkit errors like the do_POST except chain:
 // SkillError -> 404, other ValueErrors -> 400, anything else -> 500.
 func skillsError(err error) error {
@@ -72,7 +121,14 @@ func (c *reqCtx) skillsPost(path string, body *pyjson.Object, actor string) erro
 		c.ok(data)
 		return nil
 	case "validate":
-		def, ok := map[string]string{"agent-team": "task", "rrsi": "round", "design": "theme", "setup": "environment"}[skillID]
+		def, ok := map[string]string{
+			"agent-team":       "task",
+			"rrsi":             "round",
+			"auto-research":    "decide",
+			"repo-maintenance": "preflight",
+			"design":           "theme",
+			"setup":            "environment",
+		}[skillID]
 		if !ok {
 			def = "task"
 		}
@@ -112,7 +168,25 @@ func (c *reqCtx) skillsPost(path string, body *pyjson.Object, actor string) erro
 		c.ok(result)
 		return nil
 	case "round":
-		result, err := skillkit.ValidateRound(body)
+		var (
+			result *pyjson.Object
+			err    error
+		)
+		if skillID == "auto-research" {
+			result, err = skillkit.DecideAutoResearchRound(body)
+		} else {
+			result, err = skillkit.ValidateRound(body)
+		}
+		if err != nil {
+			return skillsError(err)
+		}
+		c.ok(pyjson.NewObject("result", result))
+		return nil
+	case "decide":
+		if skillID != "auto-research" {
+			return apiErr(404, "Unknown skills action: "+action, "")
+		}
+		result, err := skillkit.DecideAutoResearchRound(body)
 		if err != nil {
 			return skillsError(err)
 		}

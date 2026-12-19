@@ -26,6 +26,7 @@ import android.widget.TextView;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.model.RoadmapScope;
 import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
@@ -53,9 +54,11 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
             status = "",
             relation = "",
             linkSource = "";
-    private String linePrefix;
+    private String linePrefix, roadmapScope = "";
     private GraphCanvas surface;
     private ForceSurface force;
+    private RoadmapPanel roadmapPanel;
+    private boolean roadmapAllowed;
     private View nativeBar, topRule, bottomRule, zoomBar, toolbarFilter;
     private android.widget.ImageView toolbarFilterIcon;
     private TextView toolbarFilterBadge;
@@ -198,6 +201,10 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
         if (!ready()) return;
         ref = getIntent().getStringExtra("ref");
         if (ref == null) ref = "";
+        String passedScope = getIntent().getStringExtra("roadmap_scope");
+        roadmapScope = passedScope != null ? passedScope.trim() : RoadmapScope.forRef(ref);
+        roadmapAllowed = ref.isEmpty() || !roadmapScope.isEmpty();
+        String proposalRun = getIntent().getStringExtra("roadmap_proposal");
         String focus = getIntent().getStringExtra("focus");
         String initialType = getIntent().getStringExtra("type");
         prefs = openPrefs(focus, initialType);
@@ -207,6 +214,8 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
             mode = GraphModel.Mode.valueOf(modeName);
         } catch (IllegalArgumentException ignored) {
         }
+        if (mode == GraphModel.Mode.ROADMAP && !roadmapAllowed) mode = GraphModel.Mode.FORCE;
+        if (state == null && roadmapAllowed && proposalRun != null && !proposalRun.trim().isEmpty()) mode = GraphModel.Mode.ROADMAP;
         selected =
                 state == null
                         ? prefs.getString("selected", focus == null ? "" : focus)
@@ -262,7 +271,7 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
             badgeLp.topMargin = Ui.dp(this, 6);
             badgeLp.setMarginEnd(Ui.dp(this, 1));
             wrap.addView(toolbarFilterBadge, badgeLp);
-            Ui.clickable(wrap, v -> filters());
+            Ui.clickable(wrap, new GraphOp(this, 1, null));
             toolbarFilter = wrap;
             actions.addView(toolbarFilter, Math.max(0, actions.getChildCount() - 1),
                     Ui.lp(Ui.dp(this, 32), Ui.dp(this, 44)));
@@ -270,22 +279,17 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
         }
         if (!ref.isEmpty() || focus != null)
             addIconAction(
-                    R.drawable.ic_web_refresh, getString(R.string.graph_refresh), v -> reload());
+                    R.drawable.ic_web_refresh, getString(R.string.graph_refresh), new GraphOp(this, 2, null));
         stage.removeAllViews();
         LinearLayout body = Ui.column(this);
         stage.addView(body);
         LinearLayout bar = strip(body);
         nativeBar = (View) bar.getParent();
-        layoutButton = action(bar, "", this::chooseMode);
-        filterButton = action(bar, getString(R.string.graph_filter), this::filters);
-        action(bar, getString(R.string.graph_find), () -> find(false));
-        if (ref.isEmpty())
-            action(
-                    bar,
-                    getString(R.string.graph_list),
-                    Async.start(this, 
-                                    NodeBrowserActivity.intent(this, WebRoutes.MAP)
-                                            .putExtra("graph_list", true)));
+        layoutButton = action(bar, "", new GraphOp(this, 3, null));
+        filterButton = action(bar, getString(R.string.graph_filter), new GraphOp(this, 1, null));
+        action(bar, getString(R.string.graph_find), new GraphOp(this, 4, null));
+        if (ref.isEmpty() || roadmapAllowed)
+            action(bar, getString(R.string.simple_map_mode_roadmap), new GraphOp(this, 5, null));
         topRule = Ui.divider(this);
         body.addView(topRule);
         frame = new FrameLayout(this);
@@ -294,14 +298,11 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
         frame.addView(surface, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         LinearLayout zoom = Ui.row(this);
         zoom.setBackground(Ui.rounded(Ui.cardColor(this), Ui.border(this), this, 12));
-        TextView minus = action(zoom, "−", () -> zoomBy(1 / 1.45f));
+        TextView minus = action(zoom, "−", new GraphOp(this, 6, null));
         minus.setContentDescription(getString(R.string.graph_zoom_out));
-        TextView plus = action(zoom, "+", () -> zoomBy(1.45f));
+        TextView plus = action(zoom, "+", new GraphOp(this, 7, null));
         plus.setContentDescription(getString(R.string.graph_zoom_in));
-        action(
-                zoom,
-                getString(R.string.graph_fit),
-                surface::fit);
+        action(zoom, getString(R.string.graph_fit), new GraphOp(this, 8, null));
         FrameLayout.LayoutParams zl =
                 new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM | Gravity.END);
         zl.setMargins(0, 0, Ui.dp(this, 10), Ui.dp(this, 10));
@@ -320,17 +321,28 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
         if (state == null && getIntent().getBooleanExtra("settings_layout", false)) chooseMode();
     }
 
-    private boolean usesSharedGraph() { return mode != GraphModel.Mode.GANTT; }
+    private boolean usesSharedGraph() { return mode != GraphModel.Mode.GANTT && mode != GraphModel.Mode.ROADMAP; }
 
     private void updateSurfaces() {
-        boolean show = usesSharedGraph();
-        int chrome = show ? View.GONE : View.VISIBLE;
+        boolean isRoadmap = mode == GraphModel.Mode.ROADMAP, show = usesSharedGraph();
         if (toolbarFilter != null) {
             toolbarFilter.setVisibility(show ? View.VISIBLE : View.GONE);
             subtitleView.setVisibility(show ? View.GONE : View.VISIBLE);
         }
-        for (View view : new View[]{nativeBar, topRule, zoomBar, bottomRule, footer}) view.setVisibility(chrome);
-        surface.setVisibility(show ? View.GONE : View.VISIBLE);
+        nativeBar.setVisibility(show ? View.GONE : View.VISIBLE);
+        topRule.setVisibility(show ? View.GONE : View.VISIBLE);
+        filterButton.setVisibility(isRoadmap ? View.GONE : View.VISIBLE);
+        for (View view : new View[]{zoomBar, bottomRule, footer}) view.setVisibility((show || isRoadmap) ? View.GONE : View.VISIBLE);
+        surface.setVisibility((show || isRoadmap) ? View.GONE : View.VISIBLE);
+        if (isRoadmap) {
+            hideLoadingView(); showOverlay(null);
+            if (roadmapPanel == null) {
+                roadmapPanel = new RoadmapPanel(this, new GraphOp(this, 9, null), roadmapScope);
+                frame.addView(roadmapPanel, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+            }
+            roadmapPanel.setPreferredProposal(getIntent().getStringExtra("roadmap_proposal"));
+            roadmapPanel.setVisibility(View.VISIBLE);
+        } else if (roadmapPanel != null) roadmapPanel.setVisibility(View.GONE);
         if (show && force == null) {
             force = new ForceSurface(this, this::forceEvent);
             frame.addView(force, 0, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
@@ -402,18 +414,17 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
                 return;
             case "menu": if (node != null) menu(node); return;
             case "checks": TaskBoardActions.graphChecks(this); return;
-            case "newClaim": WorkspaceForms.create(this, "claim", this::reload); return;
-            case "create": WorkspaceForms.create(this, "note", this::reload); return;
+            case "newClaim": WorkspaceForms.create(this, "claim", Links.reloadRun(this)); return;
+            case "create": WorkspaceForms.create(this, "note", Links.reloadRun(this)); return;
             case "filter": filters(); return;
             case "find": find(false); return;
             case "list":
-                startActivity(NodeBrowserActivity.intent(this, WebRoutes.MAP).putExtra("graph_list", true));
-                return;
+            case "roadmap": switchLayout(GraphModel.Mode.ROADMAP); return;
             case "gantt": switchLayout(GraphModel.Mode.GANTT); return;
             case "layout":
                 GraphModel.Mode choice = GraphModel.fromWebLayout(event.optString("layout"));
-                if (choice != null) {
-                    // The Web control has just changed the live graph. A new setData would cancel its final fit.
+                if (choice == GraphModel.Mode.ROADMAP) switchLayout(choice);
+                else if (choice != null) {
                     mode = choice;
                     modeLabel();
                 }
@@ -476,18 +487,22 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
     }
 
     private void switchLayout(GraphModel.Mode target) {
+        if (target == GraphModel.Mode.ROADMAP && !roadmapAllowed) return;
         boolean wasShared = usesSharedGraph();
-        if (wasShared && target != GraphModel.Mode.GANTT) {
-            mode = target;
-            modeLabel();
+        mode = target;
+        modeLabel();
+        if (target == GraphModel.Mode.ROADMAP) {
+            updateSurfaces();
+            if (roadmapPanel != null) roadmapPanel.load(false);
+            return;
+        }
+        if (wasShared && usesSharedGraph()) {
             if (force != null) force.setLayoutMode(GraphModel.webLayout(target));
             return;
         }
-        mode = target;
         savedCamera = null;
-        modeLabel();
         render(true);
-        if (!wasShared && target != GraphModel.Mode.GANTT && force != null) {
+        if (!wasShared && usesSharedGraph() && force != null) {
             force.setLayoutMode(GraphModel.webLayout(target));
         }
     }
@@ -575,7 +590,8 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
 
     @Override
     protected void reload() {
-        loadGraph(false);
+        if (mode == GraphModel.Mode.ROADMAP && roadmapPanel != null) roadmapPanel.load(true);
+        else loadGraph(false);
     }
 
     private void loadGraph(boolean resuming) {
@@ -667,7 +683,7 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
                         surface.setVisibility(View.INVISIBLE);
                         if (force != null) force.setVisibility(View.INVISIBLE);
                     }
-                    showOverlay(stateView(this, error, this::reload));
+                    showOverlay(stateView(this, error, Links.reloadRun(this)));
                 });
     }
 
@@ -708,6 +724,10 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
 
     private void render(boolean fit) {
         updateSurfaces();
+        if (mode == GraphModel.Mode.ROADMAP) {
+            if (roadmapPanel != null) roadmapPanel.load(false);
+            return;
+        }
         if (graph == null) return;
         boolean shared = usesSharedGraph();
         int id = ++layoutGeneration;
@@ -765,10 +785,12 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
     }
 
     private void chooseMode() {
+        String[] all = getResources().getStringArray(R.array.graph_modes);
+        String[] modes = roadmapAllowed ? all : java.util.Arrays.copyOf(all, Math.min(all.length, 5));
         ActionSheet.choose(
                 this,
                 null,
-                getResources().getStringArray(R.array.graph_modes),
+                modes,
                 mode.ordinal(),
                 i -> switchLayout(GraphModel.Mode.values()[i]));
     }
@@ -795,9 +817,9 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
         footer.addView(line);
         if (n == null) return;
         LinearLayout bar = strip(footer);
-        action(bar, getString(R.string.graph_open), () -> open(n));
-        action(bar, getString(R.string.graph_scope), this::chooseDirection);
-        action(bar, getString(R.string.graph_menu), () -> menu(n));
+        action(bar, getString(R.string.graph_open), new GraphOp(this, 10, n));
+        action(bar, getString(R.string.graph_scope), new GraphOp(this, 11, null));
+        action(bar, getString(R.string.graph_menu), new GraphOp(this, 12, n));
     }
 
     @Override
@@ -833,26 +855,111 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
                 });
     }
 
-    private List<String> options(Set<String> set) {
-        List<String> options = new ArrayList<>();
-        options.add("");
-        options.addAll(set);
-        return options;
+    interface FilterApply {
+        void apply(String query, String type, String status, String relation, boolean reset);
     }
 
-    private Spinner chooser(LinearLayout form, int heading, List<String> choices, String current) {
-        form.addView(Ui.heading(this, getString(heading)));
-        Spinner spin = new Spinner(this);
+    private static List<String> options(Set<String> set) {
+        List<String> out = new ArrayList<>();
+        out.add("");
+        out.addAll(set);
+        return out;
+    }
+
+    private static Spinner chooser(Context c, LinearLayout form, int heading, List<String> choices, String current) {
+        form.addView(Ui.heading(c, c.getString(heading)));
+        Spinner spin = new Spinner(c);
         List<String> labels = new ArrayList<>();
-        for (String v : choices)
-            labels.add(v.isEmpty() ? getString(R.string.graph_all) : Labels.of(this, v));
-        ArrayAdapter<String> a =
-                new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        for (String v : choices) labels.add(v.isEmpty() ? c.getString(R.string.graph_all) : Labels.of(c, v));
+        ArrayAdapter<String> a = new ArrayAdapter<>(c, android.R.layout.simple_spinner_item, labels);
         a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spin.setAdapter(a);
         spin.setSelection(Math.max(0, choices.indexOf(current)));
         form.addView(spin);
         return spin;
+    }
+
+    static void showFilterDialog(
+            BaseActivity ctx, GraphModel graph, String query, String type, String status, String relation, FilterApply cb) {
+        if (graph == null) return;
+        LinearLayout form = Ui.column(ctx);
+        int pad = Ui.dp(ctx, 18);
+        form.setPadding(pad, 0, pad, 0);
+        EditText search = Ui.input(ctx, ctx.getString(R.string.graph_query), InputType.TYPE_CLASS_TEXT);
+        search.setText(query);
+        form.addView(search);
+        Set<String> types = new TreeSet<>(), statuses = new TreeSet<>(), relations = new TreeSet<>();
+        for (GraphModel.Node n : graph.nodes.values()) {
+            if (!n.type.isEmpty()) types.add(n.type);
+            if (!n.status.isEmpty()) statuses.add(n.status);
+        }
+        for (GraphModel.Edge e : graph.edges) if (!e.kind.isEmpty()) relations.add(e.kind);
+        List<String> ts = options(types), ss = options(statuses), rs = options(relations);
+        Spinner t = chooser(ctx, form, R.string.graph_type, ts, type),
+                st = chooser(ctx, form, R.string.graph_status, ss, status),
+                r = chooser(ctx, form, R.string.graph_relation, rs, relation);
+        android.widget.ScrollView wrap = new android.widget.ScrollView(ctx);
+        wrap.addView(form);
+        new ArkDialogs.Platform(ctx).setTitle(R.string.graph_filter_title).setView(wrap)
+                .setNegativeButton(R.string.cancel, null)
+                .setNeutralButton(R.string.graph_reset, (d, i) -> cb.apply("", "", "", "", true))
+                .setPositiveButton(R.string.graph_apply, (d, i) -> cb.apply(
+                        search.getText().toString().trim(),
+                        ts.get(t.getSelectedItemPosition()),
+                        ss.get(st.getSelectedItemPosition()),
+                        rs.get(r.getSelectedItemPosition()), false))
+                .show();
+    }
+
+    static void showFindSheet(
+            BaseActivity ctx, int titleRes, List<GraphModel.Node> pool, String excludeUid,
+            java.util.function.Consumer<GraphModel.Node> onPick) {
+        LinearLayout form = Ui.column(ctx);
+        form.setPadding(Ui.dp(ctx, 10), Ui.dp(ctx, 6), Ui.dp(ctx, 10), Ui.dp(ctx, 6));
+        EditText input = Ui.input(ctx, ctx.getString(R.string.graph_query), InputType.TYPE_CLASS_TEXT);
+        input.setSingleLine(true);
+        input.setTextSize(13f);
+        input.setPadding(Ui.dp(ctx, 10), Ui.dp(ctx, 7), Ui.dp(ctx, 10), Ui.dp(ctx, 7));
+        form.addView(input, Ui.margins(ctx, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
+        ListView list = new ListView(ctx);
+        Ui.styleCompactListView(ctx, list);
+        form.addView(list, Ui.lp(Ui.MATCH, Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.48f)));
+        List<GraphModel.Node> matches = new ArrayList<>();
+        ArrayAdapter<GraphModel.Node> adapter = new ArrayAdapter<GraphModel.Node>(ctx, 0, matches) {
+            @Override public View getView(int pos, View cv, android.view.ViewGroup parent) {
+                GraphModel.Node node = getItem(pos);
+                if (node == null) return new View(ctx);
+                String st = node.status == null ? "" : node.status;
+                return Ui.compactPickerRow(ctx,
+                        node.title == null || node.title.isEmpty() ? node.uid : node.title,
+                        node.uid, st.isEmpty() ? null : Labels.of(ctx, st),
+                        Ui.typeColor(ctx, node.type), Ui.statusColor(ctx, st), Ui.statusSoft(ctx, st),
+                        false, false, true);
+            }
+        };
+        list.setAdapter(adapter);
+        Runnable search = () -> {
+            String q = input.getText().toString().trim().toLowerCase(Locale.ROOT);
+            matches.clear();
+            for (GraphModel.Node node : pool) {
+                if (node.searchable.contains(q) && (excludeUid == null || !node.uid.equals(excludeUid))) matches.add(node);
+            }
+            adapter.notifyDataSetChanged();
+        };
+        input.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) { search.run(); }
+            public void afterTextChanged(Editable s) {}
+        });
+        search.run();
+        WorkspaceSheet dialog = new WorkspaceSheet(ctx, titleRes);
+        dialog.body.addView(form);
+        list.setOnItemClickListener((p, v, i, id) -> {
+            GraphModel.Node n = matches.get(i);
+            dialog.dismiss();
+            if (n != null && onPick != null) onPick.accept(n);
+        });
+        dialog.show();
     }
 
     private void filters() {
@@ -861,118 +968,21 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
             force.toggleFilters();
             return;
         }
-        LinearLayout form = Ui.column(this);
-        int pad = Ui.dp(this, 18);
-        form.setPadding(pad, 0, pad, 0);
-        EditText search =
-                Ui.input(this, getString(R.string.graph_query), InputType.TYPE_CLASS_TEXT);
-        search.setText(query);
-        form.addView(search);
-        Set<String> types = new TreeSet<>(),
-                statuses = new TreeSet<>(),
-                relations = new TreeSet<>();
-        for (GraphModel.Node n : graph.nodes.values()) {
-            types.add(n.type);
-            statuses.add(n.status);
-        }
-        for (GraphModel.Edge e : graph.edges) relations.add(e.kind);
-        List<String> ts = options(types), ss = options(statuses), rs = options(relations);
-        Spinner t = chooser(form, R.string.graph_type, ts, type),
-                st = chooser(form, R.string.graph_status, ss, status);
-        Spinner r = chooser(form, R.string.graph_relation, rs, relation);
-        android.widget.ScrollView wrap = new android.widget.ScrollView(this);
-        wrap.addView(form);
-        new ArkDialogs.Platform(this)
-                .setTitle(R.string.graph_filter_title)
-                .setView(wrap)
-                .setNegativeButton(R.string.cancel, null)
-                .setNeutralButton(
-                        R.string.graph_reset,
-                        (d, i) -> {
-                            query = type = status = relation = "";
-                            direction = GraphModel.Direction.ALL;
-                            render(true);
-                        })
-                .setPositiveButton(
-                        R.string.graph_apply,
-                        (d, i) -> {
-                            query = search.getText().toString().trim();
-                            type = ts.get(t.getSelectedItemPosition());
-                            status = ss.get(st.getSelectedItemPosition());
-                            relation = rs.get(r.getSelectedItemPosition());
-                            render(true);
-                        })
-                .show();
+        showFilterDialog(this, graph, query, type, status, relation, (q, t, st, r, reset) -> {
+            query = q; type = t; status = st; relation = r;
+            if (reset) direction = GraphModel.Direction.ALL;
+            render(true);
+        });
     }
 
     /** Searchable native list doubles as a keyboard / TalkBack alternative to touch hit testing. */
     private void find(boolean linking) {
         if (graph == null) return;
-        LinearLayout form = Ui.column(this);
-        form.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
-        EditText input = Ui.input(this, getString(R.string.graph_query), InputType.TYPE_CLASS_TEXT);
-        input.setSingleLine(true);
-        input.setTextSize(13f);
-        input.setPadding(Ui.dp(this, 10), Ui.dp(this, 7), Ui.dp(this, 10), Ui.dp(this, 7));
-        form.addView(input, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
-        ListView list = new ListView(this);
-        Ui.styleCompactListView(this, list);
-        int maxH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.48f);
-        form.addView(list, Ui.lp(Ui.MATCH, maxH));
-        List<GraphModel.Node> matches = new ArrayList<>();
         List<GraphModel.Node> pool = new ArrayList<>();
         if (linking) pool.addAll(graph.nodes.values());
         else if (scene != null) for (GraphModel.Box box : scene.boxes) pool.add(box.node);
-        ArrayAdapter<GraphModel.Node> adapter = new ArrayAdapter<GraphModel.Node>(this, 0, matches) {
-            @Override
-            public View getView(int position, View convertView, android.view.ViewGroup parent) {
-                GraphModel.Node node = getItem(position);
-                if (node == null) return new View(GraphActivity.this);
-                String status = node.status == null ? "" : node.status;
-                String statusLabel = status.isEmpty() ? null : Labels.of(GraphActivity.this, status);
-                return Ui.compactPickerRow(
-                        GraphActivity.this,
-                        node.title == null || node.title.isEmpty() ? node.uid : node.title,
-                        node.uid,
-                        statusLabel,
-                        Ui.typeColor(GraphActivity.this, node.type),
-                        Ui.statusColor(GraphActivity.this, status),
-                        Ui.statusSoft(GraphActivity.this, status),
-                        false,
-                        false,
-                        true);
-            }
-        };
-        list.setAdapter(adapter);
-        Runnable search =
-                () -> {
-                    String q = input.getText().toString().trim().toLowerCase(Locale.ROOT);
-                    matches.clear();
-                    for (GraphModel.Node node : pool)
-                        if (node.searchable.contains(q)
-                                && !(linking && node.uid.equals(linkSource))) {
-                            matches.add(node);
-                        }
-                    adapter.notifyDataSetChanged();
-                };
-        input.addTextChangedListener(
-                new TextWatcher() {
-                    public void beforeTextChanged(
-                            CharSequence s, int start, int count, int after) {}
-
-                    public void onTextChanged(CharSequence s, int start, int before, int count) {
-                        search.run();
-                    }
-
-                    public void afterTextChanged(Editable s) {}
-                });
-        search.run();
-        WorkspaceSheet dialog = new WorkspaceSheet(this, linking ? R.string.graph_link : R.string.graph_find);
-        dialog.body.addView(form);
-        list.setOnItemClickListener(
-                (p, v, i, id) -> {
-                    GraphModel.Node n = matches.get(i);
-                    dialog.dismiss();
+        showFindSheet(this, linking ? R.string.graph_link : R.string.graph_find, pool,
+                linking ? linkSource : null, n -> {
                     if (linking) link(linkSource, n.uid);
                     else {
                         select(n);
@@ -980,23 +990,16 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
                         else surface.select(n.uid, true);
                     }
                 });
-        dialog.show();
     }
 
     @Override
     public void menu(GraphModel.Node n) {
         if (n == null) return;
         List<ActionSheet.Item> extraTop = new ArrayList<>();
-        extraTop.add(ActionSheet.Item.of("neighbors", getString(R.string.graph_neighbors),
-                R.drawable.ic_web_branch, 0, () -> neighbors(n)));
+        extraTop.add(ActionSheet.Item.of("neighbors", getString(R.string.graph_neighbors), R.drawable.ic_web_branch, 0, new GraphOp(this, 13, n)));
         if (!session.isReadOnly()) {
-            extraTop.add(ActionSheet.Item.of("link", getString(R.string.graph_link),
-                    R.drawable.ic_web_plus, 0, () -> {
-                        linkSource = n.uid;
-                        find(true);
-                    }));
-            extraTop.add(ActionSheet.Item.of("rename", getString(R.string.graph_rename),
-                    R.drawable.ic_web_edit, 0, () -> rename(n)));
+            extraTop.add(ActionSheet.Item.of("link", getString(R.string.graph_link), R.drawable.ic_web_plus, 0, new GraphOp(this, 14, n)));
+            extraTop.add(ActionSheet.Item.of("rename", getString(R.string.graph_rename), R.drawable.ic_web_edit, 0, new GraphOp(this, 15, n)));
         }
         NodeMenu.show(this, frame, n.record, true, extraTop);
     }
@@ -1107,9 +1110,23 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
         }
         editor.apply();
     }
-    @Override protected void onDestroy() {
-        if (force != null) force.release();
-        super.onDestroy();
+    @Override protected void onDestroy() { if (force != null) force.release(); if (roadmapPanel != null) roadmapPanel.release(); super.onDestroy(); }
+    private static final class GraphOp implements Runnable, View.OnClickListener,
+            java.util.function.Consumer<com.masteryip.arkstudio.model.RoadmapModel.SourceUnit> {
+        final GraphActivity g; final int op; final Object a;
+        GraphOp(GraphActivity g, int op, Object a) { this.g = g; this.op = op; this.a = a; }
+        @Override public void onClick(View v) { run(); }
+        @Override public void accept(com.masteryip.arkstudio.model.RoadmapModel.SourceUnit u) { if (u != null) ReviewUi.openUnit(g, u.uid, ""); }
+        @Override public void run() {
+            switch (op) {
+                case 1: g.filters(); break; case 2: g.reload(); break; case 3: g.chooseMode(); break;
+                case 4: g.find(false); break; case 5: g.switchLayout(GraphModel.Mode.ROADMAP); break;
+                case 6: g.zoomBy(1 / 1.45f); break; case 7: g.zoomBy(1.45f); break; case 8: g.surface.fit(); break;
+                case 10: g.open((GraphModel.Node) a); break; case 11: g.chooseDirection(); break;
+                case 12: g.menu((GraphModel.Node) a); break; case 13: g.neighbors((GraphModel.Node) a); break;
+                case 14: g.linkSource = ((GraphModel.Node) a).uid; g.find(true); break;
+                case 15: g.rename((GraphModel.Node) a); break; default: break;
+            }
+        }
     }
-
 }

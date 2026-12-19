@@ -40,6 +40,7 @@ func startedID(t *testing.T, r gpuReply) string {
 // Two clicks of 启动会话 (the same client_request_id) start one session,
 // also when the second arrives while the first is still starting.
 func TestSessionLaunchDeduplicatesClientRequestID(t *testing.T) {
+	t.Parallel()
 	app, _ := localGPUApp(t)
 	closeSessionsAtEnd(t, app)
 	body := map[string]any{"platform": "echo", "title": "Twice", "prompt": "hello", "client_request_id": "launch-0123456789"}
@@ -76,6 +77,7 @@ func TestSessionLaunchDeduplicatesClientRequestID(t *testing.T) {
 
 // A failed start frees the request id: the retry starts the session.
 func TestLaunchOnceFailureFreesKey(t *testing.T) {
+	t.Parallel()
 	var l launchOnce
 	now := time.Now()
 	e, first := l.claim("k", now)
@@ -103,6 +105,7 @@ func TestLaunchOnceFailureFreesKey(t *testing.T) {
 // child is linked to it and never gets more access.  An external agent's
 // token starts a top-level session.
 func TestAgentStartsChildSession(t *testing.T) {
+	t.Parallel()
 	app, _ := localGPUApp(t)
 	closeSessionsAtEnd(t, app)
 	ctx := context.Background()
@@ -157,6 +160,7 @@ func TestAgentStartsChildSession(t *testing.T) {
 }
 
 func TestDefaultSessionAccessPreference(t *testing.T) {
+	t.Parallel()
 	app, team := permApp(t)
 	setIsolation(t, app, map[string]any{"enforced": false})
 	closeSessionsAtEnd(t, app)

@@ -8,6 +8,7 @@ import (
 )
 
 func TestAgentPeerSessionsOwnershipAndMessaging(t *testing.T) {
+	t.Parallel()
 	w := newJobWakeApp(t)
 	s1 := w.startSession(t, "hello")
 	s2 := w.startSession(t, "hello")
@@ -141,6 +142,7 @@ func TestAgentPeerSessionsOwnershipAndMessaging(t *testing.T) {
 }
 
 func TestAgentPeerMessagingRateLimit(t *testing.T) {
+	t.Parallel()
 	w := newJobWakeApp(t)
 	s1 := w.startSession(t, "hello")
 	s2 := w.startSession(t, "hello")

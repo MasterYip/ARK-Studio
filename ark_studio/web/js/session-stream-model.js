@@ -67,6 +67,7 @@ export function createSessionStream({
 } = {}) {
   const sessionListeners = new Set();     // { fn, active }
   const transcriptListeners = new Map();  // id -> Set(fn)
+  const throughputListeners = new Map();  // id -> Set(fn)
   const transcripts = new Map();          // key -> { data, at, tail }
   const tails = new Map();                // key -> items requested
   const inflight = new Map();             // id -> Promise
@@ -169,6 +170,12 @@ export function createSessionStream({
     }
   }
 
+  function notifyThroughput(id, tp) {
+    for (const fn of [...(throughputListeners.get(id) || [])]) {
+      try { fn(tp); } catch { /* listener errors stay local */ }
+    }
+  }
+
   function transcript(id, { maxAge = 0 } = {}) {
     if (!id) return Promise.resolve(null);
     if (inflight.has(id)) return inflight.get(id);
@@ -182,12 +189,19 @@ export function createSessionStream({
       .then(() => fetchTranscript(id, { tail, known }))
       .then((data) => {
         if (data?.unchanged && cached) {
+          if (data.throughput !== undefined) {
+            if (cached.data && typeof cached.data === "object" && !Object.isFrozen(cached.data)) {
+              cached.data.throughput = data.throughput;
+            }
+            notifyThroughput(id, data.throughput);
+          }
           transcripts.set(id, { ...cached, at: now() });
           return cached.data;
         }
         const previous = transcripts.get(id)?.data;
         transcripts.set(id, { data, at: now(), tail });
         if (!previous || previous.signature !== data?.signature || !data?.signature || previous.offset !== data?.offset) notifyTranscript(id, data);
+        else if (data?.throughput !== undefined) notifyThroughput(id, data.throughput);
         return data;
       })
       .finally(() => { inflight.delete(id); });
@@ -233,6 +247,22 @@ export function createSessionStream({
     return () => contextListeners.delete(fn);
   }
 
+  function subscribeThroughput(id, fn) {
+    if (!id) return () => {};
+    let set = throughputListeners.get(id);
+    if (!set) {
+      set = new Set();
+      throughputListeners.set(id, set);
+    }
+    set.add(fn);
+    return () => {
+      const current = throughputListeners.get(id);
+      if (!current) return;
+      current.delete(fn);
+      if (!current.size) throughputListeners.delete(id);
+    };
+  }
+
   // Put a session's new state (a reply to send/stop) into the shared list.
   function patchSession(payload) {
     if (!payload?.id || !latest) return;
@@ -249,6 +279,7 @@ export function createSessionStream({
   return {
     subscribeSessions,
     subscribeTranscript,
+    subscribeThroughput,
     subscribeContext,
     refreshSessions,
     transcript,

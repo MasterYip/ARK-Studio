@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Optional browser regression (Playwright):
 //   node --test tests/browser/graph_zoom_consistency.test.cjs
 // A card (Mind, node graph) must look like one picture uniformly scaled at

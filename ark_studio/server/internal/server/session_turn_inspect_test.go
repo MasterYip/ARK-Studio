@@ -14,6 +14,7 @@ import (
 )
 
 func TestParseTurnInspectJSON(t *testing.T) {
+	t.Parallel()
 	// 1. Fenced JSON with blocked status normalizes to waiting + blocked detail + merged D-xxxx.
 	raw := "```json\n{\"status\":\"blocked\",\"reason\":\"缺少生产环境 SSH 密钥\",\"questions\":[\"请提供生产环境部署密钥或先在跳板机授权\"]}\n```"
 	res, err := parseTurnInspectJSON(raw, "已在 D-0199 记录问题，缺少密钥。")
@@ -124,6 +125,7 @@ func TestTurnInspectInjectsPendingHomeItemsFromRealApp(t *testing.T) {
 }
 
 func TestWaitingCoveredByCardsDedupRules(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 8, 5, 0, 0, 0, time.UTC)
 	turnAt := now.Format(time.RFC3339)
 	recentSince := now.Add(-3 * time.Minute).Format(time.RFC3339)

@@ -19,6 +19,7 @@ func asIn(app *App, user, project string) map[string]string {
 }
 
 func TestImportArkRoutes(t *testing.T) {
+	t.Parallel()
 	app, teamID, anaID := peopleApp(t) // ana: read on Team, admin of AnaProj
 	owner := asIn(app, "owner", teamID)
 	idea := gpuCall(t, app, "POST", "/api/units", map[string]any{"type": "idea", "title": "Team idea", "body": "an idea"}, owner)

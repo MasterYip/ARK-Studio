@@ -23,6 +23,8 @@ import android.widget.LinearLayout;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.ui.ActionSheet;
+import com.masteryip.arkstudio.ui.AdaptiveLayout;
+import com.masteryip.arkstudio.ui.AdaptiveWidth;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.Labels;
@@ -49,7 +51,7 @@ public final class AgentConversationActivity extends BaseActivity {
     private final List<JSONObject> earlier = new ArrayList<>();
     private List<JSONObject> latest = new ArrayList<>();
     private final Handler timer = new Handler(Looper.getMainLooper());
-    private final Runnable tick = this::reload;
+    private final Runnable tick = Links.reloadRun(this);
     private boolean loading, visible, more, loaded, pendingOlder;
     private int before;
 
@@ -117,10 +119,8 @@ public final class AgentConversationActivity extends BaseActivity {
             }
             if (!targetId.isEmpty()) {
                 sheet.add(ActionSheet.Item.of("copy_target", a.getString(R.string.cm_copy_agent_target),
-                        R.drawable.ic_web_copy, 2, () -> {
-                            ActionSheet.copyToClipboard(a, "Agent Target", targetId);
-                            a.toast(a.getString(R.string.cm_copied, targetId));
-                        }));
+                        R.drawable.ic_web_copy, 2,
+                        ActionSheet.copyAction(a, "Agent Target", targetId, a.getString(R.string.cm_copied, targetId))));
             }
             sheet.show();
         });
@@ -140,6 +140,7 @@ public final class AgentConversationActivity extends BaseActivity {
         if (target == null || target.isEmpty()) { finish(); return; }
         title = getIntent().getStringExtra("label");
         RunsPage.buildFrame(this);
+        AdaptiveLayout.centerScrollContent(scroll, AdaptiveWidth.Column.READING);
         refresher.setOnRefreshListener(() -> { if (more) fetch(true); else refreshNow(); });
         LinearLayout header=Ui.row(this);
         header.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -155,10 +156,8 @@ public final class AgentConversationActivity extends BaseActivity {
                 .add(ActionSheet.Item.of("switch", getString(R.string.session_switch),
                         R.drawable.ic_web_list, 1, () -> new SessionDialogs(this).sessions(null)))
                 .add(ActionSheet.Item.of("copy_target", getString(R.string.cm_copy_agent_target),
-                        R.drawable.ic_web_copy, 2, () -> {
-                            ActionSheet.copyToClipboard(this, "Agent Target", target);
-                            toast(getString(R.string.cm_copied, target));
-                        }))
+                        R.drawable.ic_web_copy, 2,
+                        ActionSheet.copyAction(this, "Agent Target", target, getString(R.string.cm_copied, target))))
                 .show());
         root.addView(header,root.indexOfChild(stage));
 
@@ -188,7 +187,7 @@ public final class AgentConversationActivity extends BaseActivity {
             send.setOnClickListener(v -> send());
             actions.addView(send);
             composer.addView(actions);
-            root.addView(composer);
+            root.addView(AdaptiveLayout.centered(composer, AdaptiveWidth.Column.READING));
             if (state != null) {
                 draft.setText(state.getString("draft",""));
                 ArrayList<String> saved = state.getStringArrayList("refs");

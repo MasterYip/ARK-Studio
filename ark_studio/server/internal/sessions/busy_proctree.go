@@ -50,6 +50,8 @@ var (
 	plumbingCommNames = map[string]bool{
 		"claude":                     true,
 		"codex":                      true,
+		"codex-code-mode":            true, // Linux /proc comm (15 bytes) of codex-code-mode-host
+		"codex-code-mode-host":       true,
 		"agy":                        true,
 		"antigravity":                true,
 		"gemini":                     true,

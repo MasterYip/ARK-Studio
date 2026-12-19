@@ -307,9 +307,9 @@ test("Token Curve renders 1:1 true-pixel SVG (no preserveAspectRatio=none), grid
   assert.equal(svg.getAttribute("width"), "320");
   assert.equal(svg.getAttribute("height"), "136");
 
-  // Y-axis ticks for peak 1.2M -> scaleMax 2M -> 0, 1M, 2M
+  // Y-axis ticks use tight adaptive scaling (T-0411): peak 1.2M -> scaleMax 1.2M -> 0, 600k, 1.2M
   const yLabels = svg.findAll((el) => el.hasClass("hw-axis-y")).map((el) => el.textContent);
-  assert.deepEqual(yLabels, ["0", "1M", "2M"]);
+  assert.deepEqual(yLabels, ["0", "600k", "1.2M"]);
   const xLabels = svg.findAll((el) => el.hasClass("hw-axis-x")).map((el) => el.textContent);
   assert.deepEqual(xLabels, ["-1h", "-30m", "now"]);
   assert.ok(svg.findAll((el) => el.hasClass("hw-grid-line")).length >= 3);

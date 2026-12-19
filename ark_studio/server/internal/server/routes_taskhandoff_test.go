@@ -15,6 +15,7 @@ import (
 // hand-off is recorded on the task.  Other people's sessions and readers
 // are refused.
 func TestTaskHandoff(t *testing.T) {
+	t.Parallel()
 	app, projectID := inboxTestApp(t)
 	h := mergeHeaders(sessionCookie(app, "owner"), map[string]string{"X-ARK-Project": projectID, "Origin": "http://127.0.0.1:8765"})
 	mk := func(title string, tags []any) string {

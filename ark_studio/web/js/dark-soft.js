@@ -115,10 +115,17 @@ function contrastInk(bgHex) {
   return d >= 4.5 ? "#0b1017" : "#000000";
 }
 
+function mixHex(a, b, weight) {
+  const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
+  const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
+  return "#" + pa.map((v, i) => Math.round(v * (1 - weight) + pb[i] * weight).toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * Softened values for the theme tokens.  `get(name)` returns the current
  * value; non-hex values are skipped.  `surfaces` are the active dark
- * background and card.  `--accent-ink` and `--sem-on-*` follow the new fills.
+ * background and card.  `--accent-soft`, `--btn`, `--btn-hover`, `--btn-ink`,
+ * `--accent-ink` and `--sem-on-*` follow the softened fills together.
  */
 export function softTokens(get, surfaces = DARK_SURFACES, readable = null) {
   const out = {};
@@ -126,7 +133,20 @@ export function softTokens(get, surfaces = DARK_SURFACES, readable = null) {
     const value = String(get(name) || "").trim();
     if (HEX.test(value)) out[name] = softenColor(value, role, surfaces);
   }
-  if (out["--accent"] && readable) out["--accent-ink"] = readable("#ffffff", [out["--accent"]]);
+  if (out["--accent"]) {
+    out["--accent-ink"] = contrastInk(out["--accent"]);
+    const cardSurface = surfaces[surfaces.length - 1];
+    if (HEX.test(cardSurface)) {
+      const softBg = mixHex(cardSurface, out["--accent"], 0.22);
+      out["--accent-soft"] = softBg;
+      out["--blue-soft"] = softBg;
+      out["--btn"] = softBg;
+      out["--btn-hover"] = mixHex(softBg, out["--accent"], 0.14);
+      out["--btn-ink"] = readable
+        ? readable(out["--accent"], [softBg], 4.5)
+        : softenColor(out["--accent"], "link", [softBg]);
+    }
+  }
   for (const role of SEMANTIC_SOFT_ROLES) {
     const solid = out[`--sem-${role}-solid`];
     if (solid) out[`--sem-on-${role}`] = contrastInk(solid);

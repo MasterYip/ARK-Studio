@@ -68,6 +68,7 @@ func phoneProject(t *testing.T, app *App, token string) string {
 }
 
 func TestMobilePairingIsUserScoped(t *testing.T) {
+	t.Parallel()
 	app, team := authDesktopApp(t) // ana: read on Team
 	app.Bind("0.0.0.0", 8765)      // pairing codes need a phone-reachable server
 	two := newProjectFor(t, app, "owner", "Two")
@@ -203,6 +204,7 @@ func TestMobilePairingIsUserScoped(t *testing.T) {
 // Password sign-in gives the same user-scoped session; a read-only device
 // stays read-only on every project.
 func TestMobileLoginSwitchesAndKeepsCeiling(t *testing.T) {
+	t.Parallel()
 	app, team := authDesktopApp(t)
 	two := newProjectFor(t, app, "owner", "Two")
 	grant(t, app, two, "ana", "write")
@@ -228,6 +230,7 @@ func TestMobileLoginSwitchesAndKeepsCeiling(t *testing.T) {
 // (not just the current one), a pick there moves the phone, and the app
 // download list is readable; pairing management stays desktop-only.
 func TestMobileWebViewListsAndSwitchesProjects(t *testing.T) {
+	t.Parallel()
 	app, team := authDesktopApp(t) // ana: read on Team
 	app.Bind("0.0.0.0", 8765)
 	two := newProjectFor(t, app, "owner", "Two")
@@ -277,6 +280,7 @@ func TestMobileWebViewListsAndSwitchesProjects(t *testing.T) {
 }
 
 func TestAccountPhoneProjectCreation(t *testing.T) {
+	t.Parallel()
 	app, team := authDesktopApp(t)
 	app.Bind("0.0.0.0", 8765)
 	qr, _ := pairPhone(t, app, "owner", team, "full")
@@ -317,6 +321,7 @@ func TestAccountPhoneProjectCreation(t *testing.T) {
 }
 
 func TestPhoneRejectsStaleWorkspaceAfterSwitch(t *testing.T) {
+	t.Parallel()
 	app, team := authDesktopApp(t)
 	app.Bind("0.0.0.0", 8765)
 	next := newProjectFor(t, app, "owner", "Next")
@@ -341,6 +346,7 @@ func TestPhoneRejectsStaleWorkspaceAfterSwitch(t *testing.T) {
 }
 
 func TestPhoneResourcesUsesItsBoundProject(t *testing.T) {
+	t.Parallel()
 	app, team := authDesktopApp(t)
 	app.Bind("0.0.0.0", 8765)
 	token, _ := pairPhone(t, app, "ana", team, "read_only")
@@ -357,6 +363,7 @@ func TestPhoneResourcesUsesItsBoundProject(t *testing.T) {
 }
 
 func TestAccountPhoneJoinsInvitationWithoutSwitchingOtherSessions(t *testing.T) {
+	t.Parallel()
 	app, team := authDesktopApp(t)
 	app.Bind("0.0.0.0", 8765)
 	other := newProjectFor(t, app, "owner", "Invitation target")

@@ -22,6 +22,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatDialog;
 
@@ -201,6 +202,23 @@ public final class ActionSheet {
         if (clipboard == null) return false;
         clipboard.setPrimaryClip(ClipData.newPlainText(label == null ? "ARK" : label, value));
         return true;
+    }
+
+    private static final class CopyRun implements Runnable, View.OnClickListener {
+        private final Context ctx;
+        private final String label, value;
+        private final CharSequence toast;
+        CopyRun(Context c, String l, String v, CharSequence t) { ctx = c; label = l; value = v; toast = t; }
+        @Override public void run() {
+            if (copyToClipboard(ctx, label, value) && toast != null && toast.length() > 0)
+                Toast.makeText(ctx, toast, Toast.LENGTH_SHORT).show();
+        }
+        @Override public void onClick(View v) { run(); }
+    }
+
+    /** Returns a zero-lambda {@link Runnable} that copies {@code value} and optionally shows a toast. */
+    public static Runnable copyAction(Context c, String label, String value, CharSequence toast) {
+        return new CopyRun(c, label, value, toast);
     }
 
     public static Builder with(Context context) {

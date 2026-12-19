@@ -244,9 +244,9 @@ type Manager struct {
 	// units of the project updated since name (fileguard.go); nil = none.
 	ReferencedFiles func(projectID string, since time.Time, paths []string) []string
 	GuessType       func(name string) string
-	// Relay starts processes under `ark-server session-relay` so they
-	// outlive the server (relay.go); on by default on Linux.
+	// Relay starts processes under `ark-server session-relay` (relay.go).
 	Relay     bool
+	reclaim   reclaimState
 	detaching atomic.Bool
 	// Fallback switches when long-lived protocol servers fail to start.
 	codexAppOff       atomic.Bool // codex_app.go

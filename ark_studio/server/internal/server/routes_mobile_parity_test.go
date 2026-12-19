@@ -12,6 +12,7 @@ import (
 )
 
 func TestPhoneHasTheDesktopWork(t *testing.T) {
+	t.Parallel()
 	app, team := authDesktopApp(t) // ana: read on Team
 	app.Bind("0.0.0.0", 8765)
 	grant(t, app, team, "ana", "write")
@@ -64,6 +65,7 @@ func TestPhoneHasTheDesktopWork(t *testing.T) {
 //     and 403 CAPABILITY_FORBIDDEN on PATCH /api/auto-approval/config, while preference CRUD works.
 //   - Paired read-only phone of an admin can read config/records (can_edit=false) but cannot write.
 func TestPhoneAutoApprovalPermissionsD0431(t *testing.T) {
+	t.Parallel()
 	app, team := authDesktopApp(t) // owner: admin on Team; ana: read on Team
 	app.Bind("0.0.0.0", 8765)
 	grant(t, app, team, "ana", "write")

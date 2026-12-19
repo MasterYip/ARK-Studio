@@ -12,6 +12,7 @@ import (
 
 func standbyApp(t *testing.T, status string) *App {
 	t.Helper()
+	isolateTestEnv(t)
 	root := t.TempDir()
 	statusPath := ""
 	if status != "" {
@@ -31,6 +32,7 @@ func standbyApp(t *testing.T, status string) *App {
 }
 
 func TestStandbyRefusesWrites(t *testing.T) {
+	t.Parallel()
 	app := standbyApp(t, `{"last_sync": "2026-11-24T08:00:00Z", "primary": "gpu-lab", "databases": 12, "checksums": {"x": "y"}}`)
 	before, _ := os.ReadDir(app.Root)
 	for _, method := range []string{"POST", "PATCH", "DELETE"} {
@@ -64,6 +66,7 @@ func TestStandbyRefusesWrites(t *testing.T) {
 }
 
 func TestStandbyMeta(t *testing.T) {
+	t.Parallel()
 	got := withStandbyMeta("<html><head><title>x</title></head><body></body></html>", "")
 	if !strings.Contains(got, `<meta name="ark-standby" content="read-only" data-last-sync="">`+"\n</head>") {
 		t.Fatalf("marker not before </head>: %s", got)
@@ -80,6 +83,7 @@ func TestStandbyMeta(t *testing.T) {
 }
 
 func TestPrimaryHasNoStandbyFields(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	h := gpuCall(t, app, "GET", "/api/health", nil, nil)
 	if _, ok := h.body["read_only"]; ok {

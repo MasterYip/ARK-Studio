@@ -569,7 +569,7 @@ ARK = ROOT / "ark_studio" / "python" / "arkstudio"
 SERVER_SKIP_FILES = {
     "__main__.py", "server_config.py", "desktop.py", "launcher.py", "qr.py", "messages.py",
     "skills/rrsi.py", "skills/design.py", "skills/protocol.py", "skills/agent_team.py",
-    "skills/catalog.py", "skills/interface.py",
+    "skills/catalog.py", "skills/interface.py", "skills/repo_maintenance.py",
 }
 # Agent-only / CLI-only error messages (regex on the English template).
 SERVER_AGENT_ONLY = [

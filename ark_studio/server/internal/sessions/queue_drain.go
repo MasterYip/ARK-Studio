@@ -36,10 +36,11 @@ func queuedNextLocked(s *Session) bool {
 }
 
 // runQueuedTurn sends the first queued message as the next turn of a
-// session that is not running.  One at a time per session.
-func (m *Manager) runQueuedTurn(s *Session) {
+// session that is not running.  One at a time per session.  Reports whether a
+// turn was started.
+func (m *Manager) runQueuedTurn(s *Session) bool {
 	if m.detaching.Load() {
-		return
+		return false
 	}
 	m.mu.Lock()
 	if m.draining == nil {
@@ -47,15 +48,23 @@ func (m *Manager) runQueuedTurn(s *Session) {
 	}
 	if m.draining[s.ID] || m.isActiveLocked(s) || !queuedNextLocked(s) {
 		m.mu.Unlock()
-		return
+		return false
 	}
 	m.draining[s.ID] = true
 	id := strOr(firstQueuedLocked(s).Value("id"))
 	m.mu.Unlock()
+	started := false
 	defer func() {
 		m.mu.Lock()
 		delete(m.draining, s.ID)
+		// If the turn we just started finished before draining cleared, kick
+		// the next queued message so it is never stranded.
+		more := started && !m.detaching.Load() && !m.isActiveLocked(s) && queuedNextLocked(s) &&
+			strOr(s.Meta.Value("status")) != "errored"
 		m.mu.Unlock()
+		if more {
+			go m.runQueuedTurn(s)
+		}
 	}()
 	var h *Hooks
 	if m.TurnHooks != nil {
@@ -63,7 +72,9 @@ func (m *Manager) runQueuedTurn(s *Session) {
 	}
 	// SendSteerNow puts the message back in the queue (with its error) when
 	// the turn cannot start.
-	_, _ = m.SendSteerNow(h, s.ID, id, "")
+	_, err := m.SendSteerNow(h, s.ID, id, "")
+	started = err == nil
+	return started
 }
 
 // DrainEndedQueues starts the next turn of sessions whose turn ended
@@ -88,11 +99,8 @@ func (m *Manager) DrainEndedQueues(within time.Duration, now time.Time) int {
 				(qerr != nil || !queued.After(end))
 		}
 		m.mu.Unlock()
-		if due {
-			m.runQueuedTurn(s)
-			if m.IsActive(s) {
-				started++
-			}
+		if due && m.runQueuedTurn(s) {
+			started++
 		}
 	}
 	return started

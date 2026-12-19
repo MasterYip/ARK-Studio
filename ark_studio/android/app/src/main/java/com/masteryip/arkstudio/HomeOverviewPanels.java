@@ -125,7 +125,7 @@ final class HomeOverviewPanels {
 
     private void pipeline(JSONArray stages) {
         LinearLayout box =
-                section(R.string.hp_pipeline, R.string.hp_map, () -> link(WebRoutes.MAP));
+                section(R.string.hp_pipeline, R.string.hp_map, WorkspaceMenu.openRun(a, WebRoutes.MAP));
         int[] tones = {
             Ui.ok(a), Ui.accent(a), Ui.color(a, R.color.board_review), Ui.warn(a), Ui.border(a)
         };
@@ -225,7 +225,7 @@ final class HomeOverviewPanels {
 
     private void team(JSONObject ov) {
         LinearLayout box =
-                section(R.string.hp_team, R.string.hp_members, () -> link("#/settings/members"));
+                section(R.string.hp_team, R.string.hp_members, WorkspaceMenu.openRun(a, "#/settings/members"));
         LinearLayout header = Ui.row(a);
         box.addView(header);
         header.addView(new View(a), Ui.lp(0, 1, 1));
@@ -325,7 +325,7 @@ final class HomeOverviewPanels {
                     labelText,
                     d.optString("at", "").split("T")[0],
                     !uid.isEmpty()
-                            ? () -> ReviewUi.openUnit(a, uid, "")
+                            ? ReviewUi.openUnitRun(a, uid, "")
                             : !session.isEmpty()
                                     ? com.masteryip.arkstudio.ui.Async.start(a, RunActivity.intent(a, session, session))
                                     : null);
@@ -334,7 +334,7 @@ final class HomeOverviewPanels {
                     NodeMenu.attach(a, line, new JSONObject().put("uid", uid).put("title", labelText));
                 } else if (!session.isEmpty()) {
                     SessionMenu.attach(a, line, new JSONObject().put("id", session).put("title", labelText),
-                            null, true, a::refreshNow, a::refreshNow);
+                            null, true, Links.refreshRun(a), Links.refreshRun(a));
                 }
             } catch (org.json.JSONException ignored) {}
         }
@@ -352,7 +352,7 @@ final class HomeOverviewPanels {
                     box,
                     u.optString("title"),
                     u.optString("uid"),
-                    () -> ReviewUi.openUnit(a, u.optString("uid"), u.optString("type")));
+                    ReviewUi.openUnitRun(a, u.optString("uid"), u.optString("type")));
             NodeMenu.attach(a, line, u);
         }
         return data.optInt(count);
@@ -361,7 +361,7 @@ final class HomeOverviewPanels {
     private void research(JSONObject data) {
         if (data == null) return;
         LinearLayout box =
-                section(R.string.hp_research, R.string.hp_map, () -> link(WebRoutes.MAP));
+                section(R.string.hp_research, R.string.hp_map, WorkspaceMenu.openRun(a, WebRoutes.MAP));
         JSONObject q = data.optJSONObject("questions"),
                 c = data.optJSONObject("claims"),
                 ex = data.optJSONObject("experiments");
@@ -410,7 +410,7 @@ final class HomeOverviewPanels {
 
     private void devices(JSONObject support) {
         LinearLayout box =
-                section(R.string.hp_support, R.string.hp_runs, () -> link(WebRoutes.RUNS));
+                section(R.string.hp_support, R.string.hp_runs, WorkspaceMenu.openRun(a, WebRoutes.RUNS));
         if (support == null) {
             box.addView(Ui.small(a, a.getString(R.string.hp_unavailable)));
             return;
@@ -438,7 +438,7 @@ final class HomeOverviewPanels {
                     label,
                     Labels.of(a, s.optString("status")),
                     com.masteryip.arkstudio.ui.Async.start(a, RunActivity.intent(a, id, label)));
-            SessionMenu.attach(a, line, s, null, true, a::refreshNow, a::refreshNow);
+            SessionMenu.attach(a, line, s, null, true, Links.refreshRun(a), Links.refreshRun(a));
         }
         for (int i = 0; external != null && i < external.length() && shown < 4; i++) {
             JSONObject ext = external.optJSONObject(i);
@@ -472,15 +472,13 @@ final class HomeOverviewPanels {
                 if (!uid.isEmpty()) {
                     sheet.add(ActionSheet.Item.of("open_unit", a.getString(R.string.ni_details),
                             R.drawable.ic_web_overview, 1,
-                            () -> ReviewUi.openUnit(a, uid, "")));
+                            ReviewUi.openUnitRun(a, uid, "")));
                 }
                 String copyVal = !id.isEmpty() ? id : (!uid.isEmpty() ? uid : extLabel);
                 if (!copyVal.isEmpty()) {
                     sheet.add(ActionSheet.Item.of("copy", a.getString(R.string.cm_copy_id),
-                            R.drawable.ic_web_copy, 2, () -> {
-                                ActionSheet.copyToClipboard(a, "Agent", copyVal);
-                                a.toast(a.getString(R.string.cm_copied, copyVal));
-                            }));
+                            R.drawable.ic_web_copy, 2,
+                            ActionSheet.copyAction(a, "Agent", copyVal, a.getString(R.string.cm_copied, copyVal))));
                 }
                 sheet.show();
             });
@@ -504,24 +502,22 @@ final class HomeOverviewPanels {
                     box,
                     hostLabel,
                     Labels.of(a, hostState) + " · " + hostKind(h.optString("kind")),
-                    () -> link("#/execute/resources"));
+                    WorkspaceMenu.openRun(a, "#/execute/resources"));
             ActionSheet.bindLongPress(line, () -> {
                 ActionSheet.Builder sheet = ActionSheet.with(a)
                         .pill(Labels.of(a, hostState), Ui.statusColor(a, hostState), Ui.statusSoft(a, hostState), false)
                         .title(hostLabel)
                         .subtitle(hostKind(h.optString("kind")));
                 sheet.add(ActionSheet.Item.of("resources", a.getString(R.string.cm_open_resources),
-                        R.drawable.ic_web_overview, 1, () -> link("#/execute/resources")));
+                        R.drawable.ic_web_overview, 1, WorkspaceMenu.openRun(a, "#/execute/resources")));
                 if (hasGpu) {
                     sheet.add(ActionSheet.Item.of("gpu", a.getString(R.string.cm_open_gpu),
-                            R.drawable.ic_nav_gpu, 1, () -> link(WebRoutes.GPU)));
+                            R.drawable.ic_nav_gpu, 1, WorkspaceMenu.openRun(a, WebRoutes.GPU)));
                 }
                 if (!hostId.isEmpty()) {
                     sheet.add(ActionSheet.Item.of("copy_host", a.getString(R.string.cm_copy_host_id),
-                            R.drawable.ic_web_copy, 2, () -> {
-                                ActionSheet.copyToClipboard(a, "Host", hostId);
-                                a.toast(a.getString(R.string.cm_copied, hostId));
-                            }));
+                            R.drawable.ic_web_copy, 2,
+                            ActionSheet.copyAction(a, "Host", hostId, a.getString(R.string.cm_copied, hostId))));
                 }
                 sheet.show();
             });
@@ -531,7 +527,7 @@ final class HomeOverviewPanels {
                     box,
                     a.getString(R.string.hp_no_hosts),
                     a.getString(R.string.hp_open_setup),
-                    () -> link("#/settings/setupResources"));
+                    WorkspaceMenu.openRun(a, "#/settings/setupResources"));
         JSONObject gpu = support.optJSONObject("gpu");
         if (gpu == null) return;
         if (!gpu.optBoolean("configured") || gpu.optInt("servers") == 0) {
@@ -541,6 +537,6 @@ final class HomeOverviewPanels {
         JSONObject jobs = gpu.optJSONObject("jobs");
         int running = jobs == null ? 0 : jobs.optInt("running") + jobs.optInt("starting"),
                 queued = jobs == null ? 0 : jobs.optInt("queued") + jobs.optInt("pending");
-        row(box, "GPU", a.getString(R.string.hp_jobs, running, queued), () -> link(WebRoutes.GPU));
+        row(box, "GPU", a.getString(R.string.hp_jobs, running, queued), WorkspaceMenu.openRun(a, WebRoutes.GPU));
     }
 }

@@ -216,9 +216,10 @@ public class MainActivity extends AppCompatActivity {
         applySystemBarColors(Ui.isDark(this) ? 0xFF0B101B : 0xFFF0F5FC);
         splashDismissed = false;
         splashOverlay = NodeSeaBackdropView.createSplashOverlay(this);
-        splashOverlay.root.setOnClickListener(v -> finishSplash(true));
+        MainOp skipSplash = new MainOp(this, 0, true, null, null, null);
+        splashOverlay.root.setOnClickListener(skipSplash);
         setContentView(splashOverlay.root);
-        splashTimeout = () -> finishSplash(true);
+        splashTimeout = skipSplash;
         splashHandler.postDelayed(splashTimeout, SPLASH_DURATION_MS);
     }
 
@@ -349,13 +350,13 @@ public class MainActivity extends AppCompatActivity {
 
         TextView scan = pillButton(getString(R.string.sign_in_scan),
                 Ui.primaryBtn(this), Color.WHITE, 14.5f, true, 44);
-        Ui.clickable(scan, v -> launchScanner());
+        Ui.clickable(scan, new MainOp(this, 1, false, null, null, null));
         dock.addView(scan, Ui.lp(Ui.MATCH, Ui.dp(this, 44)));
 
         TextView account = pillButton(getString(R.string.sign_in_account),
                 ZhihuReviewCardView.zhihuBlueSoft(this), ZhihuReviewCardView.zhihuBlue(this),
                 14f, false, 42);
-        Ui.clickable(account, v -> showSignIn(null, null));
+        Ui.clickable(account, new MainOp(this, 2, false, null, null, null));
         dock.addView(account, Ui.margins(this, Ui.MATCH, Ui.dp(this, 42), 0, 8, 0, 0));
 
         relinkBox = Ui.column(this);
@@ -372,9 +373,10 @@ public class MainActivity extends AppCompatActivity {
         if (withSplash) {
             splashDismissed = false;
             splashOverlay = NodeSeaBackdropView.createSplashOverlay(this);
-            splashOverlay.root.setOnClickListener(v -> finishSplash(false));
+            MainOp skipSplash = new MainOp(this, 0, false, null, null, null);
+            splashOverlay.root.setOnClickListener(skipSplash);
             rootFrame.addView(splashOverlay.root, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-            splashTimeout = () -> finishSplash(false);
+            splashTimeout = skipSplash;
             splashHandler.postDelayed(splashTimeout, SPLASH_DURATION_MS);
         }
 
@@ -440,7 +442,7 @@ public class MainActivity extends AppCompatActivity {
             TextView relink = pillButton(getString(R.string.relink),
                     ZhihuReviewCardView.zhihuPillBg(this), ZhihuReviewCardView.zhihuTitle(this),
                     13.5f, false, 40);
-            Ui.clickable(relink, v -> tunnel.showRelink(null, null, null));
+            Ui.clickable(relink, new MainOp(this, 3, false, null, null, null));
             relinkBox.addView(relink, Ui.margins(this, Ui.MATCH, Ui.dp(this, 40), 0, 8, 0, 0));
             return;
         }
@@ -479,7 +481,7 @@ public class MainActivity extends AppCompatActivity {
         more.setBackground(Ui.rounded(Color.TRANSPARENT, 0, this, 999));
         more.setContentDescription(getString(R.string.server_options));
         more.setTooltipText(getString(R.string.server_options));
-        Ui.clickable(more, v -> options(entry, session));
+        Ui.clickable(more, new MainOp(this, 4, false, entry, session, null));
         top.addView(more, Ui.margins(this, Ui.dp(this, 32), Ui.dp(this, 32), 6, 0, 0, 0));
         card.addView(top, Ui.lp(Ui.MATCH, Ui.WRAP));
 
@@ -539,7 +541,7 @@ public class MainActivity extends AppCompatActivity {
                 TextView prompt = Ui.label(this, getString(R.string.relink_prompt) + "  ›", 13.5f,
                         ZhihuReviewCardView.zhihuBlue(this), true);
                 prompt.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 2));
-                Ui.clickable(prompt, v -> tunnel.showRelink(entry.getUrl(), null, null));
+                Ui.clickable(prompt, new MainOp(this, 3, false, null, null, entry.getUrl()));
                 card.addView(prompt);
                 TextView note = Ui.label(this, getString(R.string.relink_network_note), 11.5f,
                         ZhihuReviewCardView.zhihuMuted(this), false);
@@ -551,7 +553,7 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout buttons = Ui.row(this);
         TextView open = pillButton(getString(session != null ? R.string.open : R.string.sign_in),
                 Ui.primaryBtn(this), Color.WHITE, 13.5f, true, 38);
-        Ui.clickable(open, v -> openEntry(entry, session));
+        Ui.clickable(open, new MainOp(this, 5, false, entry, session, null));
         buttons.addView(open, Ui.lp(0, Ui.dp(this, 38), 1f));
         if (session != null) {
             boolean busyHere = refreshing.contains(entry.getUrl());
@@ -561,14 +563,14 @@ public class MainActivity extends AppCompatActivity {
                     13.5f, false, 38);
             refresh.setEnabled(!busyHere);
             if (!busyHere) {
-                Ui.clickable(refresh, v -> refresh(entry, true));
+                Ui.clickable(refresh, new MainOp(this, 6, true, entry, null, null));
             }
             LinearLayout.LayoutParams lp = Ui.lp(0, Ui.dp(this, 38), 1f);
             lp.leftMargin = Ui.dp(this, 8);
             buttons.addView(refresh, lp);
         }
         card.addView(buttons, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 11, 0, 0));
-        Ui.clickable(card, v -> openEntry(entry, session));
+        Ui.clickable(card, new MainOp(this, 5, false, entry, session, null));
         return card;
     }
 
@@ -608,7 +610,7 @@ public class MainActivity extends AppCompatActivity {
             sheet.add(item);
         }
         sheet.add(ActionSheet.Item.of("add_pwd", getString(R.string.account_switcher_add_password),
-                R.drawable.ic_web_plus, 2, () -> showSignIn(entry.getUrl(), null)));
+                R.drawable.ic_web_plus, 2, new MainOp(this, 2, false, null, null, entry.getUrl())));
         sheet.show();
     }
 
@@ -666,30 +668,32 @@ public class MainActivity extends AppCompatActivity {
         return session.user.isEmpty() ? "—" : session.user;
     }
 
+        private static final class MainOp implements Runnable, View.OnClickListener {
+        private final MainActivity a; private final int op; private final boolean flag; private final ServerEntry entry; private final AccountSession session; private final String url;
+        MainOp(MainActivity a, int op, boolean flag, ServerEntry e, AccountSession s, String u) { this.a = a; this.op = op; this.flag = flag; entry = e; session = s; url = u; }
+        @Override public void run() { switch (op) {
+            case 0: a.finishSplash(flag); break; case 1: a.launchScanner(); break; case 2: a.showSignIn(url, null); break;
+            case 3: a.tunnel.showRelink(url, null, null); break; case 4: a.options(entry, session); break; case 5: a.openEntry(entry, session); break;
+            case 6: a.refresh(entry, flag); break; case 7: a.signOut(session); break; case 8: a.confirmDelete(entry, session); break; } }
+        @Override public void onClick(View v) { run(); } }
     private void options(ServerEntry entry, AccountSession session) {
         String title = entry.getName().isEmpty() ? ServerUrl.displayHost(entry.getUrl()) : entry.getName();
         ActionSheet.Builder sheet = ActionSheet.with(this)
                 .title(title)
                 .subtitle(entry.getUrl());
         if (session != null) {
-            sheet.add(ActionSheet.Item.of("open", getString(R.string.open),
-                    R.drawable.ic_web_external, 0, () -> openEntry(entry, session)));
-            sheet.add(ActionSheet.Item.of("refresh", getString(R.string.refresh),
-                    R.drawable.ic_web_refresh, 0, () -> refresh(entry, true)));
+            sheet.add(ActionSheet.Item.of("open", getString(R.string.open), R.drawable.ic_web_external, 0, new MainOp(this, 5, false, entry, session, null)));
+            sheet.add(ActionSheet.Item.of("refresh", getString(R.string.refresh), R.drawable.ic_web_refresh, 0, new MainOp(this, 6, true, entry, null, null)));
         } else {
-            sheet.add(ActionSheet.Item.of("sign_in", getString(R.string.sign_in_account),
-                    R.drawable.ic_web_user, 0, () -> showSignIn(entry.getUrl(), null)));
+            sheet.add(ActionSheet.Item.of("sign_in", getString(R.string.sign_in_account), R.drawable.ic_web_user, 0, new MainOp(this, 2, false, null, null, entry.getUrl())));
         }
         if (entry.isTunnel()) {
-            sheet.add(ActionSheet.Item.of("relink", getString(R.string.relink),
-                    R.drawable.ic_web_route, 0, () -> tunnel.showRelink(entry.getUrl(), null, null)));
+            sheet.add(ActionSheet.Item.of("relink", getString(R.string.relink), R.drawable.ic_web_route, 0, new MainOp(this, 3, false, null, null, entry.getUrl())));
         }
         if (session != null) {
-            sheet.add(ActionSheet.Item.of("sign_out", getString(R.string.sign_out),
-                    R.drawable.ic_web_back, 1, () -> signOut(session)));
+            sheet.add(ActionSheet.Item.of("sign_out", getString(R.string.sign_out), R.drawable.ic_web_back, 1, new MainOp(this, 7, false, null, session, null)));
         }
-        sheet.add(ActionSheet.Item.danger("delete", getString(R.string.delete),
-                R.drawable.ic_web_trash, 1, () -> confirmDelete(entry, session)));
+        sheet.add(ActionSheet.Item.danger("delete", getString(R.string.delete), R.drawable.ic_web_trash, 1, new MainOp(this, 8, false, entry, session, null)));
         sheet.show();
     }
 

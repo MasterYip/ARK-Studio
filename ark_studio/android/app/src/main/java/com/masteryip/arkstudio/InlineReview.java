@@ -62,14 +62,14 @@ final class InlineReview {
             else Async.run(a, Async.get(api, "/api/units/"+ArkClient.enc(uid)), data -> {
                 JSONObject unit = data.optJSONObject("unit");
                 if (unit != null) addOptions(choicesHost, ReviewUi.str(unit,"body"));
-            }, error -> { /* A typed decision is still available. */ });
+            }, Async.ignoreErr());
         }
         ReviewUi.Action primary = action(R.drawable.ic_pulse_check,
                 decision ? R.string.needs_decide : R.string.needs_accept, true,
                 () -> submit(decision ? "decided" : "accepted", "done"));
         if (!decision) action(R.drawable.ic_web_undo, R.string.needs_send_back, false, () -> submit("sent_back","active"));
         action(R.drawable.ic_web_message, R.string.needs_comment, false, () -> submit("comment",null));
-        action(R.drawable.ic_web_external, R.string.needs_open, false, () -> ReviewUi.openUnit(a,uid,item.optString("type")));
+        action(R.drawable.ic_web_external, R.string.needs_open, false, ReviewUi.openUnitRun(a,uid,item.optString("type")));
         parent.addView(ReviewUi.actionBar(a, actions));
         note.setOnKeyListener((v,key,event) -> {
             if (key != KeyEvent.KEYCODE_ENTER || !(event.isCtrlPressed() || event.isMetaPressed())) return false;

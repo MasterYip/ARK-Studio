@@ -26,8 +26,7 @@ import { libraryEntries, effectivePins, entryTitle } from "../prompt-library-mod
 import { sessionStartText, promptLang } from "../starter-prompts.js";
 import { assigneeChip } from "../assignee.js";
 import { supportDeck } from "../support-panel.js";
-import { messageBoard } from "../board-ui.js";
-import { appendFolded } from "../show-more.js";
+import { messageBoard } from "../board-ui.js"; import { appendFolded } from "../show-more.js"; import { autoResearchLaunchAction } from "../auto-research-ui.js";
 import { homeIsBoard } from "../home-flags.js";
 import { newRequestId } from "../single-flight.js";
 import { lineLabel } from "../needs-model.js";
@@ -1157,9 +1156,9 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
     body,
     wide: true, raised: Boolean(history),
     actions: [
-      ...(history ? [{ label: t("ctx.copy_context"), ghost: true, close: false, onClick: history.copy }, { spacer: true }] : []),
-      { label: t("action.cancel"), ghost: true },
-      launchAction,
+      ...(history ? [{ label: t("ctx.copy_context"), ghost: true, close: false, onClick: history.copy }, { spacer: true }]
+        : [autoResearchLaunchAction(ctx, () => chosenTaskUnit() || (chosenTask() ? { uid: chosenTask(), type: "task" } : null)), { spacer: true }]),
+      { label: t("action.cancel"), ghost: true }, launchAction,
     ],
   });
   if (block && launchAction._btn) launchAction._btn.title = block.message;

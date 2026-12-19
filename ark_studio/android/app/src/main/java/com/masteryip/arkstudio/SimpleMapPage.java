@@ -28,6 +28,8 @@ import android.widget.TextView;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.MapScopeFoldState;
+import com.masteryip.arkstudio.model.TopicLocalGraph;
+import com.masteryip.arkstudio.model.feed.FeedMapTarget;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.GraphLoadingView;
@@ -57,26 +59,30 @@ import java.util.concurrent.Future;
  * directly inside {@link ShellActivity} with a full-bleed read-only interactive graph viewport.
  */
 final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.Listener, View.OnClickListener {
+    private final Runnable reloadRun = new Runnable() { @Override public void run() { load(true); } };
     private static final GraphModel.Mode[] MODES = {
             GraphModel.Mode.FORCE,
             GraphModel.Mode.MIND,
             GraphModel.Mode.NODE,
             GraphModel.Mode.TIME_NODE,
-            GraphModel.Mode.GANTT
+            GraphModel.Mode.GANTT,
+            GraphModel.Mode.ROADMAP
     };
     private static final int[] MODE_LABELS = {
             R.string.simple_map_mode_force,
             R.string.simple_map_mode_mind,
             R.string.simple_map_mode_node,
             R.string.simple_map_mode_timeline,
-            R.string.simple_map_mode_gantt
+            R.string.simple_map_mode_gantt,
+            R.string.simple_map_mode_roadmap
     };
     private static final int[] MODE_ICONS = {
             R.drawable.ic_web_map,
             R.drawable.ic_web_branch,
             R.drawable.ic_web_layers,
             R.drawable.ic_pulse_clock,
-            R.drawable.ic_web_activity
+            R.drawable.ic_web_activity,
+            R.drawable.ic_web_route
     };
 
     private static final class LoadResult {
@@ -119,8 +125,10 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
     private final FrameLayout graphStage;
     private final GraphCanvas ganttCanvas;
     private final LinearLayout zoomBar;
+    private final RoadmapPanel.ViewBar viewBar;
 
     private ForceSurface force;
+    private RoadmapPanel roadmapPanel;
     private boolean forceInitPosted;
     private GraphLoadingView loadingView;
     private View overlayView;
@@ -128,6 +136,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
     private GraphModel graph;
     private GraphModel.Scene scene;
     private GraphModel.Mode mode = GraphModel.Mode.FORCE;
+    private GraphModel.Mode lastGraphMode = GraphModel.Mode.FORCE;
     private String activeTopicRef = "";
     private String activeLine = "";
     private String selected = "";
@@ -151,6 +160,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
     private boolean filtersPanelOpen;
     private String forceCamera;
     private String pendingLocate;
+    private List<String> locateCandidates;
     private boolean forcePainted;
 
     private int fetchGeneration;
@@ -254,6 +264,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         header.addView(moreWrap, Ui.lp(Ui.dp(a, 34), Ui.dp(a, 34)));
 
         rootView.addView(header, Ui.lp(Ui.MATCH, Ui.WRAP));
+        viewBar = new RoadmapPanel.ViewBar(a, this);
+        rootView.addView(viewBar.root, Ui.lp(Ui.MATCH, Ui.WRAP));
         rootView.addView(Ui.divider(a));
 
         // 2. Live full-bleed interactive graph stage (zero ScrollView/SwipeRefresh conflict)
@@ -268,12 +280,9 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         zoomBar = Ui.row(a);
         zoomBar.setBackground(Ui.rounded(Ui.cardColor(a), Ui.border(a), a, 12));
         zoomBar.setElevation(Ui.dp(a, 2));
-        TextView minus = zoomAction("−", a.getString(R.string.graph_zoom_out), () -> ganttCanvas.zoom(1f / 1.45f));
-        TextView plus = zoomAction("+", a.getString(R.string.graph_zoom_in), () -> ganttCanvas.zoom(1.45f));
-        TextView fit = zoomAction(a.getString(R.string.graph_fit), a.getString(R.string.graph_fit), ganttCanvas::fit);
-        zoomBar.addView(minus);
-        zoomBar.addView(plus);
-        zoomBar.addView(fit);
+        zoomBar.addView(zoomAction("−", a.getString(R.string.graph_zoom_out), "zoom_out"));
+        zoomBar.addView(zoomAction("+", a.getString(R.string.graph_zoom_in), "zoom_in"));
+        zoomBar.addView(zoomAction(a.getString(R.string.graph_fit), a.getString(R.string.graph_fit), "zoom_fit"));
         zoomBar.setVisibility(View.GONE);
         FrameLayout.LayoutParams zoomLp = new FrameLayout.LayoutParams(
                 Ui.WRAP, Ui.WRAP, Gravity.BOTTOM | Gravity.END);
@@ -334,6 +343,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         activeLine = safe(state.getString("map_line"));
         selected = safe(state.getString("map_selected"));
         forceCamera = state.getString("map_camera", null);
+        MapScopeRequest.take(a); // the saved scope already reflects it
         renderControlRow();
     }
 
@@ -342,7 +352,14 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
     @Override
     void show() {
         pageVisible = true;
+        applyScopeRequest(MapScopeRequest.take(a));
         syncFilterDot();
+        if (mode == GraphModel.Mode.ROADMAP) {
+            updateSurfaces();
+            ensureRoadmapPanel().load(seenMutationVersion != SimpleFeedDetailActivity.mutationVersion);
+            seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
+            return;
+        }
         if (!loaded && activeTopicRef.isEmpty() && graph == null) {
             hydrateFromWarmCache(false);
         }
@@ -394,6 +411,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         filtersPanelOpen = false;
         forceCamera = null;
         pendingLocate = null;
+        locateCandidates = null;
         forcePainted = false;
         forceInitPosted = false;
         seenMutationVersion = -1L;
@@ -416,6 +434,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             force.resetEnvironment();
             force.refreshAppearance(a);
         }
+        if (roadmapPanel != null) roadmapPanel.reset();
         clearOverlay();
         hideLoadingView();
         syncFilterDot();
@@ -450,6 +469,11 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
 
     @Override
     void load(boolean user) {
+        if (mode == GraphModel.Mode.ROADMAP) {
+            updateSurfaces();
+            ensureRoadmapPanel().load(user);
+            return;
+        }
         loadData(user, user || !metaLoaded);
     }
 
@@ -575,12 +599,11 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         }
         final String existingPrefix = linePrefix;
         final JSONObject prevRawGraph = graphCache.get(topicRef);
+        final JSONObject cachedSnapshot = graphCache.get("");
 
         Async.run(a, () -> {
-            Future<JSONObject> graphFut = SimpleFeedCache.submit(() -> {
-                String path = graphPath(topicRef);
-                return forceRefresh ? api.getFresh(path) : api.get(path);
-            });
+            Future<JSONObject> graphFut = SimpleFeedCache.submit(
+                    () -> fetchGraph(api, topicRef, forceRefresh, cachedSnapshot));
             Future<JSONObject> topicsFut = needMeta
                     ? SimpleFeedCache.submit(() -> optionalGet(api, "/api/topics", forceRefresh))
                     : null;
@@ -672,7 +695,17 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             a.toastError(error);
             return;
         }
-        showOverlay(ShellActivity.stateView(a, error, () -> load(true)));
+        showOverlay(ShellActivity.stateView(a, error, reloadRun));
+    }
+
+    /** A topic map is its members plus its part_of descendants, read from the project snapshot. */
+    private static JSONObject fetchGraph(ArkClient api, String topicRef, boolean fresh, JSONObject snapshot)
+            throws ApiException {
+        String path = graphPath(topicRef);
+        JSONObject direct = fresh ? api.getFresh(path) : api.get(path);
+        if (topicRef.isEmpty()) return direct;
+        JSONObject full = snapshot != null ? snapshot : optionalGet(api, graphPath(""), fresh);
+        return TopicLocalGraph.build(topicRef, direct, full);
     }
 
     private static JSONObject optionalGet(ArkClient api, String path, boolean fresh) throws ApiException {
@@ -717,7 +750,15 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
     // --------------------------------------------------- Surfaces & Rendering
 
     private boolean usesSharedGraph() {
-        return mode != GraphModel.Mode.GANTT;
+        return mode != GraphModel.Mode.GANTT && mode != GraphModel.Mode.ROADMAP;
+    }
+
+    private RoadmapPanel ensureRoadmapPanel() {
+        if (roadmapPanel == null) {
+            roadmapPanel = new RoadmapPanel(a, new MapOp(this, 10, null, null, null));
+            graphStage.addView(roadmapPanel, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        }
+        return roadmapPanel;
     }
 
     private void attachForceSurface() {
@@ -727,6 +768,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
     }
 
     private void updateSurfaces() {
+        boolean isRoadmap = mode == GraphModel.Mode.ROADMAP;
+        boolean isGantt = mode == GraphModel.Mode.GANTT;
         boolean shared = usesSharedGraph();
         if (shared && force == null && !forceInitPosted) {
             forceInitPosted = true;
@@ -749,8 +792,15 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             });
         }
         if (force != null) { force.setVisibility(shared ? View.VISIBLE : View.GONE); force.setHostActive(pageVisible && shared); }
-        ganttCanvas.setVisibility(shared ? View.GONE : View.VISIBLE);
-        zoomBar.setVisibility(shared ? View.GONE : View.VISIBLE);
+        ganttCanvas.setVisibility(isGantt ? View.VISIBLE : View.GONE);
+        zoomBar.setVisibility(isGantt ? View.VISIBLE : View.GONE);
+        if (isRoadmap) {
+            hideLoadingView();
+            clearOverlay();
+            ensureRoadmapPanel().setVisibility(View.VISIBLE);
+        } else if (roadmapPanel != null) {
+            roadmapPanel.setVisibility(View.GONE);
+        }
         updateFilterBadge();
     }
 
@@ -779,6 +829,14 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             if (gen != layoutGeneration) return;
             GraphModel effective = (GraphModel) out[0];
             scene = (GraphModel.Scene) out[1];
+            if (locateCandidates != null) {
+                String hit = FeedMapTarget.firstIn(locateCandidates, effective.nodes.keySet());
+                if (!hit.isEmpty()) {
+                    selected = pendingLocate = hit;
+                    Log.i("ARK_MAP", "locate " + hit + " in " + effective.nodes.size() + " nodes");
+                }
+                if (!hit.isEmpty() || loaded) locateCandidates = null;
+            }
             if (shared) {
                 String scopeKey = a.session.serverUrl + "/" + a.session.user + "/" + a.session.projectId
                         + "/simple-map/" + activeTopicRef + "|" + activeLine;
@@ -791,7 +849,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                     if (!fit && activeTopicRef.isEmpty() && activeLine.isEmpty() && forceCamera != null) {
                         payload.put("camera", new JSONObject(forceCamera));
                     }
-                    if (pendingLocate != null && !pendingLocate.isEmpty()) {
+                    // Without a surface yet the locate waits for the render after it attaches.
+                    if (force != null && pendingLocate != null && !pendingLocate.isEmpty()) {
                         payload.put("locate", pendingLocate);
                         pendingLocate = null;
                     }
@@ -815,7 +874,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             }
         }, err -> {
             if (gen == layoutGeneration) {
-                showOverlay(ShellActivity.stateView(a, err, () -> renderGraph(fit)));
+                showOverlay(ShellActivity.stateView(a, err, new MapOp(this, 11, fit, null, null)));
             }
         });
     }
@@ -882,6 +941,10 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             }
         }
         modeChip.setText(modeLabel + " ▾");
+        viewBar.sync(mode);
+        boolean isRoadmap = mode == GraphModel.Mode.ROADMAP;
+        scopeChip.setVisibility(isRoadmap ? View.INVISIBLE : View.VISIBLE);
+        filterBtnWrap.setVisibility(isRoadmap ? View.GONE : View.VISIBLE);
 
         boolean scoped = !activeTopicRef.isEmpty() || !activeLine.isEmpty();
         String scopeLabel;
@@ -956,10 +1019,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                     if (isFull) {
                         fullRow.addView(Ui.label(a, "✓", 14f, blue, true));
                     }
-                    Ui.clickable(fullRow, v -> {
-                        sheet.dismiss();
-                        resetScopeToFullMap();
-                    });
+                    Ui.clickable(fullRow, new MapOp(SimpleMapPage.this, 5, sheet, null, null));
                     list.addView(fullRow, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
                 }
 
@@ -972,15 +1032,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                             a.getString(R.string.shell_topics) + " · " + topicRows.size(),
                             topicsFolded,
                             !activeTopicRef.isEmpty() ? a.getString(R.string.graph_all) : null,
-                            () -> {
-                                MapScopeFoldState.toggle(closed, MapScopeFoldState.SEC_TOPICS);
-                                persistClosed.run();
-                                run();
-                            },
-                            () -> {
-                                sheet.dismiss();
-                                selectTopic("");
-                            }));
+                            new MapOp(SimpleMapPage.this, 9, closed, MapScopeFoldState.SEC_TOPICS, new Runnable[]{persistClosed, this}),
+                            new MapOp(SimpleMapPage.this, 6, sheet, "", null)));
                     if (!topicsFolded) {
                         int hiddenDepth = Integer.MAX_VALUE;
                         for (ResearchModel.Row row : topicRows) {
@@ -1002,12 +1055,12 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                             String sub = (memberCount >= 0 ? a.getString(R.string.rs_members_n, memberCount) : "")
                                     + (memberCount >= 0 && !topicAgo.isEmpty() ? " · " : "") + topicAgo;
                             LinearLayout entry = buildExplorerRow(row.depth, active, row.children, folded,
-                                    () -> { MapScopeFoldState.toggle(closed, "t:" + uid); persistClosed.run(); run(); },
+                                    new MapOp(SimpleMapPage.this, 9, closed, "t:" + uid, new Runnable[]{persistClosed, this}),
                                     label, topicStatus, sub,
-                                    () -> { sheet.dismiss(); selectTopic(uid); });
+                                    new MapOp(SimpleMapPage.this, 6, sheet, uid, null));
                             TextView docChip = Ui.chip(a, a.getString(R.string.simple_map_doc_short),
                                     ZhihuReviewCardView.zhihuMuted(a), ZhihuReviewCardView.zhihuPillBg(a));
-                            Ui.clickable(docChip, v -> { sheet.dismiss(); a.startActivity(ResearchActivity.topic(a, uid)); });
+                            Ui.clickable(docChip, new MapOp(SimpleMapPage.this, 8, sheet, uid, null));
                             entry.addView(docChip, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
                             list.addView(entry, Ui.lp(Ui.MATCH, Ui.WRAP));
                             list.addView(Ui.divider(a));
@@ -1030,15 +1083,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                         a.getString(R.string.rs_lines) + (lineCount > 0 ? " · " + lineCount : ""),
                         linesFolded,
                         !activeLine.isEmpty() ? a.getString(R.string.simple_map_all_lines) : null,
-                        () -> {
-                            MapScopeFoldState.toggle(closed, MapScopeFoldState.SEC_LINES);
-                            persistClosed.run();
-                            run();
-                        },
-                        () -> {
-                            sheet.dismiss();
-                            selectLine("");
-                        }));
+                        new MapOp(SimpleMapPage.this, 9, closed, MapScopeFoldState.SEC_LINES, new Runnable[]{persistClosed, this}),
+                        new MapOp(SimpleMapPage.this, 7, sheet, "", null)));
 
                 if (!linesFolded) {
                     int shown = 0;
@@ -1064,14 +1110,14 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                             String sub = a.getString(R.string.rs_members_n, ResearchModel.lineMemberCount(row, branches))
                                     + (lastAgo.isEmpty() ? "" : " · " + lastAgo);
                             LinearLayout entry = buildExplorerRow(row.depth, active, row.children, folded,
-                                    () -> { MapScopeFoldState.toggle(closed, "l:" + rawKey); persistClosed.run(); run(); },
+                                    new MapOp(SimpleMapPage.this, 9, closed, "l:" + rawKey, new Runnable[]{persistClosed, this}),
                                     label, ResearchModel.lineStatus(row, branches), sub,
-                                    () -> { sheet.dismiss(); selectLine(lineName); });
+                                    new MapOp(SimpleMapPage.this, 7, sheet, lineName, null));
                             JSONObject linked = row.data == null ? null : row.data.optJSONObject("topic");
                             if (linked != null && !safe(linked.optString("uid")).isEmpty()) {
                                 final String linkedUid = safe(linked.optString("uid"));
                                 TextView topicBtn = Ui.chip(a, a.getString(R.string.shell_topics), blue, blueSoft);
-                                Ui.clickable(topicBtn, v -> { sheet.dismiss(); selectTopic(linkedUid); });
+                                Ui.clickable(topicBtn, new MapOp(SimpleMapPage.this, 6, sheet, linkedUid, null));
                                 entry.addView(topicBtn, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
                             }
                             list.addView(entry, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -1091,10 +1137,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                                     active ? blue : Ui.text(a), active));
                             entry.addView(lbl, Ui.lp(0, Ui.WRAP, 1f));
                             if (active) entry.addView(Ui.label(a, "✓", 14f, blue, true));
-                            Ui.clickable(entry, v -> {
-                                sheet.dismiss();
-                                selectLine(lineName);
-                            });
+                            Ui.clickable(entry, new MapOp(SimpleMapPage.this, 7, sheet, lineName, null));
                             list.addView(entry, Ui.lp(Ui.MATCH, Ui.WRAP));
                             list.addView(Ui.divider(a));
                         }
@@ -1228,7 +1271,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                     label,
                     MODE_ICONS[i],
                     0,
-                    () -> switchLayout(target));
+                    new MapOp(this, 1, target, null, null));
             if (target == mode) {
                 item = item.withBadge("✓");
             }
@@ -1242,24 +1285,19 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                 .title(a.getString(R.string.simple_map_more_actions));
         if (usesSharedGraph() && force != null && force.isThreeOpen()) {
             sheet.add(ActionSheet.Item.of("exit_3d", a.getString(R.string.simple_map_exit_3d),
-                    R.drawable.ic_web_map, 0, () -> { if (force != null) force.exitThreeD(); }));
+                    R.drawable.ic_web_map, 0, new MapOp(this, 2, null, null, null)));
         }
         sheet.add(ActionSheet.Item.of("refresh", a.getString(R.string.graph_refresh),
-                R.drawable.ic_web_refresh, 0, () -> {
-                    ArkClient.clearReadCache();
-                    load(true);
-                }));
-        if (!activeTopicRef.isEmpty()) {
-            sheet.add(ActionSheet.Item.of("topic_doc", a.getString(R.string.simple_map_open_topic_doc),
-                    R.drawable.ic_web_overview, 0,
-                    Async.start(a, ResearchActivity.topic(a, activeTopicRef))));
+                R.drawable.ic_web_refresh, 0, new MapOp(this, 3, null, null, null)));
+        if (mode != GraphModel.Mode.ROADMAP) {
+            if (!activeTopicRef.isEmpty()) {
+                sheet.add(ActionSheet.Item.of("topic_doc", a.getString(R.string.simple_map_open_topic_doc),
+                        R.drawable.ic_web_overview, 0,
+                        Async.start(a, ResearchActivity.topic(a, activeTopicRef))));
+            }
+            sheet.add(ActionSheet.Item.of("find", a.getString(R.string.graph_find),
+                    R.drawable.ic_web_search, 1, this::findNode));
         }
-        sheet.add(ActionSheet.Item.of("find", a.getString(R.string.graph_find),
-                R.drawable.ic_web_search, 1, this::findNode));
-        sheet.add(ActionSheet.Item.of("list", a.getString(R.string.graph_list),
-                R.drawable.ic_web_list, 1,
-                Async.start(a, NodeBrowserActivity.intent(a,
-                        com.masteryip.arkstudio.model.WebRoutes.MAP).putExtra("graph_list", true))));
         sheet.show();
     }
 
@@ -1317,17 +1355,44 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         renderGraph(true);
     }
 
+    /** Scope handed over by another page (see MapScopeRequest); the unit to locate is picked once the map has it. */
+    private void applyScopeRequest(MapScopeRequest req) {
+        if (req == null) return;
+        if (!req.topic.equals(activeTopicRef)) {
+            graph = null;
+            scene = null;
+        }
+        activeTopicRef = req.topic;
+        activeLine = req.line;
+        selected = "";
+        pendingLocate = null;
+        locateCandidates = req.locate;
+        if (!req.proposal.isEmpty()) {
+            mode = GraphModel.Mode.ROADMAP;
+            ensureRoadmapPanel().setPreferredProposal(req.proposal);
+        }
+        renderControlRow();
+        if (loaded && mode != GraphModel.Mode.ROADMAP) loadData(false, false);
+    }
+
     private void switchLayout(GraphModel.Mode target) {
         if (mode == target) return;
         boolean wasShared = usesSharedGraph();
         mode = target;
+        if (usesSharedGraph()) lastGraphMode = target;
         renderControlRow();
-        if (wasShared && target != GraphModel.Mode.GANTT) {
+        if (target == GraphModel.Mode.ROADMAP) {
+            updateSurfaces();
+            ensureRoadmapPanel().load(false);
+            return;
+        }
+        if (wasShared && usesSharedGraph()) {
             if (force != null) force.setLayoutMode(GraphModel.webLayout(target));
             return;
         }
-        renderGraph(true);
-        if (!wasShared && target != GraphModel.Mode.GANTT && force != null) {
+        if (graph == null && !loadingInFlight) loadData(false, !metaLoaded);
+        else renderGraph(true);
+        if (!wasShared && usesSharedGraph() && force != null) {
             force.setLayoutMode(GraphModel.webLayout(target));
         }
     }
@@ -1424,13 +1489,18 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             }
             case "layout": {
                 GraphModel.Mode choice = GraphModel.fromWebLayout(event.optString("layout"));
-                if (choice != null && choice != mode) {
-                    // Web control already updated live layout; only sync pills.
+                if (choice == GraphModel.Mode.ROADMAP) {
+                    switchLayout(choice);
+                } else if (choice != null && choice != mode) {
                     mode = choice;
+                    lastGraphMode = choice;
                     renderControlRow();
                 }
                 return;
             }
+            case "roadmap":
+                switchLayout(GraphModel.Mode.ROADMAP);
+                return;
             case "gantt":
                 switchLayout(GraphModel.Mode.GANTT);
                 return;
@@ -1447,10 +1517,10 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                 TaskBoardActions.graphChecks(a);
                 return;
             case "newClaim":
-                WorkspaceForms.create(a, "claim", () -> load(true));
+                WorkspaceForms.create(a, "claim", reloadRun);
                 return;
             case "create":
-                WorkspaceForms.create(a, "note", () -> load(true));
+                WorkspaceForms.create(a, "note", reloadRun);
                 return;
             case "edit":
                 if (uid.matches("[A-Za-z]+-[0-9]+") && !a.session.isReadOnly()) {
@@ -1468,9 +1538,9 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                     ActionSheet.with(a)
                             .title(Labels.of(a, event.optString("relation")))
                             .add(ActionSheet.Item.of("src", node.uid + " · " + node.title,
-                                    R.drawable.ic_pulse_node, 0, () -> openUnit(node, "", "")))
+                                    R.drawable.ic_pulse_node, 0, new MapOp(this, 4, node, null, null)))
                             .add(ActionSheet.Item.of("dst", destination.uid + " · " + destination.title,
-                                    R.drawable.ic_pulse_node, 0, () -> openUnit(destination, "", "")))
+                                    R.drawable.ic_pulse_node, 0, new MapOp(this, 4, destination, null, null)))
                             .show();
                 }
                 return;
@@ -1501,7 +1571,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         if (node == null) return;
         List<ActionSheet.Item> extraTop = new ArrayList<>();
         extraTop.add(ActionSheet.Item.of("open", a.getString(R.string.graph_open),
-                R.drawable.ic_web_overview, 0, () -> openUnit(node, node.uid, node.type)));
+                R.drawable.ic_web_overview, 0, new MapOp(this, 4, node, null, null)));
         NodeMenu.show(a, graphStage, node.record, true, extraTop);
     }
 
@@ -1547,138 +1617,22 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             if (force != null) force.toggleFilters();
             return;
         }
-        if (graph == null) return;
-        LinearLayout form = Ui.column(a);
-        int pad = Ui.dp(a, 18);
-        form.setPadding(pad, 0, pad, 0);
-        EditText search = Ui.input(a, a.getString(R.string.graph_query), InputType.TYPE_CLASS_TEXT);
-        search.setText(query);
-        form.addView(search);
-
-        Set<String> types = new TreeSet<>(), statuses = new TreeSet<>(), relations = new TreeSet<>();
-        for (GraphModel.Node n : graph.nodes.values()) {
-            if (!n.type.isEmpty()) types.add(n.type);
-            if (!n.status.isEmpty()) statuses.add(n.status);
-        }
-        for (GraphModel.Edge e : graph.edges) {
-            if (!e.kind.isEmpty()) relations.add(e.kind);
-        }
-        List<String> ts = withAll(types);
-        List<String> ss = withAll(statuses);
-        List<String> rs = withAll(relations);
-        Spinner tSpin = spinner(form, R.string.graph_type, ts, type);
-        Spinner stSpin = spinner(form, R.string.graph_status, ss, status);
-        Spinner rSpin = spinner(form, R.string.graph_relation, rs, relation);
-
-        ScrollView wrap = new ScrollView(a);
-        wrap.addView(form);
-        new ArkDialogs.Platform(a)
-                .setTitle(R.string.graph_filter_title)
-                .setView(wrap)
-                .setNegativeButton(R.string.cancel, null)
-                .setNeutralButton(R.string.graph_reset, (d, i) -> {
-                    query = type = status = relation = "";
-                    updateFilterBadge();
-                    renderGraph(true);
-                })
-                .setPositiveButton(R.string.graph_apply, (d, i) -> {
-                    query = search.getText().toString().trim();
-                    type = ts.get(tSpin.getSelectedItemPosition());
-                    status = ss.get(stSpin.getSelectedItemPosition());
-                    relation = rs.get(rSpin.getSelectedItemPosition());
-                    updateFilterBadge();
-                    renderGraph(true);
-                })
-                .show();
-    }
-
-    private List<String> withAll(Set<String> set) {
-        List<String> out = new ArrayList<>();
-        out.add("");
-        out.addAll(set);
-        return out;
-    }
-
-    private Spinner spinner(LinearLayout form, int heading, List<String> choices, String current) {
-        form.addView(Ui.heading(a, a.getString(heading)));
-        Spinner spin = new Spinner(a);
-        List<String> labels = new ArrayList<>();
-        for (String v : choices) {
-            labels.add(v.isEmpty() ? a.getString(R.string.graph_all) : Labels.of(a, v));
-        }
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(a, android.R.layout.simple_spinner_item, labels);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spin.setAdapter(adapter);
-        spin.setSelection(Math.max(0, choices.indexOf(current)));
-        form.addView(spin);
-        return spin;
+        GraphActivity.showFilterDialog(a, graph, query, type, status, relation, (q, t, st, r, reset) -> {
+            query = q; type = t; status = st; relation = r;
+            updateFilterBadge();
+            renderGraph(true);
+        });
     }
 
     private void findNode() {
         if (scene == null) return;
-        LinearLayout form = Ui.column(a);
-        form.setPadding(Ui.dp(a, 10), Ui.dp(a, 6), Ui.dp(a, 10), Ui.dp(a, 6));
-        EditText input = Ui.input(a, a.getString(R.string.graph_query), InputType.TYPE_CLASS_TEXT);
-        input.setSingleLine(true);
-        input.setTextSize(13f);
-        input.setPadding(Ui.dp(a, 10), Ui.dp(a, 7), Ui.dp(a, 10), Ui.dp(a, 7));
-        form.addView(input, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
-        ListView list = new ListView(a);
-        Ui.styleCompactListView(a, list);
-        int maxH = Math.round(a.getResources().getDisplayMetrics().heightPixels * 0.48f);
-        form.addView(list, Ui.lp(Ui.MATCH, maxH));
-
         List<GraphModel.Node> pool = new ArrayList<>();
         for (GraphModel.Box box : scene.boxes) pool.add(box.node);
-        List<GraphModel.Node> matches = new ArrayList<>();
-        ArrayAdapter<GraphModel.Node> adapter = new ArrayAdapter<GraphModel.Node>(a, 0, matches) {
-            @Override
-            public View getView(int position, View convertView, android.view.ViewGroup parent) {
-                GraphModel.Node node = getItem(position);
-                if (node == null) return new View(a);
-                String status = node.status == null ? "" : node.status;
-                String statusLabel = status.isEmpty() ? null : Labels.of(a, status);
-                return Ui.compactPickerRow(
-                        a,
-                        node.title == null || node.title.isEmpty() ? node.uid : node.title,
-                        node.uid,
-                        statusLabel,
-                        Ui.typeColor(a, node.type),
-                        Ui.statusColor(a, status),
-                        Ui.statusSoft(a, status),
-                        false,
-                        false,
-                        true);
-            }
-        };
-        list.setAdapter(adapter);
-        Runnable refresh = () -> {
-            String q = input.getText().toString().trim().toLowerCase(Locale.ROOT);
-            matches.clear();
-            for (GraphModel.Node node : pool) {
-                if (node.searchable.contains(q)) {
-                    matches.add(node);
-                }
-            }
-            adapter.notifyDataSetChanged();
-        };
-        input.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { refresh.run(); }
-            @Override public void afterTextChanged(Editable s) {}
-        });
-        refresh.run();
-        WorkspaceSheet sheet = new WorkspaceSheet(a, R.string.graph_find);
-        sheet.body.addView(form);
-        list.setOnItemClickListener((p, v, pos, id) -> {
-            GraphModel.Node n = adapter.getItem(pos);
-            if (n == null) return;
-            sheet.dismiss();
+        GraphActivity.showFindSheet(a, R.string.graph_find, pool, null, n -> {
             selected = n.uid;
             if (usesSharedGraph() && force != null) force.locate(n.uid);
             else ganttCanvas.select(n.uid, true);
         });
-        sheet.show();
     }
 
     // --------------------------------------------------- Loading & Overlays
@@ -1687,7 +1641,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         clearOverlay();
         if (loadingView == null) {
             loadingView = new GraphLoadingView(
-                    a, a.getString(R.string.graph_loading), a.getString(R.string.graph_loading_hint)).withRetry(() -> load(true));
+                    a, a.getString(R.string.graph_loading), a.getString(R.string.graph_loading_hint)).withRetry(reloadRun);
             graphStage.addView(loadingView, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         } else {
             loadingView.setAlpha(1f);
@@ -1727,7 +1681,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         if (loadingView == null) return;
         final GraphLoadingView target = loadingView;
         loadingView = null;
-        target.dismiss(() -> graphStage.removeView(target));
+        target.dismiss(new MapOp(this, 12, target, null, null));
     }
 
     private void showEmptyOverlay() {
@@ -1757,6 +1711,12 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         else if ("filter".equals(t)) openFilters();
         else if ("more".equals(t)) showMoreMenu();
         else if ("reset".equals(t)) resetScopeToFullMap();
+        else if ("tab_graph".equals(t)) switchLayout(lastGraphMode);
+        else if ("tab_roadmap".equals(t)) switchLayout(GraphModel.Mode.ROADMAP);
+        else if ("tab_gantt".equals(t)) switchLayout(GraphModel.Mode.GANTT);
+        else if ("zoom_out".equals(t)) ganttCanvas.zoom(1f / 1.45f);
+        else if ("zoom_in".equals(t)) ganttCanvas.zoom(1.45f);
+        else if ("zoom_fit".equals(t)) ganttCanvas.fit();
     }
 
     private void showOverlay(View v) {
@@ -1782,7 +1742,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         }
     }
 
-    private TextView zoomAction(String label, String contentDesc, Runnable fn) {
+    private TextView zoomAction(String label, String contentDesc, String tag) {
         TextView btn = Ui.label(a, label, 13f, ZhihuReviewCardView.zhihuBlue(a), true);
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(Ui.dp(a, 10), 0, Ui.dp(a, 10), 0);
@@ -1790,12 +1750,34 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         btn.setMinHeight(Ui.dp(a, 40));
         btn.setSingleLine();
         btn.setContentDescription(contentDesc);
-        Ui.clickable(btn, Async.click(fn));
+        btn.setTag(tag);
+        Ui.clickable(btn, this);
         btn.setLayoutParams(Ui.lp(Ui.WRAP, Ui.dp(a, 40)));
         return btn;
     }
 
-    private static String safe(String value) {
-        return value == null ? "" : value.trim();
+    private static String safe(String value) { return value == null ? "" : value.trim(); }
+    private static final class MapOp implements Runnable, View.OnClickListener,
+            java.util.function.Consumer<com.masteryip.arkstudio.model.RoadmapModel.SourceUnit> {
+        final SimpleMapPage p; final int op; final Object a, b, c;
+        MapOp(SimpleMapPage p, int op, Object a, Object b, Object c) { this.p = p; this.op = op; this.a = a; this.b = b; this.c = c; }
+        @Override public void onClick(View v) { run(); }
+        @Override public void accept(com.masteryip.arkstudio.model.RoadmapModel.SourceUnit u) { if (u != null) p.openUnit(null, u.uid, ""); }
+        @Override @SuppressWarnings("unchecked") public void run() {
+            switch (op) {
+                case 1: p.switchLayout((GraphModel.Mode) a); break;
+                case 2: if (p.force != null) p.force.exitThreeD(); break;
+                case 3: ArkClient.clearReadCache(); p.load(true); break;
+                case 4: GraphModel.Node n = (GraphModel.Node) a; p.openUnit(n, n.uid, n.type); break;
+                case 5: ((WorkspaceSheet) a).dismiss(); p.resetScopeToFullMap(); break;
+                case 6: ((WorkspaceSheet) a).dismiss(); p.selectTopic((String) b); break;
+                case 7: ((WorkspaceSheet) a).dismiss(); p.selectLine((String) b); break;
+                case 8: ((WorkspaceSheet) a).dismiss(); p.a.startActivity(ResearchActivity.topic(p.a, (String) b)); break;
+                case 9: MapScopeFoldState.toggle((Set<String>) a, (String) b); for (Runnable r : (Runnable[]) c) r.run(); break;
+                case 11: p.renderGraph((Boolean) a); break;
+                case 12: p.graphStage.removeView((View) a); break;
+                default: break;
+            }
+        }
     }
 }

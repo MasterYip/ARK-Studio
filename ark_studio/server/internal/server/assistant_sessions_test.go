@@ -148,6 +148,7 @@ func openTestProject(t *testing.T, app *App, pid string) *project.Project {
 }
 
 func TestAssistantAgentSessionStoppedAndOwnershipGuards(t *testing.T) {
+	t.Parallel()
 	w := newJobWakeApp(t)
 	sStopped := w.startSession(t, "stop me")
 	if _, err := w.app.Sessions.StopByUser(sStopped.ID); err != nil {
@@ -244,6 +245,7 @@ func TestAssistantAgentSessionCrossUserIsolation(t *testing.T) {
 }
 
 func TestScheduleAgentPatrolSuggestAndApply(t *testing.T) {
+	t.Parallel()
 	// 1. Verify built-in agent-patrol template exists with safe default mode "suggest".
 	tpl, ok := schedules.TemplateByID("agent-patrol")
 	if !ok {
@@ -297,6 +299,7 @@ func TestScheduleAgentPatrolSuggestAndApply(t *testing.T) {
 }
 
 func TestAssistantAgentSessionSharedPolicyD0174(t *testing.T) {
+	t.Parallel()
 	// Verify D-0174 multi-user auth policy:
 	// - own session: accessible to owner at read/write/admin
 	// - teammate shared=true session: accessible ONLY to project admin
@@ -372,6 +375,7 @@ func TestAssistantAgentSessionSharedPolicyD0174(t *testing.T) {
 }
 
 func TestAssistantAgentSessionMobileCrossProjectAndDesktopLock(t *testing.T) {
+	t.Parallel()
 	app, teamID, anaID := peopleApp(t) // owner: admin on Team, admin on AnaProj (org owner)
 	pTeam := openTestProject(t, app, teamID)
 	pAna := openTestProject(t, app, anaID)
@@ -468,6 +472,7 @@ func TestAssistantAgentSessionMobileCrossProjectAndDesktopLock(t *testing.T) {
 }
 
 func TestAssistantSessionBridgeDistinguishesStandbyAndManuallyStopped(t *testing.T) {
+	t.Parallel()
 	w := newJobWakeApp(t)
 	sStandby := w.startSession(t, "standby turn")
 	sStopped := w.startSession(t, "manual stop turn")

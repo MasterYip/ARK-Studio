@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  validPrefix, suggestionRows, applyBatches, scheduleLabel, taskFromForm, formFor, runStatus, projectKeyState, enableToggle, taskBlocked,
+  validPrefix, suggestionRows, applyBatches, scheduleLabel, taskFromForm, formFor, runStatus, runSuggestionState, projectKeyState, enableToggle, taskBlocked, parseTokenLimit, MAX_SCHEDULE_TOKENS,
 } from "../../ark_studio/web/js/schedules-model.js";
 import { resolveSettingsTab, settingsTabScope } from "../../ark_studio/web/js/settings-tabs.js";
 
@@ -54,6 +54,7 @@ test("task form: defaults, validation, templates and saved tasks", () => {
   const { task, errors } = taskFromForm(fresh);
   assert.deepEqual(errors, []);
   assert.deepEqual(task.schedule, { kind: "daily", tz_offset: 60, at: "07:00" });
+  assert.equal(task.max_tokens, 0); // blank means unlimited
   const saved = formFor({ ...tpl, id: "st_1", owner: "ana", enabled: false });
   assert.equal(saved.id, "st_1");
   assert.equal(saved.tz_offset, 480);
@@ -61,6 +62,29 @@ test("task form: defaults, validation, templates and saved tasks", () => {
   assert.deepEqual(taskFromForm({ kind: "hours", every: 0 }).errors, ["name", "prompt", "every"]);
   assert.deepEqual(taskFromForm({ name: "n", prompt: "p", kind: "weekly", at: "7:00" }).errors, ["at"]);
   assert.equal(taskFromForm({ name: "n", prompt: "p", kind: "weekly", at: "08:00", weekday: 9 }).task.schedule.weekday, 6);
+});
+
+test("token limits accept compact M units, blank means unlimited, and malformed/over-cap inputs fail closed", () => {
+  assert.equal(parseTokenLimit("2M"), 2000000);
+  assert.equal(parseTokenLimit("1.5 M"), 1500000);
+  assert.equal(parseTokenLimit("500K"), 500000);
+  assert.equal(parseTokenLimit("0"), 0);
+  assert.equal(parseTokenLimit(""), 0);
+  assert.equal(MAX_SCHEDULE_TOKENS, 5_000_000);
+  const ok = taskFromForm({ name: "x", prompt: "p", at: "07:00", max_tokens: "2M" });
+  assert.deepEqual(ok.errors, []);
+  assert.equal(ok.task.max_tokens, 2000000);
+  for (const bad of ["100,000", "50k tokens", "-5000", "1e5", "abc", "2MM", "0.4"]) {
+    assert.equal(parseTokenLimit(bad), null, bad);
+    const res = taskFromForm({ name: "x", prompt: "p", at: "07:00", max_tokens: bad });
+    assert.deepEqual(res.errors, ["max_tokens"], bad);
+  }
+  assert.deepEqual(taskFromForm({ name: "x", prompt: "p", at: "07:00", max_tokens: "10M" }).errors, ["max_tokens"]);
+  assert.deepEqual(taskFromForm({ name: "x", prompt: "p", at: "07:00", max_tokens: "2M" }, { max_tokens: 400000 }).errors, ["max_tokens"]);
+  assert.deepEqual(taskFromForm({ name: "x", prompt: "p", at: "07:00", max_steps: "-1" }).errors, ["max_steps"]);
+  assert.deepEqual(taskFromForm({ name: "x", prompt: "p", at: "07:00", max_steps: "1.5" }).errors, ["max_steps"]);
+  assert.deepEqual(taskFromForm({ name: "x", prompt: "p", at: "07:00", max_writes: "-5" }).errors, ["max_writes"]);
+  assert.deepEqual(taskFromForm({ name: "x", prompt: "p", at: "07:00", max_writes: "999" }).errors, ["max_writes"]);
 });
 
 test("schedule labels and statuses", () => {
@@ -71,6 +95,11 @@ test("schedule labels and statuses", () => {
   assert.equal(runStatus({}), "never");
   assert.equal(runStatus({ last_status: "failed" }), "failed");
   assert.equal(runStatus({ last_status: "ok", running_since: "x" }), "running");
+  assert.equal(runSuggestionState({ mode: "suggest", status: "ok", can_apply_roadmap: true, proposal_summary: "建议更新路线图：2 行、4 个点", review: "F-1" }).kind, "roadmap_ready");
+  assert.equal(runSuggestionState({ mode: "suggest", status: "ok", can_apply_roadmap: true, applied_at: "2026-12-19T06:00:00Z", applied_revision: 3 }).kind, "roadmap_applied");
+  assert.equal(runSuggestionState({ mode: "suggest", status: "stopped", stopped: "steps", proposals: 0 }).kind, "empty_stopped");
+  assert.equal(runSuggestionState({ mode: "suggest", status: "ok", proposals: 0 }).kind, "empty");
+  assert.equal(runSuggestionState({ mode: "apply", status: "ok", proposals: 0 }).kind, "none");
 });
 
 test("Settings tabs for lines and scheduled tasks", () => {

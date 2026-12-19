@@ -15,7 +15,7 @@ import { openModal, confirmDialog } from "../components.js";
 import { mergeDevices, removeStaleDevices, duplicateGroups } from "../device-merge.js";
 import { gpuRegistrationNote, openSetupResources } from "../gpu-note.js";
 import { formatRemaining } from "../mobile-core.js";
-import { pwaSnapshot, pwaStatusRow, promptInstall } from "../mobile-ui.js";
+import { pwaSnapshot, pwaStatusRow } from "../mobile-ui.js";
 import { GraphView, arrowGlyph, clearSavedGraphMemory } from "../graph.js";
 import {
   ARROW_HEADS, ARROW_PLACEMENTS, ARROW_SIZE_RANGE, ARROW_SIZE_PRESETS,
@@ -78,18 +78,14 @@ import {
 } from "../settings-tabs.js";
 import { serverAssistantPanel, serverEnvironmentPanel, serverTerminalPanel } from "./server-settings.js";
 import { mountSettingsShellLayout } from "./settings-layout-model.js";
-import {
-  personalAssistantFieldState, personalAssistantKeyState, projectAssistantFieldState,
-} from "../assistant-inherit-model.js";
+import { createPersonalAssistantPanel, createProjectAssistantPanel } from "./assistant-settings-panel.js";
 import { projectModelAccountsPanel } from "../model-accounts-panel.js";
 import { personalModelAccountsPanel, personalModelAccountsApi } from "../personal-model-accounts-panel.js";
 import { notifyModelAccountsChanged } from "../model-account-manager.js";
 import { markerSettingsPanel } from "./settings-markers.js";
 import { linesPanel, schedulesPanel } from "./settings-lines.js";
 import { appearancePanel } from "../appearance-panel.js";
-import {
-  applyAppearance, deriveSemanticTokens, displayPrefs, paletteMode, paletteTokens, SEMANTIC_DEFAULTS,
-} from "../appearance.js";
+import { styleEditorPanel } from "../style-editor-panel.js";
 import { agentMessagesEnabled, setAgentMessagesEnabled } from "../agent-messages.js";
 import { getLang } from "../i18n.js";
 import { themePref } from "../profile.js";
@@ -385,6 +381,7 @@ export function renderSettings(host, ctx) {
     saveBar.hidden = !list.length;
     saveBarText.textContent = t("settings.savebar.unsaved", { names: list.map((source) => source.label).join(" · ") });
     for (const [key, button] of tabButtons) button.classList.toggle("dirty", dirtyIn(key).length > 0 || inlineDirtyIn(key).length > 0);
+    if (!hasAnyDirty()) ctx.settingsKeep?.settled();
   }
   async function saveActiveTab() {
     if (saveBarSave.disabled) return;
@@ -880,13 +877,17 @@ export function renderSettings(host, ctx) {
       h("span", { class: "v mono" }, value));
   }
 
+  // Switching the UI mode rebuilds this page: ask when something is unsaved.
+  const askSwitch = (run, onCancel) => (ctx.settingsKeep ? ctx.settingsKeep.ask(run, onCancel) : run());
   function openTunnelAdmin() {
     if (simpleMode) {
-      try {
-        localStorage.setItem("ark.settingsTab", "tunnel");
-        localStorage.setItem("ark.settingsScope", "admin");
-      } catch { /* ignore */ }
-      setUiMode("full", ctx.S.session?.user || "local");
+      askSwitch(() => {
+        try {
+          localStorage.setItem("ark.settingsTab", "tunnel");
+          localStorage.setItem("ark.settingsScope", "admin");
+        } catch { /* ignore */ }
+        setUiMode("full", ctx.S.session?.user || "local");
+      });
       return;
     }
     jump("tunnel");
@@ -1518,34 +1519,22 @@ export function renderSettings(host, ctx) {
 
   // Server facts, the pairing history and the app downloads are status, not
   // settings: they fold.  The QR controls stay visible.
-  const mobilePwaActions = h("div", { class: "assistant-api-actions" },
-    h("button", {
-      class: "btn sm ghost", type: "button",
-      onclick: async () => {
-        const ok = await promptInstall();
-        ctx.toast(t(ok ? "settings.mobile.install_prompt_shown" : "settings.mobile.install_use_menu"),
-          ok ? "ok" : "err");
-      },
-    }, icon("smartphone", "sm"), t("settings.mobile.install_web_app")),
-    h("button", {
-      class: "btn sm ghost", type: "button",
-      onclick: () => { window.open("./manifest.webmanifest", "_blank", "noopener"); },
-    }, icon("file", "sm"), t("settings.mobile.open_manifest")));
   const mobilePwaRow = pwaStatusRow();
   const mobileFolds = {
     connection: foldSection({ id: "mobile-connection", title: t("settings.fold.mobile_connection"),
       summary: t("settings.mobile.checking"),
       body: [mobileFacts, mobileConnectionNote, mobileTunnelBox] }),
     pairs: foldSection({ id: "mobile-pairs", title: t("settings.mobile.active_pairs"), body: mobilePairsHost }),
-    apps: foldSection({ id: "mobile-apps", title: t("settings.mobile.apps_title"), summary: mobilePwaRow, open: true,
-      body: [h("p", { class: "settings-lead" }, ...tNodes("settings.mobile.apps_lead", {
+    apps: foldSection({ id: "mobile-apps", title: t("settings.mobile.apps_title"),
+      summary: h("span", null, t("settings.fold.apps")), open: true,
+      body: [mobilePwaRow, h("p", { class: "settings-lead" }, ...tNodes("settings.mobile.apps_lead", {
         release: h("a", { href: RELEASE_PAGE, target: "_blank", rel: "noopener noreferrer" }, t("settings.mobile.apps_release")),
       })),
         androidAppsBox((apps) => {
           if (!apps?.native?.available) return;
-          mobileFolds.apps.setSummary([mobilePwaRow, h("span", null, t("settings.fold.apps"))]);
+          mobileFolds.apps.setSummary(h("span", null, t("settings.fold.apps")));
         }),
-        mobilePwaActions] }),
+      ] }),
   };
   const mobileStepTunnel = h("div", { class: "mobile-pair-step hidden", "data-mobile-step": "tunnel" },
     h("div", { class: "mobile-step-head" },
@@ -1858,275 +1847,16 @@ export function renderSettings(host, ctx) {
 
   // ------------------------------------------------------------ assistant API
   let globalAssistant = null;
-  const sourceNameFor = (src) => {
-    if (src === "personal") return t("settings.source_personal");
-    if (src === "project") return t("settings.source_project");
-    if (src === "global") return t("settings.source_global");
-    if (src === "default") return t("settings.source_default");
-    return t("settings.source_none");
-  };
-  const effortDisplay = (val) => (["low", "medium", "high", "max"].includes(val) ? t(`settings.api.effort_${val}`) : (val || ""));
-  const setSourceTag = (tagEl, { own, ownSource, inheritedSource }) => {
-    if (own) {
-      tagEl.textContent = sourceNameFor(ownSource);
-      tagEl.className = "inherit-source-tag is-own";
-    } else if (inheritedSource && inheritedSource !== "none") {
-      tagEl.textContent = t("settings.inherit_badge", { source: sourceNameFor(inheritedSource) });
-      tagEl.className = "inherit-source-tag";
-    } else {
-      tagEl.textContent = sourceNameFor("none");
-      tagEl.className = "inherit-source-tag";
-    }
-  };
-
-  const apiBaseInput = h("input", { class: "input", placeholder: "https://tokenhub.tencentmaas.com/v1" });
-  const apiModelInput = h("input", { class: "input", placeholder: "deepseek-v4.1-flash-1017" });
-  const apiKeyInput = h("input", {
-    class: "input", type: "password", autocomplete: "new-password",
-    placeholder: t("settings.api.key_placeholder"),
+  let globalKeyEnvs = [];
+  const personalAssistantCtrl = createPersonalAssistantPanel({
+    ctx,
+    getProjectAssistant: () => ctx.S.project?.settings?.assistant || project.settings?.assistant || null,
+    getGlobalAssistant: () => globalAssistant,
+    getEffectiveSettings: () => effectiveSettings,
   });
-  const apiEffortInheritOpt = h("option", { value: "" }, t("settings.inherit_placeholder"));
-  const apiEffort = h("select", { class: "select is-inherited" },
-    apiEffortInheritOpt,
-    // i18n-ignore: API values; labels come from settings.api.effort_*
-    ["low", "medium", "high", "max"].map((value) => h("option", { value }, t(`settings.api.effort_${value}`))));
-  const apiPermInheritOpt = h("option", { value: "" }, t("settings.inherit_placeholder"));
-  const apiPermSelect = h("select", { class: "select is-inherited", "data-assistant-permission-mode": "" },
-    apiPermInheritOpt,
-    // i18n-ignore: API values; labels come from settings.api.permission_*
-    ["read_only", "read_write", "full_access"].map((value) => h("option", { value }, t(`settings.api.permission_${value}`))));
-  const permModeDisplay = (v) => (["read_only", "read_write", "full_access"].includes(v) ? t(`settings.api.permission_${v}`) : (v || ""));
-  const apiBaseTag = h("span", { class: "inherit-source-tag" });
-  const apiModelTag = h("span", { class: "inherit-source-tag" });
-  const apiEffortTag = h("span", { class: "inherit-source-tag" });
-  const apiPermTag = h("span", { class: "inherit-source-tag" });
-  const apiKeyTag = h("span", { class: "inherit-source-tag" });
-  const apiStatus = h("span", { class: "settings-status" });
-  const apiMessage = h("div", { class: "settings-note" });
-  const apiTest = h("button", { class: "ghost-btn" }, icon("check", "sm"), t("settings.api.test"));
-  const apiClear = h("button", { class: "ghost-btn danger", hidden: true }, t("settings.api.clear_key"));
-  let apiConfig = null;
-  let apiPersonal = null;
-
-  function assistantLayerInputs() {
-    return {
-      personal: apiPersonal,
-      projectAssistant: effectiveSettings?.project_settings?.assistant || project.settings?.assistant || null,
-      globalAssistant,
-      effectiveAssistant: apiConfig || effectiveSettings?.assistant || null,
-    };
-  }
-
-  function syncPersonalAssistantInherited({ updateValues = false } = {}) {
-    const layers = assistantLayerInputs();
-    const baseSt = personalAssistantFieldState("base_url", layers);
-    const modelSt = personalAssistantFieldState("model", layers);
-    const effortSt = personalAssistantFieldState("reasoning_effort", layers);
-    const permSt = personalAssistantFieldState("permission_mode", layers);
-    const keySt = personalAssistantKeyState(layers);
-
-    if (updateValues) {
-      apiBaseInput.value = baseSt.ownValue;
-      apiModelInput.value = modelSt.ownValue;
-      apiEffort.value = effortSt.ownValue;
-      apiPermSelect.value = permSt.ownValue;
-      apiKeyInput.value = "";
-    }
-
-    apiBaseInput.placeholder = t("settings.inherit_from_value", {
-      source: sourceNameFor(baseSt.inheritedSource),
-      value: baseSt.inheritedValue,
-    });
-    apiModelInput.placeholder = t("settings.inherit_from_value", {
-      source: sourceNameFor(modelSt.inheritedSource),
-      value: modelSt.inheritedValue,
-    });
-    apiEffortInheritOpt.textContent = t("settings.inherit_from_value", {
-      source: sourceNameFor(effortSt.inheritedSource),
-      value: effortDisplay(effortSt.inheritedValue),
-    });
-    apiEffort.classList.toggle("is-inherited", !apiEffort.value);
-    apiPermInheritOpt.textContent = t("settings.inherit_from_value", {
-      source: sourceNameFor(permSt.inheritedSource),
-      value: permModeDisplay(permSt.inheritedValue),
-    });
-    apiPermSelect.classList.toggle("is-inherited", !apiPermSelect.value);
-
-    if (keySt.ownHasKey) {
-      apiKeyInput.placeholder = t("settings.api.key_personal_saved", { hint: keySt.ownHint || "••••" });
-    } else if (keySt.inheritedHasKey) {
-      apiKeyInput.placeholder = keySt.inheritedHint
-        ? t("settings.api.key_inherited", { source: sourceNameFor(keySt.inheritedSource), hint: keySt.inheritedHint })
-        : t("settings.api.key_inherited_no_hint", { source: sourceNameFor(keySt.inheritedSource) });
-    } else {
-      apiKeyInput.placeholder = t("settings.api.paste_key");
-    }
-    apiClear.hidden = !keySt.ownHasKey;
-
-    setSourceTag(apiBaseTag, { own: Boolean(apiBaseInput.value.trim()), ownSource: "personal", inheritedSource: baseSt.inheritedSource });
-    setSourceTag(apiModelTag, { own: Boolean(apiModelInput.value.trim()), ownSource: "personal", inheritedSource: modelSt.inheritedSource });
-    setSourceTag(apiEffortTag, { own: Boolean(apiEffort.value), ownSource: "personal", inheritedSource: effortSt.inheritedSource });
-    setSourceTag(apiPermTag, { own: Boolean(apiPermSelect.value), ownSource: "personal", inheritedSource: permSt.inheritedSource });
-    setSourceTag(apiKeyTag, {
-      own: keySt.ownHasKey || Boolean(apiKeyInput.value.trim()),
-      ownSource: "personal",
-      inheritedSource: keySt.inheritedHasKey ? keySt.inheritedSource : "none",
-    });
-  }
-
-  for (const el of [apiBaseInput, apiModelInput, apiKeyInput]) {
-    el.addEventListener("input", () => syncPersonalAssistantInherited({ updateValues: false }));
-  }
-  apiEffort.addEventListener("change", () => syncPersonalAssistantInherited({ updateValues: false }));
-  apiPermSelect.addEventListener("change", () => syncPersonalAssistantInherited({ updateValues: false }));
-
-  function renderApiStatus() {
-    clear(apiStatus);
-    const source = apiConfig?.sources?.api_key || apiConfig?.source || "none";
-    apiStatus.append(h("span", { class: `pill ${apiConfig?.configured ? "ok" : "warn"}` },
-      h("i", { class: `status-dot ${apiConfig?.configured ? "" : "idle"}`.trim() }),
-      t(apiConfig?.configured ? "settings.api.key_configured" : "settings.api.no_key")));
-    apiStatus.append(h("span", { class: "pill" },
-      `${t("settings.inherited")}: ${t("settings.source_" +
-        (["personal", "project", "global"].includes(source) ? source : "none"))}`));
-    clear(apiMessage);
-    // The saved key hint already shows in the key field's placeholder.
-    if (apiConfig?.personal_config_required) {
-      apiMessage.append(icon("alert", "sm"), h("div", null,
-        h("b", null, t("common.sentence_lead", { text: t("settings.personal_config_required") })),
-        t("settings.personal_config_required_hint")));
-    }
-  }
-
-  async function loadAssistantConfig({ preserveDirty = false } = {}) {
-    try {
-      const data = await api.assistantConfig();
-      apiConfig = data.config;
-      apiPersonal = data.personal || null;
-      const keepDraft = preserveDirty && Boolean(saveSources.get("assistant")?.dirty);
-      syncPersonalAssistantInherited({ updateValues: !keepDraft });
-      renderApiStatus();
-      if (apiConfig && !apiConfig.configured && apiKeyInput.isConnected) {
-        const wanted = (() => { try { return localStorage.getItem("ark.settingsTab") || ""; } catch { return ""; } })();
-        if (wanted === "assistant") setTimeout(() => { if (apiKeyInput.isConnected) apiKeyInput.focus(); }, 60);
-      }
-    } catch (err) {
-      apiConfig = { configured: false, path: "", has_key: false };
-      apiPersonal = null;
-      syncPersonalAssistantInherited({ updateValues: !preserveDirty });
-      renderApiStatus();
-      apiStatus.append(h("span", { class: "pill warn" }, err.message));
-    }
-  }
-
-  async function saveAssistantConfig() {
-    apiTest.disabled = true;
-    try {
-      const body = {
-        base_url: apiBaseInput.value.trim(),
-        model: apiModelInput.value.trim(),
-        reasoning_effort: apiEffort.value,
-        permission_mode: apiPermSelect.value,
-      };
-      if (apiKeyInput.value.trim()) body.api_key = apiKeyInput.value.trim();
-      const data = await api.saveAssistantConfig(body);
-      apiConfig = data.config;
-      apiPersonal = data.personal || null;
-      syncPersonalAssistantInherited({ updateValues: true });
-      renderApiStatus();
-      if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ark:assistant-config-saved"));
-      ctx.toast(t("settings.api.saved"), "ok");
-      return true;
-    } catch (err) {
-      ctx.toast(err.message, "err");
-      return false;
-    } finally {
-      apiTest.disabled = false;
-    }
-  }
-
-  apiTest.addEventListener("click", async () => {
-    // Dry-run test with current form draft values without mutating saved config (F-02 / F-06).
-    const body = {
-      base_url: apiBaseInput.value.trim(),
-      model: apiModelInput.value.trim(),
-      reasoning_effort: apiEffort.value,
-    };
-    if (apiKeyInput.value.trim()) body.api_key = apiKeyInput.value.trim();
-    apiTest.disabled = true;
-    try {
-      const data = await api.testAssistantConfig(body);
-      ctx.toast(`API OK · ${data.model} · ${data.latency_ms} ms`, "ok"); // i18n-ignore: status line
-    } catch (err) {
-      ctx.toast(t("settings.api.test_failed", { error: err.message }), "err");
-    } finally {
-      apiTest.disabled = false;
-    }
-  });
-  apiClear.addEventListener("click", async () => {
-    if (!(await confirmDialog(t("settings.api.confirm_clear"),
-      { title: t("settings.api.clear_key"), confirmLabel: t("settings.api.clear_key"), danger: true }))) return;
-    try {
-      const data = await api.saveAssistantConfig({ clear_key: true });
-      apiConfig = data.config;
-      apiPersonal = data.personal || null;
-      syncPersonalAssistantInherited({ updateValues: true });
-      renderApiStatus();
-      if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ark:assistant-config-saved"));
-      ctx.toast(t("settings.api.key_cleared"), "ok");
-    } catch (err) { ctx.toast(err.message, "err"); }
-  });
-
-  const labeledField = (labelText, tagEl, controlEl, full = false) => h("div", { class: `field${full ? " full" : ""}` },
-    h("div", { class: "field-label-row" }, h("label", null, labelText), tagEl),
-    controlEl);
-
-  const API_PROVIDER_PRESETS = [
-    { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o" },
-    { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-    { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
-    { label: "Qwen / DashScope", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
-    { label: "Ollama", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:14b", defaultKey: "ollama" },
-  ];
-  const applyApiPreset = (preset) => {
-    apiBaseInput.value = preset.baseUrl;
-    apiModelInput.value = preset.model;
-    apiBaseInput.dispatchEvent(new Event("input", { bubbles: true }));
-    apiModelInput.dispatchEvent(new Event("input", { bubbles: true }));
-    if (preset.defaultKey && !apiKeyInput.value.trim()) {
-      apiKeyInput.value = preset.defaultKey;
-      apiKeyInput.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-    apiKeyInput.focus();
-  };
-  const apiPresetsRow = h("div", { class: "assistant-api-presets" },
-    h("span", { class: "assistant-api-presets-label" }, t("settings.api.presets_label")),
-    ...API_PROVIDER_PRESETS.map((preset) => h("button", {
-      class: "btn sm ghost assistant-api-preset-chip", type: "button",
-      title: `${preset.baseUrl} · ${preset.model}`,
-      onclick: () => applyApiPreset(preset),
-    }, preset.label)));
-
-  const assistantPanel = h("section", { class: "panel settings-panel" },
-    h("div", { class: "panel-head" },
-      h("h3", null, t("settings.personal_assistant")),
-      h("div", { class: "panel-head-actions" }, apiStatus)),
-    h("p", { class: "settings-lead" }, t("settings.api.generic_hint")),
-    apiPresetsRow,
-    h("div", { class: "assistant-api-grid", "data-assistant-form": "" },
-      labeledField(t("settings.api.base_url"), apiBaseTag, apiBaseInput, true),
-      labeledField(t("tasks.models.label"), apiModelTag, apiModelInput),
-      labeledField(t("settings.api.effort"), apiEffortTag, apiEffort),
-      h("div", { class: "field full" },
-        h("div", { class: "field-label-row" }, h("label", null, t("settings.api.permission_mode")), apiPermTag),
-        apiPermSelect,
-        h("span", { class: "muted small" }, t("settings.api.permission_mode_help"))),
-      labeledField(t("settings.api.key"), apiKeyTag, apiKeyInput, true)),
-    h("div", { class: "assistant-api-actions" }, apiTest, apiClear),
-    apiMessage);
-  registerSave("assistant", { section: "assistant", label: t("settings.personal_assistant"),
-    save: saveAssistantConfig, discard: () => { loadAssistantConfig(); },
-    root: assistantPanel.querySelector("[data-assistant-form]") });
+  const assistantPanel = personalAssistantCtrl.el;
+  const syncPersonalAssistantInherited = () => personalAssistantCtrl.sync();
+  const loadAssistantConfig = () => personalAssistantCtrl.load();
   loadAssistantConfig();
 
   const skillsPanel = renderSkillsPanel(ctx);
@@ -2915,96 +2645,31 @@ export function renderSettings(host, ctx) {
 
   // ----------------------------------------------- project assistant settings
   const currentProjectAssistant = () => ctx.S.project?.settings?.assistant || {};
-  const projectAssistant = currentProjectAssistant();
-  const paBase = h("input", { class: "input", value: projectAssistant.base_url || "",
-    placeholder: "https://tokenhub.tencentmaas.com/v1" });
-  const paModel = h("input", { class: "input", value: projectAssistant.model || "",
-    placeholder: "deepseek-v4.1-flash-1017" });
-  const paEffortInheritOpt = h("option", { value: "" }, t("settings.inherit_placeholder"));
-  const paEffort = h("select", { class: "select" },
-    paEffortInheritOpt,
-    ["low", "medium", "high", "max"].map((value) => h("option", { value }, // i18n-ignore: API values
-      t(`settings.api.effort_${value}`))));
-  paEffort.value = projectAssistant.reasoning_effort || "";
-  const paEnv = h("input", { class: "input", value: projectAssistant.api_key_env || "",
-    placeholder: t("settings.api.env_placeholder") });
-  const paBaseTag = h("span", { class: "inherit-source-tag" });
-  const paModelTag = h("span", { class: "inherit-source-tag" });
-  const paEffortTag = h("span", { class: "inherit-source-tag" });
-  const paEnvTag = h("span", { class: "inherit-source-tag" });
-
-  function syncProjectAssistantInherited() {
-    const layers = {
-      projectAssistant: effectiveSettings?.project_settings?.assistant || currentProjectAssistant(),
-      globalAssistant,
-      effectiveAssistant: effectiveSettings?.assistant || apiConfig || null,
-    };
-    const baseSt = projectAssistantFieldState("base_url", layers);
-    const modelSt = projectAssistantFieldState("model", layers);
-    const effortSt = projectAssistantFieldState("reasoning_effort", layers);
-
-    paBase.placeholder = t("settings.inherit_from_value", {
-      source: sourceNameFor(baseSt.inheritedSource),
-      value: baseSt.inheritedValue,
-    });
-    paModel.placeholder = t("settings.inherit_from_value", {
-      source: sourceNameFor(modelSt.inheritedSource),
-      value: modelSt.inheritedValue,
-    });
-    paEffortInheritOpt.textContent = t("settings.inherit_from_value", {
-      source: sourceNameFor(effortSt.inheritedSource),
-      value: effortDisplay(effortSt.inheritedValue),
-    });
-    paEffort.classList.toggle("is-inherited", !paEffort.value);
-    const globalHasKey = Boolean(globalAssistant?.has_key || effectiveSettings?.assistant?.sources?.api_key === "global");
-    paEnv.placeholder = globalHasKey ? t("settings.api.env_inherited") : t("settings.api.env_placeholder");
-
-    setSourceTag(paBaseTag, { own: Boolean(paBase.value.trim()), ownSource: "project", inheritedSource: baseSt.inheritedSource });
-    setSourceTag(paModelTag, { own: Boolean(paModel.value.trim()), ownSource: "project", inheritedSource: modelSt.inheritedSource });
-    setSourceTag(paEffortTag, { own: Boolean(paEffort.value), ownSource: "project", inheritedSource: effortSt.inheritedSource });
-    setSourceTag(paEnvTag, {
-      own: Boolean(paEnv.value.trim()),
-      ownSource: "project",
-      inheritedSource: globalHasKey ? "global" : "none",
-    });
-  }
-  for (const el of [paBase, paModel, paEnv]) el.addEventListener("input", syncProjectAssistantInherited);
-  paEffort.addEventListener("change", syncProjectAssistantInherited);
-  syncProjectAssistantInherited();
-
-  async function saveProjectAssistant() {
+  async function saveProjectAssistant(patch) {
     try {
-      const data = await api.updateSettings({ assistant: {
-        base_url: paBase.value.trim(), model: paModel.value.trim(),
-        reasoning_effort: paEffort.value, api_key_env: paEnv.value.trim(),
-      } });
+      const cur = currentProjectAssistant();
+      const body = { ...cur, ...patch };
+      if (!Object.prototype.hasOwnProperty.call(patch, "models")) delete body.models;
+      const data = await api.updateSettings({ assistant: body });
       if (data?.settings && ctx.S.project) ctx.S.project = { ...ctx.S.project, settings: data.settings };
       ctx.toast(t("settings.saved"), "ok");
       await ctx.refresh();
       await loadEffective();
       await loadAssistantConfig({ preserveDirty: true });
+      projectAssistantCtrl.sync();
       return true;
     } catch (err) { ctx.toast(err.message, "err"); return false; }
   }
-  const projectAssistantForm = h("div", { class: "assistant-api-grid" },
-      labeledField(t("settings.api.base_url"), paBaseTag, paBase, true),
-      labeledField(t("tasks.models.label"), paModelTag, paModel),
-      labeledField(t("settings.api.effort"), paEffortTag, paEffort),
-      labeledField(t("settings.credential"), paEnvTag, paEnv, true));
-  const projectAssistantPanel = h("section", { class: "panel settings-panel" },
-    h("div", { class: "panel-head" }, h("h3", null, t("settings.project_assistant"))),
-    projectAssistantForm,
-    h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, t("settings.project_assistant_key_note"))));
-  registerSave("projectAssistant", { section: "projectAssistant", label: t("settings.project_assistant"),
-    save: saveProjectAssistant, root: projectAssistantForm,
-    discard: () => {
-      const cur = currentProjectAssistant();
-      paBase.value = cur.base_url || "";
-      paModel.value = cur.model || "";
-      paEffort.value = cur.reasoning_effort || "";
-      paEnv.value = cur.api_key_env || "";
-      syncProjectAssistantInherited();
-    } });
+  const projectAssistantCtrl = createProjectAssistantPanel({
+    ctx,
+    getProjectAssistant: currentProjectAssistant,
+    getGlobalAssistant: () => globalAssistant,
+    getEffectiveSettings: () => effectiveSettings,
+    getKeyEnvs: () => globalKeyEnvs,
+    onSaveProjectAssistant: saveProjectAssistant,
+  });
+  const projectAssistantPanel = projectAssistantCtrl.el;
+  const syncProjectAssistantInherited = () => projectAssistantCtrl.sync();
 
   // --------------------------------------------------------- personal account
   const sessionInfo = authSession;
@@ -3164,308 +2829,6 @@ export function renderSettings(host, ctx) {
     blackboxFold.el);
   loadBlackbox();
 
-  // ------------------------------------------------------------ palette panel
-  // One editor serves the shared project palette and the person's own
-  // override (Settings > Personal); only the save target differs.  A personal
-  // editor can pick the project's saved themes but never writes the library.
-  const palettePresets = ctx.S.palettePresets || {};
-  const basePaletteFields = [
-    ["accent", t("settings.palette.accent")],
-    ["accent2", t("settings.palette.accent2")],
-    ["background", t("settings.palette.background")],
-    ["surface", t("settings.palette.surface")],
-    ["text", t("settings.palette.text")],
-    ["muted", t("settings.palette.muted")],
-    ["line", t("settings.palette.line")],
-  ];
-  const semanticPaletteFields = [
-    ["unread", t("settings.palette.unread")],
-    ["warning", t("settings.palette.warning")],
-    ["danger", t("settings.palette.danger")],
-    ["success", t("settings.palette.success")],
-    ["running", t("settings.palette.running")],
-    ["comment", t("settings.palette.comment")],
-    ["assigned", t("settings.palette.assigned")],
-  ];
-  const paletteFields = [...basePaletteFields, ...semanticPaletteFields];
-  const semanticPreviewItems = [
-    ["unread", "settings.palette.preview_unread", false],
-    ["seen", "settings.palette.preview_seen", false],
-    ["running", "settings.palette.preview_running", true],
-    ["ok", "settings.palette.preview_ok", true],
-    ["warn", "settings.palette.preview_warn", false],
-    ["error", "settings.palette.preview_error", false],
-    ["comment", "settings.palette.preview_comment", false],
-    ["assigned", "settings.palette.preview_assigned", false],
-  ];
-  const semanticDefaultValue = (draftMode, mode, key) => {
-    const raw = draftMode?.[key];
-    if (typeof raw === "string" && /^#[0-9a-f]{6}$/i.test(raw)) return raw;
-    const defaults = SEMANTIC_DEFAULTS[mode === "dark" ? "dark" : "light"];
-    const presetName = typeof draftMode?.preset === "string" ? draftMode.preset.toLowerCase() : "";
-    if (key === "unread" && (presetName === "sunset" || presetName === "sunset-light")) {
-      return mode === "dark" ? "#fb7185" : "#be123c";
-    }
-    const roleMap = { success: "ok", warning: "warn", danger: "error" };
-    return defaults[roleMap[key] || key] || "#000000";
-  };
-  const draftFromPalette = (value) => {
-    const source = value || {};
-    const out = { enabled: Boolean(source.enabled) };
-    for (const mode of ["light", "dark"]) {
-      const preset = mode === "light" ? "ark-light" : "ark";
-      out[mode] = { ...(source[mode]
-        || (paletteMode(source) === mode ? source : null)
-        || { preset, ...palettePresets[preset] }) };
-    }
-    return out;
-  };
-  // Preview a light/dark palette on this page only; S.theme (your theme) stays.
-  let themePreviewWatch = null;
-  function previewThemeMode(mode) {
-    document.documentElement.dataset.theme = mode;
-    applyAppearance();
-    if (themePreviewWatch) return;
-    // In-app navigation uses pushState (no event), so check for the page
-    // leaving the DOM instead.
-    themePreviewWatch = setInterval(() => {
-      if (page.isConnected) return;
-      clearInterval(themePreviewWatch);
-      themePreviewWatch = null;
-      document.documentElement.dataset.theme = ctx.S.theme;
-      ctx.applyAppearance ? ctx.applyAppearance() : applyAppearance();
-      for (const graph of ctx.graphs || []) graph._draw?.();
-    }, 400);
-  }
-  function buildPaletteEditor({ value, personal = false, onSave, title, pill, lead, enabledLabel, before = null }) {
-    let paletteDraft = draftFromPalette(value);
-    let locked = false;
-    // Live preview of the draft; a locked (inherited) editor shows the effective look.
-    const preview = () => (locked ? ctx.applyAppearance?.() : ctx.applyPalette(paletteDraft));
-    let paletteEditMode = ctx.S.theme;
-    const paletteEnabled = h("input", {
-      type: "checkbox", checked: Boolean(paletteDraft.enabled),
-      onchange: (event) => {
-        paletteDraft.enabled = event.target.checked;
-        preview();
-      },
-    });
-    const palettePreset = h("select", { class: "input" });
-    const paletteModeButtons = new Map();
-    const modeTabs = h("div", { class: "segmented palette-mode-tabs", role: "group", "aria-label": t("profile.theme") });
-    const paletteInputs = new Map();
-    const paletteGrid = h("div", { class: "palette-grid" });
-    const semanticGrid = h("div", { class: "palette-grid", "data-semantic-grid": "" });
-    const semPreviewBar = h("div", {
-      class: "sem-preview-bar", role: "group", "data-sem-preview-bar": "",
-      "aria-label": t("settings.palette.preview_label"),
-    },
-      h("span", { class: "sem-preview-label" }, t("settings.palette.preview_label")),
-      ...semanticPreviewItems.map(([role, key, withDot]) => h("span", {
-        class: `sem-preview-chip is-${role}`, "data-sem-preview": role,
-      }, withDot ? h("i", { class: "sem-preview-dot", "aria-hidden": "true" }) : null, t(key))));
-    const syncSemanticPreview = () => {
-      const active = paletteDraft[paletteEditMode] || {};
-      const highContrast = displayPrefs().high_contrast;
-      const baseToks = paletteTokens(active, highContrast);
-      const semToks = deriveSemanticTokens(active, { mode: paletteEditMode, highContrast });
-      for (const key of ["--bg2", "--line-soft", "--mute"]) {
-        if (baseToks[key]) semPreviewBar.style.setProperty(key, baseToks[key]);
-      }
-      for (const [key, val] of Object.entries(semToks)) {
-        if (val) semPreviewBar.style.setProperty(key, val);
-      }
-    };
-    const appendPaletteField = (container, key, label) => {
-      const input = h("input", {
-        type: "color", class: "palette-color",
-        value: semanticDefaultValue(paletteDraft[paletteEditMode], paletteEditMode, key),
-        "data-palette-key": key, "aria-label": label,
-      });
-      input.addEventListener("input", () => {
-        if (key === "background" && paletteMode({ background: input.value }) !== paletteEditMode) {
-          input.value = paletteDraft[paletteEditMode].background;
-          ctx.toast(t("settings.palette.mode_mismatch"), "err");
-          return;
-        }
-        paletteDraft[paletteEditMode][key] = input.value;
-        paletteDraft[paletteEditMode].preset = "custom";
-        palettePreset.value = "custom";
-        syncSemanticPreview();
-        preview();
-      });
-      paletteInputs.set(key, input);
-      container.appendChild(h("label", { class: "palette-field" }, h("span", null, label), input));
-    };
-    for (const [key, label] of basePaletteFields) appendPaletteField(paletteGrid, key, label);
-    for (const [key, label] of semanticPaletteFields) appendPaletteField(semanticGrid, key, label);
-    const semanticDetails = h("details", { class: "sem-group-details", "data-semantic-colors": "" },
-      h("summary", null, t("settings.palette.semantic_group")),
-      h("p", { class: "sem-group-hint" }, t("settings.palette.semantic_hint")),
-      semanticGrid);
-    const applyPresetDraft = (key) => {
-      const preset = palettePresets[key];
-      if (!preset) return;
-      paletteDraft[paletteEditMode] = { preset: key, ...preset };
-      paletteDraft.enabled = true;
-      paletteEnabled.checked = true;
-      for (const [field, input] of paletteInputs) {
-        input.value = semanticDefaultValue(paletteDraft[paletteEditMode], paletteEditMode, field);
-      }
-      syncSemanticPreview();
-      preview();
-    };
-    palettePreset.addEventListener("change", () => {
-      if (palettePreset.value === "custom") {
-        paletteDraft[paletteEditMode].preset = "custom";
-      } else {
-        applyPresetDraft(palettePreset.value);
-      }
-    });
-    const syncPaletteMode = () => {
-      palettePreset.replaceChildren();
-      const keys = Object.keys(palettePresets).filter(key => paletteMode(palettePresets[key]) === paletteEditMode);
-      for (const key of [...keys, "custom"]) palettePreset.appendChild(h("option", { value: key },
-        key === "custom" ? t("settings.palette.custom") : key.replace(/-light$/, "")));
-      palettePreset.value = paletteDraft[paletteEditMode].preset || "custom";
-      for (const [field, input] of paletteInputs) {
-        input.value = semanticDefaultValue(paletteDraft[paletteEditMode], paletteEditMode, field);
-      }
-      for (const [mode, button] of paletteModeButtons) {
-        button.classList.toggle("active", mode === paletteEditMode);
-        button.setAttribute("aria-pressed", String(mode === paletteEditMode));
-      }
-      syncSemanticPreview();
-    };
-    for (const mode of ["light", "dark"]) {
-      // Picks which colour set you edit.  The page previews that set without
-      // changing your own theme (restored when you leave Settings).
-      const button = h("button", { type: "button", "data-palette-mode": mode, onclick: () => {
-        paletteEditMode = mode;
-        previewThemeMode(mode);
-        syncPaletteMode();
-        preview();
-        for (const graph of ctx.graphs || []) graph._draw?.();
-      } }, icon(mode === "dark" ? "moon" : "sun", "sm"), t(`settings.palette.edit_${mode}`));
-      paletteModeButtons.set(mode, button);
-      modeTabs.appendChild(button);
-    }
-    syncPaletteMode();
-    const onThemeApplied = () => {
-      if (!page.isConnected) { window.removeEventListener("ark:theme-applied", onThemeApplied); return; }
-      syncSemanticPreview();
-    };
-    window.addEventListener("ark:theme-applied", onThemeApplied);
-    let savedPalettes = { ...(ctx.S.project?.settings?.palette?.saved || {}) };
-    const savedSelect = h("select", { class: "input", "aria-label": t("settings.palette.saved"), "data-palette-saved": "1" });
-    const savedName = personal ? null : h("input", { class: "input", maxlength: 64, placeholder: t("settings.palette.name"),
-      "aria-label": t("settings.palette.name"), "data-palette-name": "1" });
-    const syncSaved = (selected = savedSelect.value) => {
-      savedSelect.replaceChildren(h("option", { value: "" }, t("settings.palette.choose_saved")),
-        ...Object.keys(savedPalettes).sort().map(name => h("option", { value: name }, name)));
-      savedSelect.value = Object.hasOwn(savedPalettes, selected) ? selected : "";
-      if (savedDelete) savedDelete.disabled = locked || !savedSelect.value;
-    };
-    savedSelect.addEventListener("change", () => {
-      const name = savedSelect.value;
-      if (savedDelete) savedDelete.disabled = !name;
-      if (!Object.hasOwn(savedPalettes, name)) return;
-      if (savedName) savedName.value = name;
-      for (const mode of ["light", "dark"]) paletteDraft[mode] = { ...savedPalettes[name][mode] };
-      paletteDraft.enabled = true;
-      paletteEnabled.checked = true;
-      syncPaletteMode();
-      preview();
-    });
-    const saveNamed = personal ? null : h("button", { class: "icon-btn", type: "button", "data-palette-store": "1",
-      title: t("settings.palette.store"), "aria-label": t("settings.palette.store"),
-      onclick: async () => {
-        const name = savedName.value.trim();
-        if (!name) { savedName.focus(); return; }
-        if (Object.hasOwn(savedPalettes, name) && !(await confirmDialog(t("settings.palette.overwrite", { name }),
-          { title: t("settings.palette.store"), confirmLabel: t("action.save") }))) return;
-        saveNamed.disabled = true;
-        try {
-          const pair = Object.fromEntries(["light", "dark"].map(mode => [mode,
-            Object.fromEntries(["preset", ...paletteFields.map(([key]) => key), "accent_soft"]
-              .filter(key => paletteDraft[mode][key] != null).map(key => [key, paletteDraft[mode][key]]))]));
-          const data = await api.updateSettings({ palette: { ...paletteDraft, saved: { [name]: pair } } });
-          savedPalettes = data.settings.palette.saved;
-          ctx.applySettings(data);
-          syncSaved(name);
-          setDirty("palette", false);
-          ctx.toast(t("settings.saved"), "ok");
-        } catch (err) { ctx.toast(err.message, "err"); }
-        finally { saveNamed.disabled = false; }
-      } }, icon("save", "sm"));
-    const savedDelete = personal ? null : h("button", { class: "icon-btn", type: "button", "data-palette-delete": "1", disabled: true,
-      title: t("action.delete"), "aria-label": t("action.delete"), onclick: async () => {
-        const name = savedSelect.value;
-        if (!name || !(await confirmDialog(t("settings.palette.delete_confirm", { name }),
-          { title: t("action.delete"), confirmLabel: t("action.delete"), danger: true }))) return;
-        savedDelete.disabled = true;
-        try {
-          const data = await api.updateSettings({ palette: { saved: { [name]: null } } });
-          savedPalettes = data.settings.palette.saved;
-          ctx.applySettings(data);
-          preview();
-          syncSaved();
-          savedName.value = "";
-        } catch (err) { ctx.toast(err.message, "err"); }
-        finally { savedDelete.disabled = !savedSelect.value; }
-      } }, icon("trash", "sm"));
-    syncSaved();
-    // Saved through the tab save bar; resolves false on failure.
-    const save = async () => {
-      try {
-        await onSave(paletteDraft);
-        return true;
-      } catch (err) {
-        ctx.toast(err.message, "err");
-        return false;
-      }
-    };
-    if (savedName) savedName.dataset.noDirty = "";
-    const panel = h("section", { class: "panel settings-panel", "data-palette-editor": personal ? "personal" : "project" },
-      h("div", { class: "panel-head" }, h("h3", null, title), pill),
-      lead ? h("p", { class: "settings-lead" }, lead) : null,
-      before,
-      // The saved-theme library belongs to a project; the interface theme
-      // (personal) starts from the presets.
-      personal ? null : h("div", { class: "field" }, h("label", null, t("settings.palette.saved")),
-        h("div", { class: "palette-library-row" }, savedSelect, savedDelete)),
-      h("div", { class: "palette-toolbar" },
-        h("label", { class: "settings-toggle-row palette-enabled-row", style: { padding: "0" } },
-          paletteEnabled,
-          h("span", { class: "settings-toggle-title" }, enabledLabel)),
-        modeTabs,
-        h("div", { class: "palette-toolbar-preset" },
-          h("label", null, t("settings.palette.preset")), palettePreset)),
-      semPreviewBar,
-      paletteGrid,
-      semanticDetails,
-      personal ? null : h("div", { class: "palette-library-row" }, savedName, saveNamed));
-    return {
-      panel,
-      save,
-      draft: () => paletteDraft,
-      /** Replace the draft (e.g. with the inherited project palette). */
-      load(next) {
-        paletteDraft = draftFromPalette(next);
-        paletteEnabled.checked = Boolean(paletteDraft.enabled);
-        syncSaved("");
-        syncPaletteMode();
-      },
-      /** A locked editor shows inherited values read-only. */
-      setLocked(next) {
-        locked = Boolean(next);
-        for (const control of [savedSelect, paletteEnabled, palettePreset, ...paletteInputs.values()]) {
-          control.disabled = locked;
-        }
-        panel.classList.toggle("settings-inherited", locked);
-      },
-    };
-  }
   const aboutLink = (label, path, glyph = "external") => h("a", {
     class: "ghost-btn", href: `https://github.com/MasterYip${path}`,
     target: "_blank", rel: "noopener noreferrer",
@@ -3558,20 +2921,6 @@ export function renderSettings(host, ctx) {
     return { el: null, status, reset, sync };
   }
 
-  const paletteBar = overrideBar("palette");
-  const personalPaletteEditor = buildPaletteEditor({
-    value: savedOverride("palette") || projectAppearance().palette,
-    personal: true,
-    title: t("settings.override.palette_title"),
-    pill: h("span", { class: "row tight" }, paletteBar.status, paletteBar.reset),
-    lead: t("settings.override.palette_lead"),
-    enabledLabel: t("settings.override.palette_enabled"),
-    onSave: async (value) => {
-      await saveAppearanceOverride({ palette: { enabled: value.enabled, light: value.light, dark: value.dark } });
-      ctx.toast(t("settings.override.saved"), "ok");
-    },
-  });
-
   const graphBar = overrideBar("graph");
   let personalGraphDraft = { ...normalizeGraphPhysics(savedOverride("graph") || projectAppearance().graph) };
   const personalGraphRows = [];
@@ -3613,11 +2962,6 @@ export function renderSettings(host, ctx) {
       },
       project: () => projectAppearance().arrows,
       bar: arrowsBar,
-    },
-    palette: {
-      load: (value) => personalPaletteEditor.load(value),
-      project: () => projectAppearance().palette,
-      bar: paletteBar,
     },
     graph: {
       load: (value) => {
@@ -3727,7 +3071,6 @@ export function renderSettings(host, ctx) {
     ctx.applyAppearance?.();
   }
   for (const [group, label, save, root, section] of [
-    ["palette", t("settings.override.palette_title"), personalPaletteEditor.save, personalPaletteEditor.panel, "uiTheme"],
     ["graph", t("settings.override.graph_title"), savePersonalGraph, personalGraphPanel, GRAPH_SECTION],
     ["arrows", t("settings.override.arrows_title"), savePersonalArrows, personalArrowsPanel, GRAPH_SECTION],
   ]) {
@@ -3963,8 +3306,9 @@ export function renderSettings(host, ctx) {
     })],
     display: [appearancePanel(ctx.S.session?.user || "local", {
       onChangeLanguage: (lang) => ctx.changeLanguage?.(lang),
+      askSwitch,
     })],
-    uiTheme: [personalPaletteEditor.panel],
+    uiTheme: [styleEditorPanel(ctx, { registerSave, setDirty }).panel],
     homeFilter: [homeFilterPanel(ctx)],
     graph: [graphLayout],
     shortcuts: [editorPrefsPanel, shortcutPanel, shortcutGuidePanel, tagShortcutPanel],
@@ -4021,6 +3365,7 @@ export function renderSettings(host, ctx) {
       onDirtyChange: (dirty) => setInlineDirty("globalAssistant", "globalAssistant", dirty),
       onChange: (data, { saved = false } = {}) => {
         globalAssistant = data?.assistant || null;
+        if (Array.isArray(data?.environment?.key_envs)) globalKeyEnvs = data.environment.key_envs;
         syncProjectAssistantInherited();
         syncPersonalAssistantInherited({ updateValues: false });
         if (saved) {
@@ -4174,7 +3519,7 @@ export function renderSettings(host, ctx) {
       h("button", {
         class: "link settings-simple-switch",
         type: "button",
-        onclick: () => setUiMode("full", ctx.S.session?.user || "local"),
+        onclick: () => askSwitch(() => setUiMode("full", ctx.S.session?.user || "local")),
       }, t("settings.simple_switch_full"))));
   }
   navFoot.appendChild(settingsScopeLine(() => jump("app")));
@@ -4507,10 +3852,18 @@ function androidAppsBox(onLoad = null) {
   // Labels are keys so they resolve on every render (language switch re-renders).
   const cards = [
     ["native", "settings.android.native_title", "settings.android.native_desc"],
+    ["web", "settings.android.web_title", "settings.android.web_desc"],
   ];
   const render = (apps) => {
     clear(box);
     for (const [key, titleKey, descKey] of cards) {
+      if (key === "web") {
+        box.appendChild(h("div", { class: "android-app-card android-app-card-pwa" },
+          h("div", { class: "android-app-head" }, icon("globe", "sm"), h("b", null, t(titleKey))),
+          h("p", { class: "android-app-desc" }, t(descKey)),
+          h("p", { class: "android-app-instructions" }, t("settings.android.web_steps"))));
+        continue;
+      }
       const app = apps?.[key] || {};
       const url = /^https:\/\//.test(app.url || "") ? app.url : RELEASE_PAGE;
       const direct = Boolean(app.direct) && url === app.url;

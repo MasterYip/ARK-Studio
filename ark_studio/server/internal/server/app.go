@@ -21,9 +21,11 @@ import (
 
 	chatapi "arkstudio/go/internal/api/chat"
 	"arkstudio/go/internal/auth"
+	"arkstudio/go/internal/autoresearch"
 	"arkstudio/go/internal/chat"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
+	"arkstudio/go/internal/diskguard"
 	"arkstudio/go/internal/gpu"
 	"arkstudio/go/internal/modelaccounts"
 	"arkstudio/go/internal/org"
@@ -64,6 +66,12 @@ type Config struct {
 	// web app shows a banner.  StandbyStatus is the replication status file.
 	ReadOnly      bool
 	StandbyStatus string
+	// GPUConfigPath overrides ARK_GPU_SERVERS_CONFIG for this App instance (tests).
+	GPUConfigPath string
+	// PrivateDir overrides ARK_PRIVATE_DIR for per-App tunnel/remote state (tests).
+	PrivateDir string
+	// InboxTriageDelay overrides inboxTriageDelay for this App instance (tests; 0 = default).
+	InboxTriageDelay time.Duration
 
 	// Concurrency knobs (Go only, docs/development/go-port/concurrency.md).
 	ReadPool       int           // read connections per project database
@@ -95,6 +103,7 @@ type App struct {
 	project         *project.Project  // local mode: the open project
 	sessionProjects map[string]string // auth mode: sid hash -> project path
 	Blackbox        *blackbox.BlackBox
+	DiskGuard       *diskguard.Guard
 	Mobile          *mobile.Manager
 	appRelease      releaseResolver // Go-only: latest GitHub release of the APKs
 	restoreMu       sync.Mutex      // App.lock around blackbox restore
@@ -106,9 +115,10 @@ type App struct {
 	// Streams ends every long-lived stream on shutdown (internal/stream);
 	// cmd/ark-server registers Streams.Close with RegisterOnShutdown.
 	Streams      *stream.Hub
-	ChatRuns     *chatapi.RunRegistry // live Assistant streams for Stop & mid-turn Steer (T-0397)
-	Proposals    *chat.ProposalStore  // staged Tier 2 Assistant confirmation proposals (T-0582)
-	AutoApprove  *autoApproveService  // Assistant auto-approval policy, cooldown timers & undo (T-0598)
+	ChatRuns     *chatapi.RunRegistry  // live Assistant streams for Stop & mid-turn Steer (T-0397)
+	Proposals    *chat.ProposalStore   // staged Tier 2 Assistant confirmation proposals (T-0582)
+	AutoApprove  *autoApproveService   // Assistant auto-approval policy, cooldown timers & undo (T-0598)
+	AutoResearch *autoresearch.Manager // Server-managed Auto-Research / RRSI loop state machine (T-0711)
 	Sessions     *sessions.Manager
 	Providers    *providers.Catalog      // read-only agent CLI catalog
 	Worktrees    *worktrees.Manager      // agent worktrees (bound per request)
@@ -144,10 +154,15 @@ type App struct {
 	modelAccountsOnce sync.Once
 }
 
+var (
+	posterFramesOnce sync.Once
+	demoAssetsOnce   sync.Once
+)
+
 // NewApp is App.__init__ for the ported subset.
 func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 	// List previews name a video's poster frame only when one can be made.
-	store.PosterFrames = VideoPosters()
+	posterFramesOnce.Do(func() { store.PosterFrames = VideoPosters() })
 	if cfg.ReadPool <= 0 {
 		cfg.ReadPool = max(8, 2*runtime.NumCPU())
 	}
@@ -175,21 +190,25 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 	}
 	a := &App{Cfg: cfg, Root: manager.Root, Projects: manager, Assets: assets,
 		BindHost: "127.0.0.1", allowedHosts: map[string]bool{}, extraHosts: map[string]bool{},
-		sessionProjects: map[string]string{}, responses: newResponseCache(), Streams: stream.NewHub(), ChatRuns: chatapi.NewRunRegistry(), Proposals: chat.NewProposalStore(), AutoApprove: newAutoApproveService(), Terminals: workspace.NewManager(), Shells: workspace.NewShellManager(),
+		sessionProjects: map[string]string{}, responses: newResponseCache(), Streams: stream.NewHub(), ChatRuns: chatapi.NewRunRegistry(), Proposals: chat.NewProposalStore(), AutoApprove: newAutoApproveService(), AutoResearch: autoresearch.NewManager(), Terminals: workspace.NewManager(), Shells: workspace.NewShellManager(),
 		failures: &failureLimiter{buckets: map[string][]float64{}},
 		Heavy:    procx.NewPool(cfg.HeavyLimit), Subprocess: procx.NewPool(cfg.SubprocessMax),
 		Admission: procx.NewPool(cfg.MaxInFlight), Presence: presence.New()}
 	a.auth.Store(authMgr)
+	a.Terminals.SetOwnerRoot(a.Root)
+	a.Shells.SetOwnerRoot(a.Root)
 	a.Shells.OnEvent = a.onShellEvent
 	a.StartedAt = time.Now().UTC().Format("2006-01-02T15:04:05") + "+00:00"
-	if a.Assets != nil && a.Assets.Dir != "" {
-		if dir := project.FindDemoAssets(a.Assets.Dir); dir != "" {
-			project.DemoAssetsDir = dir
+	demoAssetsOnce.Do(func() {
+		if a.Assets != nil && a.Assets.Dir != "" {
+			if dir := project.FindDemoAssets(a.Assets.Dir); dir != "" {
+				project.DemoAssetsDir = dir
+			}
 		}
-	}
-	if project.DemoAssetsDir == "" && project.DemoAssetsFS == nil {
-		project.DemoAssetsFS = webui.EmbeddedDemo()
-	}
+		if project.DemoAssetsDir == "" && project.DemoAssetsFS == nil {
+			project.DemoAssetsFS = webui.EmbeddedDemo()
+		}
+	})
 	a.Mobile = mobile.New(filepath.Join(a.Root, ".mobile-sessions.json"))
 	if authMgr != nil {
 		if err := authMgr.EnablePersistence(a.Root); err != nil {
@@ -210,6 +229,7 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 		return nil, fmt.Errorf("task presets: %w", err)
 	}
 	a.Providers = providers.NewCatalog(presets, a.Subprocess)
+	modelaccounts.SetClientVersion(a.Providers.InstalledVersion) // relay Codex model lists (T-0732)
 	a.Worktrees = worktrees.New(nil)
 	a.configureSessions()
 	if a.Org, err = org.Open(org.DefaultPath(a.Root), 4); err != nil {
@@ -219,6 +239,7 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 		authMgr.SetAccounts(orgAccounts{a.Org})
 	}
 	a.Sessions.TurnInspector = a.inspectSessionTurn
+	a.Sessions.SetSteerHoldResolver(a.sessionSteerHold) // routes_modelaccounts_extras.go (T-0733)
 	a.Sessions.GPUServersForProject = a.sessionGPUServers
 	// Sessions whose last turn ended before the waiting check or before
 	// Assistant API inspection: run once after Org & TurnInspector are wired,
@@ -292,6 +313,7 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 	if err := a.adoptLegacyChat(ctx, a.project); err != nil {
 		return nil, fmt.Errorf("legacy chat owner: %w", err)
 	}
+	a.setupDiskGuard(sessionsRoot)
 	a.setupBlackbox(ctx)
 	a.ensureHostAccounts(ctx) // routes_modelaccounts_host.go
 	if demoID != "" {
@@ -304,6 +326,13 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 	// Agent sessions the previous server left running (relay.go).
 	if attached, ended := a.Sessions.Resume(); attached+ended > 0 {
 		fmt.Fprintf(os.Stderr, "agent sessions: %d re-attached, %d ended while the server was down\n", attached, ended)
+	}
+	// Sweep orphaned transient cgroup scopes left by previous crashes (D-0561 Option B).
+	if swept, err := a.Sessions.SweepOrphanScopes(5 * time.Second); err == nil && swept > 0 {
+		fmt.Fprintf(os.Stderr, "agent sessions: reclaimed %d orphaned scope(s)\n", swept)
+	}
+	if swept, err := a.Terminals.SweepOrphanScopes(5*time.Second, a.Shells.ActiveScopeUnits()...); err == nil && swept > 0 {
+		fmt.Fprintf(os.Stderr, "terminals: reclaimed %d orphaned scope(s)\n", swept)
 	}
 	// Turns that ended (while the server restarted) with messages queued
 	// for the next turn: start that turn now (queue_drain.go).
@@ -325,6 +354,9 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 // the next server re-attaches them.
 func (a *App) Close() {
 	a.closeTunnel() // mobile_tunnel.go: cloudflared ends with the server
+	if a.Blackbox != nil {
+		a.Blackbox.Stop()
+	}
 	if s, ok := gpuServices.LoadAndDelete(a); ok {
 		s.(*gpu.Service).Close()
 	}
@@ -336,6 +368,15 @@ func (a *App) Close() {
 	}
 	if a.AutoApprove != nil {
 		a.AutoApprove.Close()
+	}
+	if a.AutoResearch != nil {
+		a.AutoResearch.Close()
+	}
+	if a.Blackbox != nil {
+		a.Blackbox.Stop()
+	}
+	if a.DiskGuard != nil {
+		a.DiskGuard.Stop()
 	}
 	a.Terminals.Shutdown()
 	a.Shells.Shutdown()
@@ -559,3 +600,22 @@ func (a *App) Auth() *auth.Manager { return a.auth.Load() }
 
 // SetAuth switches between local mode (nil) and account mode.
 func (a *App) SetAuth(m *auth.Manager) { a.auth.Store(m) }
+
+// tunnelPrivateDir holds the named-tunnel token: per-App PrivateDir (tests),
+// ARK_PRIVATE_DIR (desktop), else next to the organization database.
+func (a *App) tunnelPrivateDir() string {
+	if d := pytext.Strip(a.Cfg.PrivateDir); d != "" {
+		return d
+	}
+	if d := pytext.Strip(os.Getenv("ARK_PRIVATE_DIR")); d != "" {
+		return d
+	}
+	return filepath.Dir(org.DefaultPath(a.Root))
+}
+
+func (a *App) inboxDelay() time.Duration {
+	if a.Cfg.InboxTriageDelay != 0 {
+		return a.Cfg.InboxTriageDelay
+	}
+	return inboxTriageDelay
+}

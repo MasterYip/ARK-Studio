@@ -276,6 +276,8 @@ func replyItems(p notifyProject, cards []store.ReplyCard, seen store.NeedsSeen, 
 		name := r.Author
 		if a, ok := strings.CutPrefix(r.Author, "agent:"); ok {
 			name = a
+		} else if u := store.AssistantOwner(r.Author); u != "" {
+			name = "Assistant (" + nameOf(u) + ")"
 		} else {
 			name = nameOf(r.Author)
 		}

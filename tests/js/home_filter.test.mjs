@@ -308,7 +308,8 @@ test("Home and Review stay fast on large projects (source checks)", async () => 
   // loaded by the Local graph panel without a selected node.
   const app = await read("js/app.js");
   assert.match(app, /smallGraph \? \["\/api\/graph\/snapshot\?bodies=0"\] : \[\]/);
-  assert.match(app, /api\.overview\(opts, homeFilterQuery\(S\.project\?\.id\)\)/);
+  assert.match(app, /function overviewQuery\(projectId = S\.project\?\.id\) \{\s*return \{ \.\.\.homeFilterQuery\(projectId\),/);
+  assert.match(app, /api\.overview\(opts, overviewQuery\(S\.project\?\.id\)\)/);
   const local = await read("js/local-graph-view.js");
   assert.match(local, /if \(wantsCenter\(\)\) \{\s*try \{ await ensureSnapshot\(\); \}/);
   // Settings › Display has the same control (one filter for every project).

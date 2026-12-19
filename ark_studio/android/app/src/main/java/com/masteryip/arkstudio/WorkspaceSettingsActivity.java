@@ -1187,7 +1187,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         toggle(
                 R.string.prefs_other_reviews,
                 on,
-                () -> changePref("highlight_others_reviews", !on, this::reload));
+                () -> changePref("highlight_others_reviews", !on, Links.reloadRun(this)));
     }
 
     private interface SaveFlag {

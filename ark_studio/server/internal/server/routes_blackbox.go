@@ -75,6 +75,9 @@ func (a *App) setupBlackbox(ctx context.Context) {
 		}
 		return bbProject{a, p}
 	})
+	if a.DiskGuard != nil {
+		a.Blackbox.AllowWrite = a.DiskGuard.AllowNonEssentialWrite
+	}
 	if enabled && a.project != nil {
 		bp := bbProject{a, a.project}
 		if len(a.Blackbox.List(bp)) == 0 {

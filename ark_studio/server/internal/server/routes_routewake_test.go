@@ -73,6 +73,7 @@ func twoSessions(t *testing.T) (*jobWakeApp, *sessions.Session, *sessions.Sessio
 // Two ARK sessions in one project: Accept on the unit session A handed to
 // review wakes A alone, and says why; B hears nothing.
 func TestUpdateOnAUnitWakesOnlyTheSessionThatWroteIt(t *testing.T) {
+	t.Parallel()
 	w, s1, s2, n := twoSessions(t)
 	uid := agentUnit(t, w.app, agentAs(w.app, s1.ID, ""), map[string]any{"type": "task", "title": "Sweep A",
 		"status": "review", "review_note": "Check the sweep settings and the run list."})
@@ -93,6 +94,7 @@ func TestUpdateOnAUnitWakesOnlyTheSessionThatWroteIt(t *testing.T) {
 // unrelated sibling sessions (preventing task hijacking), while explicitly
 // naming a session ID in the comment wakes only that session.
 func TestUpdateWithoutOwnerFallsBackToTheProject(t *testing.T) {
+	t.Parallel()
 	// Solo session: unowned comment wakes the single session cleanly.
 	soloApp := newJobWakeApp(t)
 	solo := soloApp.startSession(t, "hello")
@@ -147,6 +149,7 @@ func TestUpdateWithoutOwnerFallsBackToTheProject(t *testing.T) {
 // A reply goes to the session that wrote the comment it answers, not to
 // the session that created the unit.
 func TestCommentReplyGoesToTheCommentAuthorsSession(t *testing.T) {
+	t.Parallel()
 	w, s1, s2, n := twoSessions(t)
 	uid := agentUnit(t, w.app, agentAs(w.app, s1.ID, ""), map[string]any{"type": "task", "title": "Shared"})
 	r := gpuCall(t, w.app, "POST", "/api/agent/v1/units/"+uid+"/comments", map[string]any{"body": "Which seed?"}, agentAs(w.app, s2.ID, ""))
@@ -169,6 +172,7 @@ func TestCommentReplyGoesToTheCommentAuthorsSession(t *testing.T) {
 // units; the watcher's long poll (for_you=1) wakes only for its own; the
 // ARK session is woken only for its own.
 func TestForYouForARKSessionAndThirdPartyAgent(t *testing.T) {
+	t.Parallel()
 	w := newJobWakeApp(t)
 	s1 := w.startSession(t, "hello")
 	n := &sessionnudge.Nudger{D: w.app.NudgeDeps()}

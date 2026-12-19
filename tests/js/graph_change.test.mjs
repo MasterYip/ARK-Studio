@@ -98,7 +98,12 @@ test("graph update: per-node and per-edge kinds, the largest wins", () => {
 
 // GraphView with the real graph-change.js; every other import stubbed
 // (as in graph_origin.test.mjs).  Counts relayouts, fits and starts.
-async function graphFixture(layout = "force") {
+// Cache the compiled VM module graph across tests to avoid Node 20 V8 GC
+// crashes (SIGSEGV) when creating repeated vm.SourceTextModule contexts.
+let sharedGraphModule = null;
+
+async function loadSharedGraphModule() {
+  if (sharedGraphModule) return sharedGraphModule;
   const context = vm.createContext({ performance, localStorage: { setItem() {} } });
   const core = await loadGraphCore(context);
   const graphChange = await loadGraphChange(context);
@@ -121,6 +126,12 @@ async function graphFixture(layout = "force") {
     }, { context: parent.context });
   });
   await module.evaluate();
+  sharedGraphModule = module;
+  return module;
+}
+
+async function graphFixture(layout = "force") {
+  const module = await loadSharedGraphModule();
   const graph = Object.create(module.namespace.GraphView.prototype);
   const calls = { draw: 0, layout: 0, start: 0, warm: 0, fit: 0 };
   Object.assign(graph, {

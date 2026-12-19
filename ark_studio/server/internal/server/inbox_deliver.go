@@ -417,7 +417,7 @@ func (a *App) feedSession(ctx context.Context, p *project.Project, user, host, i
 	}
 	h := c.sessionHooks()
 	if a.Sessions.IsActive(s) {
-		res, err := a.Sessions.Steer(h, id, text, nil)
+		res, err := a.Sessions.SteerWithOptions(h, id, text, nil, sessions.SteerOptions{User: true}) // as the person (T-0733)
 		if err != nil {
 			failed(err)
 			return

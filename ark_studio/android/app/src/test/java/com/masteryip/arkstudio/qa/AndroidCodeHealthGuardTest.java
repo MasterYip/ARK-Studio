@@ -313,6 +313,11 @@ public class AndroidCodeHealthGuardTest {
                         && feedSrc.contains("!refresher.isRefreshing()")
                         && feedSrc.contains("absY * 1.45f")
                         && feedSrc.contains("syncProgressOffset("));
+        assertTrue("SimpleFeedPage must block descendant focus jumps and preserve scroll on background/mutation reloads (T-0757)",
+                feedSrc.contains("FOCUS_BLOCK_DESCENDANTS")
+                        && feedSrc.contains("new AutoApprovalUi.FeedController(a, reloadRun, bgSyncRun)")
+                        && feedSrc.contains("if (hasMutation) load(true, false);")
+                        && feedSrc.contains("if (scrollTop && scroll != null) scroll.smoothScrollTo(0, 0);"));
 
         String cacheSrc = readUtf8(javaRoot.resolve("SimpleFeedCache.java"));
         assertTrue("SimpleFeedCache.fetchParallel(forceFresh) must use getFresh and surface board errors",

@@ -53,6 +53,25 @@ Stored with the physics as `cluster` (true/false), `cluster_attract`,
 `cluster_repel` (0 to 1, default 0.5) and `cluster_by` (`type`, `status` or
 `tag`). Projects that never set them lay out exactly as before.
 
+## Roadmap
+
+The **Roadmap** view of the Map page (next to Graph and Timeline) shows the few
+turning points of the whole project instead of all its nodes: one row per question,
+time from left to right, side branches that fork off, join another row or
+stop, and on the right where each question stands and what comes next.
+
+- A point is *started*, *worked*, *failed or stopped*, or *changed direction*.
+  Click it for the explanation and the nodes it comes from.
+- A faint line is inferred: the project's links do not connect the two steps
+  within three links. Add the link to make it solid.
+- **Fit** shows the whole width; press it again for full size.
+- The same picture is also a layout of the project map (graph toolbar).
+- The picture never outgrows 7 rows and 40 points. The map's filters do not
+  change it.
+
+Agents write it ([Roadmap API](../agents/agent-interface.md#roadmap)); it is
+read-only in the app.
+
 ## Timeline graph
 
 The **Timeline graph** layout (graph toolbar, next to Node graph) shows the

@@ -119,6 +119,7 @@ func agyManager(t *testing.T) (*Manager, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.Relay = false
 	exe, _ := os.Executable()
 	m.Presets = []*pyjson.Object{pyjson.NewObject("id", PlatformAntigravity, "label", "Antigravity CLI", "available", true,
 		"command", []any{exe, "-p", "{prompt}"}, "prompt_mode", "arg", "followup", false,

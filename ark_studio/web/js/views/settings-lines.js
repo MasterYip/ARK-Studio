@@ -14,7 +14,7 @@ import { api } from "../api.js";
 import { openModal, toast, confirmDialog } from "../components.js";
 import { foldSection } from "../fold-section.js";
 import {
-  validPrefix, suggestionRows, applyBatches, scheduleLabel, taskFromForm, formFor, runStatus, browserOffset, SCHEDULE_KINDS,
+  validPrefix, suggestionRows, applyBatches, scheduleLabel, taskFromForm, formFor, runStatus, runSuggestionState, browserOffset, SCHEDULE_KINDS,
   projectKeyState, enableToggle, taskBlocked,
 } from "../schedules-model.js";
 import { lineLabel, validLinePath, branchTopicEntries } from "../needs-model.js";
@@ -42,7 +42,7 @@ export function linesPanel(ctx, { onDirtyChange = null } = {}) {
     onDirtyChange?.(admin && input.value.trim() !== current());
   };
   const updatePreview = () => {
-    preview.textContent = `${input.value.trim() || "branch"}:<${t("lines.name")}>`;
+    preview.textContent = `${input.value.trim() || "branch"}:<${t("lines.name")}>`; // i18n-ignore: default tag namespace prefix
     syncDirty();
   };
   input.addEventListener("input", updatePreview);
@@ -167,14 +167,35 @@ function paintSchedules(ctx, host, data, reload) {
     host.appendChild(h("div", { class: "row tight schedule-new" },
       h("span", { class: "muted" }, t("schedule.new_from")),
       ...templates.map((tpl) => h("button", { class: "btn sm", type: "button", dataset: { template: tpl.id },
-        onclick: () => editTask(ctx, { ...tpl, name: getLang() === "zh" ? tpl.name : tpl.name_en }, post, data.project_key) },
-      icon("plus", "sm"), getLang() === "zh" ? tpl.name : tpl.name_en)),
-      h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, {}, post, data.project_key) }, icon("plus", "sm"), t("schedule.blank"))));
+        onclick: () => editTask(ctx, { ...tpl, name: getLang() === "zh" ? tpl.name : tpl.name_en }, post, data.project_key, data.limits) },
+      icon("plus", "sm"), tpl.optional ? `${t("schedule.optional")} · ` : "", getLang() === "zh" ? tpl.name : tpl.name_en)),
+      h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, {}, post, data.project_key, data.limits) }, icon("plus", "sm"), t("schedule.blank"))));
   } else {
     host.appendChild(h("p", { class: "muted small" }, t("schedule.admin_only")));
   }
   const tasks = data.tasks || [];
-  if (!tasks.length) host.appendChild(h("div", { class: "empty sm" }, t("schedule.none")));
+  const builtin = edit ? data.builtin || [] : [];
+  if (!tasks.length && !builtin.length) host.appendChild(h("div", { class: "empty sm" }, t("schedule.none")));
+  // Built-in tasks every project has, off until switched on (saved from the template).
+  for (const tpl of builtin) {
+    const name = getLang() === "zh" ? tpl.name : tpl.name_en;
+    const enable = async () => {
+      const { task } = taskFromForm({ ...formFor({ ...tpl, name }, browserOffset()), enabled: true });
+      if (await post({ action: "save", task })) toast(t("schedule.enabled_toast", { name }), "ok");
+    };
+    host.appendChild(h("article", { class: "schedule-row off", dataset: { scheduleBuiltin: tpl.id } },
+      h("div", { class: "schedule-main" },
+        h("div", { class: "schedule-line" },
+          h("b", null, name),
+          h("span", { class: `schedule-mode mode-${tpl.mode}` }, t(`schedule.mode.${tpl.mode}`)),
+          h("span", { class: "muted" }, tpl.optional ? t("schedule.optional") : t("schedule.builtin_off"))),
+        h("div", { class: "muted small" }, scheduleLabel(tpl.schedule, t))),
+      h("div", { class: "schedule-actions" },
+        h("button", { class: "btn sm primary", type: "button", "data-schedule-enable": tpl.id,
+          disabled: key.ready ? undefined : true, title: key.ready ? undefined : t(key.hint, { env: key.env }), onclick: enable },
+        t("schedule.enable")),
+        h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, { ...tpl, name }, post, data.project_key, data.limits) }, t("action.edit")))));
+  }
   for (const task of tasks) {
     const status = runStatus(task.state);
     const blocked = taskBlocked(task);
@@ -197,25 +218,44 @@ function paintSchedules(ctx, host, data, reload) {
           title: key.ready ? undefined : t(key.hint, { env: key.env }),
           onclick: async () => { if (await post({ action: "run", id: task.id })) toast(t("schedule.started", { name: task.name }), "ok"); setTimeout(reload, 4000); } },
         icon("play", "sm"), t("schedule.run_now")),
-        h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, task, post, data.project_key) }, t("action.edit")),
+        h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, task, post, data.project_key, data.limits) }, t("action.edit")),
         h("button", { class: "btn sm ghost", type: "button",
           onclick: async () => { if (await confirmDialog(t("schedule.delete_confirm", { name: task.name }), { danger: true })) post({ action: "delete", id: task.id }); } },
         icon("trash", "sm"))) : null));
   }
   const runs = data.runs || [];
   if (runs.length) {
-    const runsEl = h("div", { class: "schedule-runs" }, runs.map((run) => h("div", { class: `schedule-run status-${run.status}`, dataset: { run: run.id } },
-      h("div", { class: "schedule-line" },
-        statusPill(run.status === "running" ? "running" : run.status),
-        h("b", null, run.name),
-        h("span", { class: "muted", title: fmtDateTime(run.started_at) }, relativeTime(run.started_at)),
-        h("span", { class: "muted" }, t("schedule.run_stats", { steps: run.steps || 0, tokens: run.tokens || 0, n: (run.touched || []).length })),
-        run.review ? h("button", { class: "linklike", type: "button", onclick: () => ctx.openUnit?.(run.review) }, t("schedule.review", { uid: run.review })) : null,
-        h("button", { class: "linklike", type: "button", onclick: () => showTranscript(run) }, t("schedule.transcript"))),
-      run.error ? h("div", { class: "schedule-error" }, run.error) : null,
-      run.summary ? h("div", { class: "schedule-summary" }, run.summary) : null,
-      (run.touched || []).length ? h("div", { class: "muted small" }, run.touched.slice(0, 20).map((uid) =>
-        h("button", { class: "linklike", type: "button", onclick: () => ctx.openUnit?.(uid) }, uid, " "))) : null)));
+    const runsEl = h("div", { class: "schedule-runs" }, runs.map((run) => {
+      const sug = runSuggestionState(run);
+      const applyRoadmap = async () => {
+        if (!(await confirmDialog(t("schedule.apply_roadmap_confirm", { name: run.name }), { confirmLabel: t("schedule.apply_roadmap") }))) return;
+        try {
+          const res = await api.schedulesPost({ action: "apply_roadmap", run: run.id });
+          paintSchedules(ctx, host, res, reload);
+          toast(t("schedule.apply_roadmap_ok", { rev: res?.applied?.revision || "" }), "ok");
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      };
+      return h("div", { class: `schedule-run status-${run.status}`, dataset: { run: run.id } },
+        h("div", { class: "schedule-line" },
+          statusPill(run.status === "running" ? "running" : run.status),
+          h("b", null, run.name),
+          h("span", { class: "muted", title: fmtDateTime(run.started_at) }, relativeTime(run.started_at)),
+          h("span", { class: "muted" }, t("schedule.run_stats", { steps: run.steps || 0, tokens: run.tokens || 0, n: (run.touched || []).length })),
+          run.review ? h("button", { class: "linklike", type: "button", onclick: () => ctx.openUnit?.(run.review) }, t("schedule.review", { uid: run.review })) : null,
+          sug.canApplyRoadmap && edit ? h("button", { class: "btn sm primary", type: "button", "data-apply-roadmap": run.id, onclick: applyRoadmap }, t("schedule.apply_roadmap")) : null,
+          sug.kind === "roadmap_applied" ? h("span", { class: "schedule-status status-ok" }, t("schedule.applied_roadmap", { rev: sug.appliedRevision })) : null,
+          h("button", { class: "linklike", type: "button", onclick: () => showTranscript(run) }, t("schedule.transcript"))),
+        run.error ? h("div", { class: "schedule-error" }, run.error) : null,
+        sug.summary ? h("div", { class: "schedule-proposal-summary" }, sug.summary) : null,
+        sug.canApplyRoadmap && edit ? h("div", { class: "muted small" }, t("schedule.apply_roadmap_hint")) : null,
+        sug.kind === "empty_stopped" ? h("div", { class: "muted small" }, t("schedule.no_proposals_stopped")) : null,
+        sug.kind === "empty" ? h("div", { class: "muted small" }, t("schedule.no_proposals")) : null,
+        run.summary ? h("div", { class: "schedule-summary" }, run.summary) : null,
+        (run.touched || []).length ? h("div", { class: "muted small" }, run.touched.slice(0, 20).map((uid) =>
+          h("button", { class: "linklike", type: "button", onclick: () => ctx.openUnit?.(uid) }, uid, " "))) : null);
+    }));
     if (runs.length > 3) {
       host.appendChild(h("div", { class: "settings-fold-stack" },
         foldSection({ id: "schedule-runs", title: t("schedule.log"),
@@ -250,7 +290,7 @@ export function projectKeyNotice(ctx, key, onOpen = null) {
       onclick: () => { onOpen?.(); ctx.openSettingsAt?.(PROJECT_ASSISTANT_SECTION); } }, t("schedule.open_project_assistant")));
 }
 
-function editTask(ctx, source, post, projectKey) {
+function editTask(ctx, source, post, projectKey, limits = null) {
   const form = formFor(source, browserOffset());
   const toggle = enableToggle(projectKey, form.enabled);
   form.enabled = toggle.checked;
@@ -289,9 +329,9 @@ function editTask(ctx, source, post, projectKey) {
     field(t("schedule.when"), kindRow, t("schedule.when_hint")),
     field(t("schedule.mode_label"), select("mode", [["suggest", t("schedule.mode.suggest")], ["apply", t("schedule.mode.apply")]]), t("schedule.mode_hint")),
     h("div", { class: "row tight" },
-      field(t("schedule.max_steps"), input("max_steps", { type: "number", min: "1", max: "24", placeholder: "8", style: { width: "90px" } })),
-      field(t("schedule.max_writes"), input("max_writes", { type: "number", min: "1", max: "100", placeholder: "20", style: { width: "90px" } })),
-      field(t("schedule.max_tokens"), input("max_tokens", { type: "number", min: "1000", max: "400000", placeholder: "60000", style: { width: "110px" } }))),
+      field(t("schedule.max_steps"), input("max_steps", { type: "number", min: "1", max: String(limits?.max_steps || 200), placeholder: t("schedule.unlimited"), style: { width: "100px" } })),
+      field(t("schedule.max_writes"), input("max_writes", { type: "number", min: "1", max: String(limits?.max_writes || 500), placeholder: t("schedule.unlimited"), style: { width: "100px" } })),
+      field(t("schedule.max_tokens"), input("max_tokens", { type: "text", inputmode: "decimal", placeholder: t("schedule.unlimited"), style: { width: "110px" } }))),
     h("label", { class: "row tight" }, enabled, t("schedule.enabled")),
     toggle.disabled ? projectKeyNotice(ctx, projectKeyState(projectKey), () => modal?.close(false)) : null,
     h("p", { class: "muted small" }, t("schedule.owner_hint")));
@@ -300,7 +340,7 @@ function editTask(ctx, source, post, projectKey) {
     actions: [
       { label: t("action.cancel"), ghost: true },
       { label: t("action.save"), primary: true, onClick: async () => {
-        const { task, errors } = taskFromForm(form);
+        const { task, errors } = taskFromForm(form, limits);
         if (errors.length) { toast(t("schedule.form_errors", { fields: errors.join(", ") }), "err"); return false; }
         return post({ action: "save", task });
       } },

@@ -10,6 +10,7 @@ package server
 import "testing"
 
 func TestLegacyTokenEndpointRemoved(t *testing.T) {
+	t.Parallel()
 	check := func(name string, app *App, viewer map[string]string, bearerWorks bool) {
 		t.Helper()
 		for _, method := range []string{"GET", "HEAD"} {

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Optional browser regression (Playwright):
 //   node --test tests/browser/graph_remote_update.test.cjs
 // A change from another device/user (setData remote mode) keeps the camera

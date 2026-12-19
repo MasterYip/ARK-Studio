@@ -10,12 +10,12 @@ import (
 // Hard safety redline codes. These are deterministic Go checks that can NEVER
 // be overridden by LLM output, confidence threshold, or learned preferences.
 const (
-	RedlineP0Importance            = "p0_importance"
-	RedlineExplicitHumanTag        = "explicit_human_tag"
-	RedlineHighRiskDomain          = "high_risk_domain"
-	RedlineNoRecommendedOption     = "no_recommended_option"
-	RedlineOpenCommentsOrChecks    = "open_comments_or_failed_checks"
-	RedlineConsecutiveLimit        = "consecutive_limit"
+	RedlineP0Importance         = "p0_importance"
+	RedlineExplicitHumanTag     = "explicit_human_tag"
+	RedlineHighRiskDomain       = "high_risk_domain"
+	RedlineNoRecommendedOption  = "no_recommended_option"
+	RedlineOpenCommentsOrChecks = "open_comments_or_failed_checks"
+	RedlineConsecutiveLimit     = "consecutive_limit"
 )
 
 // RedlineSpec describes one immutable safety guardrail for UI rendering.
@@ -171,7 +171,7 @@ func CheckRedlines(c Candidate) []string {
 	// 2. Explicit human-only tags.
 	for _, rawTag := range c.Tags {
 		tag := strings.ToLower(strings.TrimSpace(rawTag))
-		if tag == "needs:human" || tag == "auto-approve:never" {
+		if tag == "needs:human" || tag == "auto-approve:never" || tag == "tag:auto-approve:never" {
 			add(RedlineExplicitHumanTag)
 			break
 		}

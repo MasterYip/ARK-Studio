@@ -102,7 +102,7 @@
         <activity android:name=".InviteActivity" android:exported="false"/>
         <activity android:name=".AttachmentActivity" android:exported="false"/>
         <activity android:name=".DocumentActivity" android:exported="false" />
-        <activity android:name=".InboxActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name=".InboxActivity" android:exported="false" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".WorkspaceToolsActivity" android:exported="false" android:theme="@style/Theme.ARK.Workspace" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".AssistantActivity" android:exported="false" android:theme="@style/Theme.ARK.Workspace" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".NodeBrowserActivity" android:exported="false" android:theme="@style/Theme.ARK.Workspace" android:windowSoftInputMode="adjustResize" />
@@ -111,10 +111,12 @@
         <activity
             android:name=".SimpleFeedDetailActivity"
             android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".SimpleSearchActivity"
             android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:windowSoftInputMode="adjustResize|stateVisible" />
         <activity
             android:name=".SimpleMessageCategoryActivity"
@@ -164,7 +166,7 @@
             android:name=".BoardWidgetListService"
             android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS" />
-        <activity android:name=".AgentConversationActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".AgentConversationActivity" android:exported="false" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".RunActivity"
             android:exported="false"

@@ -574,15 +574,6 @@ export function approvalRequestLabel(item = {}, { t = enText } = {}) {
 }
 
 // --------------------------------------------------------------- steer queue
-/**
- * The queued-turns card: messages still waiting and failed deliveries
- * (retry or remove).  A delivered message is in the conversation; it is not
- * listed again.
- */
-export function pendingSteerItems(session = {}) {
-  return (session?.steer_queue || []).filter((item) => item.status === "queued" || item.status === "failed");
-}
-
 export function queuedSteerItems(session = {}) {
   return (session?.steer_queue || []).filter((item) => item.status !== "delivered");
 }
@@ -704,25 +695,25 @@ export function toolGroupSummary(tools = [], { sessionEnded = false, turnActive 
 
 export function threadBlocks(items = []) {
   const blocks = [];
-  let tools = null;
+  let activity = null;
+  const isThought = (item) => item.type === "notice" && item.level === "reasoning";
   const separator = (item) => {
     if (!item?.at || blocks[blocks.length - 1]?.kind === "separator") return;
     blocks.push({ kind: "separator", key: `sep-${item.id}`, at: item.at });
   };
   items.forEach((item, index) => {
-    // Task records (sub-agents and background work whose call is not in the
-    // transcript) show in the activity chips and lists, not as turns.
+    // Task records (sub-agents and background work not in the transcript) aren't turns.
     if (item.type === "task" || (item.type === "notice" && item.level === "task")) return;
-    if (item.type === "tool") {
-      if (!tools) {
-        tools = { kind: "tools", key: `tools-${item.id}`, items: [] };
+    if (item.type === "tool" || isThought(item)) {
+      if (!activity) {
+        activity = { kind: "tools", key: `tools-${item.id}`, items: [], thoughts: [], steps: [] };
         if (index === 0) separator(item);
-        blocks.push(tools);
+        blocks.push(activity);
       }
-      tools.items.push(item);
+      activity.steps.push(item); (item.type === "tool" ? activity.items : activity.thoughts).push(item);
       return;
     }
-    tools = null;
+    activity = null;
     if (item.type === "message" && item.role === "user") {
       separator(item);
       blocks.push({ kind: "user", key: item.id, item });
@@ -732,7 +723,6 @@ export function threadBlocks(items = []) {
     if (item.type === "message") blocks.push({ kind: "assistant", key: item.id, item });
     else if (item.type === "error") blocks.push({ kind: "error", key: item.id, item });
     else if (item.type === "permission") blocks.push({ kind: "permission", key: item.id, item });
-    else if (item.type === "notice" && item.level === "reasoning") blocks.push({ kind: "reasoning", key: item.id, item });
     else blocks.push({ kind: "notice", key: item.id, item });
   });
   return blocks;
@@ -747,7 +737,7 @@ export function blockSignature(block = {}) {
     item.message || "", item.decided_at || "",
     item.task ? `${item.task.status}/${item.task.background ? 1 : 0}/${item.task.last || ""}/${item.task.summary || ""}` : "",
     item.children || 0, item.last_output || "", Array.isArray(item.images) ? item.images.length : Number(item.images) || 0].join(":");
-  if (block.kind === "tools") return block.items.map(parts).join("|");
+  if (block.kind === "tools") return (block.steps || block.items).map(parts).join("|");
   if (block.kind === "separator") return `sep:${block.at}`;
   return parts(block.item);
 }

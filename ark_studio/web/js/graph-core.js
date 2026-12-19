@@ -444,3 +444,13 @@ export function graphDeleteTarget({ key, typing = false, mode = "read", readOnly
   if (key === "Delete" && mode === "edit" && nodeCount > 0 && canDeleteNodes) return "nodes";
   return "none";
 }
+
+/** Start positions on a circle around the origin. */
+export function circlePositions(nodes, radius = 240) {
+  const n = Math.max(1, nodes.length);
+  nodes.forEach((node, i) => {
+    const a = (Math.PI * 2 * i) / n - Math.PI / 2;
+    node.x = Math.cos(a) * radius;
+    node.y = Math.sin(a) * radius;
+  });
+}

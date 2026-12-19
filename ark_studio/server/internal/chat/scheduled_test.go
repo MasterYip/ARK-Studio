@@ -256,3 +256,85 @@ func TestScheduledRunWrapUpSavesProposalsAtTokenCap(t *testing.T) {
 		t.Fatalf("wrap-up prompt missing from second request: %s", msgs2)
 	}
 }
+
+// D-0681 / T-0797: MaxSteps == 0 means no default 8-step cutoff, and when the
+// model finishes early in suggest mode without calling a write tool, WrapUpPrompt
+// still triggers one write-only proposal turn.
+func TestScheduledRunUnlimitedStepsAndEarlyWrapUp(t *testing.T) {
+	responses := []map[string]any{}
+	// 10 read-only turns (> old default of 8) followed by a text-only turn, then wrap-up proposal.
+	for i := 0; i < 10; i++ {
+		responses = append(responses, map[string]any{
+			"content":    "",
+			"tool_calls": []any{toolCall("r"+string(rune('a'+i)), "search", map[string]any{})},
+		})
+	}
+	responses = append(responses,
+		map[string]any{"content": "Gathered context."},
+		map[string]any{"content": "Proposed roadmap.", "tool_calls": []any{toolCall("w1", "save_roadmap", map[string]any{"base_revision": 0, "roadmap": map[string]any{}})}},
+	)
+	f := newFakeModel(t, responses...)
+	e, _ := pluginEnv(t, f.URL)
+	res, err := e.ScheduledRun(ScheduledRequest{
+		Name:         "维护路线图",
+		Prompt:       "update roadmap",
+		Suggest:      true,
+		ExtraOnly:    true,
+		MaxSteps:     0, // unlimited by default
+		MaxWrites:    0, // unlimited by default
+		WrapUpPrompt: "CALL SAVE_ROADMAP NOW",
+		MinProposals: 1,
+		Extra: []ExtraTool{
+			{Name: "search", Write: false, Spec: fnSpec("search", "s", params(pyjson.NewObject())),
+				Run: func(*pyjson.Object) (*pyjson.Object, error) { return pyjson.NewObject("ok", true), nil }},
+			{Name: "save_roadmap", Write: true, Spec: fnSpec("save_roadmap", "w", params(pyjson.NewObject()))},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Steps != 12 || res.Stopped != "" || len(res.Proposals) != 1 {
+		t.Fatalf("expected 12 steps (no 8-step cap) and 1 proposal, got steps=%d stopped=%q proposals=%d", res.Steps, res.Stopped, len(res.Proposals))
+	}
+}
+
+func TestClampScheduledUnitOutput(t *testing.T) {
+	big := strings.Repeat("中", maxScheduledUnitBodyRunes+500)
+	out := pyjson.NewObject("unit", pyjson.NewObject("uid", "T-0001", "body", big))
+	got := clampScheduledUnitOutput("get_unit", out)
+	u := got.Value("unit").(*pyjson.Object)
+	body := orEmpty(u.Value("body"))
+	if !strings.Contains(body, "[truncated for scheduled run]") || len([]rune(body)) > maxScheduledUnitBodyRunes+64 {
+		t.Fatalf("expected truncated body, got rune len=%d", len([]rune(body)))
+	}
+	if u.Value("body_truncated") != true {
+		t.Fatalf("expected body_truncated=true, got %v", u.Value("body_truncated"))
+	}
+}
+
+func TestScheduledRunEmptyReplySetsStoppedNotOK(t *testing.T) {
+	// If both the main reply and the wrap-up reply come back empty with zero
+	// proposals, ScheduledRun must mark Stopped instead of silently returning ok.
+	f := newFakeModel(t,
+		map[string]any{"content": ""},
+		map[string]any{"content": ""},
+	)
+	e, _ := pluginEnv(t, f.URL)
+	res, err := e.ScheduledRun(ScheduledRequest{
+		Name:         "维护路线图",
+		Prompt:       "update roadmap",
+		Suggest:      true,
+		ExtraOnly:    true,
+		WrapUpPrompt: "CALL SAVE_ROADMAP NOW",
+		MinProposals: 1,
+		Extra: []ExtraTool{
+			{Name: "save_roadmap", Write: true, Spec: fnSpec("save_roadmap", "w", params(pyjson.NewObject()))},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stopped == "" || len(res.Proposals) != 0 {
+		t.Fatalf("expected non-empty Stopped on empty wrap-up with 0 proposals, got stopped=%q proposals=%d", res.Stopped, len(res.Proposals))
+	}
+}

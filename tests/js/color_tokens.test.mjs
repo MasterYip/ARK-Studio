@@ -13,6 +13,7 @@ import { buildColorTokensCss } from "../../scripts/gen_color_tokens.mjs";
 const SPEC_URL = new URL("../../design/color-tokens.json", import.meta.url);
 const CSS_URL = new URL("../../ark_studio/web/css/color-tokens.css", import.meta.url);
 const SETTINGS_URL = new URL("../../ark_studio/web/js/views/settings.js", import.meta.url);
+const STYLE_PALETTE_TAB_URL = new URL("../../ark_studio/web/js/style-palette-tab.js", import.meta.url);
 
 const REQUIRED_ROLES = [
   "unread", "seen", "warn", "error", "ok", "running", "info", "comment", "assigned",
@@ -45,8 +46,14 @@ test("design/color-tokens.json parses cleanly, covers all semantic roles & Andro
   }
 });
 
+const stripSpdxHeader = (css) => css.replace(/^\/\*\n \* Copyright \(c\) \d{4}[^\n]*\n \* SPDX-License-Identifier: [^\n]*\n \*\/\n\n/, "");
+
 test("ark_studio/web/css/color-tokens.css matches generator output and obeys CSS hygiene", () => {
-  assert.equal(generatedCss, buildColorTokensCss(spec), "color-tokens.css is stale; run node scripts/gen_color_tokens.mjs");
+  assert.equal(
+    stripSpdxHeader(generatedCss),
+    stripSpdxHeader(buildColorTokensCss(spec)),
+    "color-tokens.css is stale; run node scripts/gen_color_tokens.mjs",
+  );
   for (const selector of [
     ":root,",
     ':root[data-theme="light"]',
@@ -192,14 +199,16 @@ test("dark-soft softens semantic tokens and preserves >= 4.5:1 solid/on contrast
   }
 });
 
-test("settings.js exposes collapsible semantic color group and live preview bar", () => {
-  const src = readFileSync(SETTINGS_URL, "utf8");
-  assert.match(src, /class:\s*"sem-group-details"/);
-  assert.match(src, /class:\s*"sem-preview-bar"/);
+test("unified style palette tab exposes collapsible semantic color group and live preview bar", () => {
+  const paletteSrc = readFileSync(STYLE_PALETTE_TAB_URL, "utf8");
+  const settingsSrc = readFileSync(SETTINGS_URL, "utf8");
+  assert.match(paletteSrc, /class:\s*"sem-group-details"/);
+  assert.match(paletteSrc, /class:\s*"sem-preview-bar"/);
   for (const key of ["unread", "running", "comment", "assigned"]) {
-    assert.match(src, new RegExp(`"${key}",\\s*t\\("settings\\.palette\\.${key}"\\)`));
+    assert.match(paletteSrc, new RegExp(`"${key}",\\s*t\\("settings\\.palette\\.${key}"\\)`));
   }
-  assert.doesNotMatch(src, /\(\?<[=!]/, "settings.js must not use regex lookbehinds");
+  assert.doesNotMatch(settingsSrc, /\(\?<[=!]/, "settings.js must not use regex lookbehinds");
+  assert.doesNotMatch(paletteSrc, /\(\?<[=!]/, "style-palette-tab.js must not use regex lookbehinds");
 });
 
 test("app.css routes all desktop unread bubbles and unseen dots through --sem-unread tokens (zero ghost amber/#1f1300)", () => {

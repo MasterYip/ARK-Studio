@@ -1390,6 +1390,7 @@ public final class SimpleFeedModel {
             return KIND_SESSION;
         }
         if ("reply".equals(g)) {
+            if (AssistantNoticesModel.isByAssistant(item)) return AssistantNoticesModel.feedKind(item);
             if ("mention".equals(itemKind)) return KIND_MENTION;
             return KIND_REPLY;
         }
@@ -1641,9 +1642,9 @@ public final class SimpleFeedModel {
             if (filterAssignees && !matchesAssignees(it, selectedAssignees, currentUser)) continue;
             if (isHomeChannel) {
                 if (FEED_SCOPE_ALL.equals(scope)) {
-                    if (!isHomeFeedKind(it.kind)) continue;
+                    if (!isHomeFeedKind(it.kind) || (AssistantNoticesModel.isByAssistant(it) && !it.unread && !AssistantNoticesModel.isKept(it))) continue;
                 } else if (FEED_SCOPE_UNREAD.equals(scope)) {
-                    if (!isActionableHomeItem(it) || !it.unread) continue;
+                    if (!isActionableHomeItem(it) || (!it.unread && !AssistantNoticesModel.isKept(it))) continue;
                 } else {
                     if (!isActionableHomeItem(it)) continue;
                 }
@@ -1852,6 +1853,7 @@ public final class SimpleFeedModel {
      */
     public static boolean isActionableHomeItem(FeedItem item) {
         if (item == null || !isHomeFeedKind(item.kind)) return false;
+        if (AssistantNoticesModel.isByAssistant(item)) return item.unread || AssistantNoticesModel.isKept(item);
         String rawGroup = item.rawBoardKind == null ? "" : item.rawBoardKind.trim().toLowerCase(Locale.ROOT);
         if ("reply".equals(rawGroup) || "question".equals(rawGroup) || "session".equals(rawGroup)) {
             return false;

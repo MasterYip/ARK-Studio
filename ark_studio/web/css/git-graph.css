@@ -350,7 +350,7 @@ body.gg-fs-open { overflow: hidden; }
 }
 
 /* Stable branch colours (VS Code Source Control Graph palette). */
-.gg-color-0 { --gg-color: #3b82f6; }
+.gg-color-0 { --gg-color: var(--accent, #3b82f6); }
 .gg-color-1 { --gg-color: #ec4899; }
 .gg-color-2 { --gg-color: #22c55e; }
 .gg-color-3 { --gg-color: #f59e0b; }

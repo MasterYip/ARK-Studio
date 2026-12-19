@@ -7,6 +7,7 @@ import "testing"
 // A paired phone uses the account's own computers (list, jobs, sync) but cannot
 // register itself as one.
 func TestPhoneMayUseRemoteWorkersButNotRegisterOne(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		path, method string
 		ok           bool

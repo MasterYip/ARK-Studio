@@ -75,6 +75,9 @@ public final class DocumentActivity extends BaseActivity {
         page.getSettings().setAllowContentAccess(false);
         page.getSettings().setJavaScriptEnabled(true);
         page.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
+        page.getSettings().setSupportZoom(true);
+        page.getSettings().setBuiltInZoomControls(true);
+        page.getSettings().setDisplayZoomControls(false);
         page.setWebViewClient(
                 new WebViewClient() {
                     @Override

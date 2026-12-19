@@ -47,13 +47,13 @@ import (
 var version = "2.0-go"
 
 type options struct {
-	config, root, host, sessionsRoot, publicURL, publicIP, webRoot    string
-	authUser, authPassword, authPasswordFile, authPasswordHash        string
-	port, authSessionTTL                                              int
+	config, root, host, sessionsRoot, publicURL, publicIP, webRoot      string
+	authUser, authPassword, authPasswordFile, authPasswordHash          string
+	port, authSessionTTL                                                int
 	requireAuth, noDemo, noGPUQueue, expose, detectPublicIP, trustProxy bool
-	mediaRoots                                                        []string
-	readPool, heavyLimit, maxSubprocesses, maxInFlight                int
-	requestTimeout                                                    time.Duration
+	mediaRoots                                                          []string
+	readPool, heavyLimit, maxSubprocesses, maxInFlight                  int
+	requestTimeout                                                      time.Duration
 }
 
 func defaultRoot() string {

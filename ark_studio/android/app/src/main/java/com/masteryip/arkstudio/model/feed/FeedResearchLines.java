@@ -46,9 +46,15 @@ public final class FeedResearchLines {
 
     /** Detail-page union: loaded unit, the feed item it was opened from, and review-group members. */
     public static List<String> forDetail(JSONObject unit, JSONObject rawItem, JSONArray members) {
+        return forDetail(unit, rawItem, members, null);
+    }
+
+    /** Same, plus review-group members read as full units (the group payload's members carry no tags). */
+    public static List<String> forDetail(JSONObject unit, JSONObject rawItem, JSONArray members, JSONArray memberUnits) {
         Set<String> out = new LinkedHashSet<>(fromItem(unit));
         out.addAll(fromItem(rawItem));
         for (int i = 0; members != null && i < members.length(); i++) collect(members.optJSONObject(i), out);
+        for (int i = 0; memberUnits != null && i < memberUnits.length(); i++) collect(memberUnits.optJSONObject(i), out);
         return freeze(out);
     }
 

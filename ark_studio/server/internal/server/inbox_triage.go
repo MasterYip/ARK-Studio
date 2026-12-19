@@ -78,7 +78,7 @@ const inboxSystem = "You are the ARK Studio Assistant sorting the person's Inbox
 
 // inboxKick schedules a debounced triage for a person after an arrival.
 func (a *App) inboxKick(userID string) {
-	a.inboxTriageSoon(userID, inboxTriageDelay)
+	a.inboxTriageSoon(userID, a.inboxDelay())
 }
 
 // inboxTriageSoon runs the person's triage after delay (a pending timer is

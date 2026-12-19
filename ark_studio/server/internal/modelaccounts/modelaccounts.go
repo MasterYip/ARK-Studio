@@ -106,9 +106,8 @@ type Account struct {
 	KeyEnv  string `json:"key_env,omitempty"`
 	BaseURL string `json:"base_url,omitempty"`
 	KeyKind string `json:"key_kind,omitempty"`
-	// ConfigDir: an existing CODEX_HOME / CLAUDE_CONFIG_DIR registered as
-	// this subscription account (imported, already signed in); "" = the
-	// folder ARK made for it.  ARK never deletes an imported folder.
+	// ConfigDir: an existing CODEX_HOME / CLAUDE_CONFIG_DIR registered as this subscription
+	// account (imported, already signed in); "" = the folder ARK made for it.  ARK never deletes an imported folder.
 	ConfigDir string `json:"config_dir,omitempty"`
 	// Proxy for the account's sessions and login ("" = the server-wide
 	// default of Data.Proxy, ProxyDirect = none).
@@ -127,10 +126,11 @@ type Account struct {
 	Projects     []string `json:"projects,omitempty"`
 	CreatedAt    string   `json:"created_at,omitempty"`
 	CreatedBy    string   `json:"created_by,omitempty"`
-	// Host: the server's own sign-in of the harness (its CLI's default
-	// folder, ConfigDir; host.go).  Launched like the server's own setup.
+	// Host: the server's own sign-in of the harness (its CLI's default folder, ConfigDir; host.go).  Launched like the server's own setup.
 	Host   bool    `json:"host,omitempty"`
 	Budget *Budget `json:"budget,omitempty"`
+	// SteerHold: hold a person's steers for the next turn (nil = SteerHoldDefault; steer_hold.go, T-0733).
+	SteerHold *bool `json:"steer_hold,omitempty"`
 }
 
 // Subscription reports an account that signs in (its own folder).
@@ -797,7 +797,7 @@ func (a Account) Public() *pyjson.Object {
 		"key_env", a.KeyEnv, "base_url", a.BaseURL, "key_kind", a.KeyKind, "config_dir", a.ConfigDir,
 		"imported", a.ConfigDir != "", "host", a.Host, "proxy", a.Proxy, "models", anyList(a.Models),
 		"all_members", a.AllMembers, "members", members, "all_projects", a.AllProjects, "projects", projects,
-		"budget", a.Budget.Public(), "created_at", a.CreatedAt, "created_by", a.CreatedBy)
+		"budget", a.Budget.Public(), "created_at", a.CreatedAt, "created_by", a.CreatedBy, "steer_hold", a.HoldSteers())
 }
 
 func anyList(in []string) []any {

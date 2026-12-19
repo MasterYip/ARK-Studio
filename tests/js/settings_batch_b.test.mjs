@@ -87,11 +87,12 @@ test("F-06 & F-02: inline-save panels wire setInlineDirty into ctx.settingsPage.
   assert.doesNotMatch(settingsSrc, /registerSave\("sessionUploads"/);
 
   // Personal Assistant Test dry-runs without auto-saving dirty edits.
-  const testStart = settingsSrc.indexOf('apiTest.addEventListener("click"');
-  const testEnd = settingsSrc.indexOf("apiClear.addEventListener", testStart);
+  const assistantPanelSrc = web("js/views/assistant-settings-panel.js");
+  const testStart = assistantPanelSrc.indexOf("async function testPersonalDraft");
+  const testEnd = assistantPanelSrc.indexOf("function openPersonalModal", testStart);
   assert.ok(testStart > 0 && testEnd > testStart);
-  const testBody = settingsSrc.slice(testStart, testEnd);
-  assert.doesNotMatch(testBody, /saveAssistantConfig\(/, "Personal Assistant Test must not mutate saved config");
+  const testBody = assistantPanelSrc.slice(testStart, testEnd);
+  assert.doesNotMatch(testBody, /savePersonalPatch\(|saveAssistantConfig\(/, "Personal Assistant Test must not mutate saved config");
   assert.match(testBody, /api\.testAssistantConfig\(body\)/);
 
   // Global Assistant Clear key confirms via confirmDialog.

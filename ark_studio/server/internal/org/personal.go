@@ -17,10 +17,10 @@ import (
 
 	"arkstudio/go/internal/assistcfg"
 	"arkstudio/go/internal/compat/pyjson"
-	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/compat/pyurl"
 	"arkstudio/go/internal/linuxacct"
+	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/rnd"
 )
 
@@ -169,7 +169,10 @@ func (m *Manager) PersonalSettingsPublic(ctx context.Context, username, scope st
 				values.Set(k, v)
 			}
 		}
-		overrides := values.Keys()
+		if models := assistcfg.ReadModels(internal.Value("models")); len(models) > 0 {
+			values.Set("models", strList(models))
+		}
+		overrides := append([]string(nil), values.Keys()...)
 		sort.Strings(overrides)
 		key := ""
 		if v := secretsMap.Value("api_key"); pyjson.Truthy(v) {
@@ -282,7 +285,7 @@ func invalid(msg string) error { return &Error{400, msg, "INVALID_SETTINGS"} }
 // cleanAssistantPatch is OrgManager._clean_assistant_patch.  timeout is
 // accepted from older clients and dropped (D-0055: server setting only).
 func cleanAssistantPatch(patch *pyjson.Object) (*pyjson.Object, error) {
-	allowed := map[string]bool{"base_url": true, "model": true, "reasoning_effort": true, "timeout": true,
+	allowed := map[string]bool{"base_url": true, "model": true, "models": true, "reasoning_effort": true, "timeout": true,
 		"permission_mode": true, "api_key": true, "clear_key": true}
 	var unknown []string
 	for _, k := range patch.Keys() {
@@ -312,6 +315,22 @@ func cleanAssistantPatch(patch *pyjson.Object) (*pyjson.Object, error) {
 			return nil, invalid("model must be a short name without spaces")
 		}
 		clean.Set("model", model)
+	}
+	if patch.Has("models") {
+		raw := patch.Value("models")
+		if raw == nil {
+			clean.Set("models", nil)
+		} else {
+			models, err := assistcfg.ParseModelsAny(raw)
+			if err != nil {
+				return nil, invalid(err.Error())
+			}
+			if len(models) == 0 {
+				clean.Set("models", nil)
+			} else {
+				clean.Set("models", strList(models))
+			}
+		}
 	}
 	if patch.Has("reasoning_effort") {
 		effort := pytext.Lower(pytext.Strip(anyAsStr(patch.Value("reasoning_effort"))))
@@ -374,6 +393,9 @@ func (m *Manager) SavePersonalAssistant(ctx context.Context, username string, bo
 			data.Set(k, v)
 		}
 	}
+	if models := assistcfg.ReadModels(current.Value("models")); len(models) > 0 {
+		data.Set("models", strList(models))
+	}
 	for _, k := range clean.Keys() {
 		if v := clean.Value(k); emptyish(v) {
 			data.Delete(k)
@@ -397,7 +419,7 @@ func (m *Manager) SavePersonalAssistant(ctx context.Context, username string, bo
 	if err := m.SaveSettings(ctx, uid, "assistant", data, &blob); err != nil {
 		return nil, err
 	}
-	fields := clean.Keys()
+	fields := append([]string(nil), clean.Keys()...)
 	sort.Strings(fields)
 	if err := m.Log(ctx, uid, "personal.assistant.save", "", pyjson.NewObject("fields", strList(fields),
 		"key", sealed.Has("api_key"))); err != nil {

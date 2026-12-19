@@ -39,7 +39,6 @@ import (
 // Constants from auth.py.
 const (
 	Algorithm          = "pbkdf2_sha256"
-	Iterations         = 260_000
 	PasswordMaxLength  = 1024
 	SessionTTLDefault  = 12 * 3600
 	SessionTTLMin      = 300
@@ -50,6 +49,10 @@ const (
 	LoginCSRFTTL       = 600
 	CookieName         = "ark_session"
 )
+
+// Iterations is the default PBKDF2-SHA256 iteration count (260,000 in
+// production; tests may lower it to >= 1000 for speed).
+var Iterations = 260_000
 
 // UsernameRe is USERNAME_RE.
 var UsernameRe = regexp.MustCompile(`^[A-Za-z0-9_.@+-]{1,64}\z`)

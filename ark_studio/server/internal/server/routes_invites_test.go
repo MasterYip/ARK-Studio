@@ -38,6 +38,7 @@ func signup(t *testing.T, app *App, token, username, password string) gpuReply {
 }
 
 func TestInviteCreateListRevoke(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	token, inv := createInvite(t, app, "owner", projectID, map[string]any{"label": "Lab", "max_uses": 5})
@@ -94,6 +95,7 @@ func TestInviteCreateListRevoke(t *testing.T) {
 }
 
 func TestInviteProjectAdminAndPermissionCap(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	anaID, _ := app.Org.UserIDFor(ctx, "ana")
@@ -122,6 +124,7 @@ func TestInviteProjectAdminAndPermissionCap(t *testing.T) {
 }
 
 func TestInviteSignupJoinsAndSignsIn(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	token, _ := createInvite(t, app, "owner", projectID, map[string]any{"permission": "write", "max_uses": 1})
@@ -196,6 +199,7 @@ func TestInviteSignupJoinsAndSignsIn(t *testing.T) {
 }
 
 func TestInviteAcceptExistingAccount(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	token, inv := createInvite(t, app, "owner", projectID, map[string]any{"permission": "write", "max_uses": 2})
@@ -239,6 +243,7 @@ func TestInviteAcceptExistingAccount(t *testing.T) {
 }
 
 func TestInviteExpiryAndSignupSwitches(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	token, inv := createInvite(t, app, "owner", projectID, map[string]any{"max_uses": 0})
@@ -295,6 +300,7 @@ func TestInviteExpiryAndSignupSwitches(t *testing.T) {
 }
 
 func TestInviteNoOpenRegistration(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	for _, token := range []string{"", "short", "not a token at all !!", strings.Repeat("A", 32)} {
 		s := signup(t, app, token, "intruder", "longpassword")
@@ -316,6 +322,7 @@ func TestInviteNoOpenRegistration(t *testing.T) {
 }
 
 func TestInviteRateLimit(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	token, _ := createInvite(t, app, "owner", projectID, map[string]any{"max_uses": 0})
 	bogus := strings.Repeat("B", 32)
@@ -346,6 +353,7 @@ func TestInviteRateLimit(t *testing.T) {
 }
 
 func TestInvitesNeedAccounts(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	app, err := NewApp(Config{Root: filepath.Join(root, "projects"), NoDemo: true, SessionsRoot: filepath.Join(root, "sessions")}, nil)
 	if err != nil {
@@ -363,6 +371,7 @@ func TestInvitesNeedAccounts(t *testing.T) {
 }
 
 func TestInviteRoutesAreGoOnly(t *testing.T) {
+	t.Parallel()
 	ids := map[string]bool{}
 	for _, r := range GoOnlyRoutes {
 		ids[r.ID] = true

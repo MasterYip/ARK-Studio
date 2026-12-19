@@ -11,6 +11,13 @@ import { t, serverErrorText } from "./i18n.js";
 import { api } from "./api.js";
 import { renderAssistantAttachments } from "./assistant-composer.js";
 import { createAssistantResponse, assistantRichText } from "./assistant-response.js";
+import {
+  effectiveAvailableModels,
+  loadSelectedModel,
+  saveSelectedModel,
+  normalizeModelName,
+  modelSelectionStorageKey,
+} from "./assistant-models-model.js";
 
 const listeners = new Set();
 
@@ -18,6 +25,11 @@ const state = {
   messages: [],
   harness: null,
   assistantState: null,
+  availableModels: [],
+  selectedModel: "",
+  defaultModel: "",
+  baseUrl: "",
+  user: "",
   loaded: false,
   loading: false,
   error: "",
@@ -256,7 +268,7 @@ export async function attachAssistantRun(ctx, streamId = "", { stopping = false,
   let gotError = false;
   const recordAttachError = (err) => {
     gotError = true;
-    const errMsg = err?.message || "Stream interrupted";
+    const errMsg = err?.message || t("assistant.err.stream_interrupted");
     const failed = err?.assistantMessage
       ? {
         ...err.assistantMessage,
@@ -319,6 +331,7 @@ export async function loadAssistantSession(ctx, { force = false } = {}) {
       state.messages = Array.isArray(data.messages) ? data.messages : [];
       state.harness = data.harness || state.harness;
       state.assistantState = data.assistant || state.assistantState;
+      syncModelSelectionFromState(ctx);
       state.loaded = true;
       state.error = "";
       notify({ type: "loaded", toBottom: true });
@@ -330,7 +343,7 @@ export async function loadAssistantSession(ctx, { force = false } = {}) {
       }
       return state;
     } catch (err) {
-      state.error = err?.message || "Failed to load assistant";
+      state.error = err?.message || t("assistant.err.load_failed");
       notify({ type: "error", error: state.error });
       throw err;
     } finally {
@@ -374,6 +387,9 @@ export async function sendAssistantMessage(ctx, { content = "", rawAtts = [] } =
   try {
     const extra = { ...(ctx?.infoHubChatContext?.() || {}) };
     if (attPayload.length) extra.attachments = attPayload;
+    if (!isAssistantUnconfigured(state) && state.selectedModel) {
+      extra.model = state.selectedModel;
+    }
     await api.chatStream(text, (event) => {
       if (event?.type === "done") gotDone = true;
       handleStreamEvent(event, { optimisticUser, attDisplay });
@@ -395,7 +411,7 @@ export async function sendAssistantMessage(ctx, { content = "", rawAtts = [] } =
       }
     }
     if (!recovered) {
-      const errMsg = err?.message || "Chat stream failed";
+      const errMsg = err?.message || t("assistant.err.stream_failed");
       const failed = err?.assistantMessage
         ? {
           ...err.assistantMessage,
@@ -502,10 +518,59 @@ export function isAssistantUnconfigured(st = state) {
   return Boolean(st.assistantState?.personal_config_required || st.harness?.mode === "local");
 }
 
+function syncModelSelectionFromState(ctx = lastCtx) {
+  const user = String(ctx?.S?.session?.user || state.user || "").trim() || "local";
+  const baseUrl = String(state.harness?.base_url || state.assistantState?.base_url || "").trim();
+  const defaultModel = normalizeModelName(state.harness?.model || state.assistantState?.model || "");
+  const available = effectiveAvailableModels({ harness: state.harness, assistantState: state.assistantState });
+  state.user = user;
+  state.baseUrl = baseUrl;
+  state.defaultModel = defaultModel;
+  state.availableModels = available;
+  state.selectedModel = loadSelectedModel({
+    user,
+    baseUrl,
+    availableModels: available,
+    defaultModel,
+  });
+}
+
+/** Update per-turn composer model selection (localStorage keyed by user + base_url; D-0580). */
+export function setSelectedModel(model, ctx = null) {
+  if (ctx) lastCtx = ctx;
+  const clean = normalizeModelName(model);
+  if (!clean) return false;
+  const user = String(ctx?.S?.session?.user || lastCtx?.S?.session?.user || state.user || "").trim() || "local";
+  const baseUrl = String(state.baseUrl || state.harness?.base_url || state.assistantState?.base_url || "").trim();
+  state.user = user;
+  state.baseUrl = baseUrl;
+  state.selectedModel = clean;
+  if (state.availableModels.length && !state.availableModels.includes(clean)) {
+    state.availableModels = [clean, ...state.availableModels];
+  }
+  saveSelectedModel({ user, baseUrl, model: clean });
+  notify({ type: "meta" });
+  return true;
+}
+
+export function assistantAvailableModels(st = state) {
+  if (Array.isArray(st?.availableModels) && st.availableModels.length) return st.availableModels.slice();
+  return effectiveAvailableModels({ harness: st?.harness, assistantState: st?.assistantState });
+}
+
+export function assistantSelectedModel(st = state) {
+  if (isAssistantUnconfigured(st)) return "";
+  return normalizeModelName(st?.selectedModel || st?.harness?.model || st?.assistantState?.model || "");
+}
+
+export function assistantDefaultModel(st = state) {
+  return normalizeModelName(st?.defaultModel || st?.harness?.model || st?.assistantState?.model || "");
+}
+
 /** Short display label for the composer model pill. */
 export function assistantModelLabel(st = state) {
   if (isAssistantUnconfigured(st)) return t("chat.configure_api_short");
-  const model = String(st?.harness?.model || st?.assistantState?.model || "").trim();
+  const model = String(st?.selectedModel || st?.harness?.model || st?.assistantState?.model || "").trim();
   if (model) return model;
   if (st?.harness?.mode === "dsh") return "DSH";
   return t("chat.api_generic_short");
@@ -514,6 +579,14 @@ export function assistantModelLabel(st = state) {
 if (typeof window !== "undefined") {
   window.addEventListener("ark:assistant-config-saved", () => {
     if (lastCtx && !state.busy) loadAssistantSession(lastCtx, { force: true }).catch(() => {});
+  });
+  window.addEventListener("storage", (ev) => {
+    if (!ev?.key || !state.loaded) return;
+    const expected = modelSelectionStorageKey(state.user || "local", state.baseUrl || "");
+    if (ev.key === expected) {
+      syncModelSelectionFromState(lastCtx);
+      notify({ type: "meta" });
+    }
   });
 }
 

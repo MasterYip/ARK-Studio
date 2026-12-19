@@ -11,6 +11,7 @@ import (
 // helper opens a Needs-you decision; the person's answer writes setup for
 // that device, and paths then resolve.
 func TestTaskSpaceDecisionFlow(t *testing.T) {
+	t.Parallel()
 	app, _ := localGPUApp(t)
 	call := func(method, path string, body any, h map[string]string) gpuReply {
 		t.Helper()
@@ -76,6 +77,7 @@ func TestTaskSpaceDecisionFlow(t *testing.T) {
 // setup in one go, a second apply changes nothing, undo restores.  The
 // logical pass turns task-space paths into task: links.
 func TestRelocateAndLogical(t *testing.T) {
+	t.Parallel()
 	app, _ := localGPUApp(t)
 	call := func(method, path string, body any, h map[string]string) gpuReply {
 		t.Helper()
@@ -135,6 +137,7 @@ func TestRelocateAndLogical(t *testing.T) {
 }
 
 func TestTaskSpaceRoutesListed(t *testing.T) {
+	t.Parallel()
 	want := map[string]bool{"goonly:exact:" + agentSetupPathsPath: true, "goonly:exact:" + setupPathsPath: true}
 	for _, r := range GoOnlyRoutes {
 		delete(want, r.ID)

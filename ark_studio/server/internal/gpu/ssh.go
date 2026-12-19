@@ -26,8 +26,10 @@ import (
 	"arkstudio/go/internal/compat/pyurl"
 )
 
-// ProbeCommand is ssh.PROBE_COMMAND, the read-only nvidia-smi query.
+// ProbeCommand is ssh.PROBE_COMMAND, the read-only nvidia-smi query wrapped
+// with a hard-kill timeout so a wedged NVML/driver call never stalls SSH.
 var ProbeCommand = []string{
+	"timeout", "-k", "1", "-s", "KILL", "4",
 	"nvidia-smi",
 	"--query-gpu=index,name,memory.total,memory.used,utilization.gpu," +
 		"utilization.memory,temperature.gpu,power.draw",
@@ -36,30 +38,30 @@ var ProbeCommand = []string{
 
 const maxCaptureBytes = 64 * 1024
 
+// environScanCommand scans /proc/$pid/environ for ARK_GPU_JOB_ID under a hard
+// 2s timeout so a process stuck in uninterruptible sleep cannot wedge probing.
+const environScanCommand = `timeout -k 1 -s KILL 2 bash -c 'for pid in $(printf "%s\n" "$1" | cut -d, -f1 | tr -d " " | sort -u); do if [ -r "/proc/$pid/environ" ]; then jid=$(tr "\0" "\n" < "/proc/$pid/environ" 2>/dev/null | sed -n "s/^ARK_GPU_JOB_ID=//p" | head -1); [ -n "$jid" ] && echo "$pid $jid"; fi; done' _ "$apps" 2>/dev/null || true`
+
 // AllocationCommand is ssh.ALLOCATION_COMMAND, extended with host CPU/RAM
 // metrics in the same single SSH round-trip so GPU+CPU mixed constraints and
-// 0-GPU placement need zero extra SSH hops.
-var AllocationCommand = `echo __ARK_LOAD__; cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || true
+// 0-GPU placement need zero extra SSH hops, protected by per-user flock -n and
+// hard-kill timeouts on every remote probe binary.
+var AllocationCommand = probeFlockPrefix + `echo __ARK_LOAD__; cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || true
 echo __ARK_NPROC__; nproc 2>/dev/null || true
 echo __ARK_MEM__; free -m 2>/dev/null | awk 'NR==2 {print $2, $3, $4, $7}' || true
 echo __ARK_BUS__
-nvidia-smi --query-gpu=index,pci.bus_id --format=csv,noheader,nounits || exit $?
+timeout -k 1 -s KILL 4 nvidia-smi --query-gpu=index,pci.bus_id --format=csv,noheader,nounits || exit $?
 echo __ARK_PROC__
-apps=$(nvidia-smi --query-compute-apps=pid,gpu_bus_id,used_gpu_memory --format=csv,noheader,nounits 2>/dev/null) || apps=''
+apps=$(timeout -k 1 -s KILL 4 nvidia-smi --query-compute-apps=pid,gpu_bus_id,used_gpu_memory --format=csv,noheader,nounits 2>/dev/null) || apps=''
 printf '%s\n' "$apps"
 echo __ARK_ENV__
-for pid in $(printf '%s\n' "$apps" | cut -d, -f1 | tr -d ' ' | sort -u); do
-  if [ -r /proc/$pid/environ ]; then
-    jid=$(tr '\0' '\n' < /proc/$pid/environ 2>/dev/null | sed -n 's/^ARK_GPU_JOB_ID=//p' | head -1)
-    [ -n "$jid" ] && echo "$pid $jid"
-  fi
-done
+` + environScanCommand + `
 echo __ARK_GPU__
 ` + strings.Join(ProbeCommand, " ")
 
 // SystemOnlyCommand collects host CPU, memory and storage without invoking
 // nvidia-smi (used by ssh_exec, local_exec and gpu: false servers).
-const SystemOnlyCommand = `echo __ARK_LOAD__; cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || true
+const SystemOnlyCommand = probeFlockPrefix + `echo __ARK_LOAD__; cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || true
 echo __ARK_NPROC__; nproc 2>/dev/null || true
 echo __ARK_MEM__; free -m 2>/dev/null | awk 'NR==2 {print $2, $3, $4, $7}' || true
 echo __ARK_CPU__
@@ -67,14 +69,14 @@ if [ -r /proc/stat ]; then
   c1=$(head -1 /proc/stat); sleep 0.1; c2=$(head -1 /proc/stat)
   awk -v a="$c1" -v b="$c2" 'BEGIN{na=split(a,x);nb=split(b,y);t1=t2=0;for(i=2;i<=na&&i<=9;i++)t1+=x[i];for(i=2;i<=nb&&i<=9;i++)t2+=y[i];dt=t2-t1;if(dt>0)printf "%.1f id\n",((y[5]+y[6])-(x[5]+x[6]))*100.0/dt}'
 else
-  top -bn2 -d 0.1 2>/dev/null | grep 'Cpu(s)' | tail -1
+  timeout -k 1 -s KILL 2 top -bn2 -d 0.1 2>/dev/null | grep 'Cpu(s)' | tail -1
 fi
 ` + StorageCommand + `
 true`
 
 // SystemCommand is ssh.SYSTEM_COMMAND plus the Go-only, read-only df
 // section (StorageCommand, storage.go).
-const SystemCommand = `echo __ARK_LOAD__; cut -d' ' -f1-3 /proc/loadavg
+const SystemCommand = probeFlockPrefix + `echo __ARK_LOAD__; cut -d' ' -f1-3 /proc/loadavg
 echo __ARK_NPROC__; nproc
 echo __ARK_MEM__; free -m | awk 'NR==2 {print $2, $3, $4, $7}'
 echo __ARK_CPU__
@@ -82,23 +84,18 @@ if [ -r /proc/stat ]; then
   c1=$(head -1 /proc/stat); sleep 0.1; c2=$(head -1 /proc/stat)
   awk -v a="$c1" -v b="$c2" 'BEGIN{na=split(a,x);nb=split(b,y);t1=t2=0;for(i=2;i<=na&&i<=9;i++)t1+=x[i];for(i=2;i<=nb&&i<=9;i++)t2+=y[i];dt=t2-t1;if(dt>0)printf "%.1f id\n",((y[5]+y[6])-(x[5]+x[6]))*100.0/dt}'
 else
-  top -bn2 -d 0.1 2>/dev/null | grep 'Cpu(s)' | tail -1
+  timeout -k 1 -s KILL 2 top -bn2 -d 0.1 2>/dev/null | grep 'Cpu(s)' | tail -1
 fi
-echo __ARK_BUS__; nvidia-smi --query-gpu=index,pci.bus_id --format=csv,noheader,nounits 2>/dev/null || true
+echo __ARK_BUS__; timeout -k 1 -s KILL 4 nvidia-smi --query-gpu=index,pci.bus_id --format=csv,noheader,nounits 2>/dev/null || true
 echo __ARK_PROC__
-apps=$(nvidia-smi --query-compute-apps=pid,gpu_bus_id,used_gpu_memory --format=csv,noheader,nounits 2>/dev/null) || apps=''
+apps=$(timeout -k 1 -s KILL 4 nvidia-smi --query-compute-apps=pid,gpu_bus_id,used_gpu_memory --format=csv,noheader,nounits 2>/dev/null) || apps=''
 apps_trim=${apps//[$' \t\r\n']/}
 [ -n "$apps_trim" ] && printf '%s\n' "$apps"
 echo __ARK_PMON__
-[ -n "$apps_trim" ] && (timeout 2 nvidia-smi pmon -c 1 -s u 2>/dev/null || true)
+[ -n "$apps_trim" ] && (timeout -k 1 -s KILL 2 nvidia-smi pmon -c 1 -s u 2>/dev/null || true)
 echo __ARK_ENV__
 if [ -n "$apps_trim" ]; then
-  for pid in $(printf '%s\n' "$apps" | cut -d, -f1 | tr -d ' ' | sort -u); do
-    if [ -r "/proc/$pid/environ" ]; then
-      jid=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^ARK_GPU_JOB_ID=//p' | head -1)
-      [ -n "$jid" ] && echo "$pid $jid"
-    fi
-  done
+  ` + environScanCommand + `
 fi
 ` + StorageCommand + `
 true`
@@ -287,7 +284,7 @@ func BuildSSHArgv(server *pyjson.Object, binary string, timeout int) []string {
 // BuildCommandArgv is ssh.build_command_argv (non-login bash -c with a safe
 // PATH fallback so slow remote .bashrc/conda init scripts never stall probes).
 func BuildCommandArgv(server *pyjson.Object, binary string, timeout int, command string) []string {
-	wrapped := `PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"; ` + command
+	wrapped := `PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"; ` + localProbeCommand(command)
 	return append(baseArgv(server, binary, timeout), "bash", "-c", ShlexQuote(wrapped))
 }
 
@@ -410,6 +407,10 @@ func runContext(parent context.Context, server *pyjson.Object, argvOf func(binar
 	}
 	duration := elapsed()
 	out, errText := truncate(textOut(stdout.Bytes())), truncate(textOut(stderr.Bytes()))
+	if IsProbeBusy(out) {
+		return CommandResult{ReturnCode: code, Stdout: out, Stderr: errText, ErrorKind: "probe_busy", Message: probeBusyMessage,
+			DurationMS: duration}
+	}
 	if code == 0 {
 		return CommandResult{Stdout: out, Stderr: errText, DurationMS: duration}
 	}
@@ -473,7 +474,7 @@ func RunLocalCommand(command string, timeout int) CommandResult {
 
 // RunLocalCommandContext executes a bash script locally with context cancellation.
 func RunLocalCommandContext(parent context.Context, command string, timeout int) CommandResult {
-	wrapped := `PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"; ` + command
+	wrapped := `PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"; ` + localProbeCommand(command)
 	return RunExecCommandContext(parent, "bash", []string{"-c", wrapped}, nil, timeout)
 }
 
@@ -572,6 +573,9 @@ func RunExecCommandEnvContext(parent context.Context, name string, args []string
 		code = exitErr.ExitCode()
 	}
 	out, errText := truncate(textOut(stdout.Bytes())), truncate(textOut(stderr.Bytes()))
+	if IsProbeBusy(out) {
+		return CommandResult{ReturnCode: code, Stdout: out, Stderr: errText, ErrorKind: "probe_busy", Message: probeBusyMessage, DurationMS: elapsed}
+	}
 	if code == 0 {
 		return CommandResult{Stdout: out, Stderr: errText, DurationMS: elapsed}
 	}

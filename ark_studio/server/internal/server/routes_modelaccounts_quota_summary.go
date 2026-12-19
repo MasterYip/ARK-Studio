@@ -294,7 +294,8 @@ func (c *reqCtx) handleModelAccountsQuotaSummary() error {
 		}
 
 		totalCount++
-		if health != modelaccounts.QuotaHealthUnknown || coolStr != "" || (kind != "" && kind != modelaccounts.QuotaKindUnsupported) {
+		// T-0740: an account counts as monitored only with a real remaining value or a cooldown.
+		if show, _ := sumObj.Value("show_remaining").(bool); show || coolStr != "" {
 			monitoredCount++
 		}
 		if coolStr != "" {

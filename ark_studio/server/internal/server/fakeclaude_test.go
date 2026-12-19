@@ -108,7 +108,7 @@ func fakeClaudeStream() {
 				out(map[string]any{"type": "result", "subtype": "success", "result": "", "is_error": false})
 			}()
 		case strings.HasPrefix(text, "slow"):
-			time.Sleep(2 * time.Second)
+			time.Sleep(500 * time.Millisecond)
 		}
 		out(map[string]any{"type": "result", "subtype": "success", "result": "", "is_error": false})
 	}

@@ -225,6 +225,9 @@ func (c *reqCtx) getHealth() error {
 			payload.Set("standby", st)
 		}
 	}
+	if dg := c.app.diskGuardHealthSummary(); dg != nil {
+		payload.Set("disk_guard", dg)
+	}
 	c.ok(payload)
 	return nil
 }

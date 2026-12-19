@@ -126,3 +126,140 @@ func TestMCPGPUSubmitForwardsIdempotencyFields(t *testing.T) {
 		t.Fatalf("ark_gpu_submit did not populate default session: %+v", seenBody)
 	}
 }
+
+func TestMCPRRSIAndAutoResearchTools(t *testing.T) {
+	var paths []string
+	var bodies []map[string]any
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		bodies = append(bodies, b)
+		switch r.URL.Path {
+		case "/api/agent/v1/skills/rrsi/leakage":
+			_, _ = w.Write([]byte(`{"ok":true,"findings":[]}`))
+		case "/api/agent/v1/skills/auto-research/decide":
+			_, _ = w.Write([]byte(`{"result":{"verdict":"keep","winner":"v1"}}`))
+		case "/api/agent/v1/skills/auto-research/validate":
+			_, _ = w.Write([]byte(`{"ok":true,"errors":[]}`))
+		case "/api/agent/v1/units/T-0708/auto-research":
+			_, _ = w.Write([]byte(`{"ok":true,"enabled":true,"run":{"status":"proposing"}}`))
+		case "/api/agent/v1/units/T-0708/auto-research/pause":
+			_, _ = w.Write([]byte(`{"ok":true,"run":{"status":"paused"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	client := &Client{
+		BaseURL:   ts.URL + "/api/agent/v1",
+		Token:     "arka_test_token",
+		Project:   "prj_demo",
+		SessionID: "s_self",
+		HTTP:      ts.Client(),
+	}
+	srv := New(client, "2.4.1-test")
+
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ark_rrsi_eval","arguments":{"action":"leakage","payload":{"text":"clean diff"}}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ark_auto_research_decide","arguments":{"direction":"lower_is_better","incumbent":{"score":1.25},"candidates":[{"variant":"v1","score":1.20}]}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ark_auto_research_decide","arguments":{"action":"validate","payload":{"kind":"spec","metric":"val_bpb"}}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"ark_rrsi_eval","arguments":{"action":"../setup/confirm"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"ark_auto_research_control","arguments":{"uid":"T-0708","action":"status"}}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ark_auto_research_control","arguments":{"uid":"T-0708","action":"pause"}}}`,
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	if err := srv.Serve(context.Background(), strings.NewReader(input), &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 7 {
+		t.Fatalf("expected 7 responses, got %d:\n%s", len(lines), out.String())
+	}
+	if !strings.Contains(lines[0], `"ark_rrsi_eval"`) || !strings.Contains(lines[0], `"ark_auto_research_decide"`) || !strings.Contains(lines[0], `"ark_auto_research_control"`) {
+		t.Fatalf("tools/list missing new RRSI/auto-research tools: %s", lines[0])
+	}
+	if len(paths) != 5 {
+		t.Fatalf("expected exactly 5 HTTP calls (traversal action must be rejected client-side), got %v", paths)
+	}
+	if paths[3] != "GET /api/agent/v1/units/T-0708/auto-research" || paths[4] != "POST /api/agent/v1/units/T-0708/auto-research/pause" {
+		t.Fatalf("unexpected ark_auto_research_control calls: %v", paths[3:])
+	}
+	if paths[0] != "POST /api/agent/v1/skills/rrsi/leakage" || bodies[0]["text"] != "clean diff" {
+		t.Fatalf("unexpected ark_rrsi_eval call: %s %+v", paths[0], bodies[0])
+	}
+	if paths[1] != "POST /api/agent/v1/skills/auto-research/decide" || bodies[1]["direction"] != "lower_is_better" {
+		t.Fatalf("unexpected ark_auto_research_decide default call: %s %+v", paths[1], bodies[1])
+	}
+	if paths[2] != "POST /api/agent/v1/skills/auto-research/validate" || bodies[2]["kind"] != "spec" {
+		t.Fatalf("unexpected ark_auto_research_decide validate call: %s %+v", paths[2], bodies[2])
+	}
+	if !strings.Contains(lines[4], `"isError":true`) {
+		t.Fatalf("expected invalid action to return MCP tool error, got: %s", lines[4])
+	}
+}
+
+func TestMCPRepoMaintenanceTool(t *testing.T) {
+	var paths []string
+	var bodies []map[string]any
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		bodies = append(bodies, b)
+		switch r.URL.Path {
+		case "/api/agent/v1/skills/repo-maintenance/validate":
+			_, _ = w.Write([]byte(`{"ok":true,"errors":[],"warnings":[]}`))
+		case "/api/agent/v1/skills/repo-maintenance/render":
+			_, _ = w.Write([]byte(`{"skill":"repo-maintenance","template":"preflight_report.md","text":"# Preflight"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	client := &Client{
+		BaseURL:   ts.URL + "/api/agent/v1",
+		Token:     "arka_test_token",
+		Project:   "prj_demo",
+		SessionID: "s_self",
+		HTTP:      ts.Client(),
+	}
+	srv := New(client, "2.4.1-test")
+
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ark_repo_maintenance_validate","arguments":{"mode":"pr","head_sha":"eb0e7929","branch":"feat/test","exit_code":0,"steps":[{"name":"spdx-headers","status":"PASS","command":"check"}]}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ark_repo_maintenance_validate","arguments":{"action":"render","payload":{"template":"preflight_report.md"}}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ark_repo_maintenance_validate","arguments":{"action":"../setup/confirm"}}}`,
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	if err := srv.Serve(context.Background(), strings.NewReader(input), &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("expected 4 responses, got %d:\n%s", len(lines), out.String())
+	}
+	if !strings.Contains(lines[0], `"ark_repo_maintenance_validate"`) {
+		t.Fatalf("tools/list missing ark_repo_maintenance_validate: %s", lines[0])
+	}
+	if len(paths) != 2 {
+		t.Fatalf("expected exactly 2 HTTP calls (traversal must be rejected client-side), got %v", paths)
+	}
+	if paths[0] != "POST /api/agent/v1/skills/repo-maintenance/validate" || bodies[0]["head_sha"] != "eb0e7929" {
+		t.Fatalf("unexpected validate call: %s %+v", paths[0], bodies[0])
+	}
+	if paths[1] != "POST /api/agent/v1/skills/repo-maintenance/render" || bodies[1]["template"] != "preflight_report.md" {
+		t.Fatalf("unexpected render call: %s %+v", paths[1], bodies[1])
+	}
+	if !strings.Contains(lines[3], `"isError":true`) {
+		t.Fatalf("expected traversal action to return MCP error, got: %s", lines[3])
+	}
+}

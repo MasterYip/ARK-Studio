@@ -23,6 +23,8 @@ var skillTemplates = []struct {
 	{"agent-team", []template{{"goal_manifest.md", "markdown"}, {"inspection_report.md", "markdown"}, {"agent_brief.md", "markdown"}}},
 	{"rrsi", []template{{"proposer.md", "markdown"}, {"analyst.md", "markdown"}, {"critic.md", "markdown"}, {"domain.json", "json"}}},
 	{"design", []template{{"theme.json", "json"}, {"design_brief.md", "markdown"}, {"style_review.md", "markdown"}}},
+	{"auto-research", []template{{"program.md", "markdown"}, {"experiment_spec.json", "json"}}},
+	{"repo-maintenance", []template{{"preflight_report.md", "markdown"}, {"bug_triage_report.md", "markdown"}, {"maintenance_checklist.json", "json"}}},
 }
 
 func templatesOf(id string) ([]template, bool) {
@@ -69,6 +71,10 @@ func defaultContext(skill, tmpl string, project *obj) *obj {
 			"round_evidence", "candidate-a 0.668 / 122000 tokens; candidate-b 0.640 / 110000 tokens",
 			"diff", "+ prompt = render_ark_context(unit)\n- prompt = system_prompt",
 		)
+	case "auto-research":
+		return ExampleAutoResearchSpec(project)
+	case "repo-maintenance":
+		return ExampleMaintenanceChecklist(project)
 	case "design":
 		return pyjson.NewObject(
 			"project_name", or(name, "ARK project"),
@@ -153,6 +159,33 @@ func RenderTemplate(skillID, tmpl string, context any, project *obj) (*obj, erro
 			if briefs, err = BuildBriefs(merged); err == nil {
 				text = briefs.Value(strings.TrimSuffix(tmpl, ".md")).(string)
 			}
+		}
+	case "auto-research":
+		if tmpl == "experiment_spec.json" {
+			spec := ExampleAutoResearchSpec(project)
+			if ctx != nil {
+				for _, k := range ctx.Keys() {
+					spec.Set(k, ctx.Value(k))
+				}
+			}
+			text = string(pyjson.DumpsIndent(spec, 2))
+		} else {
+			text, err = RenderAutoResearchProgram(merged)
+		}
+	case "repo-maintenance":
+		switch tmpl {
+		case "maintenance_checklist.json":
+			chk := ExampleMaintenanceChecklist(project)
+			if ctx != nil {
+				for _, k := range ctx.Keys() {
+					chk.Set(k, ctx.Value(k))
+				}
+			}
+			text = string(pyjson.DumpsIndent(chk, 2))
+		case "bug_triage_report.md":
+			text, err = RenderBugTriageReport(merged)
+		default:
+			text, err = RenderPreflightReport(merged)
 		}
 	default:
 		switch tmpl {
@@ -264,6 +297,56 @@ func ValidatePayload(skillID, kind string, payload *obj, projectRoot string, has
 			return r, nil
 		}
 		return failed(errf("unknown rrsi validation kind: " + kind))
+	case "auto-research":
+		switch {
+		case in("decide", "round", "selection"):
+			r, err := DecideAutoResearchRound(payload)
+			if err != nil {
+				return failed(err)
+			}
+			return pyjson.NewObject("ok", true, "result", r), nil
+		case in("spec", "experiment_spec", "experiment_spec.json"):
+			r, err := ValidateAutoResearchSpec(payload)
+			if err != nil {
+				return failed(err)
+			}
+			return r, nil
+		case in("budget"):
+			r, err := CheckAutoResearchBudget(payload.Value("usage"), payload.Value("budget"))
+			if err != nil {
+				return failed(err)
+			}
+			return r, nil
+		case in("history", "edits"):
+			r, err := HistorySnapshot(payload)
+			if err != nil {
+				return failed(err)
+			}
+			return pyjson.NewObject("ok", true, "result", r), nil
+		case in("leakage", "leak"):
+			findings, err := ScanLeakage(str(or(payload.Value("text"), or(payload.Value("diff"), ""))), nil)
+			if err != nil {
+				return failed(err)
+			}
+			return pyjson.NewObject("ok", len(findings) == 0, "findings", findings), nil
+		}
+		return failed(errf("unknown auto-research validation kind: " + kind))
+	case "repo-maintenance":
+		switch {
+		case in("", "preflight", "preflight_report", "report"):
+			r, err := ValidatePreflightReport(payload)
+			if err != nil {
+				return failed(err)
+			}
+			return r, nil
+		case in("checklist", "maintenance_checklist", "maintenance_checklist.json"):
+			r, err := ValidateMaintenanceChecklist(payload)
+			if err != nil {
+				return failed(err)
+			}
+			return r, nil
+		}
+		return failed(errf("unknown repo-maintenance validation kind: " + kind))
 	}
 	switch {
 	case in("theme", "theme.json"):

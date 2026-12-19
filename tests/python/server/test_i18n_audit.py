@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Regression guard for UI localisation (scripts/dev/i18n_audit.py).
 
 Fails when user-visible English literals bypass t(), when the EN and ZH

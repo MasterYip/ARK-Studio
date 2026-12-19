@@ -1,0 +1,10 @@
+/* Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * PWA status row in Settings > Mobile (desktop base; phone sizes live in mobile.css). */
+.pwa-status{display:flex;align-items:flex-start;gap:6px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg2);font-size:var(--fs-xs);line-height:1.5;color:var(--sub)}
+.pwa-status>.icon{width:12px;height:12px;flex:0 0 auto;margin-top:1px}
+.pwa-status>span{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.pwa-status.ok{border-color:color-mix(in srgb,var(--green) 32%,transparent)}
+.pwa-status.ok>.icon{color:var(--green)}
+.pwa-status.warn>.icon{color:var(--amber)}
+.pwa-status.bad>.icon{color:var(--red)}

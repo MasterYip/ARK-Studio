@@ -33,15 +33,14 @@ import (
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/linuxacct"
+	"arkstudio/go/internal/platform/cgroup"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/rnd"
 )
 
-// Interactive terminal limits.
+// Interactive terminal limits (ShellMaxPerUser / ShellMaxTotal live in shell_reclaim.go).
 const (
-	ShellScrollback  = 1 << 20 // output bytes kept for a reattach
-	ShellMaxPerUser  = 8
-	ShellMaxTotal    = 64
+	ShellScrollback  = 1 << 20         // output bytes kept for a reattach
 	ShellDetachedTTL = 2 * time.Minute // no connection (closed window, lost network): hung up after this
 	ShellIdleTTL     = 12 * time.Hour  // no input: hung up after this
 	ShellExitedTTL   = 2 * time.Minute // an exited shell stays listed this long without a connection
@@ -94,7 +93,8 @@ type Shell struct {
 	ID, ProjectID, Creator, Cwd, ShellPath, Account string
 	Created                                         time.Time
 
-	conn ptyConn
+	conn  ptyConn
+	scope cgroup.Scope
 
 	mu         sync.Mutex
 	title      string
@@ -123,6 +123,7 @@ type ShellManager struct {
 	stop    chan struct{}
 	sweeper sync.Once
 	closed  bool
+	reclaim shellReclaimCfg
 
 	// OnEvent is told when a terminal opens, signs in or ends (audit);
 	// input is never part of it.
@@ -349,11 +350,8 @@ func (m *ShellManager) Create(spec ShellSpec) (*Shell, error) {
 		}
 	}
 	m.mu.Unlock()
-	if mine >= ShellMaxPerUser {
-		return nil, werr(409, "you already have %d open terminals; close one first", ShellMaxPerUser)
-	}
-	if all >= ShellMaxTotal {
-		return nil, werr(409, "this server already runs %d terminals; close one first", ShellMaxTotal)
+	if err := checkShellLimits(mine, all); err != nil {
+		return nil, err
 	}
 	var argv []string
 	if len(spec.Command) > 0 {
@@ -383,7 +381,8 @@ func (m *ShellManager) Create(spec ShellSpec) (*Shell, error) {
 			return nil, err
 		}
 	}
-	conn, err := openShellPTY(argv, target, env, int(cols), int(rows))
+	shellID := "sh_" + rnd.UUID4Hex()[:16]
+	conn, scope, err := m.openScopedShellPTY(shellID, spec, argv, target, env, int(cols), int(rows))
 	if err != nil {
 		return nil, werr(500, "could not start the terminal: %s", osMessage(err))
 	}
@@ -392,8 +391,8 @@ func (m *ShellManager) Create(spec ShellSpec) (*Shell, error) {
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(shellPath), ".exe")
 	}
-	s := &Shell{ID: "sh_" + rnd.UUID4Hex()[:16], ProjectID: spec.ProjectID, Creator: spec.Creator, Cwd: rel,
-		ShellPath: shellPath, Account: spec.Account, Created: now, conn: conn, title: title, cols: cols, rows: rows,
+	s := &Shell{ID: shellID, ProjectID: spec.ProjectID, Creator: spec.Creator, Cwd: rel,
+		ShellPath: shellPath, Account: spec.Account, Created: now, conn: conn, scope: scope, title: title, cols: cols, rows: rows,
 		subs: map[chan struct{}]struct{}{}, detachedAt: now, lastInput: now, done: make(chan struct{})}
 	if marker != nil {
 		s.signIn, s.marker = SignInPending, marker
@@ -662,13 +661,14 @@ func (s *Shell) Public() *pyjson.Object {
 		"created_at", s.Created.UTC().Format(time.RFC3339))
 }
 
-// reap waits for the process, drains its output and records the end.
+// reap waits for the process, drains its output, reclaims residual children, and records the end.
 func (m *ShellManager) reap(s *Shell, pumped chan struct{}) {
 	code := s.conn.Wait()
 	select {
 	case <-pumped:
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(300 * time.Millisecond):
 	}
+	m.reclaimShell(s, termPostExitGrace)
 	s.conn.Close() //nolint:errcheck
 	select {
 	case <-pumped:
@@ -755,23 +755,8 @@ func (m *ShellManager) List(projectID, creator string) *pyjson.Object {
 	return pyjson.NewObject("terminals", out, "limit", int64(ShellMaxPerUser))
 }
 
-// Kill hangs up a terminal; it is removed once it has ended.
-func (m *ShellManager) Kill(s *Shell, reason string) {
-	s.mu.Lock()
-	if s.killing || s.exitCode != nil {
-		s.mu.Unlock()
-		m.remove(s)
-		return
-	}
-	s.killing = true
-	s.reason = reason
-	s.mu.Unlock()
-	go func() {
-		s.conn.Kill(ShellKillGrace)
-		<-s.done
-		m.remove(s)
-	}()
-}
+// Kill hangs up a terminal and reclaims its full scope; it is removed once ended.
+func (m *ShellManager) Kill(s *Shell, reason string) { m.killShell(s, reason) }
 
 // Close removes an ended terminal, or hangs up a running one.
 func (m *ShellManager) Close(s *Shell) {

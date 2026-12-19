@@ -12,6 +12,7 @@ import (
 // T-0376 (D-0181 Option A): cross-owner human action notifications via
 // /api/needs/replies, /api/me/board, /api/notifications, and /api/needs/seen.
 func TestCrossOwnerActionNotifications(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	ownerID, _ := app.Org.UserIDFor(ctx, "owner")

@@ -11,9 +11,14 @@ package modelaccounts
 //	anthropic  GET {base}/v1/models  (x-api-key or Bearer, anthropic-version)
 //	openai     GET {base}/models     (Bearer; base is the /v1 root)
 //
-// through the account's proxy.  The answer is kept in memory per account
-// (and its base URL, key variable and key kind): read again when the
-// providers are refreshed or the account's row asks for it.  A refusal
+// through the account's proxy.  A subscription folder whose CLI signs in
+// with a stored key (keyfolder.go, T-0732) asks its relay the same way with
+// the folder's key; a Codex one first asks for the Codex list
+// (models_keyfolder.go).  The answer is kept in memory per account (and its
+// base URL, key variable, key kind and, for a key folder, its sign-in
+// files): read again when the providers are refreshed, the account's row
+// asks for it, or it is older than ModelsTTL (the old list is still shown
+// while the new one is read).  A refusal
 // keeps the relay's own message (secrets removed), which the account's
 // row shows.  Account.Models are extra ids an admin names; the launch
 // dialog shows both, the extra ones marked.
@@ -41,6 +46,9 @@ type ModelList struct {
 	Error  string
 	At     string
 	key    string
+	// fetched: when it was read (ModelsTTL); refresh reads it again.
+	fetched time.Time
+	refresh func()
 }
 
 // ListedModel is one model of a relay's list.
@@ -55,23 +63,40 @@ var modelCache = struct {
 
 // modelsKey is what the list depends on.
 func modelsKey(a Account) string {
-	return strings.Join([]string{a.Harness, a.BaseURL, a.KeyEnv, a.KeyKind, a.APIKeyHint}, "\x00")
+	parts := []string{a.Harness, a.BaseURL, a.KeyEnv, a.KeyKind, a.APIKeyHint}
+	if kf, ok := keyFolderOf(a); ok {
+		parts = append(parts, "folder", kf.fp)
+	}
+	return strings.Join(parts, "\x00")
 }
 
-// ListsModels reports an account whose models ARK can ask for.
+// ListsModels reports an account whose models ARK can ask for: an API-key
+// account, or a subscription folder that signs in with a stored key.
 func ListsModels(a Account) bool {
 	spec, _ := SpecOf(a.Harness)
-	return !a.Subscription() && spec.ModelAPI != ""
+	return spec.ModelAPI != "" && (!a.Subscription() || IsKeyFolder(a))
+}
+
+// ModelsTTL is how long a list is used before it is read again.
+var ModelsTTL = 30 * time.Minute
+
+func modelsFresh(ml ModelList) bool {
+	return !ml.fetched.IsZero() && Now().Sub(ml.fetched) < ModelsTTL
 }
 
 // CachedModels is the last list read for the account (false when none, or
-// when its settings changed since).
+// when its settings changed since).  An expired list is still returned
+// while a new one is read in the background.
 func CachedModels(a Account) (ModelList, bool) {
+	mk := modelsKey(a)
 	modelCache.Lock()
-	defer modelCache.Unlock()
 	ml, ok := modelCache.m[a.ID]
-	if !ok || ml.key != modelsKey(a) {
+	modelCache.Unlock()
+	if !ok || ml.key != mk {
 		return ModelList{}, false
+	}
+	if !modelsFresh(ml) && ml.refresh != nil {
+		startModelsRefresh(a.ID+"\x00"+mk, ml.refresh)
 	}
 	return ml, true
 }
@@ -147,18 +172,23 @@ func RefreshModels(d Data, a Account, getenv func(string) string) ModelList {
 	if !ListsModels(a) {
 		return ModelList{}
 	}
-	key, err := ResolveAPIKey(a, getenv)
-	ml := ModelList{At: Now().Format(time.RFC3339), key: modelsKey(a)}
+	ra, kf, _ := relayAccount(a)
+	key, err := relayKey(a, kf, getenv)
+	now := Now()
+	ml := ModelList{At: now.Format(time.RFC3339), key: modelsKey(a), fetched: now,
+		refresh: func() { RefreshModels(d, a, getenv) }}
 	if err != nil {
 		ml.Error = err.Error()
 	} else if key == "" {
-		if a.KeyEnv != "" {
+		if a.Subscription() {
+			ml.Error = "The folder's stored key could not be read."
+		} else if a.KeyEnv != "" {
 			ml.Error = "The key variable " + a.KeyEnv + " is not set on the server."
 		} else {
 			ml.Error = "No API key is stored for this account."
 		}
 	} else {
-		ml.Models, ml.Error = discover(a, key, EffectiveProxy(d, a), a.Proxy == ProxyDirect)
+		ml.Models, ml.Error = discover(ra, key, EffectiveProxy(d, a), a.Proxy == ProxyDirect)
 	}
 	modelCache.Lock()
 	modelCache.m[a.ID] = ml
@@ -171,13 +201,26 @@ var pendingModels = struct {
 	m map[string]bool
 }{m: map[string]bool{}}
 
-// EnsureModels reads an account's list in the background once, when none
-// is kept for its settings.
+// EnsureModels reads an account's list in the background, once at a time,
+// when none is kept for its settings or the kept one has expired.
 func EnsureModels(d Data, a Account, getenv func(string) string) {
 	if !ListsModels(a) {
 		return
 	}
-	key := a.ID + "\x00" + modelsKey(a)
+	mk := modelsKey(a)
+	modelCache.Lock()
+	ml, ok := modelCache.m[a.ID]
+	modelCache.Unlock()
+	if ok && ml.key == mk && modelsFresh(ml) {
+		return
+	}
+	startModelsRefresh(a.ID+"\x00"+mk, func() { RefreshModels(d, a, getenv) })
+}
+
+// startModelsRefresh runs refresh in the background unless one for key is
+// running; the mark is cleared when it ends, so an expired list is read
+// again later.
+func startModelsRefresh(key string, refresh func()) {
 	pendingModels.Lock()
 	if pendingModels.m[key] {
 		pendingModels.Unlock()
@@ -185,7 +228,14 @@ func EnsureModels(d Data, a Account, getenv func(string) string) {
 	}
 	pendingModels.m[key] = true
 	pendingModels.Unlock()
-	go RefreshModels(d, a, getenv)
+	go func() {
+		defer func() {
+			pendingModels.Lock()
+			delete(pendingModels.m, key)
+			pendingModels.Unlock()
+		}()
+		refresh()
+	}()
 }
 
 // RefreshAllModels reads the lists of every account that has one, at most
@@ -215,10 +265,10 @@ func discover(a Account, key, proxy string, direct bool) ([]ListedModel, string)
 		base = spec.DefaultBase
 	}
 	quotaKey := QuotaKey(a.Harness, a.ID)
-	get := func(u string, headers [][2]string, parse func([]byte) []ListedModel) ([]ListedModel, string) {
+	getStatus := func(u string, headers [][2]string) (int, []byte, string) {
 		status, respHdr, body, err := httpGetWithHeaders(u, append(headers, [2]string{"Accept", "application/json"}), proxy, direct)
 		if err != nil {
-			return nil, redact(shortText(err.Error()), key)
+			return 0, nil, redact(shortText(err.Error()), key)
 		}
 		if respHdr != nil {
 			RecordHeaderQuota(quotaKey, respHdr, status)
@@ -230,13 +280,23 @@ func discover(a Account, key, proxy string, direct bool) ([]ListedModel, string)
 			} else {
 				msg = "HTTP " + strconv.Itoa(status) + ": " + msg
 			}
-			return nil, redact(msg, key)
+			return status, body, redact(msg, key)
 		}
+		return status, body, ""
+	}
+	parseBody := func(body []byte, parse func([]byte) []ListedModel) ([]ListedModel, string) {
 		models := parse(body)
 		if len(models) == 0 {
 			return nil, "The relay listed no models."
 		}
 		return models, ""
+	}
+	get := func(u string, headers [][2]string, parse func([]byte) []ListedModel) ([]ListedModel, string) {
+		_, body, errText := getStatus(u, headers)
+		if errText != "" {
+			return nil, errText
+		}
+		return parseBody(body, parse)
 	}
 	switch spec.ModelAPI {
 	case modelAPIGemini:
@@ -260,7 +320,22 @@ func discover(a Account, key, proxy string, direct bool) ([]ListedModel, string)
 		}
 		return get(withVersion(base, "v1")+"/models?limit=1000", headers, parseDataModels)
 	case modelAPIOpenAI:
-		return get(base+"/models", [][2]string{{"Authorization", "Bearer " + key}}, parseDataModels)
+		if a.Subscription() && a.Harness == HarnessCodex {
+			return discoverCodexRelay(base, key, get)
+		}
+		headers := [][2]string{{"Authorization", "Bearer " + key}}
+		status, body, errText := getStatus(base+"/models", headers)
+		// A relay named without its version root (e.g. https://api.deepseek.com):
+		// try the /v1/models form when /models does not exist.
+		if status == http.StatusNotFound && withVersion(base, "v1") != base {
+			if s2, b2, e2 := getStatus(base+"/v1/models", headers); e2 == "" || s2 != http.StatusNotFound {
+				status, body, errText = s2, b2, e2
+			}
+		}
+		if errText != "" {
+			return nil, errText
+		}
+		return parseBody(body, parseDataModels)
 	case modelAPIAgy:
 		return AgyModels(key, proxy, direct)
 	}
@@ -398,5 +473,5 @@ func ModelsPublic(a Account, ml ModelList) *pyjson.Object {
 		listed = append(listed, pyjson.NewObject("id", m.ID, "label", m.Label))
 	}
 	return pyjson.NewObject("listed", listed, "extra", anyList(a.Models), "replace", len(ml.Models) > 0,
-		"error", ml.Error, "at", ml.At, "lists", ListsModels(a))
+		"error", ml.Error, "at", ml.At, "lists", ListsModels(a), "key_folder", IsKeyFolder(a))
 }

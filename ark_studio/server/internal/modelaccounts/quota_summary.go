@@ -182,7 +182,33 @@ func SummarizeQuota(q Quota, cooldownUntil time.Time) QuotaSummary {
 	if cooling {
 		sum.Health = QuotaHealthExhausted
 	}
+	// T-0740: a remaining value is shown only when one of the branches above
+	// derived it from real data; a bare cooldown or an empty answer shows none.
+	sum.ShowRemaining = sum.ShortLabel != "" || sum.MinRemainingPercent != nil
 	return sum
+}
+
+// RemainingNoteNotReported marks an API-type account whose relay/provider
+// reports no remaining quota (T-0740): clients show no remaining bar, and the
+// account details carry one "this relay doesn't report quota" line.
+const RemainingNoteNotReported = "not_reported"
+
+// WithRemainingNote returns the account-row quota summary with the T-0740
+// display decision: for an API-type account (method api_key, or a key folder)
+// that has no real remaining value it sets remaining_note=not_reported, building
+// a summary (cooldown-aware) when there was none. Non-API rows pass through.
+func WithRemainingNote(summary any, apiType bool, cooldownUntil time.Time) any {
+	if !apiType {
+		return summary
+	}
+	obj, _ := summary.(*pyjson.Object)
+	if obj == nil {
+		obj = SummarizeQuota(Quota{}, cooldownUntil).Public()
+	}
+	if show, _ := obj.Value("show_remaining").(bool); !show {
+		obj.Set("remaining_note", RemainingNoteNotReported)
+	}
+	return obj
 }
 
 func formatCreditShort(currency string, amount float64) string {

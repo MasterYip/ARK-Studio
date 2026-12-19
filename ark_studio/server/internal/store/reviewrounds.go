@@ -764,9 +764,9 @@ func (s *Store) enrichReviews(ctx context.Context, q sqlitedb.Querier, rows []sq
 	for i, r := range rows {
 		id := r.Int("id")
 		item := items[i]
-		item.Set("parents", orEmpty(parents[id])).Set("links", orEmpty(links[id])).
+		attachRoadmapProposal(item.Set("parents", orEmpty(parents[id])).Set("links", orEmpty(links[id])).
 			Set("delivery", deliveryOf(r.Str("title"), r.Str("body"))).
-			Set("verdict", nilIfEmpty(reviewVerdict(r.Str("body"))))
+			Set("verdict", nilIfEmpty(reviewVerdict(r.Str("body")))), r.Get("meta_json"))
 		if r.Str("status") != "review" {
 			continue
 		}

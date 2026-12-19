@@ -409,10 +409,7 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 	bucketCnt := win.BucketCnt
 	bucketSpan := win.BucketSpan
 	bucketStart := now.Truncate(bucketSpan).Add(-time.Duration(bucketCnt-1) * bucketSpan)
-	type tokBucket struct {
-		in, out, cache, total, events int64
-	}
-	buckets := make([]tokBucket, bucketCnt)
+	buckets := make([]pulseTokBucket, bucketCnt)
 
 	type sessEval struct {
 		obj               *pyjson.Object
@@ -430,7 +427,8 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 		outTok            int64
 		cacheTok          int64
 		totTok            int64
-		buckets           []tokBucket
+		buckets           []pulseTokBucket
+		modelBuckets      map[string][]pulseTokBucket
 	}
 	type rootGroup struct {
 		rootID               string
@@ -448,20 +446,23 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 		bgTasksRunning       int64
 		descErrored          bool
 		descWaiting          bool
-		buckets              []tokBucket
+		buckets              []pulseTokBucket
+		modelBuckets         map[string][]pulseTokBucket
 	}
 
 	groups := make(map[string]*rootGroup, len(sessList))
 	rootOrder := make([]string, 0, len(sessList))
-	var batchedTokBuckets map[string][]sessions.TokenBucket
-	if c.app.Sessions != nil && len(sessList) > 1 {
+	var multiModelBuckets map[string]map[string][][]sessions.TokenBucket
+	if c.app.Sessions != nil && len(sessList) > 0 {
 		ids := make([]string, 0, len(sessList))
 		for _, s := range sessList {
 			if sid := pyjson.Str(s.Value("id")); sid != "" {
 				ids = append(ids, sid)
 			}
 		}
-		batchedTokBuckets = c.app.Sessions.SessionTokenBucketsBatch(ids, bucketStart, bucketSpan, bucketCnt)
+		multiModelBuckets = c.app.Sessions.SessionTokenBucketsByModelMultiWindow(ids, []sessions.TokenWindowReq{{
+			BucketStart: bucketStart, Span: bucketSpan, Count: bucketCnt,
+		}})
 	}
 	for _, s := range sessList {
 		sid := pyjson.Str(s.Value("id"))
@@ -523,55 +524,22 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 			}
 		}
 
-		sb := make([]tokBucket, bucketCnt)
-		hasBucketData := false
-		if c.app.Sessions != nil && sid != "" {
-			var tb []sessions.TokenBucket
-			if batchedTokBuckets != nil {
-				tb = batchedTokBuckets[sid]
-			} else {
-				tb = c.app.Sessions.SessionTokenBuckets(sid, bucketStart, bucketSpan, bucketCnt)
-			}
-			for i := 0; i < len(tb) && i < bucketCnt; i++ {
-				if tb[i].Total > 0 || tb[i].Events > 0 {
-					hasBucketData = true
-					bt := tb[i].Total
-					if bt < tb[i].Input+tb[i].Output {
-						bt = tb[i].Input + tb[i].Output
-					}
-					sb[i].in += tb[i].Input
-					sb[i].out += tb[i].Output
-					sb[i].cache += tb[i].CacheRead
-					sb[i].total += bt
-					sb[i].events += tb[i].Events
-				}
-			}
+		modelBuckets := pulseModelBucketsFromRaw(multiModelBuckets[sid], bucketCnt)
+		if len(modelBuckets) == 0 {
+			modelBuckets = pulseLegacyModelBuckets(lastT, bucketStart, bucketSpan, bucketCnt, totTok, inTok, outTok, cacheTok)
 		}
-		if !hasBucketData && !lastT.IsZero() && !lastT.Before(bucketStart) {
-			idx := int(lastT.Sub(bucketStart) / bucketSpan)
-			if idx >= 0 && idx < bucketCnt {
-				bt := totTok
-				if bt < inTok+outTok {
-					bt = inTok + outTok
-				}
-				sb[idx].in += inTok
-				sb[idx].out += outTok
-				sb[idx].cache += cacheTok
-				sb[idx].total += bt
-				sb[idx].events++
-			}
-		}
+		sb := sumPulseModelBuckets(modelBuckets, bucketCnt)
 
 		ev := sessEval{
 			obj: s, sid: sid, st: st, lastStr: lastStr, lastT: lastT,
 			nativeSubN: nativeSubN, bgN: bgN, isRunning: isRunning,
 			isErrored: isErrored, isWaitingApproval: isWaitingApproval, isWaiting: isWaiting,
-			inTok: inTok, outTok: outTok, cacheTok: cacheTok, totTok: totTok, buckets: sb,
+			inTok: inTok, outTok: outTok, cacheTok: cacheTok, totTok: totTok, buckets: sb, modelBuckets: modelBuckets,
 		}
 		rootID := resolveRoot(sid)
 		g := groups[rootID]
 		if g == nil {
-			g = &rootGroup{rootID: rootID, buckets: make([]tokBucket, bucketCnt)}
+			g = &rootGroup{rootID: rootID, buckets: make([]pulseTokBucket, bucketCnt), modelBuckets: make(map[string][]pulseTokBucket)}
 			groups[rootID] = g
 			rootOrder = append(rootOrder, rootID)
 		}
@@ -600,6 +568,7 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 			g.lastAt = ev.lastStr
 			g.lastT = ev.lastT
 		}
+		addPulseModelBuckets(g.modelBuckets, ev.modelBuckets, bucketCnt)
 		for i := 0; i < bucketCnt; i++ {
 			g.buckets[i].in += ev.buckets[i].in
 			g.buckets[i].out += ev.buckets[i].out
@@ -615,24 +584,7 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 	}
 
 	var agentsRunning, agentsWaiting, agentsErrored, agentsStalled, agentsSubRunning, agentsBgRunning int64
-	type sessRank struct {
-		obj                  *pyjson.Object
-		priority             int
-		at                   string
-		stalled              bool
-		tokens               int64
-		tokens1h             int64
-		state                string
-		inTok                int64
-		outTok               int64
-		childSessions        int64
-		childSessionsRunning int64
-		subagentsRunning     int64
-		bgTasksRunning       int64
-		colorIndex           int64
-		buckets              []tokBucket
-	}
-	ranked := make([]sessRank, 0, len(rootOrder))
+	ranked := make([]pulseSessRank, 0, len(rootOrder))
 	for _, rootID := range rootOrder {
 		g := groups[rootID]
 		if g == nil || !g.hasRoot {
@@ -686,11 +638,12 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 			}
 			tok1h += bt
 		}
-		ranked = append(ranked, sessRank{
+		ranked = append(ranked, pulseSessRank{
 			obj: g.root.obj, priority: prio, at: g.lastAt, stalled: stalled,
 			tokens: g.totTok, tokens1h: tok1h, state: itemState, inTok: g.inTok, outTok: g.outTok,
 			childSessions: g.childSessions, childSessionsRunning: g.childSessionsRunning,
 			subagentsRunning: subRunning, bgTasksRunning: g.bgTasksRunning, buckets: g.buckets,
+			modelBuckets: g.modelBuckets,
 		})
 	}
 	sort.SliceStable(ranked, func(i, j int) bool {
@@ -749,72 +702,7 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 			"total", tot, "events", b.events,
 		))
 	}
-	// Per-session token curves: rank strictly by selected-window consumption
-	// (all sessions: running + historical) so live sessions never crowd out
-	// high-volume completed/stopped sessions (T-0588).
-	curveCandidates := make([]int, 0, len(ranked))
-	runningCurveN := 0
-	for i := range ranked {
-		isRun := ranked[i].state == "running"
-		if isRun || ranked[i].tokens1h > 0 {
-			curveCandidates = append(curveCandidates, i)
-			if isRun {
-				runningCurveN++
-			}
-		}
-	}
-	sort.SliceStable(curveCandidates, func(a, b int) bool {
-		ia, ib := curveCandidates[a], curveCandidates[b]
-		if ranked[ia].tokens1h != ranked[ib].tokens1h {
-			return ranked[ia].tokens1h > ranked[ib].tokens1h
-		}
-		ra, rb := ranked[ia].state == "running", ranked[ib].state == "running"
-		if ra != rb {
-			return ra
-		}
-		if ranked[ia].tokens != ranked[ib].tokens {
-			return ranked[ia].tokens > ranked[ib].tokens
-		}
-		return ia < ib
-	})
-	curveLimit := pulseTokenSessionLimit
-	tokSessions := make([]any, 0, min(curveLimit, len(curveCandidates)))
-	for k := 0; k < len(curveCandidates) && k < curveLimit; k++ {
-		r := ranked[curveCandidates[k]]
-		s := r.obj
-		bVals := make([]any, bucketCnt)
-		for i := 0; i < bucketCnt; i++ {
-			bt := r.buckets[i].total
-			if bt < r.buckets[i].in+r.buckets[i].out {
-				bt = r.buckets[i].in + r.buckets[i].out
-			}
-			bVals[i] = bt
-		}
-		prov := pulseSessionProvider(s)
-		pID, pName := projectID, ""
-		if pObj, ok := s.Value("project").(*pyjson.Object); ok && pObj != nil {
-			if v := pyjson.Str(pObj.Value("id")); v != "" {
-				pID = v
-			}
-			pName = pyjson.Str(pObj.Value("name"))
-		}
-		tokSessions = append(tokSessions, pyjson.NewObject(
-			"id", s.Value("id"),
-			"title", s.Value("title"),
-			"project_id", pID,
-			"project_name", pName,
-			"provider", prov,
-			"platform", pulseStrVal(s.Value("platform")),
-			"model", pulseStrVal(s.Value("model")),
-			"state", r.state,
-			"stalled", r.stalled,
-			"child_sessions", r.childSessions,
-			"total_tokens", r.tokens,
-			"tokens_1h", r.tokens1h,
-			"color_index", r.colorIndex,
-			"buckets", bVals,
-		))
-	}
+	tokSessions, curveSessionCount, runningCurveN := buildPulseTokenSeries(projectID, bucketCnt, ranked, pulseTokenSessionLimit)
 	agentsObj := pyjson.NewObject(
 		"running", agentsRunning,
 		"waiting", agentsWaiting,
@@ -861,13 +749,6 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 	// 3. GPU queue & project-local load/slot pulse (strictly local / cached — zero SSH!).
 	var gpuRunning, gpuQueued, gpuFailed int64
 	gpuItems := []any{}
-	type activeGPUJob struct {
-		id         string
-		server     string
-		gpuIndices []int64
-		label      string
-		taskRef    string
-	}
 	activeByServer := map[string][]activeGPUJob{}
 
 	// Lazy unit title resolver (single SQL lookup per unique task ref).
@@ -977,7 +858,7 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 					if st == "running" || st == "starting" {
 						if srvKey := strings.ToLower(srvName); srvKey != "" {
 							activeByServer[srvKey] = append(activeByServer[srvKey], activeGPUJob{
-								id: jobID, server: srvName, gpuIndices: gpuIndices, label: label, taskRef: taskRef,
+								id: jobID, externalID: pulseStrVal(j.Value("external_id")), server: srvName, gpuIndices: gpuIndices, label: label, taskRef: taskRef,
 							})
 						}
 					}
@@ -1123,61 +1004,13 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 							}
 
 							// Per-GPU ownership mirroring gpu-model.js gpuOwnership().
-							jobByID := map[string]activeGPUJob{}
-							for _, aj := range srvJobs {
-								if containsInt64(aj.gpuIndices, gpuIdx) {
-									jobByID[aj.id] = aj
-								}
-							}
-							var ownMemMb int64
-							var ownSMSum int64
-							allSMMeasured := true
-							ownedProcCount := 0
-							ownedJobIDs := map[string]bool{}
-							for _, praw := range procs {
-								pr, ok := praw.(*pyjson.Object)
-								if !ok {
-									continue
-								}
-								if int64Of(pr.Value("gpu_index")) != gpuIdx {
-									continue
-								}
-								jid := pyjson.Str(pr.Value("job_id"))
-								if jid == "" {
-									continue
-								}
-								if _, ok := jobByID[jid]; !ok {
-									continue
-								}
-								ownedProcCount++
-								ownedJobIDs[jid] = true
-								if pr.Value("memory_mb") != nil {
-									ownMemMb += int64Of(pr.Value("memory_mb"))
-								}
-								if pr.Value("sm_pct") == nil {
-									allSMMeasured = false
-								} else {
-									ownSMSum += int64Of(pr.Value("sm_pct"))
-								}
-							}
-							var ownUtilPct int64
-							utilEstimated := false
-							if procUtilAvail && ownedProcCount > 0 && allSMMeasured {
-								ownUtilPct = clampPctInt(ownSMSum)
-							} else if ownedProcCount > 0 {
-								utilEstimated = true
-								if memUsed > 0 {
-									ratio := float64(ownMemMb) / float64(memUsed)
-									if ratio > 1 {
-										ratio = 1
-									}
-									ownUtilPct = clampPctInt(int64(math.Round(float64(util) * ratio)))
-								}
-							}
-							ownMemPct := int64(0)
-							if memTot > 0 && ownMemMb > 0 {
-								ownMemPct = clampPctInt(int64(math.Round(float64(ownMemMb) * 100.0 / float64(memTot))))
-							}
+							own := computeGPUSlotOwnership(gpuIdx, util, memUsed, memTot, procs, srvJobs, procUtilAvail)
+							ownMemMb := own.ownMemMb
+							ownMemPct := own.ownMemPct
+							ownUtilPct := own.ownUtilPct
+							utilEstimated := own.utilEstimated
+							taskLabels := own.taskLabels
+							isOurs := own.isOurs
 							totalUtilPct := util
 							if ownUtilPct > totalUtilPct {
 								totalUtilPct = ownUtilPct
@@ -1185,27 +1018,6 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 							if ownMemPct > totalMemPct {
 								totalMemPct = ownMemPct
 							}
-
-							taskLabels := []any{}
-							seenLabel := map[string]bool{}
-							addTaskLabel := func(lbl string) {
-								lbl = strings.TrimSpace(lbl)
-								if lbl != "" && !seenLabel[lbl] {
-									seenLabel[lbl] = true
-									taskLabels = append(taskLabels, lbl)
-								}
-							}
-							for jid := range ownedJobIDs {
-								addTaskLabel(jobByID[jid].label)
-							}
-							if len(taskLabels) == 0 && len(jobByID) > 0 {
-								for _, aj := range srvJobs {
-									if _, ok := jobByID[aj.id]; ok {
-										addTaskLabel(aj.label)
-									}
-								}
-							}
-							isOurs := ownedProcCount > 0 || len(jobByID) > 0
 							if isOurs {
 								srvOurs++
 								oursGPUs++
@@ -1414,7 +1226,7 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 			"window_minutes", win.WindowMin,
 			"window_min", win.WindowMin,
 			"bucket_min", win.BucketMin,
-			"session_count", int64(len(curveCandidates)),
+			"session_count", int64(curveSessionCount),
 			"running_count", int64(runningCurveN),
 			"buckets", tokSeries,
 			"sessions", tokSessions,

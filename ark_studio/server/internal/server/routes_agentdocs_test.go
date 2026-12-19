@@ -16,6 +16,7 @@ import (
 // docsApp is a local-mode app serving the repository's web/ and docs/ from disk.
 func docsApp(t *testing.T) *App {
 	t.Helper()
+	isolateTestEnv(t)
 	root := t.TempDir()
 	app, err := NewApp(Config{Root: filepath.Join(root, "projects"), NoDemo: true,
 		WebRoot: filepath.Join("..", "..", "..", "web"), SessionsRoot: filepath.Join(root, "sessions")}, nil)
@@ -40,6 +41,7 @@ func docsGet(app *App, method, target string, headers map[string]string) *httpte
 }
 
 func TestAgentDocsRoutes(t *testing.T) {
+	t.Parallel()
 	app := docsApp(t)
 	auth := map[string]string{"Authorization": "Bearer " + app.AgentToken()}
 
@@ -175,6 +177,7 @@ func TestAgentDocsRoutes(t *testing.T) {
 }
 
 func TestAgentInterfaceListsDocs(t *testing.T) {
+	t.Parallel()
 	app := docsApp(t)
 	w := docsGet(app, "GET", "/api/agent/v1/interface", map[string]string{"Authorization": "Bearer " + app.AgentToken()})
 	var desc struct {
@@ -213,7 +216,7 @@ func TestAgentInterfaceListsDocs(t *testing.T) {
 			kept = append(kept, c)
 		}
 	}
-	if len(caps)-len(kept) != 19 || ids["watch.updates"] != "/api/agent/v1/updates" {
+	if len(caps)-len(kept) != 21 || ids["watch.updates"] != "/api/agent/v1/updates" {
 		t.Fatalf("Go-only capabilities: %d, %v", len(caps)-len(kept), ids)
 	}
 	mine["capabilities"] = kept
@@ -230,6 +233,9 @@ func TestAgentInterfaceListsDocs(t *testing.T) {
 	}
 }
 
-// goOnlyLinkCaps are the Go-only link capabilities (routes_agentlinks.go);
-// Python's links.write stays.
-var goOnlyLinkCaps = map[string]bool{"links.list": true, "links.delete": true, "links.update": true, "markers.list": true}
+// goOnlyLinkCaps are the Go-only exact-id capabilities (routes_agentlinks.go,
+// routes_agentpeer.go); Python's links.write, sessions.status, sessions.upload stay.
+var goOnlyLinkCaps = map[string]bool{
+	"links.list": true, "links.delete": true, "links.update": true,
+	"markers.list": true, "sessions.peers": true, "sessions.message": true,
+}

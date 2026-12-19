@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","session_id":"opus-t0783-stop","cwd":"/w","model":"claude-opus-5-5"}
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_opus_stop_1","model":"claude-opus-5-5"}}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_opus_stop_1","role":"assistant","content":[{"type":"text","text":"Working on the request."}]}}
+{"type":"result","subtype":"success","is_error":true,"result":"interrupted","session_id":"opus-t0783-stop"}

@@ -43,6 +43,7 @@ public class TaskActivity extends NodeActivity {
         runs.setLayoutParams(Ui.lp(0, Ui.WRAP, 1));
         if (session.isReadOnly()) content.addView(Ui.small(this, getString(R.string.read_only_hint)));
         ReviewUi.unitReview(this, content, unit);
+        LinkedRuns.attachAutoResearch(this, content, uid, "task");
         factsGrid(this, content, unit);
         provenance(this, content, unit);
         body(this, content, unit);

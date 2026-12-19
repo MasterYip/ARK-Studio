@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Optional browser regression (Playwright):
 //   node --test tests/browser/graph_scene_tiles.test.cjs
 // A settled Force or node graph composited from scene tiles must be the same picture

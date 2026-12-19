@@ -14,7 +14,11 @@ import (
 	"arkstudio/go/internal/sessionstart"
 )
 
-const testSwitchCoreRules = "CORE RULES (rules r-test-switch): C2 one request is one task unit; C5 submit review with review_kind approval/acceptance and anchored review_note; P1 plans need approval before work starts."
+const (
+	testSwitchCoreRules = "CORE RULES (rules r-test-switch): C2 one request is one task unit; C5 submit review with review_kind approval/acceptance and anchored review_note; P1 plans need approval before work starts."
+	testSwitchBaseURL   = "https://ark.example:8443"
+	testSwitchAPIBase   = testSwitchBaseURL + "/api/task-agent/v1"
+)
 
 func switchConsistencyManager(t *testing.T) (*Manager, string, *Hooks) {
 	t.Helper()
@@ -30,7 +34,9 @@ func switchConsistencyManager(t *testing.T) (*Manager, string, *Hooks) {
 		p.Set("permission_modes", []any{"read_only", "accept_edits", "full_access"})
 	}
 	m, report := echoManager(t, presets...)
-	// Keep fake processes deterministic one-shot echo probes.
+	// Keep fake processes deterministic one-shot echo probes and do not let a
+	// host ARK_URL leak into the built session environment.
+	t.Setenv("ARK_URL", "")
 	t.Setenv("ARK_CLAUDE_STREAM", "0")
 	t.Setenv("ARK_CODEX_APP_SERVER", "0")
 	t.Setenv("ARK_ANTIGRAVITY_ACP", "0")
@@ -97,109 +103,122 @@ func TestSwitchMatrixRulesAndContextConsistency(t *testing.T) {
 		"opencode":          "Provider workflow (OpenCode)",
 	}
 
-	for _, from := range harnesses {
-		for _, to := range harnesses {
-			if from == to {
-				continue
-			}
-			t.Run(from+"_to_"+to, func(t *testing.T) {
-				m, report, h := switchConsistencyManager(t)
-				s, err := m.Start(h, pyjson.NewObject(
-					"platform", from,
-					"prompt", "initial task alpha from "+from,
-					"access_mode", "full_access",
-					"task_ref", "T-0999",
-				), "https://ark.example:8443", "alice")
-				if err != nil {
-					t.Fatalf("Start(%s): %v", from, err)
-				}
-				readReport(t, report)
-				waitFor(t, "source turn ends", func() bool { return !m.IsActive(s) })
-				if err := os.Remove(report); err != nil {
-					t.Fatal(err)
-				}
-				m.SetMeta(s, "native_session_id", "native-id-on-"+from)
-				m.appendEvent(s, "stdout", `{"type":"assistant","message":{"content":[{"type":"text","text":"prior finding from `+from+`"}]}}`, "output")
-
-				got, err := m.ContinueSession(h, s.ID, "follow-up step beta on "+to, ContinueOptions{
-					Actor:    "alice",
-					Platform: to,
-				})
-				if err != nil {
-					t.Fatalf("ContinueSession(%s -> %s): %v", from, to, err)
-				}
-				r := readReport(t, report)
-				waitFor(t, "target turn ends", func() bool { return !m.IsActive(s) })
-
-				// 1. Metadata & state consistency.
-				if got.Value("id") != s.ID || strOr(got.Value("platform")) != to {
-					t.Fatalf("meta mismatch: id=%v platform=%v", got.Value("id"), got.Value("platform"))
-				}
-				if strOr(metaOf(m, s, "task_ref")) != "T-0999" || strOr(metaOf(m, s, "access_mode")) != "full_access" {
-					t.Fatalf("lost task_ref/access_mode: %v / %v", metaOf(m, s, "task_ref"), metaOf(m, s, "access_mode"))
-				}
-				if strOr(metaOf(m, s, "native_session_id")) != "" {
-					t.Fatalf("stale native_session_id survived switch: %q", metaOf(m, s, "native_session_id"))
-				}
-				if pyjson.Truthy(metaOf(m, s, "provider_switched")) || pyjson.Truthy(metaOf(m, s, "fresh_handoff")) {
-					t.Fatalf("switch flags were not cleared after successful switch")
-				}
-
-				// 2. Environment variables parity (checked via buildEnv on switched session).
-				projRef := objOr(metaOf(m, s, "project"))
-				env := envMapOf(m.buildEnv(h, s, projRef, "https://ark.example:8443", "read-tok-test", s.Workspace(), filepath.Join(s.Workspace(), "artifacts"), "alice"))
-				for _, key := range []string{"ARK_SESSION_ID", "ARK_PROJECT", "ARKT", "ARK_AGENT_TOKEN", "ARK_READ_TOKEN", "ARK_URL"} {
-					if env[key] == "" {
-						t.Errorf("%s -> %s missing env %s", from, to, key)
-					}
-				}
-				if env["ARK_SESSION_ID"] != s.ID || env["ARK_PROJECT"] != "prj_switch" {
-					t.Errorf("wrong ARK env: session=%q project=%q", env["ARK_SESSION_ID"], env["ARK_PROJECT"])
-				}
-
-				// 3. ARK rules, target provider guidance, handoff re-anchor & history context parity.
-				payload := fullPayloadFor(t, r, s.Workspace())
-				for _, want := range []string{
-					"ARK SESSION (added by ARK, not typed by the person)",
-					testSwitchCoreRules,
-					profileHint[to],
-					"## Session handoff",
-					"## ARK rules continuity (harness handoff)",
-					"rules r-test-switch",
-					`review_kind: "approval"`,
-					`review_kind: "acceptance"`,
-					"initial task alpha from " + from,
-					"prior finding from " + from,
-					"follow-up step beta on " + to,
-				} {
-					if !strings.Contains(payload, want) {
-						t.Errorf("%s -> %s payload missing %q", from, to, want)
-					}
-				}
-
-				// 4. For Claude Code specifically, verify --append-system-prompt(-file) carries rules
-				// AND the user prompt itself carries the handoff rules anchor.
-				if to == "claude" {
-					hasSysPrompt := contains(r.Args, "--append-system-prompt") || contains(r.Args, "--append-system-prompt-file")
-					if !hasSysPrompt {
-						t.Errorf("claude target missing --append-system-prompt(-file): %v", r.Args)
-					}
-					userTurn := strings.Join(r.Args, " ") + "\n" + r.Stdin
-					if !strings.Contains(userTurn, "## ARK rules continuity (harness handoff)") {
-						t.Errorf("claude post-switch user turn missing handoff rules anchor")
-					}
-				}
-
-				// 5. ARK-TASK.md refreshed with session & project.
-				taskMD, err := os.ReadFile(filepath.Join(s.Workspace(), "ARK-TASK.md"))
-				if err != nil {
-					t.Fatalf("read ARK-TASK.md: %v", err)
-				}
-				if !strings.Contains(string(taskMD), s.ID) || !strings.Contains(string(taskMD), "full access") {
-					t.Errorf("ARK-TASK.md out of sync after switch: %s", string(taskMD))
-				}
-			})
+	type switchPair struct{ from, to string }
+	var pairs []switchPair
+	if testing.Short() {
+		// Cover every harness once as source and once as target in -short mode.
+		for i, from := range harnesses {
+			pairs = append(pairs, switchPair{from, harnesses[(i+1)%len(harnesses)]})
 		}
+	} else {
+		for _, from := range harnesses {
+			for _, to := range harnesses {
+				if from != to {
+					pairs = append(pairs, switchPair{from, to})
+				}
+			}
+		}
+	}
+
+	for _, pair := range pairs {
+		from, to := pair.from, pair.to
+		t.Run(from+"_to_"+to, func(t *testing.T) {
+			m, report, h := switchConsistencyManager(t)
+			s, err := m.Start(h, pyjson.NewObject(
+				"platform", from,
+				"prompt", "initial task alpha from "+from,
+				"access_mode", "full_access",
+				"task_ref", "T-0999",
+			), testSwitchBaseURL, "alice")
+			if err != nil {
+				t.Fatalf("Start(%s): %v", from, err)
+			}
+			readReport(t, report)
+			waitFor(t, "source turn ends", func() bool { return !m.IsActive(s) })
+			if err := os.Remove(report); err != nil {
+				t.Fatal(err)
+			}
+			m.SetMeta(s, "native_session_id", "native-id-on-"+from)
+			m.appendEvent(s, "stdout", `{"type":"assistant","message":{"content":[{"type":"text","text":"prior finding from `+from+`"}]}}`, "output")
+
+			got, err := m.ContinueSession(h, s.ID, "follow-up step beta on "+to, ContinueOptions{
+				Actor:    "alice",
+				Platform: to,
+			})
+			if err != nil {
+				t.Fatalf("ContinueSession(%s -> %s): %v", from, to, err)
+			}
+			r := readReport(t, report)
+			waitFor(t, "target turn ends", func() bool { return !m.IsActive(s) })
+
+			// 1. Metadata & state consistency.
+			if got.Value("id") != s.ID || strOr(got.Value("platform")) != to {
+				t.Fatalf("meta mismatch: id=%v platform=%v", got.Value("id"), got.Value("platform"))
+			}
+			if strOr(metaOf(m, s, "task_ref")) != "T-0999" || strOr(metaOf(m, s, "access_mode")) != "full_access" {
+				t.Fatalf("lost task_ref/access_mode: %v / %v", metaOf(m, s, "task_ref"), metaOf(m, s, "access_mode"))
+			}
+			if strOr(metaOf(m, s, "native_session_id")) != "" {
+				t.Fatalf("stale native_session_id survived switch: %q", metaOf(m, s, "native_session_id"))
+			}
+			if pyjson.Truthy(metaOf(m, s, "provider_switched")) || pyjson.Truthy(metaOf(m, s, "fresh_handoff")) {
+				t.Fatalf("switch flags were not cleared after successful switch")
+			}
+
+			// 2. Environment variables parity (checked via buildEnv on switched session).
+			projRef := objOr(metaOf(m, s, "project"))
+			env := envMapOf(m.buildEnv(h, s, projRef, testSwitchAPIBase, "read-tok-test", s.Workspace(), filepath.Join(s.Workspace(), "artifacts"), "alice"))
+			for _, key := range []string{"ARK_SESSION_ID", "ARK_PROJECT", "ARKT", "ARK_AGENT_TOKEN", "ARK_READ_TOKEN", "ARK_URL"} {
+				if env[key] == "" {
+					t.Errorf("%s -> %s missing env %s", from, to, key)
+				}
+			}
+			if env["ARK_SESSION_ID"] != s.ID || env["ARK_PROJECT"] != "prj_switch" || env["ARK_URL"] != testSwitchBaseURL {
+				t.Errorf("wrong ARK env: session=%q project=%q url=%q", env["ARK_SESSION_ID"], env["ARK_PROJECT"], env["ARK_URL"])
+			}
+
+			// 3. ARK rules, target provider guidance, handoff re-anchor & history context parity.
+			payload := fullPayloadFor(t, r, s.Workspace())
+			for _, want := range []string{
+				"ARK SESSION (added by ARK, not typed by the person)",
+				testSwitchCoreRules,
+				profileHint[to],
+				"## Session handoff",
+				"## ARK rules continuity (harness handoff)",
+				"rules r-test-switch",
+				`review_kind: "approval"`,
+				`review_kind: "acceptance"`,
+				"initial task alpha from " + from,
+				"prior finding from " + from,
+				"follow-up step beta on " + to,
+			} {
+				if !strings.Contains(payload, want) {
+					t.Errorf("%s -> %s payload missing %q", from, to, want)
+				}
+			}
+
+			// 4. For Claude Code specifically, verify --append-system-prompt(-file) carries rules
+			// AND the user prompt itself carries the handoff rules anchor.
+			if to == "claude" {
+				hasSysPrompt := contains(r.Args, "--append-system-prompt") || contains(r.Args, "--append-system-prompt-file")
+				if !hasSysPrompt {
+					t.Errorf("claude target missing --append-system-prompt(-file): %v", r.Args)
+				}
+				userTurn := strings.Join(r.Args, " ") + "\n" + r.Stdin
+				if !strings.Contains(userTurn, "## ARK rules continuity (harness handoff)") {
+					t.Errorf("claude post-switch user turn missing handoff rules anchor")
+				}
+			}
+
+			// 5. ARK-TASK.md refreshed with session & project.
+			taskMD, err := os.ReadFile(filepath.Join(s.Workspace(), "ARK-TASK.md"))
+			if err != nil {
+				t.Fatalf("read ARK-TASK.md: %v", err)
+			}
+			if !strings.Contains(string(taskMD), s.ID) || !strings.Contains(string(taskMD), "full access") {
+				t.Errorf("ARK-TASK.md out of sync after switch: %s", string(taskMD))
+			}
+		})
 	}
 }
 
@@ -210,7 +229,7 @@ func TestMultiHopSwitchPreservesAllPriorHistoryAndNoDoublePreamble(t *testing.T)
 		"prompt", "hop1 claude goal",
 		"access_mode", "full_access",
 		"project", pyjson.NewObject("id", "prj_hop", "name", "HopProj", "path", t.TempDir()),
-	), "https://ark.example:8443", "alice")
+	), testSwitchBaseURL, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +291,7 @@ func TestCodexFreshAndAccountSwitchKeepsARKRules(t *testing.T) {
 		"access_mode", "full_access",
 		"model_account", "ma_1",
 		"project", pyjson.NewObject("id", "prj_cdx", "name", "CodexProj", "path", t.TempDir()),
-	), "https://ark.example:8443", "alice")
+	), testSwitchBaseURL, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}

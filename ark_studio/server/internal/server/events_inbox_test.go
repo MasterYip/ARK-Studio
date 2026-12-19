@@ -11,6 +11,7 @@ import (
 // Read state per item: {ids} marks only those read, "unseen" marks one
 // unread again; another account cannot touch it.
 func TestInboxReadState(t *testing.T) {
+	t.Parallel()
 	app, _ := inboxTestApp(t)
 	owner := sessionCookie(app, "owner")
 	secret, _ := newInboxToken(t, app, "owner", nil)
@@ -56,6 +57,7 @@ func TestInboxReadState(t *testing.T) {
 
 // ?inbox=1 adds an "inbox" frame at the start and on every Inbox change.
 func TestInboxEventStream(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "Inbox events", "")
 	frames := 0

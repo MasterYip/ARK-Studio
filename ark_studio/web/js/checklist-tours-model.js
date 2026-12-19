@@ -84,7 +84,7 @@ export const CHECKLIST_TOURS = {
       {
         id: "tutorial_map",
         workspace: "map",
-        target: ".graph-panel, .graph-host-inner, .map-list, .workspace-view-host",
+        target: ".graph-panel, .graph-host-inner, .workspace-view-host",
       },
     ],
   },

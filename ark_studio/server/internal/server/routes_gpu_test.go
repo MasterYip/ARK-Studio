@@ -98,16 +98,14 @@ func serverNames(v any) string {
 // localGPUApp is a local-mode app with one open project and the server list above.
 func localGPUApp(t *testing.T) (*App, string) {
 	t.Helper()
+	isolateTestEnv(t)
 	root := t.TempDir()
 	cfg := filepath.Join(root, "gpu_servers.yaml")
 	if err := os.WriteFile(cfg, []byte(scopeServers), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ARK_GPU_SERVERS_CONFIG", cfg)
-	t.Setenv("ARK_GPU_QUEUE_DB", filepath.Join(root, "queue.sqlite3"))
-	t.Setenv("ARK_GPU_PROBE", "")
 	app, err := NewApp(Config{Root: filepath.Join(root, "projects"), NoDemo: true,
-		SessionsRoot: filepath.Join(root, "sessions")}, nil)
+		SessionsRoot: filepath.Join(root, "sessions"), GPUConfigPath: cfg}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,11 +423,11 @@ func TestGPULocalModeDefaultAutoVisibleAndAdminCRUD(t *testing.T) {
 	}
 	// Verify GoOnlyRoutes includes the new admin and retry GPU routes.
 	wantRoutes := map[string]bool{
-		"goonly:exact:/api/gpu/admin/servers":                  false,
-		"goonly:exact:/api/gpu/servers/upsert":                 false,
-		"goonly:exact:/api/gpu/servers/toggle":                 false,
-		"goonly:regex:^/api/gpu/jobs/([^/]+)/retry$":           false,
-		"goonly:regex:^/api/agent/v1/gpu/jobs/([^/]+)/retry$":  false,
+		"goonly:exact:/api/gpu/admin/servers":                 false,
+		"goonly:exact:/api/gpu/servers/upsert":                false,
+		"goonly:exact:/api/gpu/servers/toggle":                false,
+		"goonly:regex:^/api/gpu/jobs/([^/]+)/retry$":          false,
+		"goonly:regex:^/api/agent/v1/gpu/jobs/([^/]+)/retry$": false,
 	}
 	for _, gr := range GoOnlyRoutes {
 		if _, ok := wantRoutes[gr.ID]; ok {

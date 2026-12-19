@@ -44,6 +44,8 @@ import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.search.AiSearchHelper;
 import com.masteryip.arkstudio.model.search.FeedRankingAndSearch;
+import com.masteryip.arkstudio.ui.AdaptiveLayout;
+import com.masteryip.arkstudio.ui.AdaptiveWidth;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.ShimmerSkeletonView;
@@ -226,7 +228,7 @@ public final class SimpleSearchActivity extends BaseActivity {
         shell.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(this));
         headerHost = Ui.column(this);
         headerHost.setBackgroundColor(ZhihuReviewCardView.zhihuChrome(this));
-        shell.addView(headerHost, Ui.lp(Ui.MATCH, Ui.WRAP));
+        shell.addView(AdaptiveLayout.centered(headerHost, AdaptiveWidth.Column.READING), Ui.lp(Ui.MATCH, Ui.WRAP));
 
         bodyScroll = new ScrollView(this);
         bodyScroll.setFillViewport(true);
@@ -235,6 +237,7 @@ public final class SimpleSearchActivity extends BaseActivity {
         bodyHost.setPadding(0, 0, 0, dp(36));
         bodyScroll.addView(bodyHost, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
         shell.addView(bodyScroll, Ui.lp(Ui.MATCH, 0, 1f));
+        AdaptiveLayout.centerScrollContent(bodyScroll, AdaptiveWidth.Column.READING);
 
         stage.removeAllViews();
         stage.addView(shell, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
@@ -1401,7 +1404,7 @@ public final class SimpleSearchActivity extends BaseActivity {
         row.addView(meta, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
 
         Ui.clickable(row, v -> openResultItem(item));
-        NodeMenu.attachFeedItem(this, row, item, () -> openResultItem(item), this::reload);
+        NodeMenu.attachFeedItem(this, row, item, () -> openResultItem(item), Links.reloadRun(this));
         return row;
     }
 

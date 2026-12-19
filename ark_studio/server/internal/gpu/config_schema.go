@@ -367,6 +367,13 @@ func cfgQueue(value any) (*pyjson.Object, error) {
 		}
 		out.Set("max_cpu_jobs_per_host", n)
 	}
+	if v, ok := raw.Get("state_ttl_days"); ok && v != nil {
+		n, err := cfgInteger(v, "queue.state_ttl_days", 0, 365)
+		if err != nil {
+			return nil, err
+		}
+		out.Set("state_ttl_days", n)
+	}
 	colocation, err := cfgBoolean(cfgGet(raw, "allow_colocation", true), "queue.allow_colocation")
 	if err != nil {
 		return nil, err
@@ -520,6 +527,15 @@ func Validate(data any) (*pyjson.Object, error) {
 		if err != nil {
 			return nil, err
 		}
+		var hasNoDispatch, noDispatchVal bool
+		if rawND, ok := item.Get("no_dispatch"); ok && rawND != nil {
+			nd, err := cfgBoolean(rawND, label+".no_dispatch")
+			if err != nil {
+				return nil, err
+			}
+			noDispatchVal = nd
+			hasNoDispatch = true
+		}
 		var scopeVal string
 		if rawScope, ok := item.Get("scope"); ok && rawScope != nil {
 			sv, err := cfgScope(rawScope, label+".scope")
@@ -569,6 +585,9 @@ func Validate(data any) (*pyjson.Object, error) {
 		srvObj := pyjson.NewObject(
 			"name", n, "host", h, "port", port, "user", u, "tags", tg, "note", note,
 			"enabled", en, "timeout_seconds", timeout)
+		if hasNoDispatch {
+			srvObj.Set("no_dispatch", noDispatchVal)
+		}
 		if hasBackend {
 			srvObj.Set("backend", backend)
 		}

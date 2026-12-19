@@ -72,6 +72,10 @@ export function createAssistantComposer({
   onStop = null,
   onSteer = null,
   model = "",
+  models = [],
+  selectedModel = "",
+  defaultModel = "",
+  onModelSelect = null,
   onModelClick = null,
   onPlus = null,
   onError = null,
@@ -79,6 +83,15 @@ export function createAssistantComposer({
   let busy = false;
   let stopping = false;
   let attachments = [];
+  let isUnconfigured = false;
+  let availableModels = Array.isArray(models) ? models.filter(Boolean) : [];
+  let activeModel = String(selectedModel || model || "").trim();
+  let activeDefaultModel = String(defaultModel || "").trim();
+  let popoverOpen = false;
+  let popoverFilter = "";
+  let popoverHighlight = 0;
+  let outsideClickHandler = null;
+  let resizeRepositionHandler = null;
   const basePlaceholder = placeholder;
   const input = h("textarea", {
     class: "ai-composer-input", rows: "1", placeholder: basePlaceholder,
@@ -243,11 +256,208 @@ export function createAssistantComposer({
     "aria-label": t("composer.full_access"),
   }, icon("alert", "sm"), h("span", { class: "ai-composer-access-label" }, t("composer.full_access")));
   const modelLabel = h("span", { class: "ai-composer-model-label" }, model || t("chat.configure_api_short"));
+  const modelPopoverList = h("div", { class: "ai-model-popover-list", role: "listbox", "aria-label": t("composer.model_title") });
+  const modelPopoverSearch = h("input", {
+    class: "ai-model-popover-search",
+    type: "search",
+    autocomplete: "off",
+    spellcheck: "false",
+    placeholder: t("composer.model_search_placeholder"),
+    "aria-label": t("composer.model_search_placeholder"),
+  });
+  const modelPopoverSearchWrap = h("div", { class: "ai-model-popover-search-wrap", hidden: true }, modelPopoverSearch);
+  const modelPopoverFooter = h("div", { class: "ai-model-popover-footer" },
+    h("button", {
+      class: "ai-model-popover-footer-btn",
+      type: "button",
+      "data-composer-configure-models": "",
+      onclick: () => {
+        closeModelPopover({ restoreFocus: false });
+        onModelClick?.();
+      },
+    }, icon("settings", "sm"), h("span", null, t("composer.configure_models"))));
+  const modelPopover = h("div", {
+    class: "ai-model-popover",
+    hidden: true,
+    "data-composer-model-popover": "",
+  }, modelPopoverSearchWrap, modelPopoverList, modelPopoverFooter);
+
+  const filteredPopoverModels = () => {
+    const q = String(popoverFilter || "").trim().toLowerCase();
+    const list = availableModels.length ? availableModels : (activeModel ? [activeModel] : []);
+    if (!q) return list;
+    return list.filter((m) => m.toLowerCase().includes(q));
+  };
+
+  const positionModelPopover = () => {
+    if (typeof window === "undefined" || typeof modelBtn.getBoundingClientRect !== "function") return;
+    const rect = modelBtn.getBoundingClientRect();
+    if (!rect || (!rect.width && !rect.height)) return;
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+    const margin = 8;
+    const dockEl = typeof el.closest === "function" ? el.closest(".assistant-dock") : null;
+    const dockRect = dockEl && typeof dockEl.getBoundingClientRect === "function" ? dockEl.getBoundingClientRect() : null;
+    const inDock = Boolean(dockRect && dockRect.width > 0);
+    const minLeft = inDock ? Math.max(margin, dockRect.left + margin) : margin;
+    const maxRight = inDock ? Math.min(vw - margin, dockRect.right - margin) : vw - margin;
+    const availW = Math.max(180, maxRight - minLeft);
+    const desiredW = inDock ? Math.min(300, availW) : Math.min(300, Math.max(210, vw - margin * 2));
+    let left = rect.right - desiredW;
+    if (left < minLeft) left = minLeft;
+    if (left + desiredW > maxRight) left = Math.max(minLeft, maxRight - desiredW);
+    const bottom = Math.max(margin, vh - rect.top + 6);
+    const maxH = Math.max(160, Math.min(340, rect.top - margin * 2));
+    modelPopover.style.position = "fixed";
+    modelPopover.style.left = `${Math.round(left)}px`;
+    modelPopover.style.right = "auto";
+    modelPopover.style.bottom = `${Math.round(bottom)}px`;
+    modelPopover.style.width = `${Math.round(desiredW)}px`;
+    modelPopover.style.maxHeight = `${Math.round(maxH)}px`;
+  };
+
+  const renderModelPopover = () => {
+    const list = filteredPopoverModels();
+    modelPopoverSearchWrap.hidden = availableModels.length <= 8;
+    if (popoverHighlight >= list.length) popoverHighlight = Math.max(0, list.length - 1);
+    clear(modelPopoverList);
+    if (!list.length) {
+      modelPopoverList.appendChild(h("div", { class: "ai-model-popover-empty" }, t("settings.api.ac_empty")));
+      return;
+    }
+    list.forEach((id, idx) => {
+      const selected = id === activeModel;
+      const isDef = Boolean(activeDefaultModel && id === activeDefaultModel);
+      const opt = h("button", {
+        class: `ai-model-option${selected ? " is-selected" : ""}${idx === popoverHighlight ? " is-highlighted" : ""}`,
+        type: "button",
+        role: "option",
+        "aria-selected": String(selected),
+        "data-model-option": id,
+        onclick: () => {
+          activeModel = id;
+          closeModelPopover({ restoreFocus: true });
+          onModelSelect?.(id);
+        },
+      },
+      h("span", { class: "ai-model-option-check" }, selected ? icon("check", "sm") : null),
+      h("span", { class: "ai-model-option-id" }, id),
+      isDef ? h("span", { class: "ai-model-option-def" }, t("settings.api.default_badge")) : null);
+      modelPopoverList.appendChild(opt);
+    });
+  };
+
+  const detachPopoverListeners = () => {
+    if (outsideClickHandler && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("pointerdown", outsideClickHandler, true);
+    }
+    outsideClickHandler = null;
+    if (resizeRepositionHandler && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("resize", resizeRepositionHandler);
+      window.removeEventListener("scroll", resizeRepositionHandler, true);
+    }
+    resizeRepositionHandler = null;
+  };
+
+  const closeModelPopover = ({ restoreFocus = false } = {}) => {
+    if (!popoverOpen) return;
+    popoverOpen = false;
+    popoverFilter = "";
+    modelPopoverSearch.value = "";
+    modelPopover.hidden = true;
+    modelBtn.setAttribute("aria-expanded", "false");
+    modelBtn.classList?.remove("is-open");
+    detachPopoverListeners();
+    if (restoreFocus && typeof modelBtn.focus === "function") modelBtn.focus();
+  };
+
+  const openModelPopover = () => {
+    if (busy || isUnconfigured) return;
+    popoverOpen = true;
+    popoverFilter = "";
+    modelPopoverSearch.value = "";
+    const curList = filteredPopoverModels();
+    const curIdx = curList.indexOf(activeModel);
+    popoverHighlight = curIdx >= 0 ? curIdx : 0;
+    renderModelPopover();
+    modelPopover.hidden = false;
+    modelBtn.setAttribute("aria-expanded", "true");
+    modelBtn.classList?.add("is-open");
+    positionModelPopover();
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      outsideClickHandler = (ev) => {
+        const target = ev?.target;
+        if (target && (modelPopover.contains?.(target) || modelBtn.contains?.(target))) return;
+        closeModelPopover({ restoreFocus: false });
+      };
+      document.addEventListener("pointerdown", outsideClickHandler, true);
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      resizeRepositionHandler = () => { if (popoverOpen) positionModelPopover(); };
+      window.addEventListener("resize", resizeRepositionHandler);
+      window.addEventListener("scroll", resizeRepositionHandler, true);
+    }
+    if (!modelPopoverSearchWrap.hidden && typeof modelPopoverSearch.focus === "function") {
+      setTimeout(() => { if (popoverOpen) modelPopoverSearch.focus(); }, 0);
+    }
+  };
+
+  const handlePopoverKeydown = (event) => {
+    if (!popoverOpen) return false;
+    const list = filteredPopoverModels();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation?.();
+      closeModelPopover({ restoreFocus: true });
+      return true;
+    }
+    if (event.key === "ArrowDown" && list.length) {
+      event.preventDefault();
+      popoverHighlight = (popoverHighlight + 1) % list.length;
+      renderModelPopover();
+      return true;
+    }
+    if (event.key === "ArrowUp" && list.length) {
+      event.preventDefault();
+      popoverHighlight = (popoverHighlight - 1 + list.length) % list.length;
+      renderModelPopover();
+      return true;
+    }
+    if (event.key === "Enter" && list.length && list[popoverHighlight]) {
+      event.preventDefault();
+      const chosen = list[popoverHighlight];
+      activeModel = chosen;
+      closeModelPopover({ restoreFocus: true });
+      onModelSelect?.(chosen);
+      return true;
+    }
+    return false;
+  };
+  modelPopover.addEventListener("keydown", handlePopoverKeydown);
+  modelPopoverSearch.addEventListener("input", () => {
+    popoverFilter = modelPopoverSearch.value;
+    popoverHighlight = 0;
+    renderModelPopover();
+  });
+
   const modelBtn = h("button", {
     class: "ai-composer-model", type: "button",
+    "aria-haspopup": "listbox",
+    "aria-expanded": "false",
     title: model ? `${t("composer.model_title")}: ${model}` : t("chat.configure_api_cta"),
-    onclick: () => onModelClick?.(),
+    onclick: () => {
+      if (isUnconfigured || typeof onModelSelect !== "function") {
+        onModelClick?.();
+        return;
+      }
+      if (popoverOpen) closeModelPopover({ restoreFocus: false });
+      else openModelPopover();
+    },
+    onkeydown: (event) => {
+      if (popoverOpen) handlePopoverKeydown(event);
+    },
   }, modelLabel, icon("chevron", "sm"));
+  const modelWrap = h("div", { class: "ai-composer-model-wrap" }, modelPopover, modelBtn);
   const el = h("div", { class: "ai-composer" },
     fileInput,
     tray,
@@ -255,7 +465,7 @@ export function createAssistantComposer({
     h("div", { class: "ai-composer-bar" },
       plus, access,
       h("span", { class: "spacer" }),
-      modelBtn, send));
+      modelWrap, send));
 
   fileInput.addEventListener("change", () => {
     if (fileInput.files?.length) addFiles(fileInput.files);
@@ -333,6 +543,7 @@ export function createAssistantComposer({
   });
   const setBusy = (value) => {
     busy = Boolean(value);
+    if (busy) closeModelPopover({ restoreFocus: false });
     if (!busy) stopping = false;
     syncControls();
   };
@@ -340,15 +551,31 @@ export function createAssistantComposer({
     stopping = Boolean(value);
     syncControls();
   };
-  const setModel = (label, { unconfigured = false } = {}) => {
+  const setModel = (label, {
+    unconfigured = false,
+    models: nextModels = null,
+    selectedModel: nextSelected = null,
+    defaultModel: nextDefault = null,
+  } = {}) => {
+    isUnconfigured = Boolean(unconfigured);
+    if (isUnconfigured) closeModelPopover({ restoreFocus: false });
+    if (Array.isArray(nextModels)) {
+      availableModels = nextModels.map((m) => String(m || "").trim()).filter(Boolean);
+    }
+    if (typeof nextDefault === "string") activeDefaultModel = nextDefault.trim();
+    if (typeof nextSelected === "string" && nextSelected.trim()) activeModel = nextSelected.trim();
+    else if (!unconfigured && String(label || "").trim()) activeModel = String(label).trim();
     const text = String(label || "").trim() || t("chat.configure_api_short");
     modelLabel.textContent = text;
     modelBtn.title = unconfigured ? t("chat.configure_api_cta") : `${t("composer.model_title")}: ${text}`;
-    modelBtn.classList?.toggle("is-unconfigured", Boolean(unconfigured));
+    modelBtn.classList?.toggle("is-unconfigured", isUnconfigured);
+    if (popoverOpen) renderModelPopover();
   };
   syncControls();
   return {
-    el, input, send, stopBtn: send, setBusy, setStopping, setModel,
+    el, input, send, stopBtn: send, modelBtn, modelPopover, setBusy, setStopping, setModel,
+    closeModelPopover,
+    isModelPopoverOpen: () => popoverOpen,
     resize,
     addFiles,
     getAttachments() { return attachments.slice(); },

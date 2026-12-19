@@ -3,6 +3,7 @@ module arkstudio/go
 go 1.27
 
 require (
+	github.com/klauspost/compress v1.21.0
 	golang.org/x/sys v0.49.0
 	modernc.org/sqlite v1.62.0
 )

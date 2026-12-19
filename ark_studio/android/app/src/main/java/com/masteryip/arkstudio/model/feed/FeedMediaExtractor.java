@@ -100,7 +100,8 @@ public final class FeedMediaExtractor {
         String u = stripUrlQueryAndFragment(url);
         return u.endsWith(".png") || u.endsWith(".jpg") || u.endsWith(".jpeg")
                 || u.endsWith(".gif") || u.endsWith(".webp") || u.endsWith(".svg")
-                || u.endsWith(".bmp") || u.endsWith(".avif");
+                || u.endsWith(".bmp") || u.endsWith(".avif") || u.endsWith(".heic")
+                || u.endsWith(".heif") || u.endsWith(".ico");
     }
 
     private static String stripUrlQueryAndFragment(String url) {

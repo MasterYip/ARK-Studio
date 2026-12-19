@@ -27,6 +27,7 @@ func threadKinds(r gpuReply) []string {
 }
 
 func TestAgentConversations(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "Conversations", "")
 	created := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/units",

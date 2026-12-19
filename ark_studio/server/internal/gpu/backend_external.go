@@ -11,6 +11,8 @@ package gpu
 import (
 	"context"
 	"errors"
+	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -54,6 +56,60 @@ func (b *externalScriptBackend) scriptTimeout(server *pyjson.Object, fallback in
 	return 30
 }
 
+func externalSubmitTimeout(server *pyjson.Object, fallback int) int {
+	bc := ServerBackendConfig(server)
+	if n, ok := bc.Value("submit_timeout_seconds").(int64); ok && n > 0 {
+		return int(n)
+	}
+	if n, ok := bc.Value("timeout_seconds").(int64); ok && n > 0 {
+		return int(n)
+	}
+	if fallback > 0 {
+		return fallback
+	}
+	return 30
+}
+
+func parseGPUIndices(raw any) []int {
+	seen := map[int]bool{}
+	var out []int
+	add := func(idx int) {
+		if idx < 0 || seen[idx] {
+			return
+		}
+		seen[idx] = true
+		out = append(out, idx)
+	}
+	switch v := raw.(type) {
+	case []int:
+		for _, idx := range v {
+			add(idx)
+		}
+	case []int64:
+		for _, idx := range v {
+			add(int(idx))
+		}
+	case []any:
+		for _, item := range v {
+			switch x := item.(type) {
+			case int:
+				add(x)
+			case int64:
+				add(int(x))
+			case float64:
+				if !math.IsNaN(x) && !math.IsInf(x, 0) && math.Trunc(x) == x {
+					add(int(x))
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Ints(out)
+	return out
+}
+
 func scrubScriptPath(s, script string) string {
 	if s == "" || script == "" {
 		return s
@@ -77,8 +133,12 @@ func (b *externalScriptBackend) invoke(ctx context.Context, server *pyjson.Objec
 	if script == "" {
 		return nil, CommandResult{ReturnCode: -1, ErrorKind: "config_invalid", Message: "external_script adapter path is not configured"}
 	}
+	effectiveTimeout := b.scriptTimeout(server, timeout)
+	if action == "submit" {
+		effectiveTimeout = externalSubmitTimeout(server, timeout)
+	}
 	stdin := pyjson.Dumps(req)
-	res := b.deps.runExecWithEnv(ctx, script, []string{action}, stdin, b.adapterEnv(server), b.scriptTimeout(server, timeout))
+	res := b.deps.runExecWithEnv(ctx, script, []string{action}, stdin, b.adapterEnv(server), effectiveTimeout)
 	res.Message = scrubScriptPath(res.Message, script)
 	res.Stderr = scrubScriptPath(res.Stderr, script)
 	if !res.OK() {
@@ -206,6 +266,7 @@ func (b *externalScriptBackend) Launch(ctx context.Context, server, job, cfg *py
 			Error:          pytext.Prefix(msg, 500),
 			LogTail:        logTail(res.Stdout+"\n"+res.Stderr, 20),
 			TelemetryLevel: tl,
+			TimedOut:       res.ErrorKind == "timeout",
 		}, nil
 	}
 	extID := strings.TrimSpace(pyjson.Str(orEmpty(obj.Value("external_id"))))
@@ -235,10 +296,12 @@ func (b *externalScriptBackend) Launch(ctx context.Context, server, job, cfg *py
 		tl = respTL
 	}
 	logPath := strings.TrimSpace(pyjson.Str(orEmpty(obj.Value("log_path"))))
+	gpuIDs := parseGPUIndices(obj.Value("gpu_indices"))
 	return LaunchResult{
 		Status:         status,
 		ExternalID:     extID,
 		ExternalState:  pytext.Prefix(extState, 120),
+		GPUIndices:     gpuIDs,
 		LogPath:        logPath,
 		TelemetryLevel: tl,
 	}, nil
@@ -246,19 +309,35 @@ func (b *externalScriptBackend) Launch(ctx context.Context, server, job, cfg *py
 
 func (b *externalScriptBackend) Poll(ctx context.Context, server, job, _ *pyjson.Object) (PollResult, error) {
 	extID := strings.TrimSpace(pyjson.Str(orEmpty(job.Value("external_id"))))
-	if !validExternalID(extID) {
+	jobID := strings.TrimSpace(pyjson.Str(orEmpty(job.Value("id"))))
+	adoptMode := !validExternalID(extID)
+	if adoptMode && jobID == "" {
 		return PollResult{Unknown: true, Error: "missing external_id"}, nil
 	}
 	req := pyjson.NewObject(
 		"action", "poll",
 		"server", server.Value("name"),
-		"job_id", job.Value("id"),
+		"job_id", jobID,
 		"external_id", extID,
 		"log_path", orEmpty(job.Value("log_path")),
 	)
+	if adoptMode {
+		req.Set("adopt", true)
+	}
 	obj, res := b.invoke(ctx, server, "poll", req, 20)
 	if obj == nil {
 		return PollResult{Unknown: true, Error: res.Message}, nil
+	}
+	respExtID := strings.TrimSpace(pyjson.Str(orEmpty(obj.Value("external_id"))))
+	if !validExternalID(respExtID) {
+		respExtID = ""
+	}
+	if adoptMode && respExtID == "" {
+		errMsg := scrubScriptPath(strings.TrimSpace(pyjson.Str(orEmpty(obj.Value("error")))), b.scriptPath(server))
+		if errMsg == "" {
+			errMsg = "external_script adopt poll did not return a valid external_id"
+		}
+		return PollResult{Unknown: true, Error: pytext.Prefix(errMsg, 500)}, nil
 	}
 	status := strings.ToLower(strings.TrimSpace(pyjson.Str(orEmpty(obj.Value("status")))))
 	if !jobStatuses[status] {
@@ -279,6 +358,11 @@ func (b *externalScriptBackend) Poll(ctx context.Context, server, job, _ *pyjson
 	errText := pytext.Prefix(scrubScriptPath(strings.TrimSpace(pyjson.Str(orEmpty(obj.Value("error")))), b.scriptPath(server)), 500)
 	tailText := logTail(scrubScriptPath(pyjson.Str(orEmpty(obj.Value("log_tail"))), b.scriptPath(server)), 20)
 	logPath := strings.TrimSpace(pyjson.Str(orEmpty(obj.Value("log_path"))))
+	resolvedExtID := respExtID
+	if resolvedExtID == "" {
+		resolvedExtID = extID
+	}
+	gpuIDs := parseGPUIndices(obj.Value("gpu_indices"))
 	if status == "errored" && errText == "" {
 		if exitCode != nil {
 			errText = "external job exited with code " + pyjson.Str(*exitCode)
@@ -288,7 +372,9 @@ func (b *externalScriptBackend) Poll(ctx context.Context, server, job, _ *pyjson
 	}
 	return PollResult{
 		Status:        status,
+		ExternalID:    resolvedExtID,
 		ExternalState: extState,
+		GPUIndices:    gpuIDs,
 		ExitCode:      exitCode,
 		Error:         errText,
 		LogTail:       tailText,

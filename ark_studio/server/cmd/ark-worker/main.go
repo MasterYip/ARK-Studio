@@ -13,8 +13,10 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -27,31 +29,38 @@ import (
 var version = "2.0-worker"
 
 func main() {
-	serverURL := flag.String("server", os.Getenv("ARK_URL"), "ARK server HTTPS URL (e.g. https://ark.example.com)")
-	token := flag.String("token", firstEnv("ARK_TOKEN", "ARK_AGENT_TOKEN"), "Personal ARK agent token (arka_...) or env ARK_TOKEN")
-	dir := flag.String("dir", ".", "Local workspace directory to mirror and expose")
-	name := flag.String("name", "", "Display name for this computer (default: hostname)")
-	id := flag.String("id", "", "Optional stable worker ID")
-	noExec := flag.Bool("no-exec", false, "Disable remote non-blocking command execution on this computer")
-	readOnly := flag.Bool("read-only", false, "Mirror local files to server without applying server edits back")
-	insecure := flag.Bool("insecure", false, "Skip TLS certificate verification (for self-signed staging servers)")
-	intervalMS := flag.Int("sync-ms", 250, "Delta sync poll interval in milliseconds")
-	showVersion := flag.Bool("version", false, "Print version and exit")
-	flag.Parse()
-
-	if *showVersion {
-		fmt.Println("ark-worker", version)
-		return
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
+	stop()
+	if code != 0 {
+		os.Exit(code)
 	}
-	if strings.TrimSpace(*serverURL) == "" {
-		fmt.Fprintln(os.Stderr, "ark-worker: --server (or ARK_URL) is required")
-		os.Exit(2)
+}
+
+func parseFlags(args []string, getenv func(string) string, stderr io.Writer) (remoteworker.ClientConfig, bool, error) {
+	fs := flag.NewFlagSet("ark-worker", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	serverURL := fs.String("server", getenv("ARK_URL"), "ARK server HTTPS URL (e.g. https://ark.example.com)")
+	token := fs.String("token", firstEnvFrom(getenv, "ARK_TOKEN", "ARK_AGENT_TOKEN"), "Personal ARK agent token (arka_...) or env ARK_TOKEN")
+	dir := fs.String("dir", ".", "Local workspace directory to mirror and expose")
+	name := fs.String("name", "", "Display name for this computer (default: hostname)")
+	id := fs.String("id", "", "Optional stable worker ID")
+	noExec := fs.Bool("no-exec", false, "Disable remote non-blocking command execution on this computer")
+	readOnly := fs.Bool("read-only", false, "Mirror local files to server without applying server edits back")
+	insecure := fs.Bool("insecure", false, "Skip TLS certificate verification (for self-signed staging servers)")
+	intervalMS := fs.Int("sync-ms", 250, "Delta sync poll interval in milliseconds")
+	showVersion := fs.Bool("version", false, "Print version and exit")
+	if err := fs.Parse(args); err != nil {
+		return remoteworker.ClientConfig{}, false, err
+	}
+	if *showVersion {
+		return remoteworker.ClientConfig{}, true, nil
 	}
 	var tlsCfg *tls.Config
 	if *insecure {
 		tlsCfg = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
 	}
-	client, err := remoteworker.NewClient(remoteworker.ClientConfig{
+	return remoteworker.ClientConfig{
 		ServerURL:    *serverURL,
 		Token:        *token,
 		Dir:          *dir,
@@ -62,26 +71,48 @@ func main() {
 		SyncInterval: time.Duration(max(50, *intervalMS)) * time.Millisecond,
 		TLSConfig:    tlsCfg,
 		Version:      version,
-		Logf: func(format string, args ...any) {
-			fmt.Printf("[ark-worker] "+format+"\n", args...)
-		},
-	})
+	}, false, nil
+}
+
+func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	cfg, showVersion, err := parseFlags(args, getenv, stderr)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ark-worker: %v\n", err)
-		os.Exit(1)
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	fmt.Printf("[ark-worker] connecting %s -> %s (exec=%v, read-only=%v)\n", *dir, *serverURL, !*noExec, *readOnly)
+	if showVersion {
+		fmt.Fprintln(stdout, "ark-worker", version)
+		return 0
+	}
+	if strings.TrimSpace(cfg.ServerURL) == "" {
+		fmt.Fprintln(stderr, "ark-worker: --server (or ARK_URL) is required")
+		return 2
+	}
+	cfg.Logf = func(format string, args ...any) {
+		fmt.Fprintf(stdout, "[ark-worker] "+format+"\n", args...)
+	}
+	client, err := remoteworker.NewClient(cfg)
+	if err != nil {
+		fmt.Fprintf(stderr, "ark-worker: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "[ark-worker] connecting %s -> %s (exec=%v, read-only=%v)\n", cfg.Dir, cfg.ServerURL, cfg.AllowExec, cfg.ReadOnly)
 	if err := client.Run(ctx); err != nil && ctx.Err() == nil {
-		fmt.Fprintf(os.Stderr, "ark-worker: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "ark-worker: %v\n", err)
+		return 1
 	}
+	return 0
 }
 
 func firstEnv(keys ...string) string {
+	return firstEnvFrom(os.Getenv, keys...)
+}
+
+func firstEnvFrom(getenv func(string) string, keys ...string) string {
 	for _, k := range keys {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+		if v := strings.TrimSpace(getenv(k)); v != "" {
 			return v
 		}
 	}

@@ -15,6 +15,7 @@ import (
 // immediately into a running turn by default, and still honor explicit
 // SteerOptions{Queue: true} when the user prefers queuing until turn end.
 func TestClaudeStreamSteerImmediateByDefaultAndExplicitQueue(t *testing.T) {
+	t.Parallel()
 	m := streamManager(t)
 	s, err := m.Start(nil, pyjson.NewObject("platform", "claude", "prompt", "hello"), "http://127.0.0.1:1", "alice")
 	if err != nil {
@@ -77,6 +78,7 @@ func TestClaudeStreamSteerImmediateByDefaultAndExplicitQueue(t *testing.T) {
 // stream session without waiting for the turn to finish, while still waiting
 // for harnesses that cannot accept mid-turn input.
 func TestARKNudgeDeliversDirectlyWhileClaudeStreamRunning(t *testing.T) {
+	t.Parallel()
 	m := streamManager(t)
 	s, err := m.Start(nil, pyjson.NewObject("platform", "claude", "prompt", "hello"), "http://127.0.0.1:1", "alice")
 	if err != nil {

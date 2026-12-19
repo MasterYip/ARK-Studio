@@ -101,9 +101,9 @@ final class SimpleFeedCache {
     private static boolean diskMapTopicsHydrated = false;
     private static boolean diskMapBranchesHydrated = false;
 
-    private static final long OPTIMISTIC_READ_GRACE_MS = 20_000L;
+    static final long OPTIMISTIC_READ_GRACE_MS = 20_000L;
 
-    private static final class ReadTombstone {
+    static final class ReadTombstone {
         final long atMs;
         final long seenSinceMs;
 
@@ -113,9 +113,9 @@ final class SimpleFeedCache {
         }
     }
 
-    private static final java.util.concurrent.ConcurrentHashMap<String, ReadTombstone> optimisticReadKeys =
+    static final java.util.concurrent.ConcurrentHashMap<String, ReadTombstone> optimisticReadKeys =
             new java.util.concurrent.ConcurrentHashMap<>();
-    private static final java.util.concurrent.ConcurrentHashMap<String, Long> optimisticReadSessions =
+    static final java.util.concurrent.ConcurrentHashMap<String, Long> optimisticReadSessions =
             new java.util.concurrent.ConcurrentHashMap<>();
     private static volatile long optimisticAllRepliesReadAtMs = 0L;
 
@@ -1153,8 +1153,11 @@ final class SimpleFeedCache {
                             matched = activeKeys.get("rg:" + uid);
                             matchedKey = "rg:" + uid;
                         }
-                    } else if ("session".equals(g) && !id.isEmpty() && activeSessions.contains(id)) {
-                        matched = new ReadTombstone(now, 0L);
+                    } else if (!id.isEmpty() && ("session".equals(g) ? activeSessions.contains(id)
+                            : (activeUids.containsKey(id) || activeKeys.containsKey("rg:" + id)))) {
+                        matched = "session".equals(g) ? new ReadTombstone(now, 0L)
+                                : (activeUids.containsKey(id) ? activeUids.get(id) : activeKeys.get("rg:" + id));
+                        if (!"session".equals(g)) matchedKey = id.startsWith("RG-") ? ("rg:" + id) : ("u:" + id);
                     }
                     if (matched == null) {
                         org.json.JSONArray keysArr = it.optJSONArray("keys");
@@ -1271,7 +1274,7 @@ final class SimpleFeedCache {
         if (key == null) return false;
         String k = key.trim();
         if (k.isEmpty() || k.length() > 120) return false;
-        if (k.startsWith("c:") || k.startsWith("m:") || k.startsWith("am:")) {
+        if (k.startsWith("c:") || k.startsWith("m:") || k.startsWith("am:") || k.startsWith("op:") || k.startsWith("rgm:")) {
             int colon = k.indexOf(':');
             String rest = k.substring(colon + 1);
             if (rest.isEmpty() || rest.length() > 18) return false;
@@ -1292,7 +1295,7 @@ final class SimpleFeedCache {
     /** True for reply/mention/agent-reply keys ({@code c:}, {@code m:}, {@code am:}). */
     static boolean isReplyNeedsKey(String key) {
         return isValidNeedsKey(key)
-                && (key.startsWith("c:") || key.startsWith("m:") || key.startsWith("am:"));
+                && (key.startsWith("c:") || key.startsWith("m:") || key.startsWith("am:") || key.startsWith("op:") || key.startsWith("rgm:"));
     }
 
     /** Returns the server-valid {@code /api/needs/seen} key for a {@link SimpleFeedModel.MessageItem}, or {@code ""}. */
@@ -1358,6 +1361,9 @@ final class SimpleFeedCache {
                 keys.add("u:" + mUid);
             }
         }
+        if (item.isReviewGroup() && !item.reviewGroupId.isEmpty() && isValidNeedsKey("rg:" + item.reviewGroupId)) {
+            keys.add("rg:" + item.reviewGroupId);
+        }
         if (keys.isEmpty() && !item.unitUid.isEmpty() && isValidNeedsKey("u:" + item.unitUid)) {
             keys.add("u:" + item.unitUid);
         }
@@ -1378,8 +1384,9 @@ final class SimpleFeedCache {
 
         java.util.Set<String> targetKeys = new java.util.LinkedHashSet<>(collectSeenKeys(item));
         java.util.Set<String> targetUids = new java.util.LinkedHashSet<>();
-        if (!item.unitUid.isEmpty()) targetUids.add(item.unitUid);
-        if (!item.uid.isEmpty()) targetUids.add(item.uid);
+        boolean assistantNotice = com.masteryip.arkstudio.model.AssistantNoticesModel.isByAssistant(item);
+        if (!assistantNotice && !item.unitUid.isEmpty()) targetUids.add(item.unitUid);
+        if (!assistantNotice && !item.uid.isEmpty()) targetUids.add(item.uid);
         if (!item.reviewGroupId.isEmpty()) targetUids.add(item.reviewGroupId);
         for (String mUid : item.groupMemberUids) {
             if (mUid != null && !mUid.isEmpty()) targetUids.add(mUid);

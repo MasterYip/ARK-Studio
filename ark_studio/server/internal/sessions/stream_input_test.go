@@ -33,6 +33,12 @@ func TestMain(m *testing.M) {
 		fakeClaude()
 		return
 	}
+	for _, a := range os.Args[1:] {
+		if a == "fake-claude" {
+			fakeClaude()
+			return
+		}
+	}
 	if os.Getenv("ARK_FAKE_GEMINI") == "1" { // a headless Gemini CLI (gemini_test.go)
 		fakeGemini()
 		return
@@ -62,6 +68,7 @@ func TestMain(m *testing.M) {
 		// meanwhile): never run the tests again from here.
 		os.Exit(3)
 	}
+	relayPoll = 10 * time.Millisecond
 	os.Exit(m.Run())
 }
 
@@ -145,9 +152,23 @@ func fakeClaude() {
 		}
 		return text, images, msg.Type
 	}
+	muted := false // after "mute": silent, every message goes to fake-stdin.log (steer_turn_test.go)
 	for line := range lines {
 		text, images, kind := describe(line)
 		if kind != "user" {
+			continue
+		}
+		if muted || text == "mute" {
+			if muted {
+				if f, err := os.OpenFile("fake-stdin.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+					b, _ := json.Marshal(text)
+					_, _ = f.Write(append(b, '\n'))
+					_ = f.Close()
+				}
+			} else {
+				result("success")
+			}
+			muted = true
 			continue
 		}
 		if path := os.Getenv("ARK_FAKE_STDIN_FILE"); path != "" { // every user message, for long-prompt tests
@@ -187,7 +208,7 @@ func fakeClaude() {
 			result("success")
 			continue
 		}
-		deadline := time.After(8 * time.Second)
+		deadline := time.After(1200 * time.Millisecond)
 	turn:
 		for {
 			select {
@@ -223,10 +244,10 @@ func streamManager(t *testing.T) *Manager {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.Relay = false
 	exe, _ := os.Executable()
 	m.Presets = []*pyjson.Object{pyjson.NewObject("id", "claude", "label", "Claude Code", "available", true,
-		"command", []any{exe, "-p", "{prompt}"}, "prompt_mode", "arg", "followup", false)}
-	t.Setenv("ARK_FAKE_CLAUDE", "1")
+		"command", []any{exe, "fake-claude", "-p", "{prompt}"}, "prompt_mode", "arg", "followup", false)}
 	t.Cleanup(func() { killAll(m) })
 	return m
 }
@@ -238,7 +259,7 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -289,6 +310,7 @@ func killAll(m *Manager) {
 }
 
 func TestClaudeStreamSession(t *testing.T) {
+	t.Parallel()
 	m := streamManager(t)
 	s, err := m.Start(nil, pyjson.NewObject("platform", "claude", "prompt", "hello"), "http://127.0.0.1:1", "alice")
 	if err != nil {
@@ -448,8 +470,12 @@ func TestClaudeStreamLimits(t *testing.T) {
 	if _, ok := claudeStreamArgv([]string{"claude", "-p", "--output-format", "json", "x"}, "x"); ok {
 		t.Error("a command with another output format keeps one-shot turns")
 	}
-	if got, ok := claudeStreamArgv([]string{"claude", "-p", "do it"}, "do it"); !ok || strings.Join(got, " ") != "claude --input-format stream-json --output-format stream-json --verbose -p" {
+	if got, ok := claudeStreamArgv([]string{"claude", "-p", "do it"}, "do it"); !ok || strings.Join(got, " ") != "claude --input-format stream-json --output-format stream-json --verbose --include-partial-messages -p" {
 		t.Errorf("stream argv: %v", got)
+	}
+	t.Setenv("ARK_CLAUDE_PARTIAL_STREAM", "0")
+	if got, ok := claudeStreamArgv([]string{"claude", "-p", "do it"}, "do it"); !ok || strings.Join(got, " ") != "claude --input-format stream-json --output-format stream-json --verbose -p" {
+		t.Errorf("stream argv with partial disabled: %v", got)
 	}
 }
 

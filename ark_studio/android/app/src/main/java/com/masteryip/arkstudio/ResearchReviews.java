@@ -12,6 +12,7 @@ import android.widget.*;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.NeedsCards;
+import com.masteryip.arkstudio.model.ReviewHistoryModel;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.ui.*;
 
@@ -36,8 +37,16 @@ final class ResearchReviews {
         JSONArray needs = a.data.optJSONArray("needs_you");
         List<NeedsCards.Card> cards = new ArrayList<>();
         for (NeedsCards.Card c : NeedsCards.cards(needs)) {
-            if (matches(c.item, a.query) || c.members.stream().anyMatch(m -> matches(m, a.query)))
-                cards.add(c);
+            boolean hit = matches(c.item, a.query);
+            if (!hit) {
+                for (JSONObject m : c.members) {
+                    if (matches(m, a.query)) {
+                        hit = true;
+                        break;
+                    }
+                }
+            }
+            if (hit) cards.add(c);
         }
         List<JSONObject> reviews = new ArrayList<>(), selected = new ArrayList<>();
         for (NeedsCards.Card c : cards) {
@@ -89,7 +98,14 @@ final class ResearchReviews {
                                 : Collections.singletonList(card.item);
                 CheckBox select = new CheckBox(a);
                 select.setText(a.getString(R.string.rs_select_items, units.size()));
-                select.setChecked(units.stream().allMatch(u -> a.picked.contains(text(u, "uid"))));
+                boolean allPicked = true;
+                for (JSONObject u : units) {
+                    if (!a.picked.contains(text(u, "uid"))) {
+                        allPicked = false;
+                        break;
+                    }
+                }
+                select.setChecked(allPicked);
                 select.setOnCheckedChangeListener(
                         (b, on) -> {
                             for (JSONObject u : units) {
@@ -151,18 +167,14 @@ final class ResearchReviews {
                                                         dialog.dismiss();
                                                         a.reload();
                                                     },
-                                                    e -> {
-                                                        dialog.getButton(-1).setEnabled(true);
-                                                        a.toastError(e);
-                                                    });
+                                                    Async.enableOnFail(dialog.getButton(-1), a));
                                         }));
         dialog.show();
     }
 
     private static void history(ResearchActivity a) {
-        List<JSONObject> list = rows(a.data.optJSONArray("items"));
-        list.addAll(rows(a.notices == null ? null : a.notices.optJSONArray("items")));
-        list.sort(Comparator.comparingLong((JSONObject o) -> SimpleFeedModel.parseTimestampMs(timestamp(o))).reversed());
+        List<JSONObject> list = ReviewHistoryModel.mergeResearchHistoryRows(
+                a.data.optJSONArray("items"), a.notices);
         LinearLayout filter = a.strip();
         String[] kinds = {"", "review", "decision", "reply", "assigned"};
         int[] labels = {
@@ -221,6 +233,7 @@ final class ResearchReviews {
         a.clamp(list.size());
         for (int i = a.offset; i < Math.min(list.size(), a.offset + ResearchActivity.PAGE); i++) {
             JSONObject item = list.get(i);
+            boolean isGroup = "review_group".equals(text(item, "sub"));
             String state = text(item, "state");
             if (state.isEmpty())
                 for (String value :
@@ -230,24 +243,55 @@ final class ResearchReviews {
                         break;
                     }
                 }
+            String stateLabel = "partial".equals(state)
+                    ? a.getString(R.string.simple_history_outcome_partial)
+                    : ("accepted".equals(state) && "approval".equals(text(item, "review_kind"))
+                            ? a.getString(R.string.simple_history_outcome_approved)
+                            : ReviewUi.outcome(a, state));
             LinearLayout row = Ui.card(a);
             row.addView(Ui.label(a, text(item, "title"), 16, Ui.text(a), true));
+            List<ReviewHistoryModel.MemberInfo> members = isGroup
+                    ? ReviewHistoryModel.parseMembers(item.optJSONArray("members"))
+                    : Collections.emptyList();
+            String prefix = isGroup
+                    ? a.getString(R.string.simple_history_kind_review_group) + "  ·  " + text(item, "uid")
+                            + (members.isEmpty() ? "" : "  ·  " + a.getString(R.string.simple_history_group_members_count, members.size()))
+                    : text(item, "uid");
             row.addView(
                     Ui.small(
                             a,
-                            text(item, "uid")
+                            prefix
                                     + "  ·  "
-                                    + ReviewUi.outcome(a, state)
+                                    + stateLabel
                                     + "  ·  "
                                     + Fmt.ago(a, timestamp(item))));
             if (!text(item, "who_label").isEmpty())
                 row.addView(Ui.small(a, text(item, "who_label")));
             if (!text(item, "body").isEmpty()) row.addView(Ui.body(a, text(item, "body")));
-            String uid = text(item, "uid");
-            if (!uid.isEmpty()) {
-                long cid = "reply".equals(kind(item)) ? com.masteryip.arkstudio.model.SimpleCommentModel.extractCommentId(item, "") : -1L;
-                Ui.clickable(row, Async.startClick(a, cid > 0 ? NodeActivity.intentForComment(a, uid, cid) : NodeActivity.intent(a, uid)));
-                NodeMenu.attach(a, row, item);
+            if (isGroup && !members.isEmpty()) {
+                HorizontalStripScrollView strip = new HorizontalStripScrollView(a);
+                LinearLayout memberRow = Ui.row(a);
+                for (ReviewHistoryModel.MemberInfo m : members) {
+                    String mark = "sent-back".equals(m.outcome) ? " ↩" : ("accepted".equals(m.outcome) ? " ✓" : "");
+                    TextView chip = Ui.oneLine(Ui.small(a, m.uid + mark));
+                    chip.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(a), 0, a, 999));
+                    chip.setPadding(Ui.dp(a, 8), Ui.dp(a, 3), Ui.dp(a, 8), Ui.dp(a, 3));
+                    Ui.clickable(chip, Async.startClick(a, NodeActivity.intent(a, m.uid)));
+                    memberRow.addView(chip, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 4, 6, 0));
+                }
+                strip.addView(memberRow);
+                row.addView(strip, Ui.lp(Ui.MATCH, Ui.WRAP));
+                String primaryUid = members.get(0).uid;
+                if (!primaryUid.isEmpty()) {
+                    Ui.clickable(row, Async.startClick(a, NodeActivity.intent(a, primaryUid)));
+                }
+            } else {
+                String uid = text(item, "uid");
+                if (!uid.isEmpty()) {
+                    long cid = "reply".equals(kind(item)) ? com.masteryip.arkstudio.model.SimpleCommentModel.extractCommentId(item, "") : -1L;
+                    Ui.clickable(row, Async.startClick(a, cid > 0 ? NodeActivity.intentForComment(a, uid, cid) : NodeActivity.intent(a, uid)));
+                    NodeMenu.attach(a, row, item);
+                }
             }
             a.content.addView(row);
         }

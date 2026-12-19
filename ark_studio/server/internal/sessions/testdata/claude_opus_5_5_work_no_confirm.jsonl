@@ -1,0 +1,7 @@
+{"type":"system","subtype":"init","session_id":"opus-t0783-work","cwd":"/w","model":"claude-opus-5-5"}
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_opus_work_1","model":"claude-opus-5-5"}}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_opus_work_1","role":"assistant","content":[{"type":"text","text":"I'll inspect the project first."},{"type":"tool_use","id":"toolu_opus_1","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_opus_1","content":"README.md"}]}}
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_opus_work_2","model":"claude-opus-5-5"}}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_opus_work_2","role":"assistant","content":[{"type":"text","text":"Done. I handled the request without writing the confirmation marker."}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"opus-t0783-work"}

@@ -14,13 +14,16 @@
     <string name="simple_history_filter_reply">回复</string>
 
     <string name="simple_history_kind_review">验收</string>
+    <string name="simple_history_kind_review_group">审阅组</string>
     <string name="simple_history_kind_decision">决策</string>
     <string name="simple_history_kind_assigned">分配给我</string>
     <string name="simple_history_kind_reply">回复</string>
     <string name="simple_history_kind_mention">\@我的</string>
 
     <string name="simple_history_outcome_accepted">已接受</string>
+    <string name="simple_history_outcome_approved">已批准</string>
     <string name="simple_history_outcome_sent_back">已退回</string>
+    <string name="simple_history_outcome_partial">部分退回</string>
     <string name="simple_history_outcome_decided">已决定</string>
     <string name="simple_history_outcome_dismissed">已撤销</string>
     <string name="simple_history_outcome_answered">已回复</string>
@@ -28,6 +31,7 @@
     <string name="simple_history_outcome_done">已完成</string>
     <string name="simple_history_outcome_read">已读</string>
     <string name="simple_history_outcome_cleared">已移除</string>
+    <string name="simple_history_group_members_count">%1$d 项</string>
 
     <string name="simple_history_empty">暂无审批与决策历史</string>
     <string name="simple_history_empty_filter">该分类下暂无记录</string>

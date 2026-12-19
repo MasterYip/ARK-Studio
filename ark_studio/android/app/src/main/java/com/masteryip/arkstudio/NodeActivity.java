@@ -309,7 +309,7 @@ public class NodeActivity extends BaseActivity {
 
     private void chooseRelation(String target) {
         if (target == null || target.isEmpty()) return;
-        call(() -> api.get("/api/bootstrap").getJSONObject("vocabulary").getJSONArray("relations"), items -> {
+        call(Async.get(api, "/api/bootstrap"), res -> { JSONArray items = res.optJSONObject("vocabulary") != null ? res.optJSONObject("vocabulary").optJSONArray("relations") : null; if (items == null) return;
             String[] keys = new String[items.length()];
             String[] labels = new String[items.length()];
             for (int i = 0; i < keys.length; i++) {
@@ -383,7 +383,7 @@ public class NodeActivity extends BaseActivity {
         ((LinearLayout.LayoutParams) actions.getChildAt(0).getLayoutParams()).weight = 1;
         Button runs = LinkedRuns.addButton(this, actions, uid);
         runs.setLayoutParams(Ui.lp(0, Ui.WRAP, 1));
-        ReviewUi.unitReview(this, content, unit);
+        ReviewUi.unitReview(this, content, unit); LinkedRuns.attachAutoResearch(this, content, uid, unit.optString("type"));
         factsGrid(this, content, unit);
         provenance(this, content, unit);
         body(this, content, unit);
@@ -1150,11 +1150,7 @@ public class NodeActivity extends BaseActivity {
                     getString(R.string.simple_comment_copy),
                     R.drawable.ic_web_copy,
                     1,
-                    () -> {
-                        if (ActionSheet.copyToClipboard(this, "comment", node.body)) {
-                            toast(getString(R.string.simple_comment_copied));
-                        }
-                    }));
+                    ActionSheet.copyAction(this, "comment", node.body, getString(R.string.simple_comment_copied))));
         }
         if (canMutate && !isNested && !node.isAgent) {
             sheet.add(ActionSheet.Item.of(
@@ -1398,7 +1394,7 @@ public class NodeActivity extends BaseActivity {
 
             FrameLayout thumbBox = new FrameLayout(this);
             thumbBox.setClipToOutline(true);
-            if (info.isImage && !"SVG".equals(info.ext)) {
+            if (info.isImage) {
                 thumbBox.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 6));
                 ImageView thumb = new ImageView(this);
                 thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -1483,7 +1479,9 @@ public class NodeActivity extends BaseActivity {
                             this, info.absUrl, info.displayTitle,
                             info.isImage ? "image" : "video"));
                 } else {
-                    MediaDownload.openWith(this, info.absUrl, info.downloadCaption, info.resolvedKind);
+                    FeedReadStateResolver.openNonMediaAttachment(
+                            this, info.absUrl, info.displayTitle, info.downloadCaption,
+                            info.resolvedKind, info.ext, session == null ? "" : session.projectId);
                 }
             };
             Runnable removeRunnable = (info.id > 0 && session != null && !session.isReadOnly())

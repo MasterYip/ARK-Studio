@@ -16,13 +16,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"arkstudio/go/internal/platform/cgroup"
 	"arkstudio/go/internal/platform/procx"
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/compat/pyurl"
 	"arkstudio/go/internal/project"
-	"arkstudio/go/internal/rnd"
 )
 
 // PTYInfo is pty_availability().
@@ -70,6 +70,7 @@ type Terminal struct {
 
 	cmd     *exec.Cmd
 	h       handle
+	scope   cgroup.Scope
 	stdin   io.WriteCloser
 	exited  chan struct{}
 	exitVal int64
@@ -190,11 +191,12 @@ func (t *Terminal) hasExited() bool {
 	}
 }
 
-// Manager is TerminalManager: a bounded registry owned by one server.
+// Manager is TerminalManager: a terminal registry owned by one server.
 type Manager struct {
 	mu       sync.Mutex
 	sessions map[string]*Terminal
 	order    []string
+	reclaim  termManagerReclaim
 }
 
 // NewManager returns an empty registry.
@@ -407,16 +409,8 @@ func (m *Manager) Start(root string, o StartOptions) (*Terminal, PTYInfo, error)
 		return nil, none, err
 	}
 	m.Sweep()
-	m.mu.Lock()
-	active := 0
-	for _, t := range m.sessions {
-		if t.running() {
-			active++
-		}
-	}
-	m.mu.Unlock()
-	if active >= MaxTerminals {
-		return nil, none, werr(409, "too many running terminals (limit %d); stop one first", MaxTerminals)
+	if err := m.checkTerminalLimit(); err != nil {
+		return nil, none, err
 	}
 	availability := PTYInfo{}
 	if o.PTY {
@@ -431,20 +425,10 @@ func (m *Manager) Start(root string, o StartOptions) (*Terminal, PTYInfo, error)
 			t.ptyFallback = "PTY support is unavailable"
 		}
 	}
-	var ptyHandle ptyProcess
-	if o.PTY && availability.Available {
-		ptyHandle, err = startPTY(text, target, terminalEnv(true), int(cols), int(rows))
-		if err != nil {
-			ptyHandle = nil
-			t.ptyFallback = "PTY could not start (" + err.Error() + "); using stdio"
-		}
+	ptyHandle, err := m.startScopedTerminal(t, text, target, o, availability)
+	if err != nil {
+		return nil, none, err
 	}
-	if ptyHandle != nil {
-		t.pty, t.ptyBackend, t.h, t.cmd = true, availability.Backend, ptyHandle, ptyHandle.command()
-	} else if err := t.startStdio(text, target); err != nil {
-		return nil, none, werr(400, "could not start command: %s", osMessage(err))
-	}
-	t.ID = "term_" + rnd.UUID4Hex()[:12]
 	t.startedAt = now()
 	t.startedMono = time.Now()
 	m.mu.Lock()
@@ -462,41 +446,6 @@ func (m *Manager) Start(root string, o StartOptions) (*Terminal, PTYInfo, error)
 	}
 	go m.watch(t)
 	return t, PTYAvailability(), nil
-}
-
-func (t *Terminal) startStdio(text, dir string) error {
-	cmd := shellCommand(text)
-	cmd.Dir = dir
-	cmd.Env = terminalEnv(false)
-	stdinR, stdinW, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	outR, outW, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	errR, errW, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdinR, outW, errW
-	err = cmd.Start()
-	stdinR.Close()
-	outW.Close()
-	errW.Close()
-	if err != nil {
-		stdinW.Close()
-		outR.Close()
-		errR.Close()
-		return err
-	}
-	t.cmd, t.stdin = cmd, stdinW
-	t.h = &stdioHandle{cmd: cmd}
-	t.pumps.Add(2)
-	go t.pump("stdout", outR)
-	go t.pump("stderr", errR)
-	return nil
 }
 
 type stdioHandle struct{ cmd *exec.Cmd }
@@ -572,16 +521,28 @@ func (m *Manager) watch(t *Terminal) {
 	}
 	drained := make(chan struct{})
 	go func() { t.pumps.Wait(); close(drained) }()
+	reclaimed := false
 	select {
 	case <-drained:
-	case <-time.After(1500 * time.Millisecond):
-		if t.pty {
-			t.h.close()
-			select {
-			case <-drained:
-			case <-time.After(500 * time.Millisecond):
+	case <-time.After(300 * time.Millisecond):
+		// Reclaim residual children (which may still hold stdout/stderr FDs)
+		// before giving up on pump drain (A5).
+		m.reclaimTerminal(t, termPostExitGrace)
+		reclaimed = true
+		select {
+		case <-drained:
+		case <-time.After(1200 * time.Millisecond):
+			if t.pty {
+				t.h.close()
+				select {
+				case <-drained:
+				case <-time.After(500 * time.Millisecond):
+				}
 			}
 		}
+	}
+	if !reclaimed {
+		m.reclaimTerminal(t, termPostExitGrace)
 	}
 	t.mu.Lock()
 	code := t.exitVal
@@ -609,17 +570,7 @@ func (m *Manager) watch(t *Terminal) {
 }
 
 // killProcess is TerminalManager._kill_process.
-func (m *Manager) killProcess(t *Terminal) {
-	if t.hasExited() {
-		return
-	}
-	procx.KillProcessTree(t.h.pid())
-	select {
-	case <-t.exited:
-	case <-time.After(5 * time.Second):
-		t.cmd.Process.Kill() //nolint:errcheck
-	}
-}
+func (m *Manager) killProcess(t *Terminal) { m.killAndReclaim(t) }
 
 func (m *Manager) kill(t *Terminal) {
 	if t.killing.Swap(true) {
@@ -656,7 +607,7 @@ func (m *Manager) List(projectID string) *pyjson.Object {
 			running++
 		}
 	}
-	return pyjson.NewObject("terminals", out, "count", len(items), "running", running, "limit", MaxTerminals)
+	return pyjson.NewObject("terminals", out, "count", len(items), "running", running, "limit", effectiveMaxTerminals())
 }
 
 // Read is TerminalManager.read.

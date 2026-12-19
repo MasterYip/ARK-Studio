@@ -19,10 +19,9 @@ import (
 // with read grants on "Team"), with the arrival triage switched off.
 func inboxTestApp(t *testing.T) (*App, string) {
 	t.Helper()
-	old := inboxTriageDelay
-	inboxTriageDelay = -1
-	t.Cleanup(func() { inboxTriageDelay = old })
-	return authDesktopApp(t)
+	app, pid := authDesktopApp(t)
+	app.Cfg.InboxTriageDelay = -1
+	return app, pid
 }
 
 // newInboxToken creates a push token for user and returns its secret (kept
@@ -52,6 +51,7 @@ func pushItem(t *testing.T, app *App, secret string, body map[string]any) gpuRep
 }
 
 func TestInboxPushTokenScope(t *testing.T) {
+	t.Parallel()
 	app, projectID := inboxTestApp(t)
 	secret, tokID := newInboxToken(t, app, "owner", nil)
 
@@ -466,6 +466,7 @@ func TestInboxHeuristicFallback(t *testing.T) {
 }
 
 func TestInboxWords(t *testing.T) {
+	t.Parallel()
 	w := inboxWords("SLAM 论文阅读 for the Lab")
 	for _, want := range []string{"slam", "论文", "文阅", "lab"} {
 		if !w[want] {
@@ -479,6 +480,7 @@ func TestInboxWords(t *testing.T) {
 
 // The desktop gate lets a push token through for the push API only.
 func TestInboxTokenDesktopGate(t *testing.T) {
+	t.Parallel()
 	app, _ := inboxTestApp(t)
 	secret, _ := newInboxToken(t, app, "owner", nil)
 	push := httptestRequest("GET", "/api/inbox/v1/ping")
@@ -494,6 +496,7 @@ func TestInboxTokenDesktopGate(t *testing.T) {
 // Automatic filing is on by default: a sure Assistant proposal is filed
 // without asking (the user's choice, 2026-11-28); 0.80 is the threshold.
 func TestInboxPrefsDefaultAutoApply(t *testing.T) {
+	t.Parallel()
 	app, _ := inboxTestApp(t)
 	ctx := context.Background()
 	ownerID, _ := app.Org.UserIDFor(ctx, "owner")

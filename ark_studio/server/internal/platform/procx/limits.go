@@ -103,12 +103,18 @@ type Spec struct {
 
 // RunSpec is Run with a working directory and an optional raw command line.
 func (p *Pool) RunSpec(ctx context.Context, s Spec) (Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := p.Acquire(ctx); err != nil {
 		return Result{}, err
 	}
 	defer p.Release()
-	ctx, cancel := context.WithTimeout(ctx, s.Timeout)
-	defer cancel()
+	var cancel context.CancelFunc
+	if s.Timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, s.Timeout)
+		defer cancel()
+	}
 	cmd := exec.CommandContext(ctx, s.Name, s.Args...)
 	cmd.Env = s.Env
 	cmd.Dir = s.Dir
@@ -116,6 +122,9 @@ func (p *Pool) RunSpec(ctx context.Context, s Spec) (Result, error) {
 		cmd.Stdin = bytes.NewReader(s.Stdin)
 	}
 	maxOutput := s.MaxOutput
+	if maxOutput <= 0 {
+		maxOutput = 16 << 20
+	}
 	out, errOut := &capped{limit: maxOutput}, &capped{limit: maxOutput}
 	cmd.Stdout, cmd.Stderr = out, errOut
 	isolate(cmd)

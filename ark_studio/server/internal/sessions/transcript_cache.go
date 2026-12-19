@@ -434,8 +434,12 @@ func shapeTranscript(data, item *pyjson.Object, o TranscriptOptions) *pyjson.Obj
 		return pyjson.NewObject("session", data.Value("session"), "item", found)
 	}
 	if o.Known != "" && o.Known == strOr(data.Value("signature")) {
-		return pyjson.NewObject("session", data.Value("session"), "status", data.Value("status"),
+		reply := pyjson.NewObject("session", data.Value("session"), "status", data.Value("status"),
 			"signature", data.Value("signature"), "unchanged", true)
+		if tp := data.Value("throughput"); tp != nil {
+			reply.Set("throughput", tp)
+		}
+		return reply
 	}
 	if o.Tail <= 0 {
 		// Clients that do not page get the last untailedItems items (the
@@ -499,6 +503,9 @@ func (m *Manager) AgentTranscript(id, agent string, o TranscriptOptions) (*pyjso
 	codexThread := codexChildThread(platform, call)
 	if agyRef, ok := antigravityChildRef(platform, call); ok {
 		return m.antigravityAgentTranscript(s, agent, agyRef, call, o)
+	}
+	if dshSubagentCall(platform, call) {
+		return m.dshAgentTranscript(s, agent, call, o, strOr(payload.Value("status")))
 	}
 	input := objOr(call.Value("input"))
 	status := "stopped"

@@ -41,6 +41,7 @@ func echoManager(t *testing.T, presets ...*pyjson.Object) (*Manager, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.Relay = false
 	m.Presets = presets
 	report := filepath.Join(t.TempDir(), "report.json")
 	t.Setenv("ARK_FAKE_ECHO", "1")

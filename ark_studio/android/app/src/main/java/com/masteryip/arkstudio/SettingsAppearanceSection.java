@@ -256,7 +256,7 @@ final class SettingsAppearanceSection {
                                     String serverLang = AppLanguage.effectiveLanguageTag(a, mode);
                                     AppLanguage.setMode(a, mode);
                                     if (!a.session.isReadOnly()) {
-                                        a.changePref("lang", serverLang, a::reload);
+                                        a.changePref("lang", serverLang, Links.reloadRun(a));
                                     } else {
                                         a.reload();
                                     }
@@ -589,7 +589,7 @@ final class SettingsAppearanceSection {
                     a.getString(R.string.web_settings_discard),
                     false,
                     false,
-                    a::reload);
+                    Links.reloadRun(a));
             if (hasPersonal) {
                 SettingsUi.actionButton(
                         a,

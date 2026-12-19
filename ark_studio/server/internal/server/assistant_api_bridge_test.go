@@ -599,9 +599,9 @@ func TestAssistantTier3BlockedEvenForOwner(t *testing.T) {
 func TestAssistantSearchModeAndGoOnlyProposalRoutes(t *testing.T) {
 	// 1. GoOnlyRoutes must list all three Tier 2 proposal endpoints.
 	wantRoutes := map[string]bool{
-		`GET,HEAD goonly:regex:^/api/chat/proposals/([^/]+)$`:          false,
-		`POST goonly:regex:^/api/chat/proposals/([^/]+)/confirm$`:      false,
-		`POST goonly:regex:^/api/chat/proposals/([^/]+)/cancel$`:       false,
+		`GET,HEAD goonly:regex:^/api/chat/proposals/([^/]+)$`:     false,
+		`POST goonly:regex:^/api/chat/proposals/([^/]+)/confirm$`: false,
+		`POST goonly:regex:^/api/chat/proposals/([^/]+)/cancel$`:  false,
 	}
 	for _, r := range GoOnlyRoutes {
 		key := r.Methods + " " + r.ID
@@ -703,4 +703,3 @@ func TestAssistantSearchModeAndGoOnlyProposalRoutes(t *testing.T) {
 		t.Errorf("normal interactive stream missing API tools: %v", seenByReq[1])
 	}
 }
-

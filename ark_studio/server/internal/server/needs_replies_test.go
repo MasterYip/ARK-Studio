@@ -12,6 +12,7 @@ import (
 )
 
 func TestNeedsRepliesToPeople(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	ownerID, _ := app.Org.UserIDFor(ctx, "owner")
@@ -129,6 +130,7 @@ func TestNeedsRepliesToPeople(t *testing.T) {
 }
 
 func TestNeedsMentions(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	ownerID, _ := app.Org.UserIDFor(ctx, "owner")
@@ -208,6 +210,7 @@ func TestNeedsMentions(t *testing.T) {
 }
 
 func TestNeedsMentionsOnlyProjectMembers(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	owner := sessionCookie(app, "owner")
 	// A second project nobody else was given.

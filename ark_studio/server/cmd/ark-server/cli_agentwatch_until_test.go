@@ -13,6 +13,11 @@ import (
 // --until-update waits for the first news, prints it and exits: run in the
 // background, it wakes the agent (T-0053).
 func TestAgentWatchUntilUpdate(t *testing.T) {
+	t.Setenv("ARK_SESSION_ID", "")
+	t.Setenv("ARK_WAKE", "")
+	t.Setenv("ARK_AGENT_SESSION", "")
+	t.Setenv("ARK_CODEX_THREAD", "")
+	t.Setenv("ARK_OWNER_PID", "")
 	srv, app := watchServer(t)
 	state := filepath.Join(t.TempDir(), ".ark-watch-cursor")
 	t.Setenv("ARK_TOKEN", app.AgentToken())

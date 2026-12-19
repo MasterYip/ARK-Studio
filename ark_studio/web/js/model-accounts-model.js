@@ -18,7 +18,7 @@ const DEFAULT_INFO = {
   antigravity: { subscription: true, key_targets: ["GEMINI_API_KEY"], base_url: true, lists_models: true },
   opencode: { subscription: true, key_targets: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "GROQ_API_KEY"] },
   cursor: { subscription: false, key_targets: ["CURSOR_API_KEY"] },
-  dsh: { subscription: false, key_targets: ["DEEPSEEK_API_KEY", "TENCENTHUB_API_KEY", "DSH_API_KEY"] },
+  dsh: { subscription: false, key_targets: ["DEEPSEEK_API_KEY", "TENCENTHUB_API_KEY", "DSH_API_KEY"], base_url: true, lists_models: true },
 };
 export const METHODS = ["subscription", "api_key"];
 // The launch request's value for "the server's own setup" (no account).
@@ -146,6 +146,18 @@ export function kindLabel(kind, t = (key) => key, harness = "") {
   return text === key ? str(kind) : text;
 }
 
+/** T-0732: the relay host of a subscription folder that signs in with a stored key ("" otherwise). */
+export function keyFolderRelay(item = {}) {
+  if (str(item && item.method) !== "subscription" || accountKind(item) !== KIND_API) return "";
+  return hostOf((item.login && item.login.base_url) || item.base_url);
+}
+
+/** Row label of a sign-in: "API key via relay (host)" for a key folder, else kindLabel. */
+export function signInLabel(item = {}, t = (key) => key, harness = "") {
+  const relay = keyFolderRelay(item);
+  return relay ? t("model_accounts.kind.api_key_relay", { host: relay }) : kindLabel(accountKind(item), t, harness);
+}
+
 /** "relay.example" for "https://relay.example/v1" ("" when none). */
 export function hostOf(url) {
   const match = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?([^/?#]+)/i.exec(str(url));
@@ -244,7 +256,6 @@ export const serverSetupRow = (harness) => !HOST_HARNESSES.includes(str(harness)
 
 /** The order account scopes are listed in. */
 export const SCOPES = ["server", "project", "personal"];
-
 const scopeOf = (item = {}) => (SCOPES.includes(str(item.scope)) ? str(item.scope) : "server");
 
 /**
@@ -499,6 +510,7 @@ export function accountRequest(form = {}) {
   }
   if (form.models !== undefined) body.models = parseModels(form.models);
   if (form.budget !== undefined) body.budget = form.budget;
+  if (form.steerHold !== undefined) body.steer_hold = Boolean(form.steerHold); // T-0733
   const proxy = str(form.proxy);
   if (proxy && proxy.toLowerCase() !== "direct" && !/^(https?|socks5h?):\/\/[^\s/@]+\/?$/i.test(proxy)) {
     return { error: "model_accounts.form.proxy_invalid" };

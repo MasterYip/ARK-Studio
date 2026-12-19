@@ -854,7 +854,7 @@ func geminiConfigModels(home string) discovery {
 var configReaders = map[string]func(string) discovery{
 	"codex": codexConfigModels, "claude": claudeConfigModels,
 	"opencode": opencodeConfigModels, "gemini": geminiConfigModels,
-	AntigravityID: antigravityConfigModels,
+	AntigravityID: antigravityConfigModels, "dsh": dshConfigModels,
 }
 
 func openAICompatibleModels(baseURL, apiKey string, get func(string, [][2]string) HTTPResult) discovery {
@@ -974,7 +974,9 @@ func mergeModels(preset *pyjson.Object, results []discovery, checkedAt any, assi
 			if def == "" {
 				def = mid
 			}
-			methods = append(methods, "config:ARK assistant")
+			if !contains(methods, "config:ARK assistant") {
+				methods = append(methods, "config:ARK assistant")
+			}
 		}
 	}
 	if pe := builtinEfforts[id]; len(pe) > 0 {
@@ -1242,12 +1244,18 @@ type Catalog struct {
 
 	// What the last `agy models` said about the sign-in (antigravity.go).
 	antigravityListed string
+	dshRemoteKey      string
+	dshRemoteAt       float64
 }
 
 // NewCatalog is ProviderCatalog(presets).
 func NewCatalog(presets []*pyjson.Object, pool *procx.Pool) *Catalog {
-	return &Catalog{Presets: presets, Home: pyos.Home(), TTL: DefaultTTL, Runner: DefaultRunner{Pool: pool},
+	c := &Catalog{Presets: presets, Home: pyos.Home(), TTL: DefaultTTL, Runner: DefaultRunner{Pool: pool},
 		remote: map[string]discovery{}}
+	if probesDisabled() {
+		c.Runner = DisabledRunner{}
+	}
+	return c
 }
 
 func (c *Catalog) assistantKey() (bool, string) {
@@ -1256,14 +1264,6 @@ func (c *Catalog) assistantKey() (bool, string) {
 		return false, "ark_assistant"
 	}
 	return pytext.Strip(pyjson.Str(cfg.Value("api_key"))) != "", "ark_assistant"
-}
-
-func (c *Catalog) assistantModel() string {
-	cfg, err := assistcfg.Load()
-	if err != nil {
-		return ""
-	}
-	return pyjson.Str(cfg.Value("model"))
 }
 
 func (c *Catalog) discoverModels(preset *pyjson.Object, resolved string) *pyjson.Object {
@@ -1322,19 +1322,9 @@ func (c *Catalog) discoverModels(preset *pyjson.Object, resolved string) *pyjson
 			results = append(results, antigravityBuiltin())
 		}
 	case installed && id == "dsh":
-		if c.explicit {
-			cfg, err := assistcfg.Load()
-			base, key := "", ""
-			if err == nil {
-				base, key = pyjson.Str(cfg.Value("base_url")), pyjson.Str(cfg.Value("api_key"))
-			}
-			c.remote[id] = openAICompatibleModels(base, key, c.Runner.HTTPGet)
-		}
-		if remote, ok := c.remote[id]; ok {
-			results = append(results, remote)
-		}
+		results = append(results, c.discoverDSHRemote())
 	}
-	return mergeModels(preset, results, checkedAt, c.assistantModel(), installed)
+	return mergeModels(preset, results, checkedAt, "", installed)
 }
 
 func (c *Catalog) probeOne(preset *pyjson.Object) *pyjson.Object {
@@ -1480,7 +1470,8 @@ func (c *Catalog) snapshotUncached() *pyjson.Object {
 	)
 }
 
-func now() float64 { return float64(time.Now().UnixNano()) / 1e9 }
+// now is the catalog clock in Unix seconds; tests may replace it.
+var now = func() float64 { return float64(time.Now().UnixNano()) / 1e9 }
 
 // Snapshot is ProviderCatalog.snapshot(force=...).
 func (c *Catalog) Snapshot(force bool) *pyjson.Object {

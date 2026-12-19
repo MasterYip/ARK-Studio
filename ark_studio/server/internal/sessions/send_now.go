@@ -130,6 +130,10 @@ func (m *Manager) SendSteerNow(h *Hooks, id, steerID, actor string) (*pyjson.Obj
 		m.mu.Unlock()
 		return nil, serr("queued message not found", 404, "")
 	}
+	if item.Value("status") == "delivered" && (item.Value("confirm") == confirmNot || item.Value("confirm") == confirmUnknown) { // Resend (steer_confirm.go; unknown = legacy T-0800)
+		m.mu.Unlock()
+		return m.resendSteer(s, item)
+	}
 	if st := item.Value("status"); st != "queued" && st != "failed" { // failed: a retry
 		m.mu.Unlock()
 		return nil, serr("this message was already sent", 409, "")
@@ -180,12 +184,11 @@ func (m *Manager) SendSteerNow(h *Hooks, id, steerID, actor string) (*pyjson.Obj
 		return pyjson.NewObject("session", out, "steer", steerPublic(item), "mode", got), nil
 	}
 	if m.IsActive(s) && followup {
-		if err := m.sendUserMessage(s, text, entries, display, true); err != nil {
+		// Into the running turn (marker and uptake for the person's steer) or as the next turn (steer_turn.go).
+		if err := m.deliverSteerStdin(s, item, text, entries, display); err != nil {
 			return nil, serr("could not send the message: "+err.Error(), 409, "")
 		}
 		m.mu.Lock()
-		item.Set("status", "delivered").Set("delivered_at", NowISO()).Set("channel", "stdin")
-		m.saveLocked(s)
 		out := m.publicLocked(s, true)
 		m.mu.Unlock()
 		return pyjson.NewObject("session", out, "steer", steerPublic(item), "mode", "stdin"), nil

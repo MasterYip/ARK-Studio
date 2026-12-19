@@ -179,6 +179,10 @@ test("what each harness offers comes from harness_info, with defaults", () => {
   assert.deepEqual(M.harnessInfo({}, "gemini").key_targets, ["GEMINI_API_KEY"]);
   assert.equal(M.harnessInfo({}, "cursor").subscription, false);
   assert.equal(M.harnessInfo({ harness_info: [{ id: "dsh", subscription: false, key_targets: ["X_KEY"], base_url: false }] }, "dsh").key_targets[0], "X_KEY");
+  // DSH takes a base URL and lists relay models by default.
+  assert.equal(M.harnessInfo({}, "dsh").base_url, true);
+  assert.equal(M.harnessInfo({}, "dsh").lists_models, true);
+  assert.deepEqual(M.harnessInfo({}, "dsh").key_targets, ["DEEPSEEK_API_KEY", "TENCENTHUB_API_KEY", "DSH_API_KEY"]);
 });
 
 test("a Google sign-in is its own kind; an OpenCode sign-in names its providers", () => {
@@ -385,4 +389,34 @@ test("accountOptionLabel appends localized pool scope suffix to disambiguate per
   assert.equal(M.accountOptionLabel(proj, en), "Main — API · relay.example [Project]");
   assert.equal(M.accountOptionLabel(srv, en), "Main (not signed in) [Server]");
   assert.notEqual(M.accountOptionLabel(pers, zh), M.accountOptionLabel(proj, zh));
+});
+
+test("T-0732: a key folder is labelled API key via its relay; a ChatGPT folder is not", () => {
+  const keyFolder = {
+    method: "subscription", harness: "codex", kind: M.KIND_API,
+    login: { state: "signed_in", method: "api_key", base_url: "https://relay.example.com/v1", kind: M.KIND_API },
+  };
+  assert.equal(M.keyFolderRelay(keyFolder), "relay.example.com");
+  assert.equal(M.signInLabel(keyFolder, t, "codex"), 'model_accounts.kind.api_key_relay{"host":"relay.example.com"}');
+  const chatgpt = { method: "subscription", harness: "codex", kind: M.KIND_CHATGPT, login: { state: "signed_in", method: "chatgpt" } };
+  assert.equal(M.keyFolderRelay(chatgpt), "");
+  assert.equal(M.signInLabel(chatgpt, t, "codex"), M.kindLabel(M.KIND_CHATGPT, t, "codex"));
+  // An API-key account (not a folder) keeps the plain label; a key folder on OpenAI itself too.
+  assert.equal(M.keyFolderRelay({ method: "api_key", kind: M.KIND_API, base_url: "https://relay.example/v1" }), "");
+  assert.equal(M.signInLabel({ ...keyFolder, login: { ...keyFolder.login, base_url: "" } }, t, "codex"), M.kindLabel(M.KIND_API, t, "codex"));
+  // The relay's models are counted on the row.
+  assert.equal(M.modelsLine({ models_info: { lists: true, key_folder: true, listed: [{ id: "gpt-6.3-astra" }] } }, t).text,
+    'model_accounts.models.listed{"n":1}');
+});
+
+test("T-0735: a Claude Code folder with a settings.json env key is labelled API key via its relay", () => {
+  const claudeKey = {
+    method: "subscription", harness: "claude", kind: M.KIND_API,
+    login: { state: "signed_in", method: "api_key", base_url: "https://api-claude.relay.example", kind: M.KIND_API },
+  };
+  assert.equal(M.keyFolderRelay(claudeKey), "api-claude.relay.example");
+  assert.equal(M.signInLabel(claudeKey, t, "claude"), 'model_accounts.kind.api_key_relay{"host":"api-claude.relay.example"}');
+  const claudeAI = { method: "subscription", harness: "claude", kind: M.KIND_CLAUDE, login: { state: "signed_in", method: "claude_ai" } };
+  assert.equal(M.keyFolderRelay(claudeAI), "");
+  assert.equal(M.signInLabel(claudeAI, t, "claude"), M.kindLabel(M.KIND_CLAUDE, t, "claude"));
 });

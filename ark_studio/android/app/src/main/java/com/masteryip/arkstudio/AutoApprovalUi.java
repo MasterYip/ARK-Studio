@@ -228,7 +228,8 @@ final class AutoApprovalUi implements View.OnClickListener {
     }
 
     static Record lookupForItem(AccountSession s, SimpleFeedModel.FeedItem item) {
-        if (s == null || item == null || item.isSession()) return null;
+        if (s == null || item == null || item.isSession()
+                || com.masteryip.arkstudio.model.AssistantNoticesModel.isByAssistant(item)) return null;
         String pid = effectivePid(s, item.projectId), fk = item.kind == null ? "" : item.kind;
         Record r = lookupChecked(s, pid, item.reviewGroupId, fk);
         if (r != null) return r;
@@ -274,7 +275,7 @@ final class AutoApprovalUi implements View.OnClickListener {
         if (!(tag instanceof Slot)) return;
         Slot slot = (Slot) tag;
         if (v instanceof ImageView && slot.feedItem != null) {
-            NodeMenu.showForFeedItem(slot.a, slot.feedItem, slot.onClick, slot.onChanged);
+            NodeMenu.showForFeedItem(slot.a, FeedReadStateResolver.liveItemForView(slot.box, slot.feedItem), slot.onClick, slot.onChanged);
             return;
         }
         Record rec = slot.boundRecord;
@@ -526,14 +527,15 @@ final class AutoApprovalUi implements View.OnClickListener {
 
     static final class FeedController implements Runnable {
         private final BaseActivity a;
-        private final Runnable onReload;
+        private final Runnable onReload, onExpiry;
         private ViewGroup host;
         private boolean running;
         private Runnable pendingExpiry;
 
-        FeedController(BaseActivity a, Runnable onReload) {
-            this.a = a;
-            this.onReload = onReload;
+        FeedController(BaseActivity a, Runnable onReload) { this(a, onReload, onReload); }
+
+        FeedController(BaseActivity a, Runnable onReload, Runnable onExpiry) {
+            this.a = a; this.onReload = onReload; this.onExpiry = onExpiry != null ? onExpiry : onReload;
         }
 
         void onShow(List<SimpleFeedModel.FeedItem> items, ViewGroup container) {
@@ -611,7 +613,7 @@ final class AutoApprovalUi implements View.OnClickListener {
                 }
             }
             if (needRefresh && pendingExpiry == null) {
-                pendingExpiry = new FetchTask(3, a, this, onReload);
+                pendingExpiry = new FetchTask(3, a, this, onExpiry);
                 Async.main().postDelayed(pendingExpiry, 1300L);
             }
             if (anyCooldown) Async.main().postDelayed(this, 1000L);

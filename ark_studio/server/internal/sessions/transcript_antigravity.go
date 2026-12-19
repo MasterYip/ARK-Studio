@@ -37,18 +37,18 @@ import (
 
 // agyState is the antigravity part of the transcript builder.
 type agyState struct {
-	open      *pyjson.Object // the assistant message of the step below
-	openStep  int64
-	said      bool                        // this turn showed answer text
-	reported  map[string]map[string]int64 // the last result's usage per conversation
-	byConv     map[string]*pyjson.Object // child conversation_id -> invoke_subagent tool item
-	killed     map[string]any            // child conversation_id -> kill timestamp (for ACP late-resolved children)
-	boundTasks map[string]bool           // disk task_ids already correlated to a tool item (ACP step_index != brain step_index)
-	ownedTasks map[*pyjson.Object]bool   // Antigravity-owned tasks for scoped settlement
-	runEpoch   int                       // incremented when an ACP restart resets step_index
-	seenStep  bool
-	afterInit bool
-	maxStep   int64
+	open       *pyjson.Object // the assistant message of the step below
+	openStep   int64
+	said       bool                        // this turn showed answer text
+	reported   map[string]map[string]int64 // the last result's usage per conversation
+	byConv     map[string]*pyjson.Object   // child conversation_id -> invoke_subagent tool item
+	killed     map[string]any              // child conversation_id -> kill timestamp (for ACP late-resolved children)
+	boundTasks map[string]bool             // disk task_ids already correlated to a tool item (ACP step_index != brain step_index)
+	ownedTasks map[*pyjson.Object]bool     // Antigravity-owned tasks for scoped settlement
+	runEpoch   int                         // incremented when an ACP restart resets step_index
+	seenStep   bool
+	afterInit  bool
+	maxStep    int64
 }
 
 // agyTurnUsage is what a result adds to the conversation's usage: agy's

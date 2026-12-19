@@ -71,7 +71,9 @@ func stdoutOf(t *testing.T, app *App, id string) string {
 
 func waitUntil(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(40 * time.Second)
+	// Generous deadline: the full -race suite runs many packages and session
+	// processes concurrently (T-0827).
+	deadline := time.Now().Add(2 * time.Minute)
 	for !ok() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
@@ -99,8 +101,7 @@ func TestNudgeReachesBusySessionAndSurvivesRestart(t *testing.T) {
 	m := app.Sessions
 	exe, _ := os.Executable()
 	m.Presets = []*pyjson.Object{pyjson.NewObject("id", "claude", "label", "Claude Code", "available", true,
-		"command", []any{exe, "-p", "{prompt}"}, "prompt_mode", "arg", "followup", false)}
-	t.Setenv("ARK_FAKE_CLAUDE_STREAM", "1")
+		"command", []any{exe, "fake-claude-stream", "-p", "{prompt}"}, "prompt_mode", "arg", "followup", false)}
 	s, err := m.Start(nil, pyjson.NewObject("platform", "claude", "prompt", "start background"), "http://127.0.0.1:1", org.LocalUsername)
 	if err != nil {
 		t.Fatal(err)

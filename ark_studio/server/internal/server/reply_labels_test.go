@@ -16,6 +16,7 @@ import (
 )
 
 func TestAgentReplyLabels(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	owner := sessionCookie(app, "owner")
@@ -128,6 +129,7 @@ func TestAgentReplyLabels(t *testing.T) {
 }
 
 func TestTokenLabelNamesAgentsWithoutSession(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ctx := context.Background()
 	owner := sessionCookie(app, "owner")

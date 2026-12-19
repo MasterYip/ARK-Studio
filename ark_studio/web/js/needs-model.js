@@ -621,7 +621,7 @@ export function dropReply(replies = [], key = "") {
 
 /** The replies Needs you lists: only unread ones (a read notice leaves the list). */
 export function visibleReplies(replies = []) {
-  return (Array.isArray(replies) ? replies : []).filter((r) => r?.new);
+  return (Array.isArray(replies) ? replies : []).filter((r) => r?.new || r?.kept);
 }
 
 /** The replies with one marked read (key) or unread again (`fresh`). */
@@ -996,7 +996,7 @@ export function historyFromNotice(item = {}) {
     kind, sub: item.kind === "mention" ? "mention" : "", commentId, key: item.key || "", uid: item.uid || "", title: item.title || "", type: item.type || "", state: item.state || "",
     at, who: item.who || "", whoName: item.who_label || item.who_name || item.who || "", body: item.body || "",
     whoRow: item.who_label ? { session: item.session || "", agent_session: item.agent_session || "" } : null,
-    assignee_effective: "", branches: Array.isArray(item.lines) ? item.lines : [],
+    assignee_effective: item.assignee_effective || item.assignee || "", branches: Array.isArray(item.lines) ? item.lines : [],
   };
 }
 export function mergeHistory(units = [], notices = []) {

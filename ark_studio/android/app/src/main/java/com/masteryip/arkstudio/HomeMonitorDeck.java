@@ -414,7 +414,7 @@ final class HomeMonitorDeck extends LinearLayout {
                             .put("title", it.title)
                             .put("status", it.state);
                     com.masteryip.arkstudio.ui.ActionSheet.bindLongPress(row, () -> SessionMenu.show(
-                            a, stub, null, true, openSession, a::reload, a::reload));
+                            a, stub, null, true, openSession, Links.reloadRun(a), Links.reloadRun(a)));
                 } catch (org.json.JSONException ignored) {}
             }
             list.addView(row);
@@ -658,7 +658,7 @@ final class HomeMonitorDeck extends LinearLayout {
                                 .put("title", job.name)
                                 .put("status", job.state);
                         NodeMenu.showForProject(a, a.session.projectId, a.session.projectName,
-                                taskStub, true, openJob, null, a::reload);
+                                taskStub, true, openJob, null, Links.reloadRun(a));
                         return;
                     } catch (org.json.JSONException ignored) {}
                 }
@@ -669,10 +669,8 @@ final class HomeMonitorDeck extends LinearLayout {
                 String copyVal = !cleanRef.isEmpty() ? cleanRef : job.name;
                 if (!copyVal.isEmpty()) {
                     sheet.add(com.masteryip.arkstudio.ui.ActionSheet.Item.of("copy", a.getString(R.string.cm_copy_id),
-                            R.drawable.ic_web_copy, 2, () -> {
-                                com.masteryip.arkstudio.ui.ActionSheet.copyToClipboard(a, "GPU Job", copyVal);
-                                a.toast(a.getString(R.string.cm_copied, copyVal));
-                            }));
+                            R.drawable.ic_web_copy, 2,
+                            com.masteryip.arkstudio.ui.ActionSheet.copyAction(a, "GPU Job", copyVal, a.getString(R.string.cm_copied, copyVal))));
                 }
                 sheet.show();
             });
@@ -776,7 +774,7 @@ final class HomeMonitorDeck extends LinearLayout {
                 devLabels,
                 varDevices,
                 next -> { varDevices = next; prefs.edit().putString(KEY_VAR_DEVICES, next).apply(); paint(); },
-                simple ? null : () -> WorkspaceMenu.open(a, "#/execute/resources"),
+                simple ? null : WorkspaceMenu.openRun(a, "#/execute/resources"),
                 showTitle,
                 devKpi, fg, bg);
 
@@ -824,7 +822,7 @@ final class HomeMonitorDeck extends LinearLayout {
                         Ui.margins(a, Ui.MATCH, Ui.WRAP, 13, 2, 0, 0));
             }
             if (!UiModeStore.isSimpleMode(a, a.session)) {
-                Ui.clickable(row, v -> WorkspaceMenu.open(a, "#/execute/resources"));
+                Ui.clickable(row, WorkspaceMenu.openClick(a, "#/execute/resources"));
             }
             list.addView(row);
             if (i < dev.items.size() - 1) list.addView(Ui.divider(a));
@@ -859,7 +857,7 @@ final class HomeMonitorDeck extends LinearLayout {
         box.addView(Ui.label(a, String.valueOf(count), 18f, count > 0 ? fg : Ui.muted(a), true));
         box.addView(Ui.oneLine(Ui.small(a, a.getString(labelRes))));
         if (!UiModeStore.isSimpleMode(a, a.session)) {
-            Ui.clickable(box, v -> WorkspaceMenu.open(a, "#/execute/resources"));
+            Ui.clickable(box, WorkspaceMenu.openClick(a, "#/execute/resources"));
         }
         return box;
     }

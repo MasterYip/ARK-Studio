@@ -147,6 +147,40 @@ func Tools() []ToolDef {
 				"idempotency_key": strProp("Optional deduplication key so retries never double-deliver."),
 			}),
 		},
+		{
+			Name:        "ark_rrsi_eval",
+			Description: "Run a read-only RRSI kernel computation (round, history, leakage, validate, or render).",
+			InputSchema: objSchema([]string{"action"}, map[string]any{
+				"action":  strProp("RRSI action: round, history, leakage, validate, or render."),
+				"payload": objProp("JSON payload for the action (if omitted, extra top-level fields are forwarded)."),
+			}),
+		},
+		{
+			Name:        "ark_auto_research_decide",
+			Description: "Evaluate an Auto-Research experiment round for Keep/Discard/Escalate (supports higher_is_better & lower_is_better, readonly_paths redlines, leakage scan, and hard budget caps), or run validate/render/history/leakage.",
+			InputSchema: objSchema(nil, map[string]any{
+				"action":  strProp("Optional action: decide (default), round, validate, render, history, or leakage."),
+				"payload": objProp("JSON payload for the action (if omitted, extra top-level fields are forwarded)."),
+			}),
+		},
+		{
+			Name:        "ark_auto_research_control",
+			Description: "Inspect or control a task's server-managed Auto-Research loop (status, rounds, start, pause, resume, stop, screen, advance, rollback).",
+			InputSchema: objSchema([]string{"uid"}, map[string]any{
+				"uid":     strProp("Target ARK task or experiment UID (e.g. T-0708)."),
+				"action":  strProp("Action: status (default), rounds, start, pause, resume, stop, screen, advance, or rollback."),
+				"payload": objProp("Optional JSON body for POST actions."),
+			}),
+		},
+		{
+			Name:        "ark_repo_maintenance_validate",
+			Description: "Validate a repo-maintenance preflight verification report (HEAD SHA, branch, exit_code == 0, executed commands, zero silent-skipped mandatory gates, and domain-matched gate coverage), or render a maintenance template.",
+			InputSchema: objSchema(nil, map[string]any{
+				"action":  strProp("Optional action: validate (default) or render."),
+				"kind":    strProp("Validation kind when action=validate: preflight (default) or checklist."),
+				"payload": objProp("JSON payload for the action (if omitted, extra top-level fields are forwarded)."),
+			}),
+		},
 	}
 }
 
@@ -253,6 +287,68 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		}
 		payload := copyWithout(args, "session_id")
 		data, _, err = s.client.Do(ctx, "POST", "/sessions/"+url.PathEscape(sid)+"/message", nil, payload)
+	case "ark_rrsi_eval":
+		action := strings.ToLower(reqStr(args, "action"))
+		switch action {
+		case "round", "history", "leakage", "validate", "render":
+		default:
+			return "", fmt.Errorf("invalid rrsi action %q (allowed: round, history, leakage, validate, render)", action)
+		}
+		payload := extractSkillPayload(args)
+		data, _, err = s.client.Do(ctx, "POST", "/skills/rrsi/"+action, nil, payload)
+	case "ark_auto_research_decide":
+		action := strings.ToLower(reqStr(args, "action"))
+		if action == "" {
+			action = "decide"
+		}
+		switch action {
+		case "decide", "round", "validate", "render", "history", "leakage":
+		default:
+			return "", fmt.Errorf("invalid auto-research action %q (allowed: decide, round, validate, render, history, leakage)", action)
+		}
+		payload := extractSkillPayload(args)
+		data, _, err = s.client.Do(ctx, "POST", "/skills/auto-research/"+action, nil, payload)
+	case "ark_auto_research_control":
+		uid := reqStr(args, "uid")
+		if uid == "" {
+			return "", errors.New("uid is required")
+		}
+		action := strings.ToLower(reqStr(args, "action"))
+		if action == "" {
+			action = "status"
+		}
+		base := "/units/" + url.PathEscape(uid) + "/auto-research"
+		switch action {
+		case "status":
+			data, _, err = s.client.Do(ctx, "GET", base, nil, nil)
+		case "rounds":
+			data, _, err = s.client.Do(ctx, "GET", base+"/rounds", nil, nil)
+		case "start":
+			data, _, err = s.client.Do(ctx, "POST", base, nil, extractSkillPayload(copyWithout(args, "uid")))
+		case "pause", "resume", "stop", "screen", "advance", "rollback":
+			data, _, err = s.client.Do(ctx, "POST", base+"/"+action, nil, extractSkillPayload(copyWithout(args, "uid")))
+		default:
+			return "", fmt.Errorf("invalid auto-research control action %q", action)
+		}
+	case "ark_repo_maintenance_validate":
+		action := strings.ToLower(reqStr(args, "action"))
+		if action == "" {
+			action = "validate"
+		}
+		switch action {
+		case "validate", "render":
+		default:
+			return "", fmt.Errorf("invalid repo-maintenance action %q (allowed: validate, render)", action)
+		}
+		payload := extractSkillPayload(args)
+		if action == "validate" {
+			if k := reqStr(args, "kind"); k != "" {
+				if _, has := payload["kind"]; !has {
+					payload = map[string]any{"kind": k, "payload": payload}
+				}
+			}
+		}
+		data, _, err = s.client.Do(ctx, "POST", "/skills/repo-maintenance/"+action, nil, payload)
 	default:
 		return "", fmt.Errorf("unknown tool: %s", name)
 	}
@@ -288,6 +384,17 @@ func boolProp(desc string) map[string]any {
 
 func strArrProp(desc string) map[string]any {
 	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
+}
+
+func objProp(desc string) map[string]any {
+	return map[string]any{"type": "object", "description": desc}
+}
+
+func extractSkillPayload(args map[string]any) map[string]any {
+	if p, ok := args["payload"].(map[string]any); ok && p != nil {
+		return p
+	}
+	return copyWithout(args, "action", "payload")
 }
 
 func reqStr(m map[string]any, k string) string {

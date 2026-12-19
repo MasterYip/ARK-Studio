@@ -956,8 +956,7 @@ export const api = {
       ? projectRequest(key, "/api/project/mentions", { noCache: true })
       : request("/api/project/mentions", { noCache: true });
   },
-  // `query`: graph_limit/graph_types/graph_statuses/graph_days when the
-  // Home filter is not on the account (home-filter-model.js).
+  // `query`: graph_limit/graph_types/graph_statuses/graph_days when the Home filter is not on the account (home-filter-model.js).
   overview: (options = {}, query = {}) => request(`/api/project/overview${qs(query)}`, options),
   // Board and Home support panel (support-panel.js); kept 10 s by the server.
   projectSupport: () => request("/api/project/support", { noCache: true }),
@@ -966,7 +965,12 @@ export const api = {
   // Scheduled Assistant tasks (routes_schedules.go).
   schedules: () => request("/api/project/schedules", { noCache: true }),
   schedulesPost: (body) => request("/api/project/schedules", { method: "POST", body }),
+  scheduleRoadmapPreview: (run, scope = "") => request(`/api/project/schedules${qs({ action: "roadmap_preview", run, ...(scope ? { scope } : {}) })}`, { noCache: true }),
   scheduleTranscript: (run) => request(`/api/project/schedules/transcript${qs({ run })}`, { noCache: true }),
+  // Auto-Research / RRSI server-managed loop (routes_autoresearch.go, T-0711/T-0713).
+  autoResearchGet: (uid) => request(`/api/units/${encodeURIComponent(uid)}/auto-research`, { noCache: true }),
+  autoResearchStart: (uid, body) => request(`/api/units/${encodeURIComponent(uid)}/auto-research`, { method: "POST", body }),
+  autoResearchAction: (uid, action, body = {}) => request(`/api/units/${encodeURIComponent(uid)}/auto-research/${encodeURIComponent(action)}`, { method: "POST", body }),
   branchSuggest: (query = {}) => request(`/api/project/branches/suggest${qs(query)}`, { noCache: true }),
   // name: one line, or a list of lines (their combined page).
   branchTopic: (name, { full = false, exact = false, fresh = false } = {}) => request(`/api/project/branch-topic${qs({ name, ...(full ? { full: 1 } : {}), ...(exact ? { exact: 1 } : {}) })}`, { fresh }),
@@ -1148,7 +1152,7 @@ export const api = {
   graphSnapshot: (options = {}) => request("/api/graph/snapshot?bodies=0", options),
   graphBodies: (options = {}) => request("/api/graph/bodies", options),
   unitDetails: (ids) => request(`/api/unit-details${qs({ ids: (ids || []).join(",") })}`),
-  timeline: (params = {}) => request(`/api/timeline${qs(params)}`),
+  timeline: (params = {}) => request(`/api/timeline${qs(params)}`), roadmap: (scope = "") => request(`/api/project/roadmap${scope ? qs({ scope }) : ""}`),
   activity: (limit = 40) => request(`/api/activity${qs({ limit })}`),
 
   createLink: (body) => request("/api/links", { method: "POST", body }),

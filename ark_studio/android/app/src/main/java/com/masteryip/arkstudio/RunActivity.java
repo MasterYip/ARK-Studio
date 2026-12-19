@@ -250,12 +250,12 @@ public class RunActivity extends BaseActivity {
         Ui.clickable(pendingButton, v -> { if (run != null) controls.approvals(run); });
         pendingButton.setVisibility(View.GONE);
         topBar.addView(pendingButton, Ui.lp(Ui.WRAP, dp(38)));
-        ImageView more = icon(MORE, getString(R.string.nav_more), 20, () -> {});
+        ImageView more = icon(MORE, getString(R.string.nav_more), 20, Async.NOOP);
         Ui.clickable(more, this::showMenu);
         topBar.addView(more, Ui.lp(dp(38), dp(44)));
 
         Runnable headerLongPress = () -> {
-            if (run != null) SessionMenu.show(this, run, null, false, this::reload, this::finish);
+            if (run != null) SessionMenu.show(this, run, null, false, Links.reloadRun(this), this::finish);
         };
         ActionSheet.bindLongPress(topBar, headerLongPress);
         ActionSheet.bindLongPress(sessionTitle, headerLongPress);

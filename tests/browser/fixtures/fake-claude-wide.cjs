@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // A stand-in for `claude -p --output-format stream-json --verbose` whose
 // messages are hard to fit on a phone: long paths, URLs and tokens, a code
 // block with a long line, a wide table, an image, a long ARK UPDATE turn,

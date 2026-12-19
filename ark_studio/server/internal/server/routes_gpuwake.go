@@ -65,5 +65,6 @@ func (a *App) gpuJobFinished(job *pyjson.Object, wake gpu.Wake) error {
 		"status", job.Value("status"), "exit_code", job.Value("exit_code"),
 		"duration_s", int64(gpu.JobDuration(job).Seconds()), "error", pytext.Prefix(strOrEmptyAny(job.Value("error")), 300),
 		"log_path", job.Value("log_path"), "owner", job.Value("owner"), "session", wake.Session, "token", wake.Token)
+	a.onAutoResearchGPUJobDone(p, job)
 	return p.Store.LogGPUJobDone(context.Background(), detail)
 }

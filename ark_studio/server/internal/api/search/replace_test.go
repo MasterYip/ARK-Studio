@@ -28,6 +28,12 @@ func (c readOnlyMember) Require(level string) (*project.Project, error) {
 
 func TestReplaceNeedsWriteAccess(t *testing.T) {
 	root := t.TempDir()
+	parent := filepath.Dir(root)
+	ceiling := parent
+	if real, err := filepath.EvalSymlinks(parent); err == nil && real != parent {
+		ceiling += string(os.PathListSeparator) + real
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", ceiling)
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("color\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

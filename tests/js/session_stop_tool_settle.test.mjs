@@ -81,6 +81,7 @@ const EN = (await loadPure("i18n-en.js")).EN;
 const ZH = (await loadPure("i18n-zh.js")).ZH;
 const sessionModel = await loadPure("session-model.js");
 const activityModel = await loadPure("session-activity-model.js");
+const activityFold = await loadPure("session-activity-fold.js");
 
 let currentDict = EN;
 function translate(key, vars = {}) {
@@ -109,6 +110,7 @@ async function loadThreadParts() {
     if (spec === "./icons.js") return synth(spec, { icon: (name) => fakeH("i", { class: `ico-${name}` }) });
     if (spec === "./session-model.js") return synth(spec, sessionModel);
     if (spec === "./session-activity-model.js") return synth(spec, activityModel);
+    if (spec === "./session-activity-fold.js") return synth(spec, activityFold);
     throw new Error(`unhandled import: ${spec}`);
   });
   await mod.evaluate();

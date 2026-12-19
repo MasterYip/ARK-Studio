@@ -90,7 +90,9 @@ final class XiaohongshuCardView {
         // Footer row (marginTop 7dp): clickable 18dp AI avatar + author -> opens dialog | right comment/time
         LinearLayout footer = Ui.row(a);
         footer.setGravity(Gravity.CENTER_VERTICAL);
-        String source = !item.authorLabel.isEmpty() ? item.authorLabel : item.projectName;
+        boolean byAssistant = com.masteryip.arkstudio.model.AssistantNoticesModel.isByAssistant(item);
+        String source = byAssistant ? AssistantNoticesUi.assistantName(a)
+                : (!item.authorLabel.isEmpty() ? item.authorLabel : item.projectName);
         if (source.isEmpty()) source = "ARK";
 
         LinearLayout authorTap = Ui.row(a);
@@ -122,12 +124,11 @@ final class XiaohongshuCardView {
             footer.addView(metaView, Ui.margins(a, Ui.WRAP, Ui.WRAP, item.commentCount > 0 ? 5 : 4, 0, 0, 0));
         }
         body.addView(footer, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 7, 0, 0));
-        AutoApprovalUi.attachCompactFeedCard(a, card, body, item, onClick);
+        if (byAssistant) AssistantNoticesUi.bindCompactCard(a, card, body, item);
+        else AutoApprovalUi.attachCompactFeedCard(a, card, body, item, onClick);
 
         card.addView(body, Ui.lp(Ui.MATCH, Ui.WRAP));
-        Ui.clickable(card, v -> {
-            if (onClick != null) onClick.run();
-        });
+        Ui.clickable(card, com.masteryip.arkstudio.ui.Async.click(onClick));
         NodeMenu.attachFeedItem(a, card, item, onClick, null);
         return card;
     }
@@ -309,9 +310,11 @@ final class XiaohongshuCardView {
             dotLp.setMargins(0, 0, Ui.dp(c, 4), 0);
             pill.addView(dot, dotLp);
         }
-        String text = actionable
+        String text = com.masteryip.arkstudio.model.AssistantNoticesModel.isByAssistant(item)
+                ? AssistantNoticesUi.badgeLabel(c, item.unread)
+                : (actionable
                 ? ZhihuReviewCardView.kindLabel(c, item)
-                : c.getString(R.string.simple_unread_badge);
+                : c.getString(R.string.simple_unread_badge));
         TextView lbl = Ui.oneLine(Ui.label(c, text, 10.5f, fg, true));
         pill.addView(lbl);
         return pill;

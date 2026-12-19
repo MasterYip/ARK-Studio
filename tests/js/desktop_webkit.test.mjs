@@ -54,7 +54,12 @@ test("the watchdog's heartbeat is a declared command every page may call", () =>
   assert.match(read("src-tauri/capabilities/bundled.json"), /"allow-webview-heartbeat"/);
   const windowPerms = lib.slice(lib.indexOf("const WINDOW_PERMISSIONS"), lib.indexOf("];", lib.indexOf("const WINDOW_PERMISSIONS")));
   assert.match(windowPerms, /"allow-webview-heartbeat"/);
-  assert.match(lib, /webview_heartbeat,\s*webview_renderer,\s*webview_frames,\s*desktop_diagnostics,\s*\]\)/);
+  const handlerStart = lib.indexOf("tauri::generate_handler![");
+  assert.ok(handlerStart >= 0, "lib.rs must declare tauri::generate_handler![");
+  const handlerBlock = lib.slice(handlerStart, lib.indexOf("])", handlerStart) + 2);
+  for (const cmd of ["webview_heartbeat", "webview_renderer", "webview_frames", "desktop_diagnostics"]) {
+    assert.match(handlerBlock, new RegExp(`\\b${cmd},`), `generate_handler! must include ${cmd}`);
+  }
   // The software-GL check: once per origin, reported to webview_renderer.
   assert.match(shell, /CFG\.glProbe/);
   assert.match(shell, /invoke\("webview_renderer", \{ renderer: renderer, glMs: ms \}\)/);

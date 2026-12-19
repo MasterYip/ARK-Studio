@@ -1,0 +1,42 @@
+#!/bin/sh
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
+# Conventional Commits check for ARK Studio (WARNING-ONLY in P0; set ARK_STRICT_COMMIT_MSG=1 to enforce).
+set -eu
+
+MSG_FILE="${1:-}"
+if [ -z "$MSG_FILE" ] || [ ! -f "$MSG_FILE" ]; then
+  exit 0
+fi
+
+# Extract first non-empty, non-comment subject line.
+SUBJECT="$(awk '!/^#/ && NF { print; exit }' "$MSG_FILE" | tr -d '\r')"
+if [ -z "$SUBJECT" ]; then
+  exit 0
+fi
+
+# Allow standard Git merge, revert, fixup, and squash commits.
+case "$SUBJECT" in
+  "Merge "*|"Revert "*|"fixup! "*|"squash! "*)
+    exit 0
+    ;;
+esac
+
+PATTERN='^(feat|fix|chore|refactor|test|docs|ci|perf|build|style|revert)(\([A-Za-z0-9._/-]+\))?!?: .+'
+if printf '%s\n' "$SUBJECT" | grep -Eq "$PATTERN"; then
+  exit 0
+fi
+
+printf '%s\n' \
+  "commit-msg WARNING: subject does not follow Conventional Commits:" \
+  "  got:      $SUBJECT" \
+  "  expected: <type>(<scope>): <summary>" \
+  "  types:    feat|fix|chore|refactor|test|docs|ci|perf|build|style|revert" \
+  "  example:  fix(web): add missing module to sw.js offline manifest" >&2
+
+if [ "${ARK_STRICT_COMMIT_MSG:-0}" = "1" ]; then
+  printf '%s\n' "commit-msg ERROR: ARK_STRICT_COMMIT_MSG=1 is set; aborting commit." >&2
+  exit 1
+fi
+
+exit 0

@@ -6,6 +6,70 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.4.2] - 2026-12-19
+
+### Added
+
+- **Roadmap & scoped roadmaps (`T-0754`, `T-0768`, `T-0772`, `T-0794`)**: the Map page has a Roadmap view across Web, desktop and Android, plus scoped roadmaps for individual topics and research lines (either their own roadmap or a filtered slice of the project roadmap). Scale limits scale smoothly with project size as soft guidance, empty roadmaps link directly to scheduled-task setup, and tag input uses a single input with an add button.
+- **One-click roadmap suggestions & unlimited schedule defaults (`T-0790`, `T-0791`, `T-0792`, `T-0797`)**: kept a single built-in "Maintain the roadmap" scheduled task, made default step/write/token limits unlimited (`0`) with compact `K/M/G` token units, added a wrap-up write round so suggest-only roadmap runs reliably emit readable proposals, and added one-click "Apply to roadmap" in Settings › Scheduled tasks.
+- **Plain-language acceptance summary preference (`T-0798`)**: added a default-on agent preference (shared by personal and project settings) asking agents to include a plain-language summary and avoid obscure abbreviations in acceptance titles and descriptions.
+- **DeepSeek Harness model auto-discovery (`T-0802`, `T-0803`)**: `dsh` now lists every model from the configured OpenAI-compatible `/models` endpoint (merging the configured default and candidate models, with safe offline fallback and key redaction) and re-probes automatically after the catalog TTL, so newly added models appear without code changes or manual refresh.
+- **Android detail chips open scoped maps (`T-0793`, `T-0799`, `vc113`–`vc114`)**: tapping research-line or topic chips on the Android detail screen jumps directly to that line's or topic's local map and locates the current node; map locate state and Back-to-detail now survive relaunch.
+- **Plain-language preference wording refined (`T-0814`)**: the default acceptance-summary preference now explicitly allows proper nouns and common domain terms, asks to reduce self-invented abbreviations, and requires spelling out an abbreviation on first use (rule version `r-3a8abe2a`).
+- **Roadmap suggestion acceptance on Map › Roadmap (`T-0818`)**: roadmap suggestions from suggest-mode scheduled runs now appear as a single notification card on Home/Needs; clicking jumps to Map › Roadmap, where an on/off current-vs-proposed preview shows the changes and 「Accept & update roadmap」 atomically writes the roadmap and completes the review (stale proposals are blocked with a clear conflict warning).
+- **Preview window trackpad gestures (`T-0815`, `T-0817`)**: the shared image/file preview viewer now pans on two-finger trackpad scrolling and zooms smoothly on trackpad pinch (Ctrl/Cmd + wheel) around the pointer with a dedicated pinch rate and per-event limit; a single pinch gesture can also pan while zooming (WebKit GestureEvents plus horizontal wheel / moving-pointer components), and mouse wheel/Ctrl+wheel and drag panning keep working.
+- **Android roadmap suggestion acceptance (`T-0822`, `vc117`)**: the Android Map › Roadmap page now shows pending scheduled roadmap suggestions with a current/proposed toggle, change summary, stale warning, one-tap accept-and-update roadmap (stale conflicts are not written), and a link to the review unit; Home and Needs roadmap-suggestion cards jump straight to that map preview.
+- **Android text file previews (`T-0808`, `vc116`)**: Android attachment and workspace file previews now render common text/code/config files and Markdown by file hints without leaving the app.
+- **Android scoped roadmaps on topic and research-line pages (`T-0772` step 5, `vc115`)**: the Android topic and research-line pages now offer a Roadmap view using the same `topic:` / `line:` scopes as Web, showing either their own roadmap, the matching slice of the project roadmap (marked as derived), or a dedicated empty state.
+- **Auto-Research loop (`T-0708`)**: added an opt-in, server-managed research loop per project with hard safety limits, run history and a convergence chart on Web, and pause / resume / stop controls on Android.
+- **Style Design (`T-0723`, `T-0742`)**: merged colour and style settings into one Style Design panel with six styles, saved custom styles, an agent prompt, style pack download, and preset colour schemes that fill in colours only.
+- **Multiple Assistant models (`T-0727`)**: added model lists at global, project and personal level, model detection, and model switching in the composer.
+- **Session throughput (`T-0720`)**: show live and settled tokens per second for all seven harnesses.
+- **Approval group history (`T-0703`)**: show decided review groups in approval history, ordered by decision time, on Web and Android.
+- **Ask AI and task-space guide (`T-0684`)**: added compact Ask AI buttons next to key concepts and a task-space guide.
+- **Repository maintenance skill (`T-0718`)**: added a built-in `repo-maintenance` skill with a validation tool.
+
+### Changed
+
+- **Items handled by your Assistant (`T-0717`)**: an approval, acceptance or decision your Assistant made for you now stays in Needs you as unread, with what it chose and an undo button, on Web and Android. Once marked read, it leaves at the next page switch or reload.
+- **Mid-turn messages are confirmed (`T-0733`, `T-0741`, `T-0783`, `T-0785`, `T-0800`)**: ARK tags each message sent to a working Claude Code agent, checks that the agent confirmed it (including partial stream-JSON deltas and marker echoes), and resends only unconfirmed ones, at most twice; stop/fail, resend write failures, restart and process-exit paths now settle explicitly instead of staying pending. The sidebar queue card refreshes on confirmation/uptake changes, lets delivered records be removed, and no longer shows delivered confirmation records for harnesses other than Claude Code.
+- **Unified personal and project agent preferences (`T-0801`, `D-0683`)**: all 16 built-in preference rules are shared by personal and project settings in the order system default → project baseline → personal override, with source labels (project / personal / default) and one-click restore inheritance.
+- **Process and disk reclaim (`T-0722`)**: on Linux with cgroup v2, sessions, terminals and GPU jobs run in their own scopes, so sessions can survive a server restart. Background commands an agent starts with `nohup`, `setsid` or `&` keep running after the agent exits; ARK stops them only when a person stops, closes or deletes the session. Large uploads are refused with a clear message when disk space is low.
+- **Scheduled task keys & model attribution (`T-0774`, `T-0787`, `T-0788`, `T-0789`)**: scheduled tasks fall back cleanly to the server Assistant key when no project key is set, and dashboard, runtime pulse, board and per-model token curves preserve per-model attribution when a session switches models mid-run; legacy samples without a model show as unknown instead of taking the current model, and totals stay unchanged.
+- **Mobile installation layout (`T-0780`)**: simplified mobile installation layout while retaining the PWA status row.
+- **Remaining quota (`T-0740`)**: remaining quota for API accounts is shown only when ARK knows it.
+
+### Security
+
+- **Pre-release security hardening (`T-0795`, `T-0796`, `F-0266`)**:
+  - Fixed a UTF-8 case-expansion slice panic in `confirmTags` combined with non-deferred `tr.mu.Lock()` in `observeSteerConfirm` that could deadlock `sessions.Manager.mu`.
+  - Made scheduled-task step, write and token limit parsing fail closed on negative, malformed, fractional-to-zero or over-cap values and aligned the 5M explicit ceiling across client and server.
+  - Sanitized `tokenEventModel` strings (stripping control characters including NUL, max 128 runes), capped distinct models per session (32 + `"other"` overflow), preserved model separation during coarse compaction, and bumped the token bucket disk index to v2.
+
+### Fixed
+
+- **Attachment filename in Editor (`T-0830`)**: opening a media attachment from preview into the Editor now keeps its original filename and extension (for example `.md` or `.png`) instead of the `/api/media/<id>/raw` path, so Markdown/text/image/PDF previews and download / save-as names no longer show `raw`.
+- **Attachment previewer (`T-0819`)**: media lightbox now renders Markdown documents (and plain text/code files) directly instead of showing only an MD file card, and the “Open” action opens the in-app Editor instead of a browser tab.
+- **DSH running sub-agent count (`T-0820`)**: DSH sessions now track running sub-agents from `subagent`/`list_agents` events (showing real running counts instead of only historical entries); background job count for DSH still needs job lifecycle events from the bridge and is tracked as a known limitation.
+- **DSH background jobs (`T-0821`)**: the DSH bridge now forwards background job registered/settled events, ARK tracks real background tasks until they finish and no longer counts internal sub-agent foreground processes as background tasks; DSH sub-agent running counts and background counts now follow the live process state.
+- **DSH subagent session content (`T-0826`)**: tapping a DSH subagent on Android now resolves its own DSH session log via the parent session catalog and returns real transcript items (with a clear prompt/notice fallback when logs are unavailable), instead of showing an empty conversation.
+- **DSH subagent lifecycle (`T-0831`)**: the DSH bridge now forwards subagent registered/started/settled events and the parser settles finished subagents (completed/failed/stopped/inactive) without waiting for a later `list_agents` call, so finished DSH subagents no longer stay running in session/activity counts.
+- **Compact claim-check pills on research-line review cards (`T-0829`)**: review group and unit review cards now show claim-verification results as a small status pill; clicking it expands the issue list (up to five rows plus a more-count), instead of expanding every warning by default.
+- **Roadmap fullscreen, zoom and pan (`T-0833`)**: the roadmap view now supports fullscreen, wheel/pinch zoom around the cursor, right-click drag panning, trackpad two-finger zoom/pan and touch gestures, matching the map view.
+- **Boot stylesheet loading (`T-0816`)**: precached the missing `concept-help.css` in the service worker shell, extended boot auto-retries to three steps (500/1500/3000ms) so a hot-deploy restart no longer leaves the page on “Stylesheet unavailable”, and added JS/Go/browser load tests that every stylesheet and local script referenced by `index.html` exists, is precached and is served with the versioned URL.
+- **Settings › Mobile PWA status row (`T-0805`)**: the status row with the info icon beside the install/offline-cache message now stays on one line on desktop widths instead of wrapping the text under the icon.
+- **DSH session history folding (`T-0804`)**: consecutive thinking notes and tool calls in a DSH turn now fold into one collapsed activity group with a summary (thought count + tool summary and running/failed state) instead of an alternating list of thought and single-command rows; expanding shows the steps in chronological order, and other harnesses keep their existing folding.
+- **Queued turns card in non-Claude sessions (`T-0806`)**: delivered steer history from before a harness switch or restart no longer stays in the sidebar's Queued turns card for DSH and other non-Claude harnesses; only truly queued or failed messages show, with Resend still available for Claude Code unconfirmed steers.
+- **Desktop remote server links (`T-0770`)**: remote server links open in-app cleanly instead of losing context.
+- **Codex code-mode helper (`T-0775`)**: fixed Codex busy detection with the code-mode helper.
+- **Android Home feed (`T-0757`)**: the Home feed no longer jumps back to the top while you browse.
+- **Unsaved Settings edits (`T-0748`)**: resizing the window, rotating a tablet, or switching UI mode or language no longer discards unsaved edits.
+- **Session relay (`T-0736`)**: the relay now reaps adopted orphan processes, and GPU liveness checks recognise zombie processes.
+- **Key-based model accounts (`T-0732`, `T-0735`)**: Codex folders that use an API key list relay models and probe relay quota, and Claude Code folders with a key in `settings.json` are recognised as key accounts.
+- **External-script GPU jobs (`T-0690`)**: fixed job ownership and GPU index sync, and jobs that outlast the submit timeout are adopted instead of lost.
+- **Comments filter (`T-0730`)**: filtering Comments by assignee keeps replies to that assignee.
+- **Onboarding (`T-0726`, `T-0728`)**: choosing an existing project moves on to step 3, and pending tours start again.
+
 ## [2.4.1] - 2026-12-14
 
 ### Added

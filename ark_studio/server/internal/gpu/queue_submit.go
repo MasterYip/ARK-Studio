@@ -165,6 +165,12 @@ func (q *Queue) validateStep(body *pyjson.Object, cfg *pyjson.Object, symbolicSt
 		if pinnedServer == nil {
 			return nil, qerr("unknown server " + pyjson.Repr(spec.server))
 		}
+		if ServerNoDispatch(pinnedServer) {
+			return nil, &QueueError{
+				Msg:    "server " + pyjson.Repr(spec.server) + " is marked no_dispatch and does not accept queued jobs",
+				Status: 409,
+			}
+		}
 		spec.backend = ServerBackend(pinnedServer)
 		spec.telemetryLevel = q.backendFor(pinnedServer).TelemetryLevel(pinnedServer)
 	}

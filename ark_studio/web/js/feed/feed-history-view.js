@@ -9,7 +9,8 @@ import { h, clear, relativeTime } from "../dom.js";
 import { icon } from "../icons.js";
 import { t, hasKey } from "../i18n.js";
 import { api, projectApi } from "../api.js";
-import { mergeHistory, needsOutcomeTags, historyTimestampMs } from "../needs-model.js";
+import { needsOutcomeTags } from "../needs-model.js";
+import { mergeHistory, historyTimestampMs } from "../history-model.js";
 import { reviewOutcomeLabelKey } from "../review-model.js";
 import { extractUnitsArray } from "./feed-bookmarks-view.js";
 import { renderAutoApprovalCardStrip } from "../auto-approval-ui.js";
@@ -18,6 +19,7 @@ const HISTORY_FILTERS = ["all", "review", "decision", "assigned", "reply"];
 const MAX_ALL_PROJECTS = 12;
 const SINGLE_PROJECT_LIMIT = 200;
 const MULTI_PROJECT_LIMIT = 60;
+const MAX_VISIBLE_GROUP_MEMBERS = 4;
 
 function outcomeLabel(entry) {
   const key = entry?.outcome || entry?.state || "";
@@ -40,11 +42,12 @@ function outcomeLabel(entry) {
 function outcomeTone(entry) {
   const key = entry?.outcome || entry?.state || "";
   if (key === "accepted" || key === "decided" || key === "done" || key === "resolved" || key === "answered") return "ok";
-  if (key === "sent-back" || key === "sent_back") return "warn";
+  if (key === "sent-back" || key === "sent_back" || key === "partial") return "warn";
   return "";
 }
 
 function kindLabel(entry) {
+  if (entry?.sub === "review_group") return hasKey("history.kind.review_group") ? t("history.kind.review_group") : t("mb.kind.review");
   if (entry?.sub === "mention") return t("mb.badge.mention");
   const k = `mb.kind.${entry?.kind || "review"}`;
   return hasKey(k) ? t(k) : String(entry?.kind || "");
@@ -68,9 +71,12 @@ export function createHistoryPanelController({
   let entries = [];
   let loading = false;
   let loadedOnce = false;
+  let dirty = false;
   let lastScopeKey = "";
   let errorText = "";
   let loadSeq = 0;
+  let refreshTimer = null;
+  const expandedGroups = new Set();
 
   const projectNameMap = () => {
     const map = new Map();
@@ -128,15 +134,16 @@ export function createHistoryPanelController({
       const settled = await Promise.allSettled(projects.map(async (proj) => {
         const client = proj.id ? projectApi(proj.id) : api;
         const [unitRes, noticeRes] = await Promise.all([
-          client.units({ tags: outcomeTags, limit: unitLimit, slim: 1, sort: "updated" }).catch(() => ({ items: [] })),
-          client.needsHistory().catch(() => ({ items: [] })),
+          client.units({ tags: outcomeTags, limit: unitLimit, slim: 1, sort: "outcome" }).catch(() => ({ items: [] })),
+          client.needsHistory().catch(() => ({ items: [], review_groups: [] })),
         ]);
         const unitList = extractUnitsArray(unitRes);
         const unitByUid = new Map(unitList.map((u) => [String(u?.uid || ""), u]));
         const noticeList = Array.isArray(noticeRes?.items) ? noticeRes.items : [];
-        const merged = mergeHistory(unitList, noticeList) || [];
+        const groupList = Array.isArray(noticeRes?.review_groups) ? noticeRes.review_groups : [];
+        const merged = mergeHistory(unitList, noticeList, groupList) || [];
         return merged.map((entry) => {
-          const rawUnit = entry?.uid ? unitByUid.get(String(entry.uid)) : null;
+          const rawUnit = entry?.sub !== "review_group" && entry?.uid ? unitByUid.get(String(entry.uid)) : null;
           const unitBody = rawUnit
             ? String(rawUnit.review_note || rawUnit.excerpt_plain || rawUnit.excerpt || rawUnit.body || "")
             : "";
@@ -161,6 +168,7 @@ export function createHistoryPanelController({
       });
       entries = all;
       loadedOnce = true;
+      dirty = false;
       lastScopeKey = scopeKey;
       loading = false;
       render();
@@ -220,6 +228,7 @@ export function createHistoryPanelController({
 
     const list = h("div", { class: "bm-card-list" });
     for (const e of shown) {
+      const isGroup = e.sub === "review_group";
       const uid = String(e.uid || e.unit?.uid || "");
       const title = String(e.title || e.unit?.title || uid);
       const excerpt = String(e.body || e.excerpt || e.unit?.excerpt || "").replace(/\s+/g, " ").trim().slice(0, 180);
@@ -227,17 +236,93 @@ export function createHistoryPanelController({
       const out = outcomeLabel(e);
       const tone = outcomeTone(e);
       const ts = e.at || e.updated_at || e.unit?.updated_at || "";
+      const members = isGroup && Array.isArray(e.members) ? e.members : [];
+      const groupKey = String(e.key || `${e.projectId}:${uid}:${ts}`);
+      const isExpanded = isGroup && expandedGroups.has(groupKey);
 
-      const aaRec = typeof getAutoApprovalRecord === "function" ? getAutoApprovalRecord({ unitUid: uid, projectId: e.projectId }) : null;
+      const openMember = (m) => {
+        const mUid = String(m?.uid || "").trim();
+        if (!mUid) return;
+        onOpenUnit?.({
+          kind: "node",
+          targetKind: "unit",
+          uid: mUid,
+          unitUid: mUid,
+          projectId: e.projectId,
+          title: String(m?.title || mUid),
+        });
+      };
+
+      const aaRec = typeof getAutoApprovalRecord === "function"
+        ? getAutoApprovalRecord(
+          isGroup
+            ? { targetKind: "review_group", reviewGroupId: e.reviewGroupId || uid, uid: e.reviewGroupId || uid, projectId: e.projectId }
+            : { unitUid: uid, projectId: e.projectId },
+        )
+        : null;
       const aaStrip = aaRec ? renderAutoApprovalCardStrip(aaRec, {
         projectId: e.projectId || getCurrentProjectId() || "",
         toast: onToast,
         onChanged: () => { load({ silent: true }); onAutoApprovalChanged?.(); },
       }) : null;
+
+      let membersBar = null;
+      if (isGroup && members.length) {
+        const visibleMembers = isExpanded ? members : members.slice(0, MAX_VISIBLE_GROUP_MEMBERS);
+        const hiddenCount = members.length - visibleMembers.length;
+        membersBar = h("div", { class: "hist-members" },
+          ...visibleMembers.map((m) => {
+            const mOut = String(m?.outcome || "");
+            const mTone = mOut === "sent-back" || mOut === "sent_back" ? "warn" : (mOut === "accepted" ? "ok" : "");
+            const mGlyph = mTone === "warn" ? "↩" : (mTone === "ok" ? "✓" : "");
+            const mLabel = m?.title ? `${m.uid} · ${m.title}` : m.uid;
+            return h("button", {
+              type: "button",
+              class: `hist-member-pill${mTone ? ` is-${mTone}` : ""}`,
+              title: mLabel,
+              "data-member-uid": m.uid,
+              onclick: (ev) => {
+                ev.stopPropagation();
+                openMember(m);
+              },
+            },
+              h("span", { class: "hist-member-uid" }, m.uid),
+              mGlyph ? h("span", { class: "hist-member-mark", "aria-hidden": "true" }, mGlyph) : null);
+          }),
+          hiddenCount > 0 ? h("button", {
+            type: "button",
+            class: "hist-member-pill is-more",
+            onclick: (ev) => {
+              ev.stopPropagation();
+              expandedGroups.add(groupKey);
+              render();
+            },
+          }, t("history.group_more_members", { n: hiddenCount })) : null,
+          isExpanded && members.length > MAX_VISIBLE_GROUP_MEMBERS ? h("button", {
+            type: "button",
+            class: "hist-member-pill is-more",
+            onclick: (ev) => {
+              ev.stopPropagation();
+              expandedGroups.delete(groupKey);
+              render();
+            },
+          }, t("history.group_collapse_members")) : null);
+      }
+
       list.appendChild(h("article", {
-        class: "bm-card hist-card",
+        class: `bm-card hist-card${isGroup ? " is-group" : ""}`,
         "data-hist-uid": uid,
+        ...(isGroup ? { "data-hist-group": e.reviewGroupId || uid } : {}),
         onclick: () => {
+          if (isGroup) {
+            if (members.length > MAX_VISIBLE_GROUP_MEMBERS && !isExpanded) {
+              expandedGroups.add(groupKey);
+              render();
+              return;
+            }
+            if (members.length) openMember(members[0]);
+            return;
+          }
           if (!uid) return;
           onOpenUnit?.({
             kind: "node",
@@ -253,26 +338,51 @@ export function createHistoryPanelController({
         h("div", { class: "bm-card-head" },
           h("div", { class: "bm-card-meta" },
             !projectScoped && e.projectName ? h("span", { class: "bm-pill is-proj" }, e.projectName) : null,
-            h("span", { class: `bm-pill is-kind kind-${e.kind || "review"}` }, kindLabel(e)),
+            h("span", { class: `bm-pill is-kind kind-${e.kind || "review"}${isGroup ? " is-group" : ""}` }, kindLabel(e)),
             out ? h("span", { class: `bm-pill ${tone ? `is-${tone}` : ""}`.trim() }, out) : null,
             uid ? h("span", { class: "bm-uid" }, uid) : null,
+            isGroup && members.length ? h("span", { class: "bm-pill" }, t("history.group_members_count", { n: members.length })) : null,
             who ? h("span", { class: "bm-who" }, who) : null,
             ts ? h("span", { class: "bm-time" }, relativeTime(ts)) : null)),
         h("div", { class: "bm-card-title" }, title),
         excerpt ? h("div", { class: "bm-card-excerpt" }, excerpt) : null,
+        membersBar,
         aaStrip));
     }
     root.appendChild(list);
+  };
+
+  const invalidate = () => {
+    if (!loadedOnce) return;
+    dirty = true;
+    if (!root.isConnected) return;
+    if (refreshTimer) clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      refreshTimer = null;
+      if (!root.isConnected) return;
+      dirty = false;
+      load({ silent: true });
+    }, 150);
   };
 
   return {
     element: root,
     ensureLoaded: () => {
       const scopeKey = currentScopeKey();
-      if ((!loadedOnce || scopeKey !== lastScopeKey) && !loading) load({ silent: false });
-      else render();
+      const scopeChanged = scopeKey !== lastScopeKey;
+      if ((!loadedOnce || dirty || scopeChanged) && !loading) {
+        const silent = loadedOnce && !scopeChanged;
+        dirty = false;
+        load({ silent });
+      } else {
+        render();
+      }
     },
-    refresh: ({ silent = true } = {}) => load({ silent }),
+    invalidate,
+    refresh: ({ silent = true } = {}) => {
+      dirty = false;
+      return load({ silent });
+    },
     render,
   };
 }

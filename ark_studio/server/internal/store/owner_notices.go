@@ -22,6 +22,12 @@ package store
 //      like unit_assignments in assignments.go).  Its ReplyCard.ID is offset
 //      by ownerNoticeActionIDOffset so "op:<id>" never collides with
 //      unit_comments.id, and NoComment is true.
+//
+// What the person's own Assistant accepted or decided for them (actor
+// "assistant:<user>", auto_approve_exec.go) reaches that person the same way,
+// whoever the unit is assigned to (T-0717): the item leaves Needs you when it
+// is decided, so the notice is where they see it.  It goes away once the unit
+// waits for them again (undone or resubmitted).
 
 import (
 	"context"
@@ -51,6 +57,56 @@ const ownerActionSchema = `CREATE TABLE IF NOT EXISTS owner_action_notices(
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS owner_action_notices_at ON owner_action_notices(created_at);`
+
+// assistantNoticesSince: older Assistant actions are not announced, so the
+// first start with this version does not fill Needs you with past ones.
+const assistantNoticesSince = "2026-12-17T00:00:00+00:00"
+
+// AssistantOwner is the user whose personal Assistant wrote as actor
+// ("assistant:<user>"), or "" for anyone else ("assistant:schedule:<id>" is
+// the project's Assistant).
+func AssistantOwner(actor string) string {
+	user, ok := strings.CutPrefix(strings.TrimSpace(actor), "assistant:")
+	if !ok || strings.Contains(user, ":") {
+		return ""
+	}
+	return strings.TrimSpace(user)
+}
+
+// assistantNoticeOpen: the notice is recent enough and its unit does not wait
+// for the person again.
+func assistantNoticeOpen(r sqlitedb.Row) bool {
+	status := r.Str("status")
+	return !parseNeedsTime(r.Get("created_at")).Before(parseNeedsTime(assistantNoticesSince)) &&
+		status != "review" && !(r.Str("type") == "decision" && status == "open")
+}
+
+// setAssistantReviewKinds fills ReviewKind of the Assistant's "accepted"
+// notices from the latest accepted review round of their units.
+func setAssistantReviewKinds(ctx context.Context, q sqlitedb.Querier, cards []ReplyCard) error {
+	has, err := hasReviewTables(ctx, q)
+	if err != nil {
+		return err
+	}
+	for i := range cards {
+		if cards[i].Action != "accepted" || AssistantOwner(cards[i].Author) == "" {
+			continue
+		}
+		cards[i].ReviewKind = ReviewKindAcceptance
+		if !has {
+			continue
+		}
+		r, ok, err := sqlitedb.QueryOne(ctx, q, `SELECT r.kind FROM review_rounds r JOIN units u ON u.id=r.unit_id
+            WHERE u.uid=? AND r.outcome='accepted' ORDER BY r.round DESC LIMIT 1`, cards[i].UID)
+		if err != nil {
+			return err
+		}
+		if ok {
+			cards[i].ReviewKind = normalizeReviewKind(r.Str("kind"))
+		}
+	}
+	return nil
+}
 
 func hasOwnerActionTable(ctx context.Context, q sqlitedb.Querier) (bool, error) {
 	_, ok, err := sqlitedb.QueryOne(ctx, q, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_action_notices'")
@@ -143,26 +199,53 @@ func effectiveAssigneeOfUnit(ctx context.Context, q sqlitedb.Querier, unitID int
 // effectiveAssignees computes unit_id -> effective assignee across the database
 // on any read connection (mirrors Store.assigneeIndex in hydrate.go).
 func effectiveAssignees(ctx context.Context, q sqlitedb.Querier) (map[int64]string, error) {
-	units, err := sqlitedb.Query(ctx, q, "SELECT id, assignee FROM units")
+	byID, _, err := effectiveAssigneesWithUIDs(ctx, q)
+	return byID, err
+}
+
+// UnitEffectiveAssignees returns uid -> effective assignee (own or inherited
+// via part_of) for every non-archived unit on any read connection.
+func UnitEffectiveAssignees(ctx context.Context, q sqlitedb.Querier) (map[string]string, error) {
+	byID, uidByID, err := effectiveAssigneesWithUIDs(ctx, q)
+	if err != nil || len(byID) == 0 {
+		return map[string]string{}, err
+	}
+	out := make(map[string]string, len(byID))
+	for id, assignee := range byID {
+		if uid := uidByID[id]; uid != "" && assignee != "" {
+			out[uid] = assignee
+		}
+	}
+	return out, nil
+}
+
+func effectiveAssigneesWithUIDs(ctx context.Context, q sqlitedb.Querier) (map[int64]string, map[int64]string, error) {
+	units, err := sqlitedb.Query(ctx, q, "SELECT id, uid, assignee, archived FROM units")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := make(map[int64]string, len(units))
+	uidByID := make(map[int64]string, len(units))
 	own := map[int64]string{}
 	var ownOrder []int64
 	for _, r := range units {
 		id := r.Int("id")
+		if r.Int("archived") == 0 {
+			if uid := strings.TrimSpace(strOrEmpty(r.Get("uid"))); uid != "" {
+				uidByID[id] = uid
+			}
+		}
 		if a := strings.TrimSpace(strOrEmpty(r.Get("assignee"))); a != "" {
 			own[id] = a
 			ownOrder = append(ownOrder, id)
 		}
 	}
 	if len(own) == 0 {
-		return out, nil
+		return out, uidByID, nil
 	}
 	links, err := sqlitedb.Query(ctx, q, "SELECT source_id, target_id FROM unit_links WHERE relation='part_of' ORDER BY id")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	par := map[int64][]int64{}
 	children := map[int64][]int64{}
@@ -199,7 +282,7 @@ func effectiveAssignees(ctx context.Context, q sqlitedb.Querier) (map[int64]stri
 			}
 		}
 	}
-	return out, nil
+	return out, uidByID, nil
 }
 
 // recordOwnerAction records a status-only cross-owner human action (accepted /
@@ -215,6 +298,11 @@ func recordOwnerAction(w *wtx, unitID int64, action, body, actor string, who Who
 	default:
 		return nil
 	}
+	if user := AssistantOwner(actor); user != "" {
+		if err := insertOwnerAction(w, unitID, user, strings.TrimSpace(actor), action, body); err != nil {
+			return err
+		}
+	}
 	by := humanActionUser(actor, who.whoAssigns())
 	if by == "" {
 		return nil
@@ -223,6 +311,12 @@ func recordOwnerAction(w *wtx, unitID int64, action, body, actor string, who Who
 	if err != nil || assignee == "" || sameUsername(by, assignee) {
 		return err
 	}
+	return insertOwnerAction(w, unitID, assignee, by, action, body)
+}
+
+// insertOwnerAction adds one status-only notice for assignee, unless the same
+// actor just left a comment with the same action.
+func insertOwnerAction(w *wtx, unitID int64, assignee, by, action, body string) error {
 	now := clock.Now().UTC()
 	recentCutoff := clock.Format(now.Add(-ownerActionCommentDedupWindow))
 	if _, hasComment, err := sqlitedb.QueryOne(w.ctx, w.q, `SELECT 1 FROM unit_comments
@@ -235,7 +329,7 @@ func recordOwnerAction(w *wtx, unitID int64, action, body, actor string, who Who
 	if _, err := w.q.ExecContext(w.ctx, ownerActionSchema); err != nil {
 		return err
 	}
-	_, err = w.q.ExecContext(w.ctx, `INSERT INTO owner_action_notices(unit_id,assignee,actor,action,body,created_at)
+	_, err := w.q.ExecContext(w.ctx, `INSERT INTO owner_action_notices(unit_id,assignee,actor,action,body,created_at)
         VALUES(?,?,?,?,?,?)`, unitID, assignee, by, action, strings.TrimSpace(body), clock.UTCNow())
 	return err
 }
@@ -275,7 +369,7 @@ func withinActionDedupWindow(ts string, times []time.Time) bool {
 func ownerNoticeCards(ctx context.Context, q sqlitedb.Querier, cutoff string, existing []ReplyCard) ([]ReplyCard, error) {
 	commentRows, err := sqlitedb.Query(ctx, q, `SELECT c.id, c.unit_id, c.author, c.kind, c.body, c.created_at,
             COALESCE(c.resolved_at, '') AS resolved_at, COALESCE(c.resolved_by, '') AS resolved_by,
-            u.uid, u.title, u.type
+            u.uid, u.title, u.type, u.status
         FROM unit_comments c
         JOIN units u ON u.id=c.unit_id
         WHERE u.archived=0
@@ -290,7 +384,7 @@ func ownerNoticeCards(ctx context.Context, q sqlitedb.Querier, cutoff string, ex
 		return nil, err
 	} else if has {
 		actionRows, err = sqlitedb.Query(ctx, q, `SELECT n.id, n.unit_id, n.assignee, n.actor, n.action, n.body, n.created_at,
-                u.uid, u.title, u.type
+                u.uid, u.title, u.type, u.status
             FROM owner_action_notices n
             JOIN units u ON u.id=n.unit_id
             WHERE u.archived=0 AND n.created_at>=?
@@ -355,7 +449,18 @@ func ownerNoticeCards(ctx context.Context, q sqlitedb.Querier, cutoff string, ex
 
 	commentActions := map[ownerActionKey][]time.Time{}
 	var out []ReplyCard
+	assistantComments := map[ownerActionKey][]time.Time{}
 	for _, r := range commentRows {
+		if user := AssistantOwner(r.Str("author")); user != "" {
+			k := ownerActionKey{unitID: r.Int("unit_id"), actor: strings.ToLower(user), action: r.Str("kind")}
+			assistantComments[k] = append(assistantComments[k], parseNeedsTime(r.Get("created_at")))
+			cid, lower := r.Int("id"), strings.ToLower(user)
+			handled := r.Str("resolved_at") != "" && (r.Str("resolved_by") == "" || sameUsername(normalizeHumanActor(r.Str("resolved_by")), user))
+			if assistantNoticeOpen(r) && !handled && !answered[cid][lower] && !existingByComment[cid][lower] {
+				out = append(out, ReplyCard{ID: cid, UID: r.Str("uid"), Title: r.Str("title"), Type: r.Str("type"), Author: r.Str("author"),
+					To: user, Body: r.Str("body"), Since: markTime(r.Get("created_at")), Action: r.Str("kind")})
+			}
+		}
 		actor := normalizeHumanActor(r.Str("author"))
 		if actor == "" {
 			continue
@@ -395,6 +500,14 @@ func ownerNoticeCards(ctx context.Context, q sqlitedb.Querier, cutoff string, ex
 	}
 
 	for _, r := range actionRows {
+		if user := AssistantOwner(r.Str("actor")); user != "" {
+			k := ownerActionKey{unitID: r.Int("unit_id"), actor: strings.ToLower(user), action: r.Str("action")}
+			if assistantNoticeOpen(r) && !withinActionDedupWindow(r.Str("created_at"), assistantComments[k]) {
+				out = append(out, ReplyCard{ID: ownerNoticeActionIDOffset + r.Int("id"), UID: r.Str("uid"), Title: r.Str("title"), Type: r.Str("type"),
+					Author: r.Str("actor"), To: user, Body: r.Str("body"), Since: markTime(r.Get("created_at")), Action: r.Str("action"), NoComment: true})
+			}
+			continue
+		}
 		actor := normalizeHumanActor(r.Str("actor"))
 		if actor == "" {
 			continue
@@ -428,5 +541,5 @@ func ownerNoticeCards(ctx context.Context, q sqlitedb.Querier, cutoff string, ex
 			NoComment: true,
 		})
 	}
-	return out, nil
+	return out, setAssistantReviewKinds(ctx, q, out)
 }

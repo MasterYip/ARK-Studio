@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip).
 // SPDX-License-Identifier: AGPL-3.0-only
 // Shared pieces of "Needs you" (Home panel, views/overview.js) and Research › Review (views/review.js); pure parts live in needs-model.js.
-import { h, fmtDate, fmtDateTime, relativeTime, richText, inlineRichText, typesetMath, typeColor, autoGrowTextarea } from "./dom.js"; import { isImeComposing } from "./ime-guard.js"; import { optionMarkdownNodes } from "./inline-md.js"; import { renderClaimChecksBanner } from "./review-claims.js";
+import { h, fmtDate, fmtDateTime, relativeTime, richText, inlineRichText, typesetMath, typeColor, autoGrowTextarea } from "./dom.js"; import { isImeComposing } from "./ime-guard.js"; import { optionMarkdownNodes } from "./inline-md.js"; import { createClaimChecksCompact } from "./review-claims.js";
 import { t, typeLabel } from "./i18n.js";
 import { keepDraft, dropDraft } from "./drafts.js";
 import { attachImagePaste } from "./image-paste.js";
-import { icon } from "./icons.js";
+import { icon } from "./icons.js"; import { isRoadmapProposalItem, openRoadmapProposalCard } from "./roadmap-proposal.js";
 import { agentNameEl, openModal, toast, tWho } from "./components.js";
 import { appendFolded } from "./show-more.js";
 import { apiFor, authenticatedUrl, mediaUrl } from "./api.js";
-import { openMediaLightbox } from "./image-viewer.js";
+import { openMediaLightbox } from "./image-viewer.js"; import { mediaSource } from "./editor-media.js";
 import { attachImageContextMenu } from "./image-copy.js";
 import { attachVideoPreview } from "./video-preview.js";
 import { fileExtensionInfo } from "./media-ext.js";
@@ -27,12 +27,12 @@ import {
   reviewAcceptTitleKey, reviewAcceptNoteKey, reviewAcceptedToastKey, reviewGroupChipKey, reviewOutcomeLabelKey,
 } from "./review-model.js";
 import { authorName, plainExcerpt, replyNotice, replyPayload, threadComments } from "./comments-model.js";
-import { commentBody } from "./comments.js";
+import { commentBody } from "./comments.js"; import { askAboutDecisionButton } from "./concept-help.js";
 import { openReviewGroupCommentsModal } from "./review-comments.js";
 import { openConversation } from "./agent-messages.js";
 import { revealElement } from "./comment-reveal.js";
 import { currentUsername, displayName } from "./users.js";
-import { assigneeChip } from "./assignee.js"; import { attachNeedsAutoApproval, decorateNeedsOptionButtons } from "./auto-approval-ui.js";
+import { assigneeChip } from "./assignee.js"; import { assistantUndoButton, noticeWho } from "./assistant-notices.js"; import { noteNoticesRead, withKeptNotices } from "./assistant-notices-model.js"; import { attachNeedsAutoApproval, decorateNeedsOptionButtons } from "./auto-approval-ui.js";
 import { preserveLineFoldScroll } from "./line-fold-scroll.js";
 import { attachChipGroupMenu } from "./filter-chip-menu.js";
 import { needsGroupAction } from "./filter-group-model.js";
@@ -43,7 +43,6 @@ import { registerReviewNoteDialog } from "./unit-edit.js";
 
 /** Fired on `document` after the needs list was reloaded (refreshNeeds). */
 export const NEEDS_CHANGED = "ark:needs-changed";
-
 // ------------------------------------------------------------- seen marks
 // What the person has looked at, for the project picker's "new for review"
 // badges (POST /api/needs/seen).  The list counts as seen once it was on
@@ -292,7 +291,7 @@ export function clearReply(ctx, reply) {
 
 /** Marks a reply notice read or unread again (the person's seen store); read ones leave the list. */
 export async function setReplyReadState(ctx, reply, read = true, { undo = false } = {}) {
-  if (!reply?.key) return;
+  if (!reply?.key) return; noteNoticesRead(needsProjectKey(ctx), [reply], [reply.key], read);
   setRepliesNow(ctx, setReplyRead(ctx.S.needsReplies || [], reply.key, read));
   const project = ctx.S.project?.id || "";
   try {
@@ -329,7 +328,7 @@ function noticeKeys(keys = []) {
 /** Marks these reply, mention and assignment notices read. */
 export async function markNoticesRead(ctx, keys = []) {
   if (!keys.length) return;
-  const { set, uids } = noticeKeys(keys);
+  const { set, uids } = noticeKeys(keys); noteNoticesRead(needsProjectKey(ctx), ctx.S.needsReplies, keys);
   ctx.S.needsReplies = (ctx.S.needsReplies || []).map((r) => (set.has(r?.key) ? { ...r, new: false } : r));
   ctx.S.needsAssigned = (ctx.S.needsAssigned || []).map((b) => ({ ...b, units: (b.units || []).map((u) => (uids.has(u.uid) ? { ...u, new: false } : u)) }));
   document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
@@ -386,8 +385,8 @@ export async function openReply(ctx, reply) {
  */
 export function replyRow(ctx, reply) {
   const n = replyNotice(reply);
-  const who = displayName(reply.author) && !n.agent ? displayName(reply.author) : n.who;
-  const wrap = h("div", { class: `needs-reply-row${reply.kind === "mention" ? " mention" : ""}`, dataset: { replyKey: reply.key, unitRef: reply.uid } });
+  const who = noticeWho(reply, displayName(reply.author) && !n.agent ? displayName(reply.author) : n.who);
+  const wrap = h("div", { class: `needs-reply-row${reply.kind === "mention" ? " mention" : ""}${reply.new ? "" : " read"}`, dataset: { replyKey: reply.key, unitRef: reply.uid } });
   let box = null;
   const closeBox = () => { box?.remove(); box = null; };
   const openBox = () => {
@@ -445,7 +444,7 @@ export function replyRow(ctx, reply) {
     onclick: () => openReply(ctx, reply),
     onkeydown: (event) => { if (event.key === "Enter" && event.target === event.currentTarget) { event.preventDefault(); openReply(ctx, reply); } },
   },
-    h("span", { class: "needs-unseen-dot", "aria-hidden": "true" }),
+    reply.new ? h("span", { class: "needs-unseen-dot", "aria-hidden": "true" }) : null,
     h("span", { class: "needs-reply-text" },
       h("b", { class: `needs-reply-who${n.agent ? " agent" : ""}` }, n.agent ? icon("cpu", "sm") : null, n.row ? agentNameEl(ctx, n.who, n.row) : who),
       h("span", { class: "needs-reply-verb" }, verbText),
@@ -456,9 +455,9 @@ export function replyRow(ctx, reply) {
     h("span", { class: "needs-reply-actions" },
       h("button", { class: "link", type: "button", dataset: { replyAction: "open" }, onclick: stop(() => openReply(ctx, reply)) },
         t(reply.kind === "agent_reply" ? "conv.open" : "needs.replies.open")),
-      h("button", { class: "link", type: "button", dataset: { replyAction: "reply" }, onclick: stop(openBox) }, t("needs.replies.reply")),
-      h("button", { class: "link", type: "button", title: t("needs.replies.read_title"), dataset: { replyAction: "read" },
-        onclick: stop(() => setReplyReadState(ctx, reply, true, { undo: true })) }, t("needs.replies.mark_read"))));
+      h("button", { class: "link", type: "button", dataset: { replyAction: "reply" }, onclick: stop(openBox) }, t("needs.replies.reply")), assistantUndoButton(ctx, reply, () => refreshNeeds(ctx)),
+      h("button", { class: "link", type: "button", title: t("needs.replies.read_title"), dataset: { replyAction: reply.new ? "read" : "unread" },
+        onclick: stop(() => setReplyReadState(ctx, reply, reply.new, { undo: reply.new && !reply.by_assistant })) }, t(reply.new ? "needs.replies.mark_read" : "needs.replies.mark_unread"))));
   wrap.appendChild(line);
   return wrap;
 }
@@ -467,7 +466,7 @@ const REPLIES_FOLD = "ark.needsRepliesOpen:";
 
 /** The "Replies to my comments" block of Needs you (unread notices only, foldable), or null. */
 export function repliesSection(ctx) {
-  const replies = visibleReplies(ctx.S.needsReplies || []);
+  const replies = visibleReplies(withKeptNotices(needsProjectKey(ctx), ctx.S.needsReplies || []));
   if (!replies.length) return null;
   const key = REPLIES_FOLD + needsProjectKey(ctx);
   let open = true;
@@ -661,18 +660,19 @@ document.addEventListener("keydown", (event) => {
 // `{ checked, onChange(checked) }`.
 export function needsRow(ctx, item, { select = null, lines = [], plus = false, inline = false } = {}) {
   const kind = needsKind(item);
+  const roadmapProposal = isRoadmapProposalItem(item);
   // Opens the unit, at the first place the review note points to in it.
   const first = (item.review_anchors || []).find((a) => a.ok !== false && a.kind === "heading" && (!a.unit || a.unit === item.uid));
-  const open = () => (first ? revealAnchor(ctx, first, item.uid) : ctx.openUnit(item.uid));
+  const open = () => (roadmapProposal ? openRoadmapProposalCard(ctx, item) : first ? revealAnchor(ctx, first, item.uid) : ctx.openUnit(item.uid));
   const comment = h("button", { class: "btn sm ghost", type: "button", onclick: () => commentUnit(ctx, item) },
     icon("message", "sm"), t("needs.comment"));
   const reviewStage = kind === "review" ? reviewKindOf(item) : "";
-  const primaryBtn = kind === "decision"
+  const primaryBtn = roadmapProposal ? h("button", { class: "btn sm primary", type: "button", dataset: { needsAction: "open-roadmap" }, onclick: open }, icon("route", "sm"), t("schedule.roadmap_review_open")) : kind === "decision"
     ? h("button", { class: "btn sm primary", type: "button", onclick: () => decideUnit(ctx, item) }, icon("check", "sm"), t("needs.decide"))
     : h("button", { class: "btn sm primary", type: "button", onclick: () => acceptUnit(ctx, item) }, icon("check", "sm"), t(reviewAcceptLabelKey(item)));
-  const aaStrip = attachNeedsAutoApproval(ctx, { uid: item.uid }, primaryBtn, kind === "decision" ? "decide" : "accept", { toast, onChanged: () => refreshNeeds(ctx) });
-  const actions = inline ? [inlineComposer(ctx, item, kind, open)] : kind === "decision"
-    ? [primaryBtn, comment, h("button", { class: "btn sm ghost", type: "button", onclick: open }, t("needs.open"))]
+  const aaStrip = roadmapProposal ? null : attachNeedsAutoApproval(ctx, { uid: item.uid }, primaryBtn, kind === "decision" ? "decide" : "accept", { toast, onChanged: () => refreshNeeds(ctx) });
+  const actions = roadmapProposal ? [primaryBtn] : inline ? [inlineComposer(ctx, item, kind, open)] : kind === "decision"
+    ? [primaryBtn, comment, askAboutDecisionButton(item), h("button", { class: "btn sm ghost", type: "button", onclick: open }, t("needs.open"))]
     : [primaryBtn, h("button", { class: "btn sm ghost", type: "button", onclick: () => sendBackUnit(ctx, item) }, icon("arrowLeft", "sm"), t("needs.send_back")), comment, h("button", { class: "btn sm ghost", type: "button", onclick: open }, t("needs.open"))];
   const media = (item.media || []).filter((m) => previewKind(m));
   // Unresolved user comments: what the agent still has to act on.
@@ -690,9 +690,9 @@ export function needsRow(ctx, item, { select = null, lines = [], plus = false, i
   const keys = cardKeys(item);
   const dot = unseenDot(ctx, keys);
   const chipClass = reviewStage ? `needs-chip kind-review stage-${reviewStage}` : `needs-chip kind-${kind}`;
-  const chipText = reviewStage ? t(reviewChipKey(item)) : t(`needs.kind.${kind}`);
+  const chipText = roadmapProposal ? t("schedule.roadmap_chip") : reviewStage ? t(reviewChipKey(item)) : t(`needs.kind.${kind}`);
   return attachSeenMenu(ctx, h("article", {
-    class: `needs-row kind-${kind}${reviewStage ? ` stage-${reviewStage}` : ""} ${select?.checked ? "selected" : ""} ${dot ? "unseen" : ""}`.replace(/\s+/g, " ").trim(),
+    class: `needs-row kind-${kind}${reviewStage ? ` stage-${reviewStage}` : ""}${roadmapProposal ? " roadmap-proposal-card" : ""} ${select?.checked ? "selected" : ""} ${dot ? "unseen" : ""}`.replace(/\s+/g, " ").trim(),
     dataset: reviewStage ? { unitRef: item.uid, needsKind: kind, reviewKind: reviewStage } : { unitRef: item.uid, needsKind: kind },
   },
     check,
@@ -828,7 +828,7 @@ export function inlineComposer(ctx, item, kind, open) {
   const wrap = h("div", { class: "needs-inline" }, picks, note, h("div", { class: "needs-inline-actions" }, primaryInlineBtn,
     decision ? null : btn(t("needs.send_back"), () => write("sent_back", reviewSendBackStatus(item), "needs.sent_back", { required: true }), { iconName: "arrowLeft", action: "send-back" }),
     btn(t("needs.comment"), () => write("comment", null, "needs.commented", { required: true }), { iconName: "pen", action: "comment" }),
-    utils,
+    decision ? askAboutDecisionButton(item, { compact: true }) : null, utils,
     h("span", { class: "needs-inline-hint muted" }, t("hc.submit_hint"))));
   return wrap;
 }
@@ -860,7 +860,7 @@ function openLightboxMedia(item) {
 function needsStrip(ctx, item, media) {
   const preview = (index) => openMediaLightbox({
     items: needsLightboxItems(media, (uid) => t("needs.from", { uid })),
-    index, title: item.title || item.uid || "", srcOf: mediaUrl, onOpen: openLightboxMedia,
+    index, title: item.title || item.uid || "", srcOf: mediaUrl, onOpen: openLightboxMedia, onEdit: ctx?.openInEditor ? (m) => ctx.openInEditor(mediaSource(m, null), { preview: true }) : undefined,
   });
   const strip = h("div", { class: "needs-media" }, media.map((m, index) => needsThumb(ctx, m, index, preview)));
   strip.addEventListener("wheel", (event) => stripWheel(strip, event), { passive: false });
@@ -1276,7 +1276,7 @@ export function diffView(ctx, info) {
 // or {#id} block, with a short highlight; media anchors open the lightbox
 // (videos at the given time, paused at the end of a range).
 export async function revealAnchor(ctx, anchor, selfUid = "") {
-  if (anchor.kind === "media") { openMediaAnchor(anchor); return; }
+  if (anchor.kind === "media") { openMediaAnchor(anchor, ctx); return; }
   const uid = anchorUnit(anchor, selfUid);
   if (!uid) return;
   const crossProject = Boolean(ctx?.base && ctx.base.S?.project?.id !== ctx.S?.project?.id);
@@ -1305,7 +1305,7 @@ export async function revealAnchor(ctx, anchor, selfUid = "") {
   revealElement(() => all().find((el) => el.dataset.anchor === slug) || target, { flashClass: "anchor-flash", flashMs: 2000 });
 }
 
-export function openMediaAnchor(anchor) {
+export function openMediaAnchor(anchor, ctx = null) {
   const item = anchor.media_item;
   if (!item) { toast(t("review_req.anchor_missing"), "err"); return; }
   const detected = item.preview_kind || previewKind(item);
@@ -1315,7 +1315,7 @@ export function openMediaAnchor(anchor) {
     : "";
   openMediaLightbox({
     items: [{ ...item, kind, startTime: anchor.start, endTime: anchor.end, timeLabel }],
-    index: 0, title: item.caption || item.unit || "", srcOf: mediaUrl, onOpen: openLightboxMedia,
+    index: 0, title: item.caption || item.unit || "", srcOf: mediaUrl, onOpen: openLightboxMedia, onEdit: ctx?.openInEditor ? (m) => ctx.openInEditor(mediaSource(m, null), { preview: true }) : undefined,
   });
   if (kind !== "video" || anchor.start == null) return;
   const seek = (tries = 0) => {
@@ -1487,7 +1487,6 @@ function groupDecideDialog(ctx, { title, members, accept }) {
     ],
   });
 }
-
 // A review group an agent submitted (store/reviewgroups.go).
 function reviewGroupCard(ctx, group) {
   const members = group.members || [];
@@ -1498,6 +1497,7 @@ function reviewGroupCard(ctx, group) {
   const stage = reviewKindOf(group);
   const rgAcceptBtn = h("button", { class: "btn sm primary", type: "button", disabled: !pending.length, onclick: () => reviewGroupDialog(ctx, group, true) }, icon("check", "sm"), t(reviewAcceptLabelKey(group)));
   const aaStrip = attachNeedsAutoApproval(ctx, { targetKind: "review_group", reviewGroupId: group.id }, rgAcceptBtn, "accept", { toast, onChanged: () => refreshNeeds(ctx) });
+  const claimWidget = createClaimChecksCompact(group.claim_checks, { compact: true });
   return attachSeenMenu(ctx, h("article", {
     class: `needs-row needs-group review-group kind-review stage-${stage} ${dot ? "unseen" : ""}`.trim(),
     dataset: { unitRef: group.id, needsKind: "review", reviewKind: stage, reviewGroup: group.id },
@@ -1518,7 +1518,7 @@ function reviewGroupCard(ctx, group) {
       ? h("div", { class: "needs-note" }, h("b", { class: "needs-note-label" }, t("review_req.look_here")),
         h("span", { class: "needs-note-text" }, noteBlock(ctx, group.review_note, "", group.anchors)))
       : h("div", { class: "needs-note missing" }, h("span", { class: "needs-note-label" }, t("review_req.no_note"))),
-    renderClaimChecksBanner(group.claim_checks),
+    claimWidget ? h("div", { class: "needs-claim-compact" }, claimWidget.pill, claimWidget.detail) : null,
     comments.length ? h("div", { class: "needs-prev" }, comments.slice(-3).map((c) => h("span", {
       class: `needs-prev-item ${c.resolved ? "resolved" : "open"}`, title: `${displayName(authorName(c)) || ""} · ${fmtDateTime(c.created_at)}`,
     }, h("i", null, c.resolved ? "✓" : "●"), " ", stripMd(c.body)))) : null,
@@ -1618,8 +1618,8 @@ export function reviewPanel(ctx, unit) {
       ? h("div", { class: "needs-note" }, h("b", { class: "needs-note-label" }, t("review_req.look_here")),
         h("span", { class: "needs-note-text" }, noteBlock(ctx, info.note, unit.uid, info.anchors)))
       : h("div", { class: "needs-note missing" }, h("span", { class: "needs-note-label" }, t("review_req.no_note"))));
-    const claimsBanner = renderClaimChecksBanner(info.claim_checks);
-    if (claimsBanner) host.append(claimsBanner);
+    const claimWidget = createClaimChecksCompact(info.claim_checks, { compact: true });
+    if (claimWidget) host.append(h("div", { class: "needs-claim-compact" }, claimWidget.pill, claimWidget.detail));
     host.append(h("button", { class: "link review-note-edit", type: "button", onclick: () => editNoteDialog(ctx, unit, info) },
       t("review_req.edit_note")));
     const prev = previousRoundLine(info.previous);

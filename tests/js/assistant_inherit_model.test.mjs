@@ -148,10 +148,11 @@ test("T-0597 permission_mode defaults to read_write, inherits global/project, an
   assert.equal(persSt.activeSource, "personal");
   assert.equal(persSt.inheritedValue, "read_only");
 
-  const settingsSrc = await readFile(new URL("../../ark_studio/web/js/views/settings.js", import.meta.url), "utf8");
+  const modelsModalSrc = await readFile(new URL("../../ark_studio/web/js/assistant-models-modal.js", import.meta.url), "utf8");
+  const panelSrc = await readFile(new URL("../../ark_studio/web/js/views/assistant-settings-panel.js", import.meta.url), "utf8");
   const serverSettingsSrc = await readFile(new URL("../../ark_studio/web/js/views/server-settings.js", import.meta.url), "utf8");
-  assert.match(settingsSrc, /data-assistant-permission-mode/);
-  assert.match(settingsSrc, /permission_mode:\s*apiPermSelect\.value/);
-  assert.match(serverSettingsSrc, /data-server-assistant-permission-mode/);
-  assert.match(serverSettingsSrc, /permission_mode:\s*permSelect\.value/);
+  assert.match(modelsModalSrc, /data-assistant-permission-mode/);
+  assert.match(modelsModalSrc, /data-server-assistant-permission-mode/);
+  assert.match(panelSrc, /permission_mode:\s*draft\.permission_mode/);
+  assert.match(serverSettingsSrc, /permission_mode:\s*draft\.permission_mode/);
 });

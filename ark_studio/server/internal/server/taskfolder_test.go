@@ -19,6 +19,7 @@ import (
 // writable places and, with ?unit=, the folder; an existing folder of the
 // task is reused.  Task-space options in the OS temp dir are refused.
 func TestTaskFolderResolution(t *testing.T) {
+	t.Parallel()
 	app, _ := localGPUApp(t)
 	ctx := context.Background()
 	host := setup.MachineFingerprint()

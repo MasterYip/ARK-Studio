@@ -131,6 +131,9 @@ func (c *reqCtx) assistantConfig() (*pyjson.Object, error) {
 		"project_configured", pyjson.Truthy(resolved.Value("project_configured")),
 		"personal_config_required", pyjson.Truthy(resolved.Value("personal_config_required")),
 		"path", assistcfg.ConfigPath())
+	if models, ok := resolved.Value("models").([]any); ok && len(models) > 0 {
+		config.Set("models", models)
+	}
 	effective, err := c.effectiveSettingsPayload()
 	if err != nil {
 		return nil, err

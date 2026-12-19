@@ -231,7 +231,8 @@ final class GlobalBoardView {
                 ? projectKindFilter.get(entry.id) : globalKind;
         List<MessageRow> out = new ArrayList<>();
         for (MessageRow m : entry.allMessages) {
-            if (unreadOnly && !m.isNew) continue;
+            if (unreadOnly && !m.isNew
+                    && !com.masteryip.arkstudio.model.AssistantNoticesModel.isKeptRaw(entry.id, m.item)) continue;
             if (activeKind != null && !activeKind.isEmpty() && !activeKind.equals(m.kind)) continue;
             out.add(m);
         }
@@ -283,10 +284,8 @@ final class GlobalBoardView {
                             paint();
                         }))
                 .add(ActionSheet.Item.of("copy_id", a.getString(R.string.cm_copy_project_id),
-                        R.drawable.ic_web_copy, 2, () -> {
-                            ActionSheet.copyToClipboard(a, "Project ID", entry.id);
-                            a.toast(a.getString(R.string.cm_copied, entry.id));
-                        }))
+                        R.drawable.ic_web_copy, 2,
+                        ActionSheet.copyAction(a, "Project ID", entry.id, a.getString(R.string.cm_copied, entry.id))))
                 .show());
         head.addView(nameCol, Ui.lp(0, Ui.WRAP, 1));
 
@@ -452,10 +451,8 @@ final class GlobalBoardView {
                     String copyVal = !job.taskRef.isEmpty() ? job.taskRef : job.name;
                     if (!copyVal.isEmpty()) {
                         sheet.add(ActionSheet.Item.of("copy", a.getString(R.string.cm_copy_id),
-                                R.drawable.ic_web_copy, 2, () -> {
-                                    ActionSheet.copyToClipboard(a, "GPU Job", copyVal);
-                                    a.toast(a.getString(R.string.cm_copied, copyVal));
-                                }));
+                                R.drawable.ic_web_copy, 2,
+                                ActionSheet.copyAction(a, "GPU Job", copyVal, a.getString(R.string.cm_copied, copyVal))));
                     }
                     sheet.show();
                 });
@@ -482,7 +479,9 @@ final class GlobalBoardView {
             head.addView(Ui.oneLine(Ui.label(a, rowAgo, 11f, Ui.faint(a), false)),
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 6, 0));
         }
-        head.addView(Ui.chip(a, msg.kindLabel,
+        boolean byAssistant = "reply".equals(msg.kind)
+                && com.masteryip.arkstudio.model.AssistantNoticesModel.isByAssistant(msg.item);
+        head.addView(Ui.chip(a, byAssistant ? AssistantNoticesUi.badgeLabel(a, msg.isNew) : msg.kindLabel,
                 msg.isNew ? Ui.warn(a) : Ui.muted(a),
                 msg.isNew ? Ui.warnSoft(a) : Ui.codeBg(a)));
         row.addView(head);
@@ -495,6 +494,7 @@ final class GlobalBoardView {
             sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
             row.addView(sub, Ui.margins(a, Ui.MATCH, Ui.WRAP, msg.isNew ? 13 : 0, 2, 0, 0));
         }
+        if (byAssistant) AssistantNoticesUi.attachGlobalBoardActions(a, row, project, msg.item, Links.reloadRun(a));
         Ui.clickable(row, v -> callbacks.onOpenItem(project, msg.item, msg.kind));
         ActionSheet.bindLongPress(row, () -> {
             Runnable openItem = () -> callbacks.onOpenItem(project, msg.item, msg.kind);
@@ -504,11 +504,11 @@ final class GlobalBoardView {
                 SessionMenu.showCrossProject(a, project, msg.item, openItem);
             } else if ("review".equals(msg.kind) && (msg.item.optString("kind").contains("group")
                     || msg.item.optString("uid", "").toUpperCase(java.util.Locale.ROOT).startsWith("RG-"))) {
-                NodeMenu.showForReviewGroup(a, projId, projName, msg.item, openItem, a::reload);
+                NodeMenu.showForReviewGroup(a, projId, projName, msg.item, openItem, Links.reloadRun(a));
             } else if (UiModeStore.isSimpleMode(a, a.session)) {
-                NodeMenu.showForProject(a, projId, projName, msg.item, true, openItem, null, a::reload);
+                NodeMenu.showForProject(a, projId, projName, msg.item, true, openItem, null, Links.reloadRun(a));
             } else {
-                NodeMenu.showCrossProject(a, project, msg.item, openItem, a::reload);
+                NodeMenu.showCrossProject(a, project, msg.item, openItem, Links.reloadRun(a));
             }
         });
         return row;

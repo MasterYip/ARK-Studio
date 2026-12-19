@@ -70,10 +70,10 @@ var (
 	defaultFields = []string{"port", "user", "timeout_seconds"}
 	queueFields   = []string{"enabled", "state_dir", "poll_seconds", "default_timeout_minutes",
 		"max_jobs_per_gpu", "max_utilization_pct", "min_free_memory_mb",
-		"max_cpu_jobs_per_host",
+		"max_cpu_jobs_per_host", "state_ttl_days",
 		"allow_colocation", "setup", "path_map", "env"}
 	pathMapFields = []string{"from", "to", "servers"}
-	serverFields  = []string{"name", "host", "port", "user", "tags", "note", "enabled", "timeout_seconds",
+	serverFields  = []string{"name", "host", "port", "user", "tags", "note", "enabled", "no_dispatch", "timeout_seconds",
 		"backend", "gpu", "backend_config", "scope", "projects", "owner", "allowed_users", "allowed_teams"}
 	validScopes   = []string{"all", "project", "projects", "owner", "users"}
 	validBackends = []string{"ssh_gpu", "ssh_exec", "local_exec", "slurm", "external_script", "worker_tunnel"}

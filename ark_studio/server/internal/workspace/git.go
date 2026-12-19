@@ -36,27 +36,16 @@ func git(root string, args ...string) *gitResult {
 	if err != nil {
 		return nil
 	}
-	nodehist.Slots <- struct{}{}
-	defer func() { <-nodehist.Slots }()
-	ctx, cancel := context.WithTimeout(context.Background(), GitTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, path, append([]string{"-C", root}, args...)...)
-	procx.HideWindow(cmd)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err = cmd.Run()
-	if ctx.Err() != nil {
+	res, err := nodehist.RunGit(context.Background(), procx.Spec{
+		Timeout:   GitTimeout,
+		MaxOutput: nodehist.DefaultGitMaxOutput,
+		Name:      path,
+		Args:      append([]string{"-C", root}, args...),
+	})
+	if err != nil {
 		return nil
 	}
-	code := 0
-	if err != nil {
-		ee, ok := err.(*exec.ExitError)
-		if !ok {
-			return nil
-		}
-		code = ee.ExitCode()
-	}
-	return &gitResult{code, stdout.Bytes(), stderr.Bytes()}
+	return &gitResult{res.ExitCode, res.Stdout, res.Stderr}
 }
 
 func decode(raw []byte) string {

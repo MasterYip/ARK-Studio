@@ -103,6 +103,7 @@ globalThis.document = {
 };
 
 const { aggregateRuntimePulse } = await import("../../ark_studio/web/js/board-model.js");
+const { normalizePulse, groupTokenSeries } = await import("../../ark_studio/web/js/home-widgets-model.js");
 const { runtimeCommandPanel } = await import("../../ark_studio/web/js/home-widgets.js");
 const { setLang } = await import("../../ark_studio/web/js/i18n.js");
 const store = await import("../../ark_studio/web/js/token-series-store.js");
@@ -354,4 +355,101 @@ test("T-0589: runtimeCommandPanel switches to cached window in 0ms without invok
   assert.equal(root.findAll((el) => el.hasClass("hw-legend-chip"))[0].dataset.sessionId, "s_7d_hist");
   const lastEvt = dispatchedEvents.at(-1);
   assert.equal(lastEvt?.detail?.handledInPlace, true);
+});
+
+test("T-0789: per-model token series survive A->B switch, keep legacy unknown unlabelled, and open the real session id", () => {
+  const buckets = Array.from({ length: 12 }, (_, i) => ({
+    total: i === 5 ? 4500 : (i === 6 ? 600 : 0),
+    events: i === 5 || i === 6 ? 1 : 0,
+  }));
+  const seriesA = makeSession("s_sw::model:model-a", {
+    title: "Switched Session", state: "stopped", tokens: 1500, provider: "claude",
+    model: "model-a", project_id: "p1", project_name: "Alpha", bucketIdx: 5,
+  });
+  seriesA.session_id = "s_sw";
+  seriesA.buckets = Array.from({ length: 12 }, (_, i) => (i === 4 ? 1000 : (i === 5 ? 500 : 0)));
+  const seriesB = makeSession("s_sw::model:model-b", {
+    title: "Switched Session", state: "stopped", tokens: 3000, provider: "claude",
+    model: "model-b", project_id: "p1", project_name: "Alpha", bucketIdx: 5,
+  });
+  seriesB.session_id = "s_sw";
+  const legacy = makeSession("s_legacy", {
+    title: "Legacy Session", state: "stopped", tokens: 600, provider: "claude",
+    model: "unknown", project_id: "p1", project_name: "Alpha", bucketIdx: 6,
+  });
+  legacy.session_id = "s_legacy";
+
+  const agg = aggregateRuntimePulse([{
+    id: "p1",
+    name: "Alpha",
+    pulse: {
+      health: "healthy",
+      agents: {
+        running: 1,
+        total: 1,
+        items: [{
+          id: "s_sw", title: "Switched Session", state: "running", provider: "claude",
+          model: "model-b", project_id: "p1", project_name: "Alpha", tokens: 4500, color_index: 5,
+        }],
+      },
+      token_series: {
+        window_label: "1h", window_min: 60, bucket_min: 1, buckets,
+        sessions: [seriesA, seriesB, legacy],
+      },
+    },
+  }]);
+
+  // Both model series remain distinct; the live agent item must not overwrite model attribution
+  // nor add a duplicate synthetic series.
+  assert.equal(agg.token_series.sessions.length, 3);
+  const byId = new Map(agg.token_series.sessions.map((s) => [s.id, s]));
+  assert.equal(byId.get("s_sw::model:model-a")?.model, "model-a");
+  assert.equal(byId.get("s_sw::model:model-b")?.model, "model-b");
+  assert.equal(byId.get("s_sw::model:model-a")?.tokens_1h, 1500);
+  assert.equal(byId.get("s_sw::model:model-b")?.tokens_1h, 3000);
+  assert.equal(byId.get("s_sw::model:model-a")?.state, "running");
+  assert.equal(byId.get("s_sw::model:model-b")?.state, "running");
+  assert.equal(byId.get("s_legacy")?.model, "unknown");
+  assert.equal(byId.get("s_legacy")?.tokens_1h, 600);
+
+  // Model grouping keeps each model separate and does not relabel legacy unknown as a provider/model.
+  const groups = groupTokenSeries(agg.token_series.sessions, "model", { fallbackLabel: "Other", bucketLen: 12 });
+  assert.deepEqual(groups.map((g) => g.label), ["model-b", "model-a", "Other"]);
+  assert.equal(groups.reduce((sum, g) => sum + g.sumTokens, 0), 5100);
+
+  // normalizePulse keeps the real session_id link.
+  const norm = normalizePulse(agg);
+  for (const s of norm.token_series.sessions) {
+    assert.ok(s.session_id, `missing session_id on ${s.id}`);
+  }
+
+  // applyTokenSeriesToPulse enriches split series from the real session metadata without duplicating live items.
+  const applied = store.applyTokenSeriesToPulse({
+    agents: {
+      items: [{ id: "s_sw", title: "Switched Session", state: "running", provider: "claude", model: "model-b", project_id: "p1", project_name: "Alpha", tokens: 4500 }],
+    },
+    token_series: { window_label: "1h", window_min: 60, bucket_min: 1, buckets, sessions: [] },
+  }, { window_label: "1h", window_min: 60, bucket_min: 1, buckets, sessions: [seriesA, seriesB] });
+  assert.equal(applied.token_series.sessions.length, 2);
+  assert.ok(applied.token_series.sessions.every((s) => s.session_id === "s_sw" && s.state === "running"));
+  assert.deepEqual(applied.token_series.sessions.map((s) => s.model).sort(), ["model-a", "model-b"]);
+
+  // Legend click/menu opens the real session id, not the synthetic per-model series id.
+  memStorage.clear();
+  memStorage.set("ark.homeWidgets:alice:p1", JSON.stringify({ agents: "token-curve" }));
+  memStorage.set("ark.home.curveWindow", "1h");
+  const opened = [];
+  const root = runtimeCommandPanel({ S: { session: { user: "alice" }, project: { id: "p1" }, stats: {} } }, {
+    pulse: agg, projectId: "p1", layout: "monitors",
+    onOpenSession: (id) => opened.push(id),
+    onRefreshPulse: () => {},
+  });
+  const chips = root.findAll((el) => el.hasClass("hw-legend-chip"));
+  assert.equal(chips.length, 3);
+  const chipA = chips.find((c) => c.dataset.seriesId === "s_sw::model:model-a");
+  assert.ok(chipA, "expected legend chip for model-a series");
+  assert.equal(chipA.dataset.sessionId, "s_sw");
+  assert.ok(chipA.textContent.includes("model-a"));
+  chipA.dispatch("click");
+  assert.deepEqual(opened, ["s_sw"]);
 });

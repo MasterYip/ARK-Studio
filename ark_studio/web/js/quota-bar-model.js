@@ -24,6 +24,27 @@ export function canRefreshQuota(account = {}) {
   return str(account.harness) === "antigravity" && str(account.method) === "subscription";
 }
 
+/** The quota summary of an account row (quota.summary, else quota_summary). */
+function summaryOf(item = {}) {
+  const sum = (item && item.quota && item.quota.summary) || (item && item.quota_summary) || null;
+  return sum && typeof sum === "object" ? sum : null;
+}
+
+/**
+ * T-0740: whether ARK knows a real remaining value for the account (server
+ * quota_summary.show_remaining). Missing flag (older server) keeps old behaviour.
+ */
+export function showsRemaining(item = {}) {
+  const sum = summaryOf(item);
+  return !(sum && sum.show_remaining === false);
+}
+
+/** T-0740: the API-type account's relay reports no quota (details line only). */
+export function quotaNotReported(item = {}) {
+  const sum = summaryOf(item);
+  return str(sum && sum.remaining_note) === "not_reported";
+}
+
 /** Format compact token numbers: 12500 -> "12.5k", 5000000 -> "5M". */
 export function formatCompactTokens(n) {
   const value = Number(n) || 0;
@@ -203,7 +224,8 @@ export function quotaBarModel(item = {}, { t = (k) => k, now = Date.now() } = {}
       const tot = num(credit.total);
       const cur = str(credit.currency) || "USD";
       if (rem !== null) {
-        const pct = tot && tot > 0 ? Math.max(0, Math.min(100, (rem / tot) * 100)) : (rem > 0 ? 100 : 0);
+        // T-0740: without a total the balance is a number, not a fill level.
+        const pct = tot && tot > 0 ? Math.max(0, Math.min(100, (rem / tot) * 100)) : null;
         const detail = tot && tot > 0
           ? `${formatCurrency(cur, rem)} / ${formatCurrency(cur, tot)}`
           : formatCurrency(cur, rem);
@@ -212,7 +234,8 @@ export function quotaBarModel(item = {}, { t = (k) => k, now = Date.now() } = {}
           : (coolingDown || rem <= 0 ? "exhausted" : rem < 1 ? "low" : rem < 5 ? "warn" : "ok");
         bars.push({
           label: t("model_accounts.quota.credit_label"),
-          percent: Math.round(pct * 10) / 10,
+          percent: pct === null ? null : Math.round(pct * 10) / 10,
+          meter: pct !== null,
           detail,
           resetText: formatResetCountdown(credit.expires_at, t, { now }),
           health: barHealth,
@@ -240,9 +263,13 @@ export function quotaBarModel(item = {}, { t = (k) => k, now = Date.now() } = {}
     ? "exhausted"
     : (summaryHealth && summaryHealth !== "unknown" ? summaryHealth : (bars[0]?.health || "unknown"));
 
-  const visible = bars.length > 0 || unsupported;
+  // T-0740: no remaining bar unless the server knows a real remaining value.
+  if (!showsRemaining(item)) bars.length = 0;
+  const notReported = quotaNotReported(item);
+  const visible = bars.length > 0 || unsupported || notReported;
   return {
     visible,
+    notReported,
     kind,
     health,
     bars,

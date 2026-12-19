@@ -45,7 +45,8 @@ final class GraphModel {
         MIND,
         NODE,
         TIME_NODE,
-        GANTT
+        GANTT,
+        ROADMAP
     }
 
     static String webLayout(Mode mode) {
@@ -64,6 +65,7 @@ final class GraphModel {
             case "mind": return Mode.MIND;
             case "node": return Mode.NODE;
             case "timeline": return Mode.TIME_NODE;
+            case "roadmap": return Mode.ROADMAP;
             default: return null;
         }
     }

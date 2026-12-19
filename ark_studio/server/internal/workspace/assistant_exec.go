@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"arkstudio/go/internal/platform/procx"
 )
 
 const (
@@ -207,9 +209,15 @@ func runAssistantPTY(ctx context.Context, command, cwd string, env []string, tim
 	exitCode := -1
 	select {
 	case exitCode = <-waitCh:
+		if pid := conn.Pid(); pid > 1 {
+			procx.GracefulKillTree(pid, time.Second)
+		}
 	case <-timer.C:
 		timedOut = true
 		conn.Kill(300 * time.Millisecond)
+		if pid := conn.Pid(); pid > 1 {
+			procx.GracefulKillTree(pid, time.Second)
+		}
 		_ = conn.Close()
 		select {
 		case exitCode = <-waitCh:
@@ -218,6 +226,9 @@ func runAssistantPTY(ctx context.Context, command, cwd string, env []string, tim
 	case <-ctx.Done():
 		timedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
 		conn.Kill(300 * time.Millisecond)
+		if pid := conn.Pid(); pid > 1 {
+			procx.GracefulKillTree(pid, time.Second)
+		}
 		_ = conn.Close()
 		select {
 		case exitCode = <-waitCh:

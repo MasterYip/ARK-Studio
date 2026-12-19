@@ -15,7 +15,6 @@ import (
 	"arkstudio/go/internal/store"
 )
 
-
 func (a *App) scheduleCooldownExecution(p *project.Project, recordID, ownerUser string, dur time.Duration) {
 	svc := a.AutoApprove
 	svc.mu.Lock()

@@ -51,8 +51,10 @@ type matrixExpect struct {
 	errID string // optional exact error code substring when !allow
 }
 
-func deny(code int, errID string) matrixExpect { return matrixExpect{allow: false, code: code, errID: errID} }
-func allow() matrixExpect                      { return matrixExpect{allow: true} }
+func deny(code int, errID string) matrixExpect {
+	return matrixExpect{allow: false, code: code, errID: errID}
+}
+func allow() matrixExpect { return matrixExpect{allow: true} }
 
 func assertMatrix(t *testing.T, principal, route string, r gpuReply, want matrixExpect) {
 	t.Helper()
@@ -660,6 +662,7 @@ servers:
 }
 
 func TestPermissionMatrixDemoViewerHardCeiling(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	hash, err := auth.HashPassword(desktopPassword, 1000)
 	if err != nil {
@@ -735,6 +738,7 @@ func TestPermissionMatrixDemoViewerHardCeiling(t *testing.T) {
 }
 
 func TestPermissionMatrixRevocationLifecycle(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	app.Bind("0.0.0.0", 8765)
 	ownerHdr := sessionCookie(app, "owner")
@@ -808,6 +812,7 @@ func TestPermissionMatrixRevocationLifecycle(t *testing.T) {
 }
 
 func TestPermissionMatrixTaskReadTokenAndInviteUpgrade(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	setIsolation(t, app, map[string]any{"enforced": false})
 	ownerHdr := hdrWithProject(sessionCookie(app, "owner"), projectID)

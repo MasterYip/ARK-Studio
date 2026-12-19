@@ -146,8 +146,11 @@ them over. Long-lived Claude Code processes and Codex app servers close after
 | `ARK_CODEX_STALL` | `5m` | a Codex turn that reported a capacity or rate-limit error and then stays silent this long ends as failed (`off` disables it) |
 | `ARK_CODEX_APP_INIT` | `90s` | a Codex app server without a thread after this long falls back to `codex exec` |
 | `ARK_CLAUDE_STREAM_IDLE` | `30m` | idle time before a waiting Claude Code or Codex process closes |
-| `ARK_CLAUDE_STREAM_MAX` | `64` | maximum live long-lived streaming agent processes across the server (oldest idle waiting process closes first) |
-| `ARK_CLAUDE_STREAM_MAX_PER_USER` | `32` | maximum live long-lived streaming agent processes per user |
+| `ARK_STREAM_MAX` (legacy `ARK_CLAUDE_STREAM_MAX`) | `320` | maximum live long-lived streaming agent processes across the server (`<= 0` disables cap; oldest idle waiting process closes first) |
+| `ARK_STREAM_MAX_PER_USER` (legacy `ARK_CLAUDE_STREAM_MAX_PER_USER`) | `160` | maximum live long-lived streaming agent processes per user (`<= 0` disables cap) |
+| `ARK_SHELL_MAX_PER_USER` | `40` | maximum open interactive WebSocket terminals per user (`<= 0` disables cap) |
+| `ARK_SHELL_MAX_TOTAL` | `320` | maximum open interactive WebSocket terminals across the server (`<= 0` disables cap) |
+| `ARK_MAX_TERMINALS` | `0` (unlimited) | optional cap on concurrent one-shot command terminals (`> 0` enforces cap) |
 
 ## Backup and Restore
 

@@ -21,6 +21,7 @@ func setupLayerStates(t *testing.T, r gpuReply) (string, string, string, string)
 // One propose call sends every changed layer; one confirm call confirms a
 // list of layers; a single proposed layer confirms on its own.
 func TestSetupProposeAllAndConfirmLayers(t *testing.T) {
+	t.Parallel()
 	app, _ := localGPUApp(t)
 	agent := map[string]string{"Authorization": "Bearer " + app.AgentToken()}
 	res := func(id, kind string, details map[string]any, path string) map[string]any {

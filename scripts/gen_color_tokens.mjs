@@ -48,6 +48,11 @@ function emitBlock(selector, theme) {
 export function buildColorTokensCss(spec) {
   const { themes } = spec;
   const sections = [
+    "/*",
+    " * Copyright (c) 2026 Raymon Yip (MasterYip).",
+    " * SPDX-License-Identifier: AGPL-3.0-only",
+    " */",
+    "",
     "/* Generated from design/color-tokens.json by scripts/gen_color_tokens.mjs — do not edit by hand. */",
     "/* Unified Semantic Color System (D-0113, D-0114). */",
     "",

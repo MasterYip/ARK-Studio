@@ -124,6 +124,9 @@ func FormatConfigYAML(cfg *pyjson.Object) string {
 			if v, has := srv.Get("enabled"); has && v != nil {
 				b.WriteString("    enabled: " + yamlScalar(v) + "\n")
 			}
+			if v, has := srv.Get("no_dispatch"); has && v != nil {
+				b.WriteString("    no_dispatch: " + yamlScalar(v) + "\n")
+			}
 			if v, has := srv.Get("timeout_seconds"); has && v != nil {
 				b.WriteString("    timeout_seconds: " + yamlScalar(v) + "\n")
 			}
@@ -174,7 +177,7 @@ func FormatConfigYAML(cfg *pyjson.Object) string {
 		b.WriteString("queue:\n")
 		for _, k := range []string{"enabled", "state_dir", "poll_seconds", "default_timeout_minutes",
 			"max_jobs_per_gpu", "max_utilization_pct", "min_free_memory_mb", "max_cpu_jobs_per_host",
-			"allow_colocation"} {
+			"state_ttl_days", "allow_colocation"} {
 			if v, has := q.Get(k); has && v != nil {
 				b.WriteString("  " + k + ": " + yamlScalar(v) + "\n")
 			}
@@ -279,6 +282,7 @@ func adminServerView(srv, cfg *pyjson.Object, authRequired bool) *pyjson.Object 
 	out.Set("visibility", vis)
 	out.Set("backend", ServerBackend(srv))
 	out.Set("gpu", ServerHasGPU(srv))
+	out.Set("no_dispatch", ServerNoDispatch(srv))
 	return out
 }
 
@@ -478,6 +482,13 @@ func (s *Service) UpsertServer(body *pyjson.Object) (*pyjson.Object, error) {
 		next.Set("enabled", v)
 	} else if prev == nil {
 		next.Set("enabled", true)
+	}
+	if v, ok := body.Get("no_dispatch"); ok {
+		if v == nil {
+			next.Delete("no_dispatch")
+		} else {
+			next.Set("no_dispatch", v)
+		}
 	}
 	if v, ok := body.Get("gpu"); ok {
 		if v == nil {

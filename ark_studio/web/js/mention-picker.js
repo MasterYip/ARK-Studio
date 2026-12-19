@@ -16,7 +16,7 @@ import { filterMentionCandidates, insertMention, mentionQuery, moveIndex } from 
 export const MENTION_BOXES = ".comments-input, .comment-reply-input, .needs-inline-input, .mb-input, .sf-quick-comment-input, [data-mentions]";
 
 const CACHE_TTL_MS = 15_000;
-const FALLBACK_AGENTS = [{ handle: "agent", label: "Agent", kind: "generic", online: true }];
+const fallbackAgents = () => [{ handle: "agent", label: t("mention.agent"), kind: "generic", online: true }];
 const mentionCache = new Map(); // projectKey -> { data, at, promise }
 
 let state = null; // { box, start, items, at, el }
@@ -31,7 +31,7 @@ function loadMentions(projectId = "") {
     .then((data) => {
       const normalized = {
         users: Array.isArray(data?.users) ? data.users : [],
-        agents: Array.isArray(data?.agents) ? data.agents : FALLBACK_AGENTS,
+        agents: Array.isArray(data?.agents) ? data.agents : fallbackAgents(),
         me: data?.me || "",
       };
       entry.data = normalized;
@@ -42,7 +42,7 @@ function loadMentions(projectId = "") {
       const fallback = await loadAssignees(key).catch(() => null);
       const normalized = {
         users: Array.isArray(fallback?.users) ? fallback.users : [],
-        agents: FALLBACK_AGENTS,
+        agents: fallbackAgents(),
         me: fallback?.me || "",
       };
       entry.data = normalized;

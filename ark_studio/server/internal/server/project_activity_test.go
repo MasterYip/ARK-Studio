@@ -19,6 +19,7 @@ import (
 
 func activityApp(t *testing.T, names ...string) (*App, map[string]string) {
 	t.Helper()
+	isolateTestEnv(t)
 	root := t.TempDir()
 	app, err := NewApp(Config{Root: filepath.Join(root, "projects"), NoDemo: true,
 		SessionsRoot: filepath.Join(root, "sessions")}, nil)
@@ -76,6 +77,7 @@ func projectsByName(t *testing.T, app *App) map[string]map[string]any {
 }
 
 func TestActivityScore(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
 	cases := []struct {
@@ -97,6 +99,7 @@ func TestActivityScore(t *testing.T) {
 }
 
 func TestProjectsListCarriesMyActivity(t *testing.T) {
+	t.Parallel()
 	app, paths := activityApp(t, "Busy", "Quiet", "Others")
 	now := time.Now().UTC()
 	addActivity(t, paths["Busy"],
@@ -141,6 +144,7 @@ func TestProjectsListCarriesMyActivity(t *testing.T) {
 }
 
 func TestProjectActivityCache(t *testing.T) {
+	t.Parallel()
 	app, paths := activityApp(t, "Cached")
 	folder := paths["Cached"]
 	now := time.Now().UTC()
@@ -172,6 +176,7 @@ func TestProjectActivityCache(t *testing.T) {
 }
 
 func TestProfileProjectPrefs(t *testing.T) {
+	t.Parallel()
 	app, _ := activityApp(t, "Prefs")
 	set := func(v any) gpuReply {
 		return gpuCall(t, app, "PATCH", "/api/me", map[string]any{"prefs": map[string]any{"projects": v}}, nil)

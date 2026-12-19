@@ -363,11 +363,120 @@ test("Unconfigured Assistant shows one-click API key setup guidance and generic 
   }
   const chatSrc = fs.readFileSync(path.join(WEB, "js/views/chat.js"), "utf8");
   const dockSrc = fs.readFileSync(path.join(WEB, "js/session-dock.js"), "utf8");
-  const settingsSrc = fs.readFileSync(path.join(WEB, "js/views/settings.js"), "utf8");
+  const panelSrc = fs.readFileSync(path.join(WEB, "js/views/assistant-settings-panel.js"), "utf8");
+  const modelSrc = fs.readFileSync(path.join(WEB, "js/assistant-models-model.js"), "utf8");
   assert.ok(chatSrc.includes("chat-setup-banner"), "main Assistant view renders one-click API setup banner");
   assert.ok(dockSrc.includes("assistant-setup-banner"), "sidebar Assistant dock renders compact API setup banner");
-  assert.ok(settingsSrc.includes("API_PROVIDER_PRESETS"), "Settings Assistant API panel offers generic provider presets");
-  assert.ok(settingsSrc.includes("ark:assistant-config-saved"), "Settings notifies Assistant store on API key save/clear");
+  assert.ok(modelSrc.includes("API_PROVIDER_PRESETS"), "Assistant models module offers generic provider presets");
+  assert.ok(panelSrc.includes("ark:assistant-config-saved"), "Settings notifies Assistant store on API key save/clear");
+});
+
+test("T-0727: Assistant composer model popover opens, switches model, filters >8 models, and falls back to Settings when unconfigured", async () => {
+  class MockEl {
+    constructor(tag) {
+      this.tagName = String(tag).toUpperCase();
+      this.children = [];
+      this.attrs = {};
+      this.style = {};
+      this.value = "";
+      this.textContent = "";
+      this.hidden = false;
+      this.scrollHeight = 32;
+      this.disabled = false;
+      this._classes = new Set();
+      this.classList = {
+        add: (...cs) => cs.forEach((c) => this._classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => this._classes.delete(c)),
+        toggle: (c, force) => (force === undefined ? (this._classes.has(c) ? this._classes.delete(c) : this._classes.add(c)) : (force ? this._classes.add(c) : this._classes.delete(c))),
+        contains: (c) => this._classes.has(c),
+      };
+      this.listeners = new Map();
+    }
+    appendChild(child) { this.children.push(child); return child; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    addEventListener(type, fn) { if (!this.listeners.has(type)) this.listeners.set(type, []); this.listeners.get(type).push(fn); }
+    dispatch(type, ev = {}) { for (const fn of this.listeners.get(type) || []) fn(ev); }
+    focus() {}
+  }
+
+  const context = vm.createContext({
+    console,
+    setTimeout: (fn) => { fn(); return 0; },
+    Event: class { constructor(type) { this.type = type; } },
+  });
+  const dom = new vm.SyntheticModule(["h", "clear"], function () {
+    this.setExport("h", (tag, props, ...children) => {
+      const el = new MockEl(tag);
+      for (const [k, v] of Object.entries(props || {})) {
+        if (v === undefined || v === null || v === false) continue;
+        if (k === "class") String(v).split(/\s+/).filter(Boolean).forEach((c) => el.classList.add(c));
+        else if (k === "hidden") el.hidden = Boolean(v);
+        else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+        else el.setAttribute(k, v);
+      }
+      for (const child of children.flat(Infinity)) {
+        if (child !== null && child !== undefined && child !== false) el.appendChild(child);
+      }
+      return el;
+    });
+    this.setExport("clear", (el) => { el.children = []; });
+  }, { context });
+  const icons = new vm.SyntheticModule(["icon"], function () {
+    this.setExport("icon", (name) => { const el = new MockEl("svg"); el.setAttribute("data-icon", name); return el; });
+  }, { context });
+  const i18n = new vm.SyntheticModule(["t"], function () {
+    this.setExport("t", (key) => key);
+  }, { context });
+
+  const imeGuard = new vm.SourceTextModule(fs.readFileSync(path.join(WEB, "js/ime-guard.js"), "utf8"), { context });
+  const mod = new vm.SourceTextModule(fs.readFileSync(path.join(WEB, "js/assistant-composer.js"), "utf8"), { context });
+  await mod.link((spec) => ({ "./dom.js": dom, "./icons.js": icons, "./i18n.js": i18n, "./ime-guard.js": imeGuard }[spec]));
+  await mod.evaluate();
+
+  const selected = [];
+  let settingsClicks = 0;
+  const ui = mod.namespace.createAssistantComposer({
+    placeholder: "chat.placeholder",
+    onSubmit() {},
+    onModelSelect: (m) => selected.push(m),
+    onModelClick: () => { settingsClicks += 1; },
+  });
+
+  // Configured with 10 models -> opens popover with search visible (>8 models).
+  const manyModels = Array.from({ length: 10 }, (_, i) => `model-${i + 1}`);
+  ui.setModel("model-1", { unconfigured: false, models: manyModels, selectedModel: "model-1", defaultModel: "model-1" });
+  ui.modelBtn.dispatch("click");
+  assert.equal(ui.isModelPopoverOpen(), true);
+  assert.equal(ui.modelPopover.hidden, false);
+  assert.equal(ui.modelPopover.children[0].hidden, false, "search bar must show when >8 models");
+
+  // Click option model-3 -> calls onModelSelect and closes popover.
+  const listEl = ui.modelPopover.children[1];
+  const opt3 = listEl.children.find((c) => c.getAttribute("data-model-option") === "model-3");
+  assert.ok(opt3, "model-3 option rendered");
+  opt3.dispatch("click");
+  assert.deepEqual(selected, ["model-3"]);
+  assert.equal(ui.isModelPopoverOpen(), false);
+
+  // Open again and click footer "Configure API & models..." -> calls onModelClick.
+  ui.modelBtn.dispatch("click");
+  assert.equal(ui.isModelPopoverOpen(), true);
+  const footerBtn = ui.modelPopover.children[2].children[0];
+  footerBtn.dispatch("click");
+  assert.equal(settingsClicks, 1);
+  assert.equal(ui.isModelPopoverOpen(), false);
+
+  // When unconfigured, clicking modelBtn jumps directly to Settings without opening popover.
+  ui.setModel("Configure API", { unconfigured: true, models: [] });
+  ui.modelBtn.dispatch("click");
+  assert.equal(ui.isModelPopoverOpen(), false);
+  assert.equal(settingsClicks, 2);
+
+  // Verify assistant-store passes selectedModel in sendAssistantMessage extra payload.
+  const storeSrc = fs.readFileSync(path.join(WEB, "js/assistant-store.js"), "utf8");
+  assert.ok(storeSrc.includes("extra.model = state.selectedModel"), "assistant-store must send per-turn model override");
+  assert.ok(storeSrc.includes("export function setSelectedModel("), "assistant-store must export setSelectedModel");
 });
 
 test("T-0575: Mobile Web Assistant prefetches chat module, shows explicit loading before hydration, defers mount via rAF, and avoids auto-focusing keyboard on phone", () => {

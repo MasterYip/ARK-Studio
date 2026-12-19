@@ -103,6 +103,30 @@ write their results back as nodes; each result counts only after you accept it.
 Graphs, outlines, boards and timelines are views of the same records, so moving
 between planning and execution preserves context.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/ark-overview-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/ark-overview.svg">
+    <img src="docs/assets/ark-overview.svg" width="100%" alt="ARK Studio overview: a research idea is planned as tasks, you approve in Needs you, agent sessions and the GPU queue do the work, results count once you accept them, and everything lands in one research graph; below, the Go server, clients, files and devices.">
+  </picture>
+</p>
+
+### Architecture
+
+ARK Studio is one Go server, `ark-server`, in layers: the clients talk to its
+HTTP, live-update, Agent and MCP interfaces; core services run the research
+records, agent sessions, rules, GPU queue and Assistant; harness adapters start
+and steer the coding-agent CLIs; data lives in SQLite and plain project
+folders on your own machines.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/ark-architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/ark-architecture.svg">
+    <img src="docs/assets/ark-architecture.svg" width="100%" alt="ARK Studio system architecture in six layers: clients (web, desktop, Android, phone web, agent CLIs); interface (HTTP API, live updates, Agent API, Inbox API, MCP, auth); core services of the Go ark-server (store, sessions, agentrules, skillkit, autoapprove, gpu, assistant and more); harness adapters for seven agent CLIs; storage (SQLite, project folders, session logs, task spaces); infrastructure (server host, GPU hosts over SSH, remote workers, HTTPS and tunnels).">
+  </picture>
+</p>
+
 Work is organized in **research lines**. A line corresponds to one research
 question or line of work and is defined by a tag (`branch:<name>`, with
 sub-lines such as `branch:paper/figures`). Lines appear in the topic explorer,
@@ -145,6 +169,17 @@ selected nodes can be compared and restored through the Editor, the inspector
 or the agent API.
 
 ![Editor with a Markdown note in source and preview](docs/screenshots/readme-editor.png)
+
+## Key Concepts
+
+If you are opening ARK Studio for the first time, four spaces keep work organized without mixing code, notes, and temporary scratch files:
+
+| Concept | What goes in it | How to maintain & back up |
+| --- | --- | --- |
+| **Task Space** | One subfolder per task (`YYYYMMDD_<task ID>-<name>`) for notes, analysis scripts, reports, logs, downloads, and outputs — **separate from your code repository**. | Pick a permanent folder with free space; do not rename task folders. Start with an empty folder, or back it up in its own **private Git repo** using the public template [`MasterYip/ark-taskspace-template`](https://github.com/MasterYip/ark-taskspace-template) (`.gitignore`, 5 MB & secret guard, `LARGE_FILES.tsv`, `tools/taskspace.py`). See [Task Spaces Guide](docs/guide/task-spaces.md). |
+| **Code Repository** | Your project's source code, formal tests, and docs. | Standard Git workflow on branches or worktrees; keep experiment logs and downloads out (put them in the task space). |
+| **Session Workspace** | Temporary working folder or worktree used during a single agent run (like scratch paper). | No long-term backup needed; move anything worth keeping into the task space. |
+| **Setup Layers (Project / Personal)** | Project layer holds shared goals, policies, and team resources; personal layer holds paths on your own machines so teammates never overwrite each other. | Managed in **Settings → Setup / Resources** (every resource type includes a short inline card and an **Ask AI Assistant** button). |
 
 ## Manual Setup
 

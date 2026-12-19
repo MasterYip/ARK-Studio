@@ -28,6 +28,7 @@ func createAuthProject(t *testing.T, app *App, owner, name string) string {
 // accept, decision, and review-group feedback in project A, with 0 duplicates
 // across restarts and 0 false wakes of unrelated sessions or on unrelated units.
 func TestCrossProjectReviewWakeAllHumanActionsAndZeroDecoyWakes(t *testing.T) {
+	t.Parallel()
 	app, projA := authDesktopApp(t)
 	ctx := context.Background()
 	projB := createAuthProject(t, app, "owner", "PredActorV2")
@@ -213,6 +214,7 @@ func TestCrossProjectReviewWakeAllHumanActionsAndZeroDecoyWakes(t *testing.T) {
 // T-0481 E2E: cross-project wake respects real-time permission revocation,
 // project archive state, 7-day retention TTL expiry, and manual session stop.
 func TestCrossProjectWakeRespectsPermissionRevocationArchiveManualStopAndTTL(t *testing.T) {
+	t.Parallel()
 	app, projA := authDesktopApp(t)
 	ctx := context.Background()
 	projB := createAuthProject(t, app, "owner", "PredActorV2")
@@ -304,6 +306,7 @@ func TestCrossProjectWakeRespectsPermissionRevocationArchiveManualStopAndTTL(t *
 // backfilled when a human sends back / comments on them, waking the author
 // session on the very next tick with zero duplicates.
 func TestCrossProjectLegacyDeliverableBackfillWithoutPriorRegistry(t *testing.T) {
+	t.Parallel()
 	app, projA := authDesktopApp(t)
 	ctx := context.Background()
 	projB := createAuthProject(t, app, "owner", "PredActorV2")

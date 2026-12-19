@@ -7,6 +7,7 @@ package server
 import "testing"
 
 func TestBatchRoutesUpdateGroupAndUngroup(t *testing.T) {
+	t.Parallel()
 	app, _ := chatScopeApp(t)
 	root, a, b := trashCreate(t, app, "Root"), trashCreate(t, app, "A"), trashCreate(t, app, "B")
 	for _, child := range []string{a, b} {
@@ -61,6 +62,7 @@ func TestBatchRoutesUpdateGroupAndUngroup(t *testing.T) {
 }
 
 func TestBatchRoutesNeedWriteAccess(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	owner, viewer := sessionCookie(app, "owner"), sessionCookie(app, "vic")
 	owner["X-ARK-Project"], viewer["X-ARK-Project"] = projectID, projectID
@@ -84,6 +86,7 @@ func TestBatchRoutesNeedWriteAccess(t *testing.T) {
 }
 
 func TestBatchGoOnlyRoutesListed(t *testing.T) {
+	t.Parallel()
 	ids := map[string]bool{}
 	for _, r := range GoOnlyRoutes {
 		ids[r.ID] = true

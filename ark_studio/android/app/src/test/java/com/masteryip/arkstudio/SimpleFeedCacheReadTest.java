@@ -142,4 +142,29 @@ public class SimpleFeedCacheReadTest {
         assertEquals(1, item.mediaCount());
         assertEquals("/api/media/901/raw", item.coverMedia().url);
     }
+
+    @Test
+    public void assistantNoticeOpKeyValidatedAsReplyNeedsKey() throws Exception {
+        assertTrue(SimpleFeedCache.isValidNeedsKey("op:1234"));
+        assertTrue(SimpleFeedCache.isReplyNeedsKey("op:1234"));
+        assertTrue(SimpleFeedCache.isValidNeedsKey("rgm:56"));
+        assertTrue(SimpleFeedCache.isReplyNeedsKey("rgm:56"));
+        assertFalse(SimpleFeedCache.isValidNeedsKey("op:"));
+        assertFalse(SimpleFeedCache.isValidNeedsKey("op:abc"));
+
+        JSONObject proj = new JSONObject().put("id", "prj_ark").put("name", "ARK_Develop");
+        JSONObject raw = new JSONObject()
+                .put("key", "op:987")
+                .put("kind", "owner_notice")
+                .put("uid", "T-0717")
+                .put("title", "Assistant notice")
+                .put("action", "accepted")
+                .put("review_kind", "approval")
+                .put("by_assistant", true)
+                .put("new", true);
+        SimpleFeedModel.FeedItem item = SimpleFeedModel.fromBoardItem(proj, raw, "reply");
+        List<String> keys = SimpleFeedCache.collectSeenKeys(item);
+        assertEquals(1, keys.size());
+        assertEquals("op:987", keys.get(0));
+    }
 }

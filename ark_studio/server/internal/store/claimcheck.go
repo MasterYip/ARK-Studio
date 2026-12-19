@@ -146,6 +146,14 @@ func (s *Store) collectUnitClaims(ctx context.Context, uid, body, reviewNote str
 		items = append(items, it)
 	}
 
+	// 0. Structured ```ark-metrics and ```ark-preflight JSON blocks (extracted before code stripping)
+	verifyArkMetrics(uid, body, opts, statFn, add)
+	verifyArkPreflight(uid, body, add)
+	if strings.TrimSpace(reviewNote) != "" {
+		verifyArkMetrics(uid, reviewNote, opts, statFn, add)
+		verifyArkPreflight(uid, reviewNote, add)
+	}
+
 	combined := stripClaimCode(body) + "\n" + stripClaimCode(reviewNote)
 
 	// 1. [[UID]] and [[UID#anchor]] references

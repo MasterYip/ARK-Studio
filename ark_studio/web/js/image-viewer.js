@@ -3,9 +3,11 @@
 // Shared zoom/pan image viewer, used embedded (Editor image tab, inspector
 // preview) and as a floating lightbox (node gallery, sessions, reports).
 //
-//   wheel           zoom centred on the cursor. Lightbox: always. Embedded:
-//                   only while the viewer has focus (click it) or Ctrl/Cmd is
-//                   held, so a plain wheel over an inline image still scrolls.
+//   pinch / Ctrl+wheel  zoom centred on the cursor (trackpad pinch arrives as
+//                   Ctrl/Cmd + wheel). Embedded without focus lets the page
+//                   scroll unless Ctrl/Cmd is held.
+//   two-finger scroll  pan the image (when it overflows the stage); mouse
+//                   wheel does the same
 //   left-drag       pan (grab / grabbing cursor); touch: one-finger pan,
 //                   two-finger pinch (pointer events)
 //   double-click    toggle fit <-> 100% at the cursor
@@ -16,7 +18,7 @@
 // being drawn to a canvas, so SVGs are re-rasterised by the browser and stay
 // sharp at any zoom. Pure maths lives in image-viewer-model.js.
 import { h } from "./dom-core.js";
-import { registerImageLightbox } from "./dom.js";
+import { registerImageLightbox, richText } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { contextMenuOpen, openContextMenu } from "./context-menu.js";
@@ -24,7 +26,7 @@ import { attachImageContextMenu, copyImageLink, openImageInNewTab } from "./imag
 import { nameFromUrl, saveDownload, saveDownloadAs } from "./download-link.js";
 import { fileExtensionInfo } from "./media-ext.js";
 import {
-  clampPan, distance, fitScale, fitView, formatZoom, midpoint, panBy, pinchView, stepScale, wheelFactor, zoomAt,
+  clampPan, distance, fitScale, fitView, formatZoom, mediaDocKind, midpoint, panBy, pinchView, pinchWheelFactor, stepScale, wheelPanDelta, zoomAt,
 } from "./image-viewer-model.js";
 
 const PAN_STEP = 48;
@@ -127,15 +129,78 @@ export function createImageViewer({
   });
   img.addEventListener("error", () => onError?.());
 
-  // Wheel ------------------------------------------------------------------
+  // Wheel / trackpad -------------------------------------------------------
+  // Ctrl/Cmd + wheel is a trackpad pinch (or Ctrl+wheel): zoom around the
+  // cursor, and follow the horizontal wheel component / moving cursor so one
+  // pinch gesture can also pan. A plain two-finger scroll / wheel pans the
+  // image when it is larger than the stage; an unfocused embedded viewer
+  // still lets the page scroll.
+  let zoomPointer = null;
   root.addEventListener("wheel", (event) => {
     if (!loaded) return;
+    if (safariGesture) { event.preventDefault(); return; } // handled by gesturechange
+    const zoomGesture = event.ctrlKey || event.metaKey;
     const focused = root.contains(document.activeElement);
-    if (!lightbox && !focused && !event.ctrlKey && !event.metaKey) return; // let the page scroll
+    if (!lightbox && !focused && !zoomGesture) return; // let the page scroll
     event.preventDefault();
-    const factor = wheelFactor(event.deltaY, event.deltaMode, root.clientHeight);
-    if (factor === 1) return;
-    zoomTo(view.scale * factor, point(event));
+    if (zoomGesture) {
+      const factor = pinchWheelFactor(event.deltaY, event.deltaMode, root.clientHeight);
+      const pan = wheelPanDelta(event.deltaX, 0, event.deltaMode, root.clientHeight);
+      const p = point(event);
+      const nowMs = Date.now();
+      const moved = zoomPointer && nowMs - zoomPointer.t < 250 ? p : null;
+      if (factor === 1 && !pan.x && !moved) return;
+      root.classList.remove("iv-animate");
+      let next = view;
+      if (factor !== 1) next = zoomAt(next, next.scale * factor, p.x, p.y);
+      const dx = -pan.x + (moved ? p.x - moved.x : 0);
+      const dy = moved ? p.y - moved.y : 0;
+      if (dx || dy) next = panBy(next, dx, dy);
+      apply(next);
+      zoomPointer = { x: p.x, y: p.y, t: nowMs };
+      return;
+    }
+    zoomPointer = null;
+    const pan = wheelPanDelta(event.deltaX, event.deltaY, event.deltaMode, root.clientHeight);
+    if (!pan.x && !pan.y) return;
+    const stage = stageSize();
+    const dx = nat.w * view.scale > stage.w + 1 ? -pan.x : 0;
+    const dy = nat.h * view.scale > stage.h + 1 ? -pan.y : 0;
+    if (!dx && !dy) return;
+    root.classList.remove("iv-animate");
+    apply(panBy(view, dx, dy));
+  }, { passive: false });
+
+  // WebKit/macOS trackpad GestureEvents carry scale and the gesture's moving
+  // midpoint, so a single pinch gesture can zoom around the fingers while the
+  // midpoint movement pans (pinchView). Browsers without them use the Ctrl+
+  // wheel branch above.
+  let safariGesture = null;
+  let gestureEndTimer = 0;
+  const endSafariGesture = () => {
+    safariGesture = null;
+    zoomPointer = null;
+    clearTimeout(gestureEndTimer);
+  };
+  root.addEventListener("gesturestart", (event) => {
+    if (!loaded) return;
+    event.preventDefault();
+    clearTimeout(gestureEndTimer);
+    root.classList.remove("iv-animate");
+    safariGesture = { view: { ...view }, mid: point(event) };
+    zoomPointer = null;
+  }, { passive: false });
+  root.addEventListener("gesturechange", (event) => {
+    if (!loaded || !safariGesture) return;
+    event.preventDefault();
+    const scale = Number.isFinite(event.scale) && event.scale > 0 ? event.scale : 1;
+    apply(pinchView(safariGesture.view, 1, scale, safariGesture.mid, point(event)));
+  }, { passive: false });
+  root.addEventListener("gestureend", (event) => {
+    if (!loaded) return;
+    event.preventDefault();
+    clearTimeout(gestureEndTimer);
+    gestureEndTimer = setTimeout(endSafariGesture, 120);
   }, { passive: false });
 
   // Pointer: pan with one pointer, pinch with two ----------------------------
@@ -297,8 +362,11 @@ export function mediaLightboxKind(item = {}) {
  * A lightbox over a list of attachments (a node's media): the zoom/pan
  * image viewer, a video or audio player, or the browser's PDF viewer, with
  * previous/next (buttons, ← / →, PageUp / PageDown) and Esc to close.
- * Other files show their name and an Open button (`onOpen(item)`).
- * @param {object} opts { items, index, title, srcOf(item) -> url, onOpen(item) }
+ * Markdown and plain text attachments render their content directly; other
+ * files show their name and an Open button.  With `onEdit(item)` the Open
+ * buttons close the lightbox and open the attachment in the Editor instead
+ * of the `onOpen(item)` browser-link fallback.
+ * @param {object} opts { items, index, title, srcOf(item) -> url, onOpen(item), onEdit(item) }
  */
 function releaseMedia(root) {
   if (!root?.querySelectorAll) return;
@@ -307,6 +375,23 @@ function releaseMedia(root) {
     try { el.removeAttribute?.("src"); } catch { /* noop */ }
     try { el.load?.(); } catch { /* noop */ }
   }
+}
+
+const DOC_BINARY_MIME_RE = /^(?:image|video|audio)\/|^application\/(?:pdf|zip|gzip|x-gzip|x-tar|rar|7z)$/;
+
+function looksBinaryText(text) {
+  if (!text) return false;
+  if (text.includes("\u0000")) return true;
+  const sample = text.slice(0, 2048);
+  let replacement = 0;
+  for (const ch of sample) if (ch === "\uFFFD") replacement += 1;
+  return replacement > 0 && replacement / sample.length > 0.02;
+}
+
+function resolveDocFetchUrl(src) {
+  const raw = String(src || "").trim();
+  if (!raw) return "";
+  try { return new URL(raw, document.baseURI || location.href).href; } catch { return raw; }
 }
 
 const MEDIA_EXT_RE = /\.[A-Za-z][A-Za-z0-9]{0,9}$/;
@@ -445,12 +530,18 @@ function attachMediaElementContextMenu(el, { src, filename, isVideo = false, onO
   });
 }
 
-export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (item) => item.url, onOpen = null } = {}) {
+export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (item) => item.url, onOpen = null, onEdit = null } = {}) {
   if (!items.length) return null;
   document.querySelector(".iv-overlay")?.__ivClose?.();
   let closed = false;
   let current = Math.max(0, Math.min(items.length - 1, index));
   let viewer = null;
+  let docSeq = 0;
+  let docAbort = null;
+  const cancelDocLoad = () => {
+    docSeq += 1;
+    if (docAbort) { try { docAbort.abort(); } catch { /* noop */ } docAbort = null; }
+  };
   const previousFocus = document.activeElement;
   const titleEl = h("span", { class: "iv-title" });
   const metaEl = h("span", { class: "iv-meta" });
@@ -471,10 +562,20 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
     class: "btn sm ghost iv-save-as", type: "button", title: t("download.save_as"),
     onclick: () => { const { src, filename } = currentMedia(); if (src) saveDownloadAs(src, { filename }); },
   }, icon("save", "sm"), t("download.save_as"));
-  const openBtn = onOpen ? h("button", { class: "btn sm ghost iv-open", type: "button", onclick: () => onOpen(items[current]) }, icon("external", "sm"), t("action.open")) : null;
+  const openTitle = onEdit ? t("editor.open_in_editor") : t("action.open");
+  const openIcon = onEdit ? "edit" : "external";
+  const openCurrent = (item) => {
+    if (onEdit) { close(); onEdit(item); return; }
+    onOpen?.(item);
+  };
+  const openBtn = (onEdit || onOpen) ? h("button", {
+    class: "btn sm ghost iv-open", type: "button", title: openTitle, "aria-label": openTitle,
+    onclick: () => openCurrent(items[current]),
+  }, icon(openIcon, "sm"), t("action.open")) : null;
   const close = () => {
     if (closed) return;
     closed = true;
+    cancelDocLoad();
     viewer?.destroy();
     releaseMedia(stage);
     overlay.remove();
@@ -482,18 +583,20 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
     previousFocus?.focus?.({ preventScroll: true });
   };
   function show(i) {
+    cancelDocLoad();
     current = i;
     viewer?.destroy();
     viewer = null;
     releaseMedia(stage);
     stage.replaceChildren();
     const item = items[current];
-    const label = item.caption || item.title || String(item.url || "").split(/[\/]/).pop() || t("viewer.image");
+    const src = srcOf(item);
+    const filename = mediaFilename(item, src);
+    const fallbackLabel = filename && filename !== "download" ? filename : "";
+    const label = item.caption || item.title || fallbackLabel || t("viewer.image");
     titleEl.textContent = title ? `${title} · ${label}` : label;
     titleEl.title = titleEl.textContent;
     metaEl.textContent = items.length > 1 ? `${current + 1} / ${items.length}` : "";
-    const src = srcOf(item);
-    const filename = mediaFilename(item, src);
     dlBtn.hidden = !src;
     saveAsBtn.hidden = !src;
     const kind = mediaLightboxKind(item);
@@ -508,9 +611,42 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
           h("div", { class: "iv-file-actions" },
             src ? h("button", { class: "btn primary sm", type: "button", onclick: () => saveDownload(src, { filename }) }, icon("download", "sm"), t("action.download")) : null,
             src ? h("button", { class: "btn sm ghost", type: "button", onclick: () => saveDownloadAs(src, { filename }) }, icon("save", "sm"), t("download.save_as")) : null,
-            openBtn ? h("button", { class: "btn sm ghost", type: "button", onclick: () => onOpen(item) }, icon("external", "sm"), t("action.open")) : null)),
+            (onEdit || onOpen) ? h("button", { class: "btn sm ghost iv-file-open", type: "button", title: openTitle, "aria-label": openTitle, onclick: () => openCurrent(item) }, icon(openIcon, "sm"), t("action.open")) : null)),
       );
     };
+    const renderDocPreview = (docKind) => {
+      stage.dataset.kind = "doc";
+      stage.replaceChildren(h("div", { class: "iv-doc-loading", role: "status" }, h("span", { class: "spinner" }), t("action.loading")));
+      if (!src || typeof fetch !== "function") { renderFileCard(); return; }
+      const token = docSeq;
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      docAbort = controller;
+      const url = resolveDocFetchUrl(src);
+      fetch(url, { credentials: "same-origin", signal: controller?.signal })
+        .then(async (res) => {
+          if (closed || token !== docSeq) return;
+          if (!res || !res.ok) throw new Error("doc load failed");
+          const ctype = String(res.headers?.get?.("content-type") || "").toLowerCase();
+          if (DOC_BINARY_MIME_RE.test(ctype)) throw new Error("binary doc");
+          const text = await res.text();
+          if (closed || token !== docSeq) return;
+          docAbort = null;
+          if (!text || !text.trim() || looksBinaryText(text)) { renderFileCard(); return; }
+          try {
+            const body = docKind === "markdown"
+              ? h("div", { class: "iv-doc-preview iv-doc-markdown" }, richText(text, item.projectId ? { project: item.projectId } : {}))
+              : h("div", { class: "iv-doc-preview iv-doc-text" }, h("pre", { class: "iv-doc-pre" }, text));
+            stage.replaceChildren(body);
+          } catch {
+            renderFileCard();
+          }
+        })
+        .catch(() => {
+          if (closed || token !== docSeq) return;
+          renderFileCard();
+        });
+    };
+    const docKind = kind === "file" ? mediaDocKind(item, filename) : "";
     if (kind === "image") {
       viewer = createImageViewer({
         src,
@@ -552,6 +688,8 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
       stage.appendChild(audio);
     } else if (kind === "pdf") {
       stage.appendChild(h("iframe", { class: "iv-pdf", src, title: label }));
+    } else if (docKind) {
+      renderDocPreview(docKind);
     } else {
       renderFileCard();
     }

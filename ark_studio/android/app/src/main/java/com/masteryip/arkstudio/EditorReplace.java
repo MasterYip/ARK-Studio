@@ -79,10 +79,7 @@ final class EditorReplace {
                                         }
                                         preview(editor, request, result, onWritten, dialog);
                                     },
-                                    e -> {
-                                        dialog.getButton(-1).setEnabled(true);
-                                        editor.toastError(e);
-                                    });
+                                    Async.enableOnFail(dialog.getButton(-1), editor));
                         });
     }
 
@@ -196,10 +193,7 @@ final class EditorReplace {
                                                 .setPositiveButton(android.R.string.ok, null)
                                                 .show();
                                     },
-                                    err -> {
-                                        dialog.getButton(-1).setEnabled(true);
-                                        e.toastError(err);
-                                    });
+                                    Async.enableOnFail(dialog.getButton(-1), e));
                         });
     }
 }

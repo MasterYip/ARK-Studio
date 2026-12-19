@@ -157,6 +157,8 @@
   gap: 5px;
   line-height: 1.35;
 }
+.needs-claim-compact { margin: 5px 0 2px; }
+.needs-claim-compact .sf-claim-popover { margin-top: 5px; }
 .sf-claim-popover.is-compact { padding: 5px 7px; }
 .sf-claim-popover-more { font-size: var(--fs-2xs); padding-top: 2px; }
 

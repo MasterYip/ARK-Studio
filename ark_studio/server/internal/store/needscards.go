@@ -81,6 +81,32 @@ type NeedsCard struct {
 	Comments   int64
 	Members    []NeedsCardMember
 	Media      []*pyjson.Object
+	// RoadmapProposal is the meta.roadmap_proposal of a scheduled roadmap
+	// suggestion review unit (T-0818), so Home/Needs cards can open Map > Roadmap.
+	RoadmapProposal *pyjson.Object
+}
+
+// roadmapProposalMetaJSON reads meta_json of a unit row and returns its
+// roadmap_proposal object (nil when absent).
+func roadmapProposalMetaJSON(raw any) *pyjson.Object {
+	text, ok := raw.(string)
+	if !ok || text == "" {
+		return nil
+	}
+	meta, ok := pyjson.LoadsObject(text)
+	if !ok {
+		return nil
+	}
+	p, _ := meta.Value("roadmap_proposal").(*pyjson.Object)
+	return p
+}
+
+// attachRoadmapProposal adds meta.roadmap_proposal to a needs item when present.
+func attachRoadmapProposal(item *pyjson.Object, rawMeta any) *pyjson.Object {
+	if rp := roadmapProposalMetaJSON(rawMeta); rp != nil {
+		item.Set("roadmap_proposal", rp)
+	}
+	return item
 }
 
 // NeedsCards lists the Needs you cards of the database, groups first.
@@ -105,7 +131,7 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 				Items: []NeedsMark{{Key: "rg:" + ref, Since: markTime(g.Get("opened_at")), By: g.Str("created_by")}}})
 		}
 	}
-	rows, err := sqlitedb.Query(ctx, q, "SELECT id, uid, type, status, title, body, assignee, created_at, updated_at FROM units WHERE "+
+	rows, err := sqlitedb.Query(ctx, q, "SELECT id, uid, type, status, title, body, assignee, created_at, updated_at, meta_json FROM units WHERE "+
 		needsYouWhere+needsYouOrder)
 	if err != nil {
 		return cards, err
@@ -392,6 +418,9 @@ func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard,
 		cards[i].Comments = unitComments[uid][0]
 		cards[i].Excerpt = pytext.Excerpt(pytext.NoteLineRe.ReplaceAllString(r.Str("body"), ""), 600)
 		cards[i].Assignee, _ = r.Get("assignee").(string)
+		if rp := roadmapProposalMetaJSON(r.Get("meta_json")); rp != nil {
+			cards[i].RoadmapProposal = rp
+		}
 		if cards[i].Kind == "auto_group" && len(cards[i].Items) > 1 {
 			memberUIDs := make([]string, 0, len(cards[i].Items))
 			seenUID := map[string]bool{}

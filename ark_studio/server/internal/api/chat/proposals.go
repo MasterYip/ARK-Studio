@@ -78,6 +78,13 @@ func assistantMeta(result, config *pyjson.Object) (*pyjson.Object, error) {
 	}
 	meta := pyjson.NewObject("harness", harness, "suggestions", sugg, "refresh", pyjson.Truthy(result.Value("refresh")),
 		"reasoning", reasoning)
+	if config != nil {
+		if raw, ok := config.Value(requestedModelKey).(string); ok {
+			if model := strings.TrimSpace(raw); model != "" {
+				meta.Set("model", model)
+			}
+		}
+	}
 	if actions, ok := result.Value("ui_actions").([]any); ok && len(actions) > 0 {
 		meta.Set("ui_actions", actions)
 	}

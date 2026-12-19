@@ -22,10 +22,10 @@ const testTunnelHost = "able-baker-charlie-delta.trycloudflare.com"
 // state is set directly, cloudflared is not run.
 func tunnelTestApp(t *testing.T) *App {
 	t.Helper()
+	isolateTestEnv(t)
 	root := t.TempDir()
-	t.Setenv("ARK_PRIVATE_DIR", filepath.Join(root, "private"))
 	app, err := NewApp(Config{Root: filepath.Join(root, "projects"), NoDemo: true,
-		SessionsRoot: filepath.Join(root, "sessions")}, nil)
+		SessionsRoot: filepath.Join(root, "sessions"), PrivateDir: filepath.Join(root, "private")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +137,7 @@ func claimConfirmed(t *testing.T, app *App, code string) string {
 // reaches a local server through the tunnel without a device token, whatever
 // the request claims about itself.
 func TestTunnelRefusesUnpairedRequests(t *testing.T) {
+	t.Parallel()
 	app := tunnelTestApp(t)
 	if r := viaCF(t, app, "GET", "/api/health", nil, nil); r.code != 200 {
 		t.Fatalf("health: %d %s", r.code, r.raw)
@@ -173,6 +174,7 @@ func TestTunnelRefusesUnpairedRequests(t *testing.T) {
 // The tunnel listener answers only the tunnel's hostname, and the app port
 // never answers it (nor trusts Cloudflare-forwarded requests).
 func TestTunnelHostBinding(t *testing.T) {
+	t.Parallel()
 	app := tunnelTestApp(t)
 	for _, host := range []string{"127.0.0.1:8765", "localhost", "evil-host.trycloudflare.com", "example.com"} {
 		req := httptest.NewRequest("GET", "/api/health", nil)
@@ -204,6 +206,7 @@ func TestTunnelHostBinding(t *testing.T) {
 // 6-digit code, then works with its device token only and inside the paired
 // phone's scope; revoking it on the computer cuts it off.
 func TestTunnelPairingWithConfirmation(t *testing.T) {
+	t.Parallel()
 	app := tunnelTestApp(t)
 	code, pairID := newTunnelPairing(t, app)
 	token := claimConfirmed(t, app, code)
@@ -244,6 +247,7 @@ func TestTunnelPairingWithConfirmation(t *testing.T) {
 // A photographed QR: two phones claim one code; the computer confirms the one
 // whose code matches, the other is declined.
 func TestTunnelSecondClaimantDeclined(t *testing.T) {
+	t.Parallel()
 	app := tunnelTestApp(t)
 	code, _ := newTunnelPairing(t, app)
 	thief := viaCF(t, app, "POST", "/api/mobile/pair/claim", map[string]any{"code": code}, map[string]string{"Cf-Connecting-Ip": "198.51.100.66"})
@@ -285,6 +289,7 @@ func TestTunnelSecondClaimantDeclined(t *testing.T) {
 
 // With confirmation off (Settings) a tunnel claim gets its token at once.
 func TestTunnelConfirmationSetting(t *testing.T) {
+	t.Parallel()
 	app := tunnelTestApp(t)
 	if r := gpuCall(t, app, "POST", "/api/mobile/tunnel", map[string]any{"require_confirm": false}, nil); r.code != 200 || r.body["require_confirm"] != false {
 		t.Fatalf("setting: %d %s", r.code, r.raw)
@@ -301,6 +306,7 @@ func TestTunnelConfirmationSetting(t *testing.T) {
 
 // Claims and identity requests are rate-limited per phone address.
 func TestTunnelClaimRateLimit(t *testing.T) {
+	t.Parallel()
 	app := tunnelTestApp(t)
 	limited := false
 	for i := 0; i < tunnelPerClient+2; i++ {
@@ -326,6 +332,7 @@ func TestTunnelClaimRateLimit(t *testing.T) {
 // The identity signature binds the server key to the host and the phone's
 // nonce; the key survives a restart (so phones keep trusting the server).
 func TestServerIdentity(t *testing.T) {
+	t.Parallel()
 	app := tunnelTestApp(t)
 	nonce := "n0nce-0123456789abcdef"
 	r := viaCF(t, app, "GET", "/api/mobile/identity?nonce="+nonce, nil, nil)
@@ -357,6 +364,7 @@ func TestServerIdentity(t *testing.T) {
 // at the new address (it re-links without pairing again), and the old name
 // is refused.
 func TestTunnelNewAddressKeepsToken(t *testing.T) {
+	t.Parallel()
 	app := tunnelTestApp(t)
 	code, _ := newTunnelPairing(t, app)
 	token := claimConfirmed(t, app, code)
@@ -382,6 +390,7 @@ func TestTunnelNewAddressKeepsToken(t *testing.T) {
 // Only the computer manages the tunnel; a server with a public address or a
 // non-loopback bind has none.
 func TestTunnelSettingsAccess(t *testing.T) {
+	t.Parallel()
 	app := tunnelTestApp(t)
 	if r := gpuCall(t, app, "GET", "/api/mobile/tunnel", nil, map[string]string{"Cf-Connecting-Ip": "203.0.113.1"}); r.code == 200 && (r.body["available"] != false || r.body["url"] != nil) {
 		t.Fatalf("Cloudflare-forwarded request read the tunnel: %s", r.raw)
@@ -401,6 +410,7 @@ func TestTunnelSettingsAccess(t *testing.T) {
 
 // Requests through the tunnel are https (Secure cookies) and never local.
 func TestTunnelRequestIsRemoteHTTPS(t *testing.T) {
+	t.Parallel()
 	app := tunnelTestApp(t)
 	app.cfTunnel.mu.Lock()
 	app.cfTunnel.settings.RequireConfirm = new(bool) // off: direct claim
@@ -422,6 +432,7 @@ func TestTunnelRequestIsRemoteHTTPS(t *testing.T) {
 
 // A phone that cancels drops its request from the computer's list.
 func TestTunnelClaimCancel(t *testing.T) {
+	t.Parallel()
 	app := tunnelTestApp(t)
 	code, _ := newTunnelPairing(t, app)
 	claim := viaCF(t, app, "POST", "/api/mobile/pair/claim", map[string]any{"code": code}, nil)

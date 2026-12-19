@@ -139,7 +139,7 @@ package, `api/<domain>` handler, registration in `server/router.go`,
 
 <!-- ROUTE-SUMMARY:BEGIN -->
 
-Ported: **253 of 253** endpoint records (393 of 393 method+route pairs). Full list: [routes.md](routes.md).
+Ported: **255 of 256** endpoint records (394 of 396 method+route pairs). Full list: [routes.md](routes.md).
 
 Dispatcher branches (route probe, `probe.json`): **246 of 246** probe requests answered without `NOT_PORTED` (0 NOT_PORTED).
 
@@ -147,8 +147,8 @@ Dispatcher branches (route probe, `probe.json`): **246 of 246** probe requests a
 |---|---:|---:|---:|
 | `/api/activity` | 1 | 1 | 2/2 |
 | `/api/agent-sessions` | 26 | 26 | 37/37 |
-| `/api/agent/token` | 1 | 1 | 2/2 |
-| `/api/agent/v1` | 34 | 34 | 53/53 |
+| `/api/agent/token` | 1 | 0 | 0/2 |
+| `/api/agent/v1` | 35 | 35 | 54/54 |
 | `/api/assistant` | 7 | 7 | 10/10 |
 | `/api/auth` | 3 | 3 | 5/5 |
 | `/api/blackbox` | 3 | 3 | 4/4 |
@@ -157,7 +157,7 @@ Dispatcher branches (route probe, `probe.json`): **246 of 246** probe requests a
 | `/api/chat` | 5 | 5 | 7/7 |
 | `/api/events` | 1 | 1 | 2/2 |
 | `/api/export` | 1 | 1 | 2/2 |
-| `/api/gpu` | 11 | 11 | 18/18 |
+| `/api/gpu` | 12 | 12 | 19/19 |
 | `/api/graph` | 3 | 3 | 6/6 |
 | `/api/health` | 1 | 1 | 2/2 |
 | `/api/import` | 3 | 3 | 5/5 |
@@ -180,7 +180,7 @@ Dispatcher branches (route probe, `probe.json`): **246 of 246** probe requests a
 | `/api/session-contexts` | 5 | 5 | 7/7 |
 | `/api/settings` | 1 | 1 | 2/2 |
 | `/api/skills` | 5 | 5 | 10/10 |
-| `/api/task-agent/v1` | 13 | 13 | 24/24 |
+| `/api/task-agent/v1` | 14 | 14 | 25/25 |
 | `/api/timeline` | 1 | 1 | 2/2 |
 | `/api/topics` | 1 | 1 | 2/2 |
 | `/api/unit-details` | 1 | 1 | 2/2 |

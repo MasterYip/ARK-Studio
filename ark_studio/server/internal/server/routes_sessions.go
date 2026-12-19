@@ -878,7 +878,7 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 			return true, err
 		}
 		wantNow := pyjson.Truthy(body.Value("now"))
-		res, err := m.SteerWithOptions(h, g[1], bodyText(body, "text", "message"), body.Value("context"), sessions.SteerOptions{Queue: !wantNow && (pyjson.Truthy(body.Value("queue")) || strings.EqualFold(pytext.Strip(strOrEmpty(body.Value("mode"))), "queue") || (body.Has("immediate") && !pyjson.Truthy(body.Value("immediate"))))})
+		res, err := m.SteerWithOptions(h, g[1], bodyText(body, "text", "message"), body.Value("context"), sessions.SteerOptions{User: true, Now: wantNow, Queue: !wantNow && (pyjson.Truthy(body.Value("queue")) || strings.EqualFold(pytext.Strip(strOrEmpty(body.Value("mode"))), "queue") || (body.Has("immediate") && !pyjson.Truthy(body.Value("immediate"))))})
 		if err != nil || !wantNow {
 			return true, c.okErr(res, err)
 		}

@@ -522,6 +522,7 @@ export function formatTelemetryMarkdown(report, { lang = "en", resolveLabel = nu
     lines.push("---");
     lines.push("请基于以上真实使用轨迹，提出 ARK Studio 界面精简、高频路径缩短、低频入口折叠与默认视图优化建议。");
   } else {
+    /* i18n-ignore-start: bilingual telemetry markdown report (en branch; zh branch above) */
     lines.push("# ARK Studio Usage Trajectory Report (Debug Metadata)");
     lines.push("");
     lines.push(`> Generated: ${isoDate(r.generatedAt || Date.now())} · Strictly interaction metadata & dwell time; zero document, title, or chat content.`);
@@ -586,6 +587,7 @@ export function formatTelemetryMarkdown(report, { lang = "en", resolveLabel = nu
     lines.push("");
     lines.push("---");
     lines.push("Based on this usage trajectory, please suggest UI simplifications, shortcuts for frequent workflows, folding low-frequency surfaces, and default view improvements for ARK Studio.");
+    /* i18n-ignore-end */
   }
 
   return lines.join("\n");

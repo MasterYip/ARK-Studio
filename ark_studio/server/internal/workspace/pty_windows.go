@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"arkstudio/go/internal/platform/cgroup"
 	"arkstudio/go/internal/platform/procx"
 )
 
@@ -37,6 +38,10 @@ type ptyProcess interface {
 
 func startPTY(string, string, []string, int, int) (ptyProcess, error) {
 	return nil, errors.New("no PTY backend")
+}
+
+func startScopedPTY(cgroup.Spec, string, string, []string, int, int) (ptyProcess, cgroup.Scope, error) {
+	return nil, cgroup.Scope{}, errors.New("no PTY backend")
 }
 
 // conPTY is a process attached to a Windows pseudo console (ConPTY,

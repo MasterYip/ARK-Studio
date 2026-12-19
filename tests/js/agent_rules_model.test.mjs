@@ -4,25 +4,72 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   pickText, requiredRules, scopeRules, draftFrom, ruleEnabled, ruleParam, setEnabled, setParam,
+  hasRuleEntry, ruleOrigin, resetRule,
   addCustom, updateCustom, removeCustom, cleanDraft, estimateTokens,
 } from "../../ark_studio/web/js/agent-rules-model.js";
 
 const CATALOG = {
   rules: [
     { id: "progress-body", kind: "required", scope: "ark", title: { en: "Progress", zh: "进展" } },
-    { id: "plan-approval", kind: "preference", scope: "personal", default: true, title: { en: "Plan", zh: "计划" } },
-    { id: "language", kind: "preference", scope: "personal", default: true,
+    { id: "plan-approval", kind: "preference", scope: "both", default: true, title: { en: "Plan", zh: "计划" } },
+    { id: "language", kind: "preference", scope: "both", default: true,
       params: [{ id: "records_language", default: "auto", choices: ["auto", "zh", "en"] }] },
-    { id: "no-kill-by-name", kind: "preference", scope: "project", default: false },
+    { id: "no-kill-by-name", kind: "preference", scope: "both", default: false },
   ],
 };
 
-test("rules split by kind and scope", () => {
+test("rules split by kind and both scopes expose the complete preference set", () => {
   assert.deepEqual(requiredRules(CATALOG).map((r) => r.id), ["progress-body"]);
-  assert.deepEqual(scopeRules(CATALOG, "personal").map((r) => r.id), ["plan-approval", "language"]);
-  assert.deepEqual(scopeRules(CATALOG, "project").map((r) => r.id), ["no-kill-by-name"]);
+  assert.deepEqual(scopeRules(CATALOG, "personal").map((r) => r.id), ["plan-approval", "language", "no-kill-by-name"]);
+  assert.deepEqual(scopeRules(CATALOG, "project").map((r) => r.id), ["plan-approval", "language", "no-kill-by-name"]);
   assert.equal(pickText({ en: "a", zh: "甲" }, "zh"), "甲");
   assert.equal(pickText({ en: "a", zh: "" }, "zh"), "a");
+});
+
+test("personal scope inherits project baseline and overrides cleanly on top", () => {
+  const [plan, lang, noKill] = scopeRules(CATALOG, "personal");
+  const projectBase = {
+    rules: {
+      "no-kill-by-name": { enabled: true },
+      "plan-approval": { enabled: false },
+      language: { params: { records_language: "zh" } },
+    },
+  };
+  let d = draftFrom({ project: projectBase, personal: {} }, "personal");
+  // Without personal overrides, personal sees the project baseline and reports origin="project".
+  assert.equal(ruleEnabled(d, noKill, projectBase), true);
+  assert.equal(ruleEnabled(d, plan, projectBase), false);
+  assert.equal(ruleParam(d, lang, lang.params[0], projectBase), "zh");
+  assert.equal(ruleOrigin(d, noKill, projectBase), "project");
+  assert.equal(ruleOrigin(d, plan, projectBase), "project");
+  assert.equal(ruleOrigin(d, lang, projectBase), "project");
+  assert.equal(hasRuleEntry(projectBase, noKill), true);
+  assert.equal(hasRuleEntry(d, noKill), false);
+
+  // Overriding back to catalog default MUST still be stored because it differs from the project baseline!
+  d = setEnabled(d, noKill, false, projectBase);
+  assert.deepEqual(d.rules["no-kill-by-name"], { enabled: false });
+  assert.equal(ruleEnabled(d, noKill, projectBase), false);
+  assert.equal(ruleOrigin(d, noKill, projectBase), "personal");
+
+  d = setParam(d, lang, lang.params[0], "auto", projectBase);
+  assert.deepEqual(d.rules.language, { params: { records_language: "auto" } });
+  assert.equal(ruleParam(d, lang, lang.params[0], projectBase), "auto");
+  assert.equal(ruleOrigin(d, lang, projectBase), "personal");
+
+  // Matching the project baseline clears the personal override.
+  d = setEnabled(d, noKill, true, projectBase);
+  assert.equal(d.rules["no-kill-by-name"], undefined);
+  assert.equal(ruleOrigin(d, noKill, projectBase), "project");
+
+  // resetRule clears personal overrides completely to restore inheritance.
+  d = resetRule(d, lang);
+  assert.equal(d.rules.language, undefined);
+  assert.equal(ruleParam(d, lang, lang.params[0], projectBase), "zh");
+  assert.equal(ruleOrigin(d, lang, projectBase), "project");
+
+  // When neither project nor personal sets a rule, origin is "default".
+  assert.equal(ruleOrigin(d, plan, {}), "default");
 });
 
 test("a draft stores only what differs from the defaults", () => {

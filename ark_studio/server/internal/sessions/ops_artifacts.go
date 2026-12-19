@@ -161,6 +161,9 @@ func (m *Manager) TranscriptPage(id string, o TranscriptOptions) (*pyjson.Object
 		pyjson.Str(pending), permissionSignature(items)}, "|"))
 	data.Set("counts", objOr(payload.Value("counts")))
 	data.Set("raw_status", or(payload.Value("raw_status"), payload.Value("status")))
+	if tp := payload.Value("throughput"); tp != nil {
+		data.Set("throughput", tp)
+	}
 	return shapeTranscript(data, nil, o), nil
 }
 

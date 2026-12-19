@@ -9,6 +9,7 @@ package server
 import "testing"
 
 func TestProjectGraphDisplaySettings(t *testing.T) {
+	t.Parallel()
 	app, _ := activityApp(t, "Display")
 	r := gpuCall(t, app, "GET", "/api/project/settings", nil, nil)
 	if r.code != 200 {
@@ -41,6 +42,7 @@ func TestProjectGraphDisplaySettings(t *testing.T) {
 }
 
 func TestProfileGraphDisplayAndMindLayout(t *testing.T) {
+	t.Parallel()
 	app, _ := activityApp(t, "Prefs")
 	patch := func(prefs map[string]any) gpuReply {
 		return gpuCall(t, app, "PATCH", "/api/me", map[string]any{"prefs": prefs}, nil)

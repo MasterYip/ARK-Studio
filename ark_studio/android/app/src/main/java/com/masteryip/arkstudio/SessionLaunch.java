@@ -234,7 +234,7 @@ final class SessionLaunch implements View.OnClickListener {
         final int nameRes;
         List<LaunchCatalog.Option> options = Collections.emptyList();
         LaunchCatalog.Option selected = opt("", "");
-        Runnable change = () -> {};
+        Runnable change = Async.NOOP;
 
         PickerRow(LinearLayout container, int nameRes, boolean withTopDivider) {
             this.nameRes = nameRes;

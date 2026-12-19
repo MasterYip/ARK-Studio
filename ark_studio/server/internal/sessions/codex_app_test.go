@@ -295,6 +295,7 @@ func codexAppManager(t *testing.T, root string) (m *Manager, log, gate string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.Relay = false
 	exe, _ := os.Executable()
 	m.Presets = []*pyjson.Object{pyjson.NewObject("id", "codex", "label", "Codex", "available", true,
 		"command", []any{exe, "exec", "--json", "--skip-git-repo-check", "{prompt}"}, "prompt_mode", "arg", "followup", false,

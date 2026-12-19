@@ -23,12 +23,13 @@ import (
 //   - emits `session` immediately (unless ARK_FAKE_DSH_STREAM_FAIL_BOOT=1 or
 //     ARK_FAKE_DSH_STREAM_MISSING_SESSION=1)
 //   - `{"type":"prompt","text":"..."}`:
-//     * "slow …" runs a simulated step/tool; mid-turn `{"type":"steer","text":"..."}`
-//       is incorporated into the next step of the SAME turn without killing the
-//       process; `{"type":"cancel"}` aborts the turn and emits `final` with
-//       `reason: {kind:"aborted", reason:{kind:"user"}}` while staying alive.
-//     * other prompts emit thinking + text + step_end usage + turn_end + final.
+//   - "slow …" runs a simulated step/tool; mid-turn `{"type":"steer","text":"..."}`
+//     is incorporated into the next step of the SAME turn without killing the
+//     process; `{"type":"cancel"}` aborts the turn and emits `final` with
+//     `reason: {kind:"aborted", reason:{kind:"user"}}` while staying alive.
+//   - other prompts emit thinking + text + step_end usage + turn_end + final.
 //   - stdin EOF waits for any active turn and exits 0 cleanly.
+//
 // When invoked WITHOUT `--patch` (one-shot fallback), it reads stdin to EOF and
 // emits one complete NDJSON turn.
 func fakeDSHStream() {

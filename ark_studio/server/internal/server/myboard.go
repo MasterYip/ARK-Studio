@@ -230,6 +230,9 @@ func boardCards(ip *boardProject, cards []store.NeedsCard, seen store.NeedsSeen,
 			}
 			item.Set("media", mediaList)
 		}
+		if card.RoadmapProposal != nil {
+			item.Set("roadmap_proposal", card.RoadmapProposal)
+		}
 		store.SetWriter(item, writer) // labelled after the workers (labelBoard)
 		kind := "review"
 		if card.Kind == "decision" {
@@ -362,17 +365,8 @@ func (c *reqCtx) boardSessions(byID map[string]*boardProject, user string, auth 
 			for _, k := range []string{"platform", "model", "effort", "access_mode", "task_ref"} {
 				item.Set(k, pyjson.Str(c.app.Sessions.MetaValue(s, k)))
 			}
-			if ip.p.path != "" {
-				if e, ok := c.app.needsFor(c.ctx, ip.p.path); ok {
-					if ref := pyjson.Str(item.Value("task_ref")); ref != "" {
-						item.Set("lines", boardStrings(e.lines[ref]))
-					}
-					if len(decisionUIDs) > 0 {
-						item.Set("decisions", boardDecisions(e.cards, decisionUIDs))
-					}
-				}
-			}
 		}
+		c.enrichBoardSessionItem(item, ip, user, a.Owner, decisionUIDs)
 		ip.add("session", item, true, at)
 	}
 	return nil
@@ -490,7 +484,7 @@ func (c *reqCtx) getMeBoard() error {
 	only := strings.TrimSpace(c.query.First("project", ""))
 	pw := parsePulseWindow(c.query.First("pulse_window", "")).Label
 	now := clock.Now().UTC()
-	key := strings.ToLower(user) + "\x00" + only + "\x00" + pw
+	key := c.app.Root + "\x00" + strings.ToLower(user) + "\x00" + only + "\x00" + pw
 	var flight *boardFlight
 	if c.query.First("fresh", "") == "" {
 		if body := boardCached(key, now); body != nil {
@@ -586,7 +580,7 @@ func (c *reqCtx) buildMeBoard(user string, auth bool, only string, now time.Time
 						boardCards(ip, e.cards, mine, user, auth)
 					}
 					replies := store.RepliesTo(e.replies, user, mine)
-					for i, entry := range replyEntries(replies, mine, c.displayNameOf) {
+					for i, entry := range replyEntries(replies, mine, c.displayNameOf, e.assignees) {
 						item := entry.(*pyjson.Object)
 						item.Set("lines", boardStrings(e.lines[replies[i].UID]))
 						ip.add("reply", item, item.Value("new") == true, store.ParseTime(replies[i].Since))

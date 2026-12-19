@@ -70,7 +70,7 @@ type Service struct {
 	mu            sync.Mutex
 	configWriteMu sync.Mutex
 	queue         *Queue
-	startError any
+	startError    any
 	// Replay disables the worker loop: ticks run only on request (see
 	// server: X-Replay-GpuTick under ARK_REPLAY_CLOCK=1).
 	Replay bool

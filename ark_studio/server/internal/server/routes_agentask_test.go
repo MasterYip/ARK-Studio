@@ -11,6 +11,7 @@ import (
 )
 
 func TestAgentAsk(t *testing.T) {
+	t.Parallel()
 	app, _ := chatScopeApp(t)
 	task := trashCreate(t, app, "Release work")
 	auth := map[string]string{"Authorization": "Bearer " + app.AgentToken(), "X-Agent-Name": "asker"}

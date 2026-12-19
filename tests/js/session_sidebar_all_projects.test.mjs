@@ -201,8 +201,8 @@ test("review regressions: switchProject helper, cross-project context guard, sta
 
   // P2: Do not cache failed loadPresets in projectPresetsCache; pass targetPid to openSessionLaunch; clean unused import
   assert.doesNotMatch(sidebarSrc, /catch\s*\{\s*projectPresetsCache\.set\(/);
-  assert.match(sidebarSrc, /ctx\.openSessionLaunch\?\.\(targetPid \? \{ project: targetPid \} : \{\}\)/);
-  assert.match(sidebarSrc, /ctx\.openSessionLaunch\?\.\(\{\s*\.\.\.\(targetPid \? \{ project: targetPid \} : \{\}\),/);
+  const launchCalls = sidebarSrc.match(/ctx\.openSessionLaunch\?\.\(\{\s*\.\.\.\(targetPid \? \{ project: targetPid \} : \{\}\),/g) || [];
+  assert.ok(launchCalls.length >= 2, `expected both no-provider and launcher openSessionLaunch calls to forward targetPid, got ${launchCalls.length}`);
   assert.doesNotMatch(handoffSrc, /import\s*\{\s*api\s*\}\s*from\s*"\.\/api\.js";/);
 
   // T-0348: Scope switch and session switcher live in a single aligned row (.ssb-scope-bar)

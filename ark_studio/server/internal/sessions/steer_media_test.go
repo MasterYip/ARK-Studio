@@ -39,6 +39,7 @@ func lastUserTurn(t *testing.T, m *Manager, s *Session) *pyjson.Object {
 }
 
 func TestClaudeStreamQueuedSteerKeepsImage(t *testing.T) {
+	t.Parallel()
 	m := streamManager(t)
 	s, err := m.Start(nil, pyjson.NewObject("platform", "claude", "prompt", "hello"), "http://127.0.0.1:1", "eve")
 	if err != nil {

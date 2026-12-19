@@ -73,9 +73,9 @@ export function renderOverview(host, ctx) {
   resetPanelOrder(needsProjectKey(ctx));
   const simple = isSimpleMode(S.session?.user);
   const flow = simple ? currentOnboardingFlow(ctx) : null;
+  const launchPendingTour = () => { try { saveOnboardingRecord(localStorage, S.session?.user || "local", { tourPending: false }); } catch { /* ignore */ } setTimeout(() => { ctx.guidance?.start?.({ restart: true }); }, 160); };
   const onUnlock = ({ startTour = true } = {}) => {
-    setOnboardingLockAttr(false); ctx.renderTopbar?.(); renderOverview(host, ctx);
-    if (startTour) { try { saveOnboardingRecord(localStorage, S.session?.user || "local", { tourPending: false }); } catch { /* ignore */ } setTimeout(() => { ctx.guidance?.start?.({ restart: true }); }, 160); }
+    setOnboardingLockAttr(false); if (startTour) launchPendingTour(); ctx.renderTopbar?.(); renderOverview(host, ctx);
   };
   if (flow?.locked && host.firstElementChild?.__refreshWalkthrough?.({ onUnlock, relocalize: true })) { setOnboardingLockAttr(true); setDemoPreviewAttr(false); return; }
   cleanupPluginSlots(host); clear(host);

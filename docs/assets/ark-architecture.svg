@@ -1,0 +1,209 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) 2026 Raymon Yip (MasterYip). SPDX-License-Identifier: AGPL-3.0-only -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 812" width="1200" height="812" role="img" aria-labelledby="t d">
+<title id="t">ARK Studio system architecture</title>
+<desc id="d">Six layers, top to bottom: clients (web app, desktop Tauri shell, Android app, phone web, agent CLIs and scripts); interface (HTTP JSON API, live updates over SSE and a WebSocket terminal, Agent API, Inbox API, MCP, auth and tokens); core services in the Go ark-server (store, sessions, agentrules, skillkit, autoapprove, gpu, assistant, chat and more); harness adapters for Claude Code, Codex, Gemini CLI, Antigravity, Cursor Agent, OpenCode and DSH with session relay, worktrees and cgroup scopes; storage (project SQLite, org database, project folders and media, session logs, task spaces); and infrastructure (the server host, GPU hosts over SSH, remote workers, HTTPS, WSS and tunnels). Agents started by the harness layer call back into the Agent API.</desc>
+<defs>
+<linearGradient id="hdr" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0f172a"/><stop offset="0.6" stop-color="#172554"/><stop offset="1" stop-color="#0f172a"/></linearGradient>
+<marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#8a93a0"/></marker>
+<marker id="at" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#0d9488"/></marker>
+</defs>
+<g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+<rect x="0.75" y="0.75" width="1198.5" height="810.5" rx="16" fill="#f5f6f8" stroke="#e1e5eb" stroke-width="1.5"/>
+<rect x="16" y="16" width="1168" height="72" rx="12" fill="url(#hdr)" stroke="#475569" stroke-width="1"/>
+<g transform="translate(34 27) scale(0.52) translate(-5 -8)"><path d="M50 8 L95 86 H58 L50 62 Z" fill="#60a5fa"/><path d="M50 8 L5 86 H42 L50 62 Z" fill="#3b82f6"/></g>
+<text x="94" y="48" font-size="22" font-weight="700" fill="#f8fafc">ARK Studio · System architecture</text>
+<text x="94" y="73" font-size="14.5" font-weight="400" fill="#cbd5e1">One Go binary, ark-server, between the clients, the agent CLIs and your machines</text>
+<rect x="1020.44" y="38" width="147.56" height="28" rx="14.0" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+<circle cx="1038.44" cy="52.0" r="4" fill="#34d399"/>
+<text x="1048.44" y="56.68" font-size="13" font-weight="600" fill="#f1f5f9">pure-Go SQLite</text>
+<rect x="893.0400000000001" y="38" width="117.39999999999999" height="28" rx="14.0" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+<circle cx="911.0400000000001" cy="52.0" r="4" fill="#94a3b8"/>
+<text x="921.0400000000001" y="56.68" font-size="13" font-weight="600" fill="#f1f5f9">one binary</text>
+<rect x="16" y="104" width="132" height="78" rx="10" fill="#f3edff" stroke="#ddd6fe" stroke-width="1.25"/>
+<rect x="16" y="114" width="4" height="58" rx="2" fill="#7c3aed"/>
+<text x="32" y="139.0" font-size="16" font-weight="700" fill="#7c3aed">Clients</text>
+<text x="32" y="159.0" font-size="12.5" font-weight="400" fill="#5b6474">who uses ARK</text>
+<rect x="156" y="104" width="988" height="78" rx="10" fill="#ffffff" stroke="#ddd6fe" stroke-width="1.25"/>
+<rect x="16" y="208" width="132" height="78" rx="10" fill="#eaf1ff" stroke="#bfdbfe" stroke-width="1.25"/>
+<rect x="16" y="218" width="4" height="58" rx="2" fill="#2563eb"/>
+<text x="32" y="243.0" font-size="16" font-weight="700" fill="#2563eb">Interface</text>
+<text x="32" y="263.0" font-size="12.5" font-weight="400" fill="#5b6474">how they reach it</text>
+<rect x="156" y="208" width="988" height="78" rx="10" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.25"/>
+<rect x="16" y="312" width="132" height="132" rx="10" fill="#f5f7fa" stroke="#bfdbfe" stroke-width="1.25"/>
+<rect x="16" y="322" width="4" height="112" rx="2" fill="#2563eb"/>
+<text x="32" y="374.0" font-size="16" font-weight="700" fill="#2563eb">Core services</text>
+<text x="32" y="394.0" font-size="12.5" font-weight="400" fill="#5b6474">ark-server (Go)</text>
+<rect x="156" y="312" width="988" height="132" rx="10" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.25"/>
+<rect x="16" y="470" width="132" height="120" rx="10" fill="#e6f6f4" stroke="#a7e3dc" stroke-width="1.25"/>
+<rect x="16" y="480" width="4" height="100" rx="2" fill="#0d9488"/>
+<text x="32" y="526.0" font-size="16" font-weight="700" fill="#0d9488">Harness</text>
+<text x="32" y="546.0" font-size="12.5" font-weight="400" fill="#5b6474">agent adapters</text>
+<rect x="156" y="470" width="988" height="120" rx="10" fill="#ffffff" stroke="#a7e3dc" stroke-width="1.25"/>
+<rect x="16" y="616" width="132" height="78" rx="10" fill="#e7f6ef" stroke="#a7e2c9" stroke-width="1.25"/>
+<rect x="16" y="626" width="4" height="58" rx="2" fill="#059669"/>
+<text x="32" y="651.0" font-size="16" font-weight="700" fill="#059669">Storage</text>
+<text x="32" y="671.0" font-size="12.5" font-weight="400" fill="#5b6474">where data lives</text>
+<rect x="156" y="616" width="988" height="78" rx="10" fill="#ffffff" stroke="#a7e2c9" stroke-width="1.25"/>
+<rect x="16" y="720" width="132" height="76" rx="10" fill="#fff6e5" stroke="#fcd9a0" stroke-width="1.25"/>
+<rect x="16" y="730" width="4" height="56" rx="2" fill="#d97706"/>
+<text x="32" y="754.0" font-size="16" font-weight="700" fill="#d97706">Infrastructure</text>
+<text x="32" y="774.0" font-size="12.5" font-weight="400" fill="#5b6474">where it runs</text>
+<rect x="156" y="720" width="988" height="76" rx="10" fill="#ffffff" stroke="#fcd9a0" stroke-width="1.25"/>
+<rect x="168" y="114" width="267.9445827292869" height="58" rx="8" fill="#f3edff" stroke="#ddd6fe" stroke-width="1"/>
+<text x="301.9722913646434" y="140.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Web app</text>
+<text x="301.9722913646434" y="158.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">ES modules · Canvas · sw.js</text>
+<rect x="445.9445827292869" y="114" width="128.63311359719904" height="58" rx="8" fill="#f3edff" stroke="#ddd6fe" stroke-width="1"/>
+<text x="510.26113952788637" y="140.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Desktop</text>
+<text x="510.26113952788637" y="158.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">Tauri shell</text>
+<rect x="584.5776963264859" y="114" width="119.92614677644356" height="58" rx="8" fill="#f3edff" stroke="#ddd6fe" stroke-width="1"/>
+<text x="644.5407697147077" y="140.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Android</text>
+<text x="644.5407697147077" y="158.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">native app</text>
+<rect x="714.5038431029295" y="114" width="154.75401405946553" height="58" rx="8" fill="#f3edff" stroke="#ddd6fe" stroke-width="1"/>
+<text x="791.8808501326623" y="140.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Phone web</text>
+<text x="791.8808501326623" y="158.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">responsive PWA</text>
+<rect x="879.2578571623951" y="114" width="252.74214283760497" height="58" rx="8" fill="#f3edff" stroke="#ddd6fe" stroke-width="1"/>
+<text x="1005.6289285811976" y="140.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Agent CLIs &amp; scripts</text>
+<text x="1005.6289285811976" y="158.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">API tokens · MCP · Inbox</text>
+<rect x="168" y="218" width="162.72410811794686" height="58" rx="8" fill="#eaf1ff" stroke="#bfdbfe" stroke-width="1"/>
+<text x="249.36205405897343" y="244.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">HTTP / JSON API</text>
+<text x="249.36205405897343" y="262.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">server · api</text>
+<rect x="340.72410811794686" y="218" width="198.97051328722242" height="58" rx="8" fill="#eaf1ff" stroke="#bfdbfe" stroke-width="1"/>
+<text x="440.20936476155805" y="244.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Live updates</text>
+<text x="440.20936476155805" y="262.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">SSE (stream) · WebSocket</text>
+<rect x="549.6946214051693" y="218" width="120.16629504914452" height="58" rx="8" fill="#eaf1ff" stroke="#bfdbfe" stroke-width="1"/>
+<text x="609.7777689297416" y="244.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Agent API</text>
+<text x="609.7777689297416" y="262.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">/api/agent/v1</text>
+<rect x="679.8609164543138" y="218" width="120.16629504914452" height="58" rx="8" fill="#eaf1ff" stroke="#bfdbfe" stroke-width="1"/>
+<text x="739.9440639788861" y="244.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Inbox API</text>
+<text x="739.9440639788861" y="262.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">/api/inbox/v1</text>
+<rect x="810.0272115034584" y="218" width="120.16629504914452" height="58" rx="8" fill="#eaf1ff" stroke="#bfdbfe" stroke-width="1"/>
+<text x="870.1103590280306" y="244.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">MCP</text>
+<text x="870.1103590280306" y="262.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">cli/mcpserver</text>
+<rect x="940.1935065526029" y="218" width="191.80649344739714" height="58" rx="8" fill="#eaf1ff" stroke="#bfdbfe" stroke-width="1"/>
+<text x="1036.0967532763016" y="244.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Auth</text>
+<text x="1036.0967532763016" y="262.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">sign-in · CSRF · tokens</text>
+<rect x="168" y="322" width="208.76519072842805" height="58" rx="8" fill="#ffffff" stroke="#e1e5eb" stroke-width="1"/>
+<text x="272.382595364214" y="348.0" font-size="14.5" font-weight="700" fill="#2563eb" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">store</text>
+<text x="272.382595364214" y="366.0" font-size="12.5" font-weight="400" fill="#5b6474" text-anchor="middle">units · links · reviews · roadmap</text>
+<rect x="386.765190728428" y="322" width="180.4960156936639" height="58" rx="8" fill="#ffffff" stroke="#e1e5eb" stroke-width="1"/>
+<text x="477.01319857526" y="348.0" font-size="14.5" font-weight="700" fill="#2563eb" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">sessions</text>
+<text x="477.01319857526" y="366.0" font-size="12.5" font-weight="400" fill="#5b6474" text-anchor="middle">launch · steer · transcripts</text>
+<rect x="577.261206422092" y="322" width="112.64999561022995" height="58" rx="8" fill="#ffffff" stroke="#e1e5eb" stroke-width="1"/>
+<text x="633.586204227207" y="348.0" font-size="14.5" font-weight="700" fill="#2563eb" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">agentrules</text>
+<text x="633.586204227207" y="366.0" font-size="12.5" font-weight="400" fill="#5b6474" text-anchor="middle">rules for agents</text>
+<rect x="699.9112020323219" y="322" width="106.99616060327713" height="58" rx="8" fill="#ffffff" stroke="#e1e5eb" stroke-width="1"/>
+<text x="753.4092823339604" y="348.0" font-size="14.5" font-weight="700" fill="#2563eb" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">skillkit</text>
+<text x="753.4092823339604" y="366.0" font-size="12.5" font-weight="400" fill="#5b6474" text-anchor="middle">skill protocols</text>
+<rect x="816.9073626355989" y="322" width="107.45341717636774" height="58" rx="8" fill="#ffffff" stroke="#e1e5eb" stroke-width="1"/>
+<text x="870.6340712237828" y="348.0" font-size="14.5" font-weight="700" fill="#2563eb" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">autoapprove</text>
+<text x="870.6340712237828" y="366.0" font-size="12.5" font-weight="400" fill="#5b6474" text-anchor="middle">approvals</text>
+<rect x="934.3607798119667" y="322" width="95.68849058937147" height="58" rx="8" fill="#ffffff" stroke="#e1e5eb" stroke-width="1"/>
+<text x="982.2050251066524" y="348.0" font-size="14.5" font-weight="700" fill="#2563eb" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">gpu</text>
+<text x="982.2050251066524" y="366.0" font-size="12.5" font-weight="400" fill="#5b6474" text-anchor="middle">probe · queue</text>
+<rect x="1040.0492704013382" y="322" width="91.95072959866172" height="58" rx="8" fill="#ffffff" stroke="#e1e5eb" stroke-width="1"/>
+<text x="1086.024635200669" y="348.0" font-size="14.5" font-weight="700" fill="#2563eb" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">assistant</text>
+<text x="1086.024635200669" y="366.0" font-size="12.5" font-weight="400" fill="#5b6474" text-anchor="middle">Assistant</text>
+<rect x="168" y="390" width="43.65510392959214" height="42" rx="8" fill="#f5f7fa" stroke="#e1e5eb" stroke-width="1"/>
+<text x="189.82755196479607" y="415.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">org</text>
+<rect x="219.65510392959214" y="390" width="50.84160908969202" height="42" rx="8" fill="#f5f7fa" stroke="#e1e5eb" stroke-width="1"/>
+<text x="245.07590847443817" y="415.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">auth</text>
+<rect x="278.4967130192842" y="390" width="93.96064005029133" height="42" rx="8" fill="#f5f7fa" stroke="#e1e5eb" stroke-width="1"/>
+<text x="325.47703304442985" y="415.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">sessionctx</text>
+<rect x="380.4573530695755" y="390" width="50.84160908969202" height="42" rx="8" fill="#f5f7fa" stroke="#e1e5eb" stroke-width="1"/>
+<text x="405.8781576144215" y="415.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">chat</text>
+<rect x="439.29896215926755" y="390" width="72.40112456999167" height="42" rx="8" fill="#f5f7fa" stroke="#e1e5eb" stroke-width="1"/>
+<text x="475.4995244442634" y="415.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">infohub</text>
+<rect x="519.7000867292592" y="390" width="108.33365037049109" height="42" rx="8" fill="#f5f7fa" stroke="#e1e5eb" stroke-width="1"/>
+<text x="573.8669119145047" y="415.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">autoresearch</text>
+<rect x="636.0337370997503" y="390" width="86.77413489019143" height="42" rx="8" fill="#f5f7fa" stroke="#e1e5eb" stroke-width="1"/>
+<text x="679.420804544846" y="415.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">schedules</text>
+<rect x="730.8078719899418" y="390" width="65.21461940989178" height="42" rx="8" fill="#f5f7fa" stroke="#e1e5eb" stroke-width="1"/>
+<text x="763.4151816948877" y="415.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">search</text>
+<rect x="804.0224913998336" y="390" width="79.58762973009155" height="42" rx="8" fill="#f5f7fa" stroke="#e1e5eb" stroke-width="1"/>
+<text x="843.8163062648794" y="415.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">presence</text>
+<rect x="891.6101211299251" y="390" width="65.21461940989178" height="42" rx="8" fill="#f5f7fa" stroke="#e1e5eb" stroke-width="1"/>
+<text x="924.217430834871" y="415.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">mobile</text>
+<rect x="964.824740539817" y="390" width="86.77413489019143" height="42" rx="8" fill="#f5f7fa" stroke="#e1e5eb" stroke-width="1"/>
+<text x="1008.2118079849126" y="415.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">workspace</text>
+<rect x="1059.5988754300083" y="390" width="72.40112456999167" height="42" rx="8" fill="#f5f7fa" stroke="#e1e5eb" stroke-width="1"/>
+<text x="1095.7994377150042" y="415.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">plugins</text>
+<rect x="168" y="480" width="131.76138064840652" height="56" rx="8" fill="#e6f6f4" stroke="#a7e3dc" stroke-width="1"/>
+<text x="233.88069032420327" y="505.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Claude Code</text>
+<text x="233.88069032420327" y="523.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">stream-json</text>
+<rect x="309.76138064840654" y="480" width="102.74572739140329" height="56" rx="8" fill="#e6f6f4" stroke="#a7e3dc" stroke-width="1"/>
+<text x="361.1342443441082" y="505.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Codex</text>
+<text x="361.1342443441082" y="523.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">app-server</text>
+<rect x="422.50710803980985" y="480" width="122.3421200761704" height="56" rx="8" fill="#e6f6f4" stroke="#a7e3dc" stroke-width="1"/>
+<text x="483.67816807789507" y="505.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Gemini CLI</text>
+<text x="483.67816807789507" y="523.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">stream-json</text>
+<rect x="554.8492281159803" y="480" width="154.9630765177192" height="56" rx="8" fill="#e6f6f4" stroke="#a7e3dc" stroke-width="1"/>
+<text x="632.3307663748399" y="505.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Antigravity</text>
+<text x="632.3307663748399" y="523.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">stream-json · ACP</text>
+<rect x="719.8123046336995" y="480" width="141.18064122064263" height="56" rx="8" fill="#e6f6f4" stroke="#a7e3dc" stroke-width="1"/>
+<text x="790.4026252440208" y="505.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Cursor Agent</text>
+<text x="790.4026252440208" y="523.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">CLI</text>
+<rect x="870.9929458543421" y="480" width="103.50359893169814" height="56" rx="8" fill="#e6f6f4" stroke="#a7e3dc" stroke-width="1"/>
+<text x="922.7447453201912" y="505.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">OpenCode</text>
+<text x="922.7447453201912" y="523.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">CLI</text>
+<rect x="984.4965447860402" y="480" width="147.5034552139598" height="56" rx="8" fill="#e6f6f4" stroke="#a7e3dc" stroke-width="1"/>
+<text x="1058.2482723930202" y="505.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">DSH</text>
+<text x="1058.2482723930202" y="523.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">DeepSeek harness</text>
+<rect x="168" y="546" width="332.0216352465473" height="34" rx="8" fill="#ffffff" stroke="#a7e3dc" stroke-width="1"/>
+<text x="334.0108176232736" y="567.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle">session-relay: sessions outlive restarts</text>
+<rect x="508.0216352465473" y="546" width="125.08562726461169" height="34" rx="8" fill="#ffffff" stroke="#a7e3dc" stroke-width="1"/>
+<text x="570.5644488788531" y="567.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle">Git worktrees</text>
+<rect x="641.107262511159" y="546" width="125.08562726461169" height="34" rx="8" fill="#ffffff" stroke="#a7e3dc" stroke-width="1"/>
+<text x="703.6500761434648" y="567.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle">cgroup scopes</text>
+<rect x="774.1928897757707" y="546" width="201.7285931838471" height="34" rx="8" fill="#ffffff" stroke="#a7e3dc" stroke-width="1"/>
+<text x="875.0571863676943" y="567.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle">Linux account isolation</text>
+<rect x="983.9214829596178" y="546" width="148.07851704038228" height="34" rx="8" fill="#ffffff" stroke="#a7e3dc" stroke-width="1"/>
+<text x="1057.960741479809" y="567.86" font-size="13.5" font-weight="600" fill="#1a2231" text-anchor="middle">permission modes</text>
+<rect x="168" y="626" width="162.559869136468" height="58" rx="8" fill="#e7f6ef" stroke="#a7e2c9" stroke-width="1"/>
+<text x="249.279934568234" y="652.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Project SQLite</text>
+<text x="249.279934568234" y="670.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">ark.sqlite3 via sqlitedb</text>
+<rect x="340.559869136468" y="626" width="203.5311405017055" height="58" rx="8" fill="#e7f6ef" stroke="#a7e2c9" stroke-width="1"/>
+<text x="442.3254393873208" y="652.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Org database</text>
+<text x="442.3254393873208" y="670.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">org.sqlite3 · accounts · tokens</text>
+<rect x="554.0910096381735" y="626" width="180.11898543585548" height="58" rx="8" fill="#e7f6ef" stroke="#a7e2c9" stroke-width="1"/>
+<text x="644.1505023561012" y="652.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Project folders</text>
+<text x="644.1505023561012" y="670.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">project.json · assets/media</text>
+<rect x="744.209995074029" y="626" width="110.77449276439914" height="58" rx="8" fill="#e7f6ef" stroke="#a7e2c9" stroke-width="1"/>
+<text x="799.5972414562286" y="652.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Session logs</text>
+<text x="799.5972414562286" y="670.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">agent-sessions/</text>
+<rect x="864.9844878384282" y="626" width="168.41290790293047" height="58" rx="8" fill="#e7f6ef" stroke="#a7e2c9" stroke-width="1"/>
+<text x="949.1909417898935" y="652.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Task spaces</text>
+<text x="949.1909417898935" y="670.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">notes · scripts · outputs</text>
+<rect x="1043.3973957413587" y="626" width="88.60260425864135" height="58" rx="8" fill="#e7f6ef" stroke="#a7e2c9" stroke-width="1"/>
+<text x="1087.6986978706793" y="652.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Snapshots</text>
+<text x="1087.6986978706793" y="670.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">blackbox</text>
+<rect x="168" y="730" width="294.13291737098535" height="56" rx="8" fill="#fff6e5" stroke="#fcd9a0" stroke-width="1"/>
+<text x="315.06645868549265" y="755.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Server host</text>
+<text x="315.06645868549265" y="773.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">Linux · macOS · Windows · systemd</text>
+<rect x="472.13291737098535" y="730" width="158.1586954360147" height="56" rx="8" fill="#fff6e5" stroke="#fcd9a0" stroke-width="1"/>
+<text x="551.2122650889927" y="755.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">GPU hosts</text>
+<text x="551.2122650889927" y="773.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">SSH · nvidia-smi</text>
+<rect x="640.2916128070001" y="730" width="171.5785025355474" height="56" rx="8" fill="#fff6e5" stroke="#fcd9a0" stroke-width="1"/>
+<text x="726.0808640747738" y="755.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Remote workers</text>
+<text x="726.0808640747738" y="773.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">ark-worker</text>
+<rect x="821.8701153425475" y="730" width="310.12988465745246" height="56" rx="8" fill="#fff6e5" stroke="#fcd9a0" stroke-width="1"/>
+<text x="976.9350576712737" y="755.0" font-size="15" font-weight="700" fill="#1a2231" text-anchor="middle">Access</text>
+<text x="976.9350576712737" y="773.0" font-size="13" font-weight="400" fill="#5b6474" text-anchor="middle">HTTPS · WSS · cftunnel · SSH tunnel</text>
+<path d="M330 185 V205" stroke="#8a93a0" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M900 185 V205" stroke="#8a93a0" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="342" y="199.5" font-size="12.5" font-weight="600" fill="#8a93a0">HTTPS · SSE · WSS</text>
+<path d="M330 289 V309" stroke="#8a93a0" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M900 289 V309" stroke="#8a93a0" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="342" y="303.5" font-size="12.5" font-weight="600" fill="#8a93a0">route · authorize · call the domain</text>
+<path d="M330 447 V467" stroke="#8a93a0" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M900 447 V467" stroke="#8a93a0" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="342" y="461.5" font-size="12.5" font-weight="600" fill="#8a93a0">launch · steer · read transcripts</text>
+<path d="M330 593 V613" stroke="#8a93a0" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M900 593 V613" stroke="#8a93a0" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="342" y="607.5" font-size="12.5" font-weight="600" fill="#8a93a0">SQL (store) · files · transcripts</text>
+<path d="M330 697 V717" stroke="#8a93a0" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M900 697 V717" stroke="#8a93a0" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="342" y="711.5" font-size="12.5" font-weight="600" fill="#8a93a0">local disk · SSH · tunnels</text>
+<path d="M1144 508 H1166 V247 H1147" stroke="#0d9488" stroke-width="2" fill="none" stroke-dasharray="6 5" marker-end="url(#at)"/>
+<text x="1179" y="377.5" font-size="12.5" font-weight="700" fill="#0d9488" text-anchor="middle" transform="rotate(-90 1179 377.5)">agents call back the Agent API</text>
+</g></svg>

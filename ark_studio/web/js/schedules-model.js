@@ -55,6 +55,36 @@ export function applyBatches(rows = [], max = 400) {
 // ------------------------------------------------------- scheduled tasks
 
 export const SCHEDULE_KINDS = ["daily", "weekly", "hours"];
+export const MAX_SCHEDULE_STEPS = 200;
+export const MAX_SCHEDULE_WRITES = 500;
+export const MAX_SCHEDULE_TOKENS = 5_000_000;
+
+/** Parse an optional non-negative integer limit (blank -> 0 = unlimited; invalid -> null). */
+export function parseIntLimit(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return 0;
+  if (!/^\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+/**
+ * Parse a token limit entered as a number or a compact K/M/G value.
+ * Blank (or "0") is unlimited (0). Non-blank invalid strings and tiny positive
+ * fractions that would round down to 0 return null so form validation fails closed.
+ */
+export function parseTokenLimit(value) {
+  const raw = String(value ?? "").trim().toUpperCase();
+  if (!raw) return 0;
+  const match = raw.match(/^(\d+(?:\.\d+)?)\s*([KMG]?)$/);
+  if (!match) return null;
+  const multiplier = { K: 1e3, M: 1e6, G: 1e9 }[match[2]] || 1;
+  const parsed = Number(match[1]) * multiplier;
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > Number.MAX_SAFE_INTEGER) return null;
+  const rounded = Math.round(parsed);
+  if (parsed > 0 && rounded === 0) return null;
+  return rounded;
+}
 
 /** Minutes east of UTC of this browser (the schedule's time zone). */
 export function browserOffset(date = new Date()) {
@@ -71,7 +101,7 @@ export function scheduleLabel(spec = {}, t = (key, vars) => `${key} ${JSON.strin
 }
 
 /** The form's values as a task body for POST {action: "save"}; `errors` lists what is wrong. */
-export function taskFromForm(form = {}) {
+export function taskFromForm(form = {}, limits = null) {
   const errors = [];
   const name = String(form.name || "").trim();
   const prompt = String(form.prompt || "").trim();
@@ -88,10 +118,19 @@ export function taskFromForm(form = {}) {
     schedule.at = String(form.at || "");
     if (kind === "weekly") schedule.weekday = Math.min(6, Math.max(0, Number(form.weekday) || 0));
   }
+  const maxStepsCap = Number(limits?.max_steps) > 0 ? Number(limits.max_steps) : MAX_SCHEDULE_STEPS;
+  const maxWritesCap = Number(limits?.max_writes) > 0 ? Number(limits.max_writes) : MAX_SCHEDULE_WRITES;
+  const maxTokensCap = Number(limits?.max_tokens) > 0 ? Number(limits.max_tokens) : MAX_SCHEDULE_TOKENS;
+  const maxSteps = parseIntLimit(form.max_steps);
+  const maxWrites = parseIntLimit(form.max_writes);
+  const maxTokens = parseTokenLimit(form.max_tokens);
+  if (maxSteps === null || maxSteps > maxStepsCap) errors.push("max_steps");
+  if (maxWrites === null || maxWrites > maxWritesCap) errors.push("max_writes");
+  if (maxTokens === null || maxTokens > maxTokensCap) errors.push("max_tokens");
   const task = {
     name, prompt, schedule, mode: form.mode === "apply" ? "apply" : "suggest", enabled: form.enabled !== false,
     template: form.template || "",
-    max_steps: Number(form.max_steps) || 0, max_writes: Number(form.max_writes) || 0, max_tokens: Number(form.max_tokens) || 0,
+    max_steps: maxSteps ?? 0, max_writes: maxWrites ?? 0, max_tokens: maxTokens ?? 0,
   };
   if (form.id) task.id = form.id;
   return { task, errors };
@@ -113,7 +152,7 @@ export function formFor(source = {}, offset = 0) {
 /**
  * Whether tasks can be switched on: scheduled tasks run with the project
  * Assistant key (a server environment variable named in Project › Agents ›
- * Assistant), never a personal one.  `projectKey` is GET's `project_key`
+ * Assistant, else the server's Assistant key), never a personal one.  `projectKey` is GET's `project_key`
  * (`{ ready, reason, env }`); returns `{ ready, reason, env, hint }`, `hint`
  * being the i18n key that says what is missing ("" when ready).
  */
@@ -141,4 +180,181 @@ export function taskBlocked(task) {
 export function runStatus(state = {}) {
   if (state?.running_since) return "running";
   return ["ok", "failed", "stopped"].includes(state?.last_status) ? state.last_status : "never";
+}
+
+
+// ---------------------------------------------- roadmap proposal acceptance
+// Scheduled roadmap suggestions (T-0818): the propose run files a review unit
+// whose meta.roadmap_proposal points at the run; Home/Needs cards jump to
+// Map > Roadmap, where the preview endpoint feeds a current/proposed toggle
+// and accept_roadmap writes the roadmap and closes the unit.
+
+/** The roadmap_proposal metadata carried by a review unit, needs item or feed item. */
+export function roadmapProposalMeta(source) {
+  if (!source || typeof source !== "object") return null;
+  const candidates = [
+    source.roadmap_proposal,
+    source.roadmapProposal,
+    source.meta?.roadmap_proposal,
+    source.unit?.meta?.roadmap_proposal,
+    source.rawItem?.roadmap_proposal,
+    source.rawItem?.meta?.roadmap_proposal,
+  ];
+  for (const c of candidates) {
+    if (c && typeof c === "object" && typeof c.run === "string" && c.run) return c;
+  }
+  return null;
+}
+
+/** Whether a Home / Needs / Review card is a scheduled roadmap suggestion. */
+export function isRoadmapProposalItem(item) {
+  return Boolean(roadmapProposalMeta(item));
+}
+
+/** The scheduled run id of a roadmap suggestion card ("" for other cards). */
+export function roadmapProposalRunId(item) {
+  return roadmapProposalMeta(item)?.run || "";
+}
+
+/** Runs in GET /api/project/schedules that still wait for roadmap acceptance. */
+export function pendingRoadmapRuns(payload = {}) {
+  const runs = Array.isArray(payload?.runs) ? payload.runs : (Array.isArray(payload) ? payload : []);
+  return runs.filter((run) => Boolean(run)
+    && run.mode === "suggest"
+    && run.status === "ok"
+    && run.can_apply_roadmap === true
+    && !run.applied_at
+    && String(run.review || "").trim() !== "");
+}
+
+/** Whether a roadmap_preview reply is still waiting for acceptance. */
+export function roadmapPreviewPending(preview) {
+  if (!preview || preview.applied_at) return false;
+  const status = String(preview.review_status || "").trim().toLowerCase();
+  if (status && status !== "review") return false;
+  return Boolean(preview.proposed && preview.proposed.roadmap);
+}
+
+/** Pick the preview to show: preferred run, then project scope, then first pending. */
+export function selectRoadmapProposal(previews = [], preferredRun = "") {
+  const list = (previews || []).filter(Boolean);
+  if (!list.length) return null;
+  if (preferredRun) {
+    const hit = list.find((p) => p.run === preferredRun);
+    if (hit) return hit;
+  }
+  return list.find((p) => !p.scope && roadmapPreviewPending(p))
+    || list.find((p) => roadmapPreviewPending(p))
+    || list.find((p) => !p.scope)
+    || list[0];
+}
+
+function roadmapList(doc, key) {
+  return Array.isArray(doc?.[key]) ? doc[key] : [];
+}
+
+/** Current vs proposed roadmap counts and id-based additions/removals. */
+export function roadmapProposalSummary(preview) {
+  const cur = preview?.current?.roadmap || null;
+  const prop = preview?.proposed?.roadmap || null;
+  const curLanes = roadmapList(cur, "lanes");
+  const propLanes = roadmapList(prop, "lanes");
+  const curPoints = roadmapList(cur, "points");
+  const propPoints = roadmapList(prop, "points");
+  const idSet = (list) => new Set(list.map((x) => String(x?.id ?? "")));
+  const countNew = (from, to) => [...to].filter((id) => !from.has(id)).length;
+  const curLaneIds = idSet(curLanes), propLaneIds = idSet(propLanes);
+  const curPointIds = idSet(curPoints), propPointIds = idSet(propPoints);
+  const addedLanes = countNew(curLaneIds, propLaneIds);
+  const removedLanes = countNew(propLaneIds, curLaneIds);
+  const addedPoints = countNew(curPointIds, propPointIds);
+  const removedPoints = countNew(propPointIds, curPointIds);
+  return {
+    currentLanes: curLanes.length,
+    currentPoints: curPoints.length,
+    proposedLanes: propLanes.length,
+    proposedPoints: propPoints.length,
+    addedLanes,
+    removedLanes,
+    addedPoints,
+    removedPoints,
+    laneDelta: propLanes.length - curLanes.length,
+    pointDelta: propPoints.length - curPoints.length,
+    goalChanged: Boolean(prop && cur && String(cur.goal || "") !== String(prop.goal || "")),
+    changed: Boolean(prop) && (!cur || JSON.stringify(cur) !== JSON.stringify(prop)),
+  };
+}
+
+/** Warning / acceptance state of a roadmap preview. */
+export function roadmapProposalState(preview) {
+  const applied = Boolean(preview?.applied_at);
+  const stale = Boolean(preview?.stale) && !applied;
+  const status = String(preview?.review_status || "").trim().toLowerCase();
+  const retired = !applied && Boolean(status) && status !== "review";
+  return {
+    applied,
+    stale,
+    retired,
+    warningKey: applied ? "schedule.roadmap_applied"
+      : stale ? "schedule.roadmap_stale_warning"
+        : retired ? "schedule.roadmap_retired" : "",
+  };
+}
+
+/** The roadmap document shown by the current/proposed preview toggle. */
+export function roadmapProposalDocument(preview, view = "current") {
+  if (!preview) return null;
+  return view === "proposed" ? (preview.proposed?.roadmap || null) : (preview.current?.roadmap || null);
+}
+
+/** POST /api/project/schedules body accepting a roadmap suggestion. */
+export function roadmapAcceptBody(run, unit = "") {
+  const body = { action: "accept_roadmap", run: String(run || "") };
+  if (unit) body.unit = String(unit);
+  return body;
+}
+
+/** Map > Roadmap hash that selects a roadmap suggestion preview. */
+export function roadmapMapHash(run = "") {
+  const id = String(run || "").trim();
+  return id ? `#/map?roadmap=1&proposal=${encodeURIComponent(id)}` : "#/map?roadmap=1";
+}
+
+/** Read roadmap/proposal deep-link params from a location hash or query string. */
+export function parseMapQuery(hashOrSearch = "") {
+  const raw = String(hashOrSearch || "");
+  const query = raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : raw.replace(/^\?/, "");
+  const params = new URLSearchParams(query);
+  const proposal = params.get("proposal") || "";
+  return {
+    roadmap: params.get("roadmap") === "1" || params.get("view") === "roadmap",
+    proposal,
+  };
+}
+
+/**
+ * Suggestion / apply state for a completed scheduled run in the Runs log.
+ * Helps the UI surface proposal summaries, one-click roadmap apply, or clear
+ * feedback when a suggest-mode run produced no proposals.
+ */
+export function runSuggestionState(run = {}) {
+  if (!run || run.mode !== "suggest" || run.status === "running" || run.status === "failed") {
+    return { kind: "none", summary: "", canApplyRoadmap: false, appliedRevision: 0, review: "" };
+  }
+  const summary = String(run.proposal_summary || "").trim();
+  const review = String(run.review || "").trim();
+  const appliedRevision = Number(run.applied_revision) || 0;
+  if (run.applied_at) {
+    return { kind: "roadmap_applied", summary, canApplyRoadmap: false, appliedRevision, review };
+  }
+  if (run.can_apply_roadmap) {
+    return { kind: "roadmap_ready", summary, canApplyRoadmap: true, appliedRevision: 0, review };
+  }
+  if ((Number(run.proposals) || 0) > 0 || review || summary) {
+    return { kind: "proposals", summary, canApplyRoadmap: false, appliedRevision: 0, review };
+  }
+  if (run.status === "stopped" || run.stopped) {
+    return { kind: "empty_stopped", summary: "", canApplyRoadmap: false, appliedRevision: 0, review: "" };
+  }
+  return { kind: "empty", summary: "", canApplyRoadmap: false, appliedRevision: 0, review: "" };
 }

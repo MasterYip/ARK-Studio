@@ -13,7 +13,7 @@ import {
   scopeProjectApiUrl,
 } from "./feed-media.js";
 
-export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "" } = {}) {
+export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "", viewerUser = "" } = {}) {
   if (!item || typeof item !== "object") return null;
   const projectId = rawProject ? str(rawProject, "id") : str(item, "project_id");
   const projectName = firstNonEmpty(rawProject ? str(rawProject, "name") : str(item, "project_name"), projectId);
@@ -133,6 +133,7 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     assignee = reviewGroupFallbackAssignee(Array.isArray(item.members) ? item.members : [], firstNonEmpty(str(item, "by"), str(item, "created_by"), str(item, "author")));
   }
   const assigneeFrom = item.assignee_from || null;
+  const replyToUser = (isCommentNotice || looksLikeSession) ? firstNonEmpty(str(item, "to"), viewerUser) : "";
   const title = firstNonEmpty(
     str(item, "title"),
     str(item, "unit_title"),
@@ -263,15 +264,16 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     overdue,
     pendingCount,
     reviewKind: str(item, "review_kind").toLowerCase(),
+    roadmapProposal: item.roadmap_proposal || item.meta?.roadmap_proposal || null,
     reviewAnchors: Array.isArray(item.review_anchors) ? item.review_anchors : (Array.isArray(item.anchors) ? item.anchors : []),
     tags: Array.isArray(item.tags) ? item.tags.filter((x) => typeof x === "string") : [],
     branches: extractBranches(item),
     replyKind: isCommentNotice ? (itemKind || "reply") : "",
     replyId,
     replyKey,
-    replyTarget: isCommentNotice ? str(item, "target") : "",
+    replyTarget: isCommentNotice ? str(item, "target") : "", replyToUser,
     noticeAction,
-    noticeNoComment,
+    noticeNoComment, byAssistant: isCommentNotice && item.by_assistant === true,
     assignedKey: g === "assigned" ? firstNonEmpty(str(item, "key"), unitUid ? `a:${unitUid}` : "") : "",
     setupLayers: isSetup && Array.isArray(item.layers) ? item.layers.filter((x) => typeof x === "string") : [],
     setupStates: isSetup && Array.isArray(item.states) ? item.states.filter((x) => typeof x === "string") : [],
@@ -283,7 +285,7 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
 }
 
 /** Parses `/api/me/board` into a deduplicated cross-project feed. */
-export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = null, needsLookup = null } = {}) {
+export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = null, needsLookup = null, viewerUser = "" } = {}) {
   const projects = Array.isArray(boardJson?.projects) ? boardJson.projects : [];
   const dedup = new Map();
   const groupOrder = ["decision", "review", "reply", "question", "assigned", "session"];
@@ -296,7 +298,7 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
       for (const rawItem of arr) {
         // Match board-model.js: only show unread reply notices in the feed inbox.
         if (g === "reply" && rawItem && rawItem.new === false) continue;
-        const parsed = fromBoardItem(proj, rawItem, g, { currentProjectId });
+        const parsed = fromBoardItem(proj, rawItem, g, { currentProjectId, viewerUser });
         if (!parsed) continue;
         // Enrich unit cards with rich NeedsYou payload (media thumbnails/posters,
         // review_note, review_round, review_anchors, comments_open) when loaded.
@@ -316,6 +318,7 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
               parsed.media.length,
             );
             if (!parsed.reviewNote && needsRec.review_note) parsed.reviewNote = String(needsRec.review_note).trim();
+            if (!parsed.roadmapProposal && needsRec.roadmap_proposal) parsed.roadmapProposal = needsRec.roadmap_proposal;
             if (!parsed.round && needsRec.review_round) parsed.round = Number(needsRec.review_round) || 0;
             parsed.commentCount = Math.max(parsed.commentCount || 0, parseCommentCount(needsRec));
             if (Array.isArray(needsRec.review_anchors) && needsRec.review_anchors.length) {
@@ -530,6 +533,8 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
               claim_checks: parsed.claimChecks ?? needsRec.claim_checks ?? parsed.rawItem?.claim_checks,
             };
           }
+        } else if (parsed.targetKind === "comment" && !parsed.assignee && parsed.unitUid && unitLookup && parsed.projectId === currentProjectId) {
+          const u = unitLookup.get(parsed.unitUid); if (u) parsed.assignee = firstNonEmpty(str(u, "assignee_effective"), str(u, "assignee"));
         }
         const prev = dedup.get(parsed.stableKey);
         if (!prev) {
@@ -545,7 +550,7 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
             unread: winner.unread || loser.unread,
             assignedKey: winner.assignedKey || loser.assignedKey,
             replyId: winner.replyId ?? loser.replyId ?? null,
-            replyKey: winner.replyKey || loser.replyKey || "",
+            replyKey: winner.replyKey || loser.replyKey || "", replyToUser: winner.replyToUser || loser.replyToUser || "",
             noticeAction: winner.noticeAction || loser.noticeAction || "",
             noticeNoComment: Boolean(winner.noticeNoComment || loser.noticeNoComment),
             media: mergedMedia,
@@ -651,9 +656,9 @@ export function setupBoardItemFromState(project = {}, setupState = null) {
   const hasProject = layers.includes("project");
   const hasUser = layers.includes("user");
   const title = hasProject && hasUser
-    ? "Confirm project & personal setup"
-    : (hasUser ? "Confirm personal setup" : "Confirm project setup");
-  const summary = summaries.join(" · ") || "Setup changes waiting for your confirmation";
+    ? "Confirm project & personal setup" // i18n-ignore: pure model fallback mirroring Go myboard.go; UI uses feed-labels.js
+    : (hasUser ? "Confirm personal setup" : "Confirm project setup"); // i18n-ignore: pure model fallback mirroring Go myboard.go
+  const summary = summaries.join(" · ") || "Setup changes waiting for your confirmation"; // i18n-ignore: pure model fallback mirroring Go myboard.go
   const key = `setup:${projectId}:${digestParts.join("+")}`;
   return {
     key,
@@ -687,7 +692,7 @@ export function parseProjectFallbackFeed({
   needsAssigned = [],
   units = [],
   sessions = [],
-  setupState = null,
+  setupState = null, viewerUser = "",
 } = {}) {
   const projectId = project?.id || "local";
   const projectName = project?.name || projectId;
@@ -711,9 +716,10 @@ export function parseProjectFallbackFeed({
       unread: winner.unread || loser.unread,
       assignedKey: winner.assignedKey || loser.assignedKey,
       replyId: winner.replyId ?? loser.replyId ?? null,
-      replyKey: winner.replyKey || loser.replyKey || "",
+      replyKey: winner.replyKey || loser.replyKey || "", replyToUser: winner.replyToUser || loser.replyToUser || "",
       noticeAction: winner.noticeAction || loser.noticeAction || "",
       noticeNoComment: Boolean(winner.noticeNoComment || loser.noticeNoComment),
+      roadmapProposal: winner.roadmapProposal || loser.roadmapProposal || null,
       media: mergedMedia,
       mediaCount: Math.max(winner.mediaCount || 0, loser.mediaCount || 0, mergedMedia?.length || 0),
       commentCount: Math.max(winner.commentCount || 0, loser.commentCount || 0),
@@ -730,7 +736,7 @@ export function parseProjectFallbackFeed({
 
   for (const r of needsReplies || []) {
     if (!r || r.new === false) continue;
-    upsert(fromBoardItem({ id: projectId, name: projectName }, r, "reply", { currentProjectId: projectId }));
+    const full = unitMap.get(r.uid); upsert(fromBoardItem({ id: projectId, name: projectName }, (full && !r.assignee_effective && !r.assignee) ? { ...r, assignee_effective: full.assignee_effective || full.assignee || "" } : r, "reply", { currentProjectId: projectId, viewerUser }));
   }
 
   for (const batch of needsAssigned || []) {
@@ -753,7 +759,7 @@ export function parseProjectFallbackFeed({
 
   for (const s of sessions || []) {
     if (!s || !["running", "waiting", "waiting_user", "active"].includes(String(s.state || s.status || "").toLowerCase())) continue;
-    upsert(fromBoardItem({ id: projectId, name: projectName }, s, "session", { currentProjectId: projectId }));
+    upsert(fromBoardItem({ id: projectId, name: projectName }, s, "session", { currentProjectId: projectId, viewerUser }));
   }
   if (setupState) {
     const setupItem = setupBoardItemFromState({ id: projectId, name: projectName }, setupState);
@@ -790,5 +796,3 @@ export function extractProjectOptions(boardJson, items = []) {
     runningAgents: running.get(id) || 0,
   }));
 }
-
-/** Smart Zhihu 「推荐」 ranking ("重要的和新的排前面"). */

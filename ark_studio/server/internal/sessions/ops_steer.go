@@ -253,6 +253,12 @@ type SteerOptions struct {
 	// Queue forces the message into the session's steer_queue to wait until the
 	// running turn ends, even for stream sessions that support immediate live steer.
 	Queue bool
+	// User marks the person's own steer (the session composer, the inbox):
+	// it gets SteerMarker mid-turn, uptake tracking, the follow-up guard and
+	// its account's hold option (steer_turn.go, T-0733).
+	User bool
+	// Now is the person's "send now": it is never held for the next turn.
+	Now bool
 }
 
 // CanLiveSteer reports whether s is currently running and can accept an
@@ -306,6 +312,7 @@ func (m *Manager) SteerWithOptions(h *Hooks, id, text string, context any, opts 
 	if n := utf8.RuneCountInString(payload); n > maxPrompt {
 		return nil, tooLong("the steer text plus attached context", n)
 	}
+	hold := opts.User && !opts.Now && !opts.Queue && m.steerHold(s) // the account holds steers (steer_turn.go)
 	m.mu.Lock()
 	followup := pyjson.Truthy(s.Meta.Value("followup"))
 	codexLive := false
@@ -314,7 +321,7 @@ func (m *Manager) SteerWithOptions(h *Hooks, id, text string, context any, opts 
 	// Queue mode always waits for the next turn.  So does a message for a turn
 	// that is being interrupted: writing it to stdin would make the harness
 	// mark the turn running again (stream_input.go) and lose the interrupt.
-	if opts.Queue || s.Meta.Value("turn_state") == "interrupting" {
+	if opts.Queue || s.Meta.Value("turn_state") == "interrupting" || (hold && isStream(s) && s.Meta.Value("turn_state") == "running") {
 		followup = false
 	} else if isStream(s) && s.Meta.Value("turn_state") != "waiting" {
 		if isCodexAppLocked(s) {
@@ -341,6 +348,9 @@ func (m *Manager) SteerWithOptions(h *Hooks, id, text string, context any, opts 
 		"channel", channel, "created_at", NowISO(), "delivered_at", nil, "error", "")
 	if media := steerMedia(entries); len(media) > 0 {
 		item.Set("context", media)
+	}
+	if opts.User {
+		item.Set("source", "user")
 	}
 	queue := m.steerQueueLocked(s)
 	if !s.Meta.Has("steer_queue") || queue == nil {
@@ -381,7 +391,8 @@ func (m *Manager) SteerWithOptions(h *Hooks, id, text string, context any, opts 
 			handledItem = true
 			_, sendErr = m.dshStreamSend(s, text, entries, display, item)
 		} else {
-			sendErr = m.sendUserMessage(s, text, entries, display, true)
+			handledItem = true // marker, uptake and delivered status (steer_turn.go)
+			sendErr = m.deliverSteerStdin(s, item, text, entries, display)
 		}
 		if sendErr != nil {
 			m.mu.Lock()

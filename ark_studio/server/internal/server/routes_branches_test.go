@@ -12,6 +12,7 @@ import (
 // Lines of work (routes_branches.go): read access for people and agents;
 // no access, no lines.
 func TestBranchRoutesPermissions(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	owner := withProject(sessionCookie(app, "owner"), projectID)
 	r := gpuCall(t, app, "POST", "/api/units", map[string]any{"type": "task", "title": "Pilot", "status": "review",
@@ -81,6 +82,7 @@ func TestBranchRoutesPermissions(t *testing.T) {
 }
 
 func TestBranchRoutesAgentAndSettings(t *testing.T) {
+	t.Parallel()
 	app, _ := localGPUApp(t)
 	agent := map[string]string{"X-ARK-Token": app.AgentToken(), "X-Agent-Name": "claude"}
 	if r := gpuCall(t, app, "POST", "/api/agent/v1/units", map[string]any{"type": "task", "title": "Git work",
@@ -127,6 +129,7 @@ func TestBranchRoutesAgentAndSettings(t *testing.T) {
 }
 
 func TestBranchGoOnlyRoutesListed(t *testing.T) {
+	t.Parallel()
 	ids := map[string]bool{}
 	for _, r := range GoOnlyRoutes {
 		ids[r.ID] = true

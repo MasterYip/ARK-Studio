@@ -78,6 +78,7 @@ func setIsolation(t *testing.T, app *App, body map[string]any) map[string]any {
 }
 
 func TestSessionViewerCannotLaunchOrFeed(t *testing.T) {
+	t.Parallel()
 	app, team := permApp(t)
 	setIsolation(t, app, map[string]any{"enforced": false}) // write access alone is tested here
 	ctx := context.Background()
@@ -217,6 +218,7 @@ func TestSessionTokensEndWithTheSession(t *testing.T) {
 // Agent tokens issued for runs that ended (while ARK was down, or before
 // revocation on end) are revoked when ARK starts.
 func TestEndedSessionAgentTokensRevokedAtStart(t *testing.T) {
+	t.Parallel()
 	app, team := permApp(t)
 	s := startEcho(t, app, as(app, "owner", team), nil)
 	id := s["id"].(string)
@@ -243,6 +245,7 @@ func TestEndedSessionAgentTokensRevokedAtStart(t *testing.T) {
 }
 
 func TestLinuxIsolationDefaultOffAllowsUnassignedMember(t *testing.T) {
+	t.Parallel()
 	app, team := permApp(t)
 	ana := as(app, "ana", team)
 
@@ -264,6 +267,7 @@ func TestLinuxIsolationDefaultOffAllowsUnassignedMember(t *testing.T) {
 }
 
 func TestAgentSessionsIgnoreLinuxIsolation(t *testing.T) {
+	t.Parallel()
 	app, team := permApp(t)
 	ana := as(app, "ana", team)
 
@@ -320,6 +324,7 @@ func TestLinuxIsolationExemptions(t *testing.T) {
 }
 
 func TestLinuxAccountHookIsEmpty(t *testing.T) {
+	t.Parallel()
 	app, _ := permApp(t)
 	ctx := context.Background()
 	anaID, _ := app.Org.UserIDFor(ctx, "ana")

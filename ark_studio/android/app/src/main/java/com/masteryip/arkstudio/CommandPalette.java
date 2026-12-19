@@ -81,7 +81,7 @@ final class CommandPalette {
         sheet.body.addView(list,Ui.lp(Ui.MATCH,Ui.WRAP));
         route(R.string.nav_home,WebRoutes.HOME);
         route(R.string.web_ideas,WebRoutes.IDEAS);
-        command(R.string.refresh,owner::refreshNow);
+        command(R.string.refresh,Links.refreshRun(owner));
         route(R.string.web_plan,WebRoutes.PLAN);
         route(R.string.web_map,WebRoutes.MAP);
         route(R.string.nav_tasks,WebRoutes.BOARD);
@@ -93,7 +93,7 @@ final class CommandPalette {
         route(R.string.web_editor,WebRoutes.EDITOR);
         route(R.string.web_files,WebRoutes.FILES);
         if (!owner.session.isReadOnly()) command(R.string.workspace_menu_create,
-                () -> WorkspaceForms.create(owner,"",owner::reload));
+                () -> WorkspaceForms.create(owner,"",Links.reloadRun(owner)));
         route(R.string.nav_runs,WebRoutes.RUNS);
         route(R.string.status_inbox,"#/inbox");
         command(R.string.menu_theme_short,() -> WorkspaceMenu.toggleTheme(owner));
@@ -106,7 +106,7 @@ final class CommandPalette {
 
     private void command(int label,Runnable run) { commands.add(new Entry(owner.getString(label),run)); }
 
-    private void route(int label,String route) { command(label,() -> WorkspaceMenu.open(owner,route)); }
+    private void route(int label,String route) { command(label, WorkspaceMenu.openRun(owner, route)); }
 
     void show() {
         list.setOnItemClickListener((parent,v,index,id) -> choose(index));

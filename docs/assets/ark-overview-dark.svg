@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) 2026 Raymon Yip (MasterYip). SPDX-License-Identifier: AGPL-3.0-only -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 748" width="1200" height="748" role="img" aria-labelledby="t d">
+<title id="t">ARK Studio overview</title>
+<desc id="d">The ARK research loop: a research idea is planned as task units, you approve in Needs you, agent sessions (Claude Code, Codex, Gemini CLI, Antigravity, Cursor Agent, OpenCode, DSH) do the work, GPU jobs run on registered hosts, results are written back and count only after you accept them, and everything lands in one research graph with Map, Timeline and Roadmap views. Below: the platform - Go ark-server, web, desktop and Android clients, project folders, task spaces and devices.</desc>
+<defs>
+<linearGradient id="hdr" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#111a2b"/><stop offset="0.6" stop-color="#172554"/><stop offset="1" stop-color="#111a2b"/></linearGradient>
+<marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#6f7d90"/></marker>
+<marker id="aa" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#60a5fa"/></marker>
+</defs>
+<g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+<rect x="0.75" y="0.75" width="1198.5" height="746.5" rx="16" fill="#0f141c" stroke="#273243" stroke-width="1.5"/>
+<rect x="16" y="16" width="1168" height="80" rx="12" fill="url(#hdr)" stroke="#334155" stroke-width="1"/>
+<g transform="translate(34 26) scale(0.6) translate(-5 -8)"><path d="M50 8 L95 86 H58 L50 62 Z" fill="#60a5fa"/><path d="M50 8 L5 86 H42 L50 62 Z" fill="#3b82f6"/></g>
+<text x="100" y="52" font-size="26" font-weight="700" fill="#f8fafc">ARK Studio</text>
+<rect x="250" y="31" width="156.17999999999998" height="26" rx="13.0" fill="#1b2431" stroke="#60a5fa" stroke-width="1"/>
+<text x="264" y="48.68" font-size="13" font-weight="600" fill="#e0ecff">Auto-Research Kit</text>
+<text x="100" y="80" font-size="15" font-weight="400" fill="#b4c2d6">The research workbench where agents do the work and every result keeps its source.</text>
+<rect x="952.58" y="28" width="215.42" height="28" rx="14.0" fill="#1b2431" stroke="#334155" stroke-width="1"/>
+<circle cx="970.58" cy="42.0" r="4" fill="#a78bfa"/>
+<text x="980.58" y="46.68" font-size="13" font-weight="600" fill="#f1f5f9">Web · Desktop · Android</text>
+<rect x="764.86" y="28" width="177.72" height="28" rx="14.0" fill="#1b2431" stroke="#334155" stroke-width="1"/>
+<circle cx="782.86" cy="42.0" r="4" fill="#fbbf24"/>
+<text x="792.86" y="46.68" font-size="13" font-weight="600" fill="#f1f5f9">You accept results</text>
+<rect x="645.0" y="28" width="109.86" height="28" rx="14.0" fill="#1b2431" stroke="#334155" stroke-width="1"/>
+<circle cx="663.0" cy="42.0" r="4" fill="#2dd4bf"/>
+<text x="673.0" y="46.68" font-size="13" font-weight="600" fill="#f1f5f9">GPU queue</text>
+<rect x="502.52" y="28" width="132.48" height="28" rx="14.0" fill="#1b2431" stroke="#334155" stroke-width="1"/>
+<circle cx="520.52" cy="42.0" r="4" fill="#60a5fa"/>
+<text x="530.52" y="46.68" font-size="13" font-weight="600" fill="#f1f5f9">7 agent CLIs</text>
+<rect x="16" y="110" width="768" height="474" rx="12" fill="#1a2230" stroke="#273243" stroke-width="1.25"/>
+<path d="M28 110 H772 Q784 110 784 122 V150 H16 V122 Q16 110 28 110 Z" fill="#172554"/>
+<line x1="16" y1="150" x2="784" y2="150" stroke="#1e3a8a"/>
+<rect x="30" y="119" width="118.47999999999999" height="22" rx="11.0" fill="#60a5fa"/>
+<text x="44" y="134.32" font-size="12" font-weight="600" fill="#1a2230">RESEARCH LOOP</text>
+<text x="158.48" y="136" font-size="16" font-weight="700" fill="#e8eef6">From idea to accepted result</text>
+<text x="770" y="136" font-size="13" font-weight="600" fill="#60a5fa" text-anchor="end">every step is a linked record</text>
+<rect x="44" y="166" width="224" height="112" rx="10" fill="#251d3f" stroke="#3f3270" stroke-width="1.25"/>
+<rect x="44" y="176" width="4" height="92" rx="2" fill="#a78bfa"/>
+<circle cx="68" cy="191" r="12" fill="#a78bfa"/>
+<text x="68" y="196" font-size="14" font-weight="700" fill="#1a2230" text-anchor="middle">1</text>
+<text x="88" y="197" font-size="17" font-weight="700" fill="#e8eef6">Research idea</text>
+<text x="60" y="224" font-size="14" font-weight="400" fill="#93a2b6">A question or claim, opened</text>
+<text x="60" y="243" font-size="14" font-weight="400" fill="#93a2b6">as a research line</text>
+<text x="60" y="262" font-size="14" font-weight="400" fill="#93a2b6">(branch:&lt;name&gt;)</text>
+<rect x="296" y="166" width="224" height="112" rx="10" fill="#172554" stroke="#1e3a8a" stroke-width="1.25"/>
+<rect x="296" y="176" width="4" height="92" rx="2" fill="#60a5fa"/>
+<circle cx="320" cy="191" r="12" fill="#60a5fa"/>
+<text x="320" y="196" font-size="14" font-weight="700" fill="#1a2230" text-anchor="middle">2</text>
+<text x="340" y="197" font-size="17" font-weight="700" fill="#e8eef6">Plan as tasks</text>
+<text x="312" y="224" font-size="14" font-weight="400" fill="#93a2b6">Task units with a brief,</text>
+<text x="312" y="243" font-size="14" font-weight="400" fill="#93a2b6">an owner and acceptance</text>
+<text x="312" y="262" font-size="14" font-weight="400" fill="#93a2b6">checks; linked to the claim</text>
+<rect x="548" y="166" width="224" height="112" rx="10" fill="#2d2210" stroke="#5c4314" stroke-width="1.25"/>
+<rect x="548" y="176" width="4" height="92" rx="2" fill="#f59e0b"/>
+<circle cx="572" cy="191" r="12" fill="#f59e0b"/>
+<text x="572" y="196" font-size="14" font-weight="700" fill="#1a2230" text-anchor="middle">3</text>
+<text x="592" y="197" font-size="17" font-weight="700" fill="#e8eef6">Needs you</text>
+<text x="564" y="224" font-size="14" font-weight="400" fill="#93a2b6">Approve plans, answer</text>
+<text x="564" y="243" font-size="14" font-weight="400" fill="#93a2b6">decisions and review</text>
+<text x="564" y="262" font-size="14" font-weight="400" fill="#93a2b6">results in one queue</text>
+<path d="M270 222.0 H293" fill="none" stroke="#6f7d90" stroke-width="2" marker-end="url(#a)"/>
+<path d="M522 222.0 H545" fill="none" stroke="#6f7d90" stroke-width="2" marker-end="url(#a)"/>
+<rect x="602" y="322" width="170" height="112" rx="10" fill="#172554" stroke="#1e3a8a" stroke-width="1.25"/>
+<rect x="602" y="332" width="4" height="92" rx="2" fill="#60a5fa"/>
+<circle cx="626" cy="347" r="12" fill="#60a5fa"/>
+<text x="626" y="352" font-size="14" font-weight="700" fill="#1a2230" text-anchor="middle">4</text>
+<text x="646" y="353" font-size="16" font-weight="700" fill="#e8eef6">Agents run</text>
+<text x="618" y="380" font-size="14" font-weight="400" fill="#93a2b6">A managed CLI</text>
+<text x="618" y="399" font-size="14" font-weight="400" fill="#93a2b6">session works the</text>
+<text x="618" y="418" font-size="14" font-weight="400" fill="#93a2b6">task in a worktree</text>
+<rect x="416" y="322" width="170" height="112" rx="10" fill="#0f2a2a" stroke="#1d4f4b" stroke-width="1.25"/>
+<rect x="416" y="332" width="4" height="92" rx="2" fill="#2dd4bf"/>
+<circle cx="440" cy="347" r="12" fill="#2dd4bf"/>
+<text x="440" y="352" font-size="14" font-weight="700" fill="#1a2230" text-anchor="middle">5</text>
+<text x="460" y="353" font-size="16" font-weight="700" fill="#e8eef6">GPU queue</text>
+<text x="432" y="380" font-size="14" font-weight="400" fill="#93a2b6">Jobs go to free</text>
+<text x="432" y="399" font-size="14" font-weight="400" fill="#93a2b6">GPUs on registered</text>
+<text x="432" y="418" font-size="14" font-weight="400" fill="#93a2b6">hosts</text>
+<rect x="230" y="322" width="170" height="112" rx="10" fill="#10291f" stroke="#1d5440" stroke-width="1.25"/>
+<rect x="230" y="332" width="4" height="92" rx="2" fill="#34d399"/>
+<circle cx="254" cy="347" r="12" fill="#34d399"/>
+<text x="254" y="352" font-size="14" font-weight="700" fill="#1a2230" text-anchor="middle">6</text>
+<text x="274" y="353" font-size="16" font-weight="700" fill="#e8eef6">Results</text>
+<text x="246" y="380" font-size="14" font-weight="400" fill="#93a2b6">Experiments,</text>
+<text x="246" y="399" font-size="14" font-weight="400" fill="#93a2b6">artifacts and media,</text>
+<text x="246" y="418" font-size="14" font-weight="400" fill="#93a2b6">written back</text>
+<rect x="44" y="322" width="170" height="112" rx="10" fill="#2d2210" stroke="#5c4314" stroke-width="1.25"/>
+<rect x="44" y="332" width="4" height="92" rx="2" fill="#f59e0b"/>
+<circle cx="68" cy="347" r="12" fill="#f59e0b"/>
+<text x="68" y="352" font-size="14" font-weight="700" fill="#1a2230" text-anchor="middle">7</text>
+<text x="88" y="353" font-size="16" font-weight="700" fill="#e8eef6">You accept</text>
+<text x="60" y="380" font-size="14" font-weight="400" fill="#93a2b6">Reviewed in Needs</text>
+<text x="60" y="399" font-size="14" font-weight="400" fill="#93a2b6">you; it counts only</text>
+<text x="60" y="418" font-size="14" font-weight="400" fill="#93a2b6">once accepted</text>
+<path d="M660.0 280 V300 H687.0 V319" fill="none" stroke="#6f7d90" stroke-width="2" marker-end="url(#a)"/>
+<path d="M600 378.0 H589" fill="none" stroke="#6f7d90" stroke-width="2" marker-end="url(#a)"/>
+<path d="M414 378.0 H403" fill="none" stroke="#6f7d90" stroke-width="2" marker-end="url(#a)"/>
+<path d="M228 378.0 H217" fill="none" stroke="#6f7d90" stroke-width="2" marker-end="url(#a)"/>
+<rect x="44" y="476" width="728" height="92" rx="10" fill="#161d27" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="62" y="508" font-size="18" font-weight="700" fill="#e8eef6">One research graph</text>
+<text x="62" y="532" font-size="14" font-weight="400" fill="#93a2b6">Questions, claims, evidence, tasks</text>
+<text x="62" y="551" font-size="14" font-weight="400" fill="#93a2b6">and artifacts, linked to sources</text>
+<text x="350.4" y="506" font-size="11" font-weight="700" fill="#6f7d90" letter-spacing="0.6">VIEWS OF THE SAME RECORDS</text>
+<rect x="350.4" y="520" width="50.36" height="32" rx="7" fill="#1a2230" stroke="#1e3a8a" stroke-width="1"/>
+<text x="375.58" y="541.04" font-size="14" font-weight="600" fill="#60a5fa" text-anchor="middle">Map</text>
+<rect x="408.76" y="520" width="90.96" height="32" rx="7" fill="#1a2230" stroke="#1e3a8a" stroke-width="1"/>
+<text x="454.24" y="541.04" font-size="14" font-weight="600" fill="#60a5fa" text-anchor="middle">Timeline</text>
+<rect x="507.71999999999997" y="520" width="82.84" height="32" rx="7" fill="#1a2230" stroke="#1e3a8a" stroke-width="1"/>
+<text x="549.14" y="541.04" font-size="14" font-weight="600" fill="#60a5fa" text-anchor="middle">Roadmap</text>
+<rect x="598.56" y="520" width="74.72" height="32" rx="7" fill="#1a2230" stroke="#1e3a8a" stroke-width="1"/>
+<text x="635.92" y="541.04" font-size="14" font-weight="600" fill="#60a5fa" text-anchor="middle">Boards</text>
+<rect x="681.28" y="520" width="74.72" height="32" rx="7" fill="#1a2230" stroke="#1e3a8a" stroke-width="1"/>
+<text x="718.64" y="541.04" font-size="14" font-weight="600" fill="#60a5fa" text-anchor="middle">Editor</text>
+<path d="M129.0 436 V473" fill="none" stroke="#60a5fa" stroke-width="2" marker-end="url(#aa)"/>
+<text x="139.0" y="460" font-size="13" font-weight="600" fill="#60a5fa">accepted</text>
+<text x="238" y="460" font-size="13" font-weight="500" fill="#6f7d90">new questions start from the graph</text>
+<path d="M44 496 H30 V192 H41" fill="none" stroke="#6f7d90" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#a)"/>
+<rect x="800" y="110" width="384" height="474" rx="12" fill="#1a2230" stroke="#273243" stroke-width="1.25"/>
+<path d="M812 110 H1172 Q1184 110 1184 122 V150 H800 V122 Q800 110 812 110 Z" fill="#0f2a2a"/>
+<line x1="800" y1="150" x2="1184" y2="150" stroke="#1d4f4b"/>
+<rect x="814" y="119" width="104.55999999999999" height="22" rx="11.0" fill="#2dd4bf"/>
+<text x="828" y="134.32" font-size="12" font-weight="600" fill="#1a2230">DO THE WORK</text>
+<text x="928.56" y="136" font-size="16" font-weight="700" fill="#e8eef6">Agents, compute, assistant</text>
+<circle cx="822" cy="178" r="5" fill="#60a5fa"/>
+<text x="834" y="183" font-size="16" font-weight="700" fill="#e8eef6">Agent sessions</text>
+<text x="1168" y="183" font-size="15" font-weight="700" fill="#60a5fa" text-anchor="end">④</text>
+<rect x="816.0" y="198" width="112.0" height="30" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="872.0" y="218.04" font-size="14" font-weight="600" fill="#dbe4ef" text-anchor="middle">Claude Code</text>
+<rect x="936.0" y="198" width="112.0" height="30" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="992.0" y="218.04" font-size="14" font-weight="600" fill="#dbe4ef" text-anchor="middle">Codex</text>
+<rect x="1056.0" y="198" width="112.0" height="30" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="1112.0" y="218.04" font-size="14" font-weight="600" fill="#dbe4ef" text-anchor="middle">Gemini CLI</text>
+<rect x="816.0" y="236" width="112.0" height="30" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="872.0" y="256.04" font-size="14" font-weight="600" fill="#dbe4ef" text-anchor="middle">Antigravity</text>
+<rect x="936.0" y="236" width="112.0" height="30" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="992.0" y="256.04" font-size="14" font-weight="600" fill="#dbe4ef" text-anchor="middle">Cursor Agent</text>
+<rect x="1056.0" y="236" width="112.0" height="30" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="1112.0" y="256.04" font-size="14" font-weight="600" fill="#dbe4ef" text-anchor="middle">OpenCode</text>
+<rect x="816.0" y="274" width="112.0" height="30" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="872.0" y="294.04" font-size="14" font-weight="600" fill="#dbe4ef" text-anchor="middle">DSH</text>
+<text x="942.0" y="294" font-size="13" font-weight="400" fill="#93a2b6">approvals · worktrees · handoff</text>
+<circle cx="822" cy="336" r="5" fill="#2dd4bf"/>
+<text x="834" y="341" font-size="16" font-weight="700" fill="#e8eef6">GPU queue</text>
+<text x="1168" y="341" font-size="15" font-weight="700" fill="#2dd4bf" text-anchor="end">⑤</text>
+<rect x="816.0" y="354" width="112.0" height="58" rx="8" fill="#0f2a2a" stroke="#1d4f4b" stroke-width="1"/>
+<text x="828.0" y="376" font-size="13" font-weight="600" fill="#e8eef6" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">gpu-host-1</text>
+<rect x="828.0" y="388" width="88.0" height="6" rx="3" fill="#1a2230" stroke="#1d4f4b" stroke-width="0.75"/>
+<rect x="828.0" y="388" width="74.8" height="6" rx="3" fill="#2dd4bf"/>
+<rect x="828.0" y="399" width="88.0" height="6" rx="3" fill="#1a2230" stroke="#1d4f4b" stroke-width="0.75"/>
+<rect x="828.0" y="399" width="35.2" height="6" rx="3" fill="#2dd4bf"/>
+<rect x="936.0" y="354" width="112.0" height="58" rx="8" fill="#0f2a2a" stroke="#1d4f4b" stroke-width="1"/>
+<text x="948.0" y="376" font-size="13" font-weight="600" fill="#e8eef6" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">gpu-host-2</text>
+<rect x="948.0" y="388" width="88.0" height="6" rx="3" fill="#1a2230" stroke="#1d4f4b" stroke-width="0.75"/>
+<rect x="948.0" y="388" width="17.6" height="6" rx="3" fill="#2dd4bf"/>
+<rect x="948.0" y="399" width="88.0" height="6" rx="3" fill="#1a2230" stroke="#1d4f4b" stroke-width="0.75"/>
+<rect x="1056.0" y="354" width="112.0" height="58" rx="8" fill="#0f2a2a" stroke="#1d4f4b" stroke-width="1"/>
+<text x="1068.0" y="376" font-size="13" font-weight="600" fill="#e8eef6" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">gpu-host-3</text>
+<rect x="1068.0" y="388" width="88.0" height="6" rx="3" fill="#1a2230" stroke="#1d4f4b" stroke-width="0.75"/>
+<rect x="1068.0" y="388" width="52.8" height="6" rx="3" fill="#2dd4bf"/>
+<rect x="1068.0" y="399" width="88.0" height="6" rx="3" fill="#1a2230" stroke="#1d4f4b" stroke-width="0.75"/>
+<rect x="1068.0" y="399" width="83.6" height="6" rx="3" fill="#2dd4bf"/>
+<text x="816" y="434" font-size="13" font-weight="400" fill="#93a2b6">SSH probe with nvidia-smi, resource-aware</text>
+<text x="816" y="452" font-size="13" font-weight="400" fill="#93a2b6">placement, background monitoring</text>
+<rect x="816" y="482" width="352" height="86" rx="10" fill="#251d3f" stroke="#3f3270" stroke-width="1.25"/>
+<circle cx="836" cy="506" r="5" fill="#a78bfa"/>
+<text x="848" y="511" font-size="16" font-weight="700" fill="#e8eef6">Personal Assistant</text>
+<text x="832" y="534" font-size="13.5" font-weight="400" fill="#93a2b6">Answers from project context, acts on</text>
+<text x="832" y="553" font-size="13.5" font-weight="400" fill="#93a2b6">[[references]], sorts the Inbox</text>
+<rect x="16" y="598" width="1168" height="134" rx="12" fill="#0b1017" stroke="#273243" stroke-width="1"/>
+<circle cx="38" cy="622" r="5" fill="#60a5fa"/>
+<text x="50" y="627" font-size="16" font-weight="700" fill="#e8eef6">Platform</text>
+<text x="136" y="627" font-size="13" font-weight="400" fill="#93a2b6">one Go binary, portable project folders, any device</text>
+<rect x="32.0" y="642" width="3" height="76" rx="1.5" fill="#60a5fa"/>
+<text x="44.0" y="656" font-size="14" font-weight="700" fill="#60a5fa">ark-server (Go)</text>
+<rect x="44.0" y="666" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="107.0" y="683.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">SQLite store</text>
+<rect x="178.0" y="666" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="241.0" y="683.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">Agent API</text>
+<rect x="44.0" y="696" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="107.0" y="713.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">Skills · rules</text>
+<rect x="178.0" y="696" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="241.0" y="713.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">Auto-approval</text>
+<rect x="320.0" y="642" width="3" height="76" rx="1.5" fill="#a78bfa"/>
+<text x="332.0" y="656" font-size="14" font-weight="700" fill="#a78bfa">Clients</text>
+<rect x="332.0" y="666" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="395.0" y="683.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">Web UI</text>
+<rect x="466.0" y="666" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="529.0" y="683.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">Desktop (Tauri)</text>
+<rect x="332.0" y="696" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="395.0" y="713.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">Android</text>
+<rect x="466.0" y="696" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="529.0" y="713.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">Phone web</text>
+<rect x="608.0" y="642" width="3" height="76" rx="1.5" fill="#34d399"/>
+<text x="620.0" y="656" font-size="14" font-weight="700" fill="#34d399">Files</text>
+<rect x="620.0" y="666" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="683.0" y="683.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">Project folders</text>
+<rect x="754.0" y="666" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="817.0" y="683.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">Task spaces</text>
+<rect x="620.0" y="696" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="683.0" y="713.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">Worktrees</text>
+<rect x="754.0" y="696" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="817.0" y="713.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">Session logs</text>
+<rect x="896.0" y="642" width="3" height="76" rx="1.5" fill="#fbbf24"/>
+<text x="908.0" y="656" font-size="14" font-weight="700" fill="#fbbf24">Devices</text>
+<rect x="908.0" y="666" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="971.0" y="683.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">GPU servers</text>
+<rect x="1042.0" y="666" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="1105.0" y="683.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">Remote workers</text>
+<rect x="908.0" y="696" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="971.0" y="713.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">HTTPS / WSS</text>
+<rect x="1042.0" y="696" width="126.0" height="26" rx="7" fill="#1b2431" stroke="#2f3b4d" stroke-width="1"/>
+<text x="1105.0" y="713.68" font-size="13" font-weight="600" fill="#e8eef6" text-anchor="middle">SSH tunnel</text>
+</g></svg>

@@ -293,12 +293,12 @@ func readOpenCodeDB(path string) (string, []opencodeDBCred) {
 	cols := map[string]bool{}
 	for colRows.Next() {
 		var (
-			cid      int
-			name     string
-			colType  sql.NullString
-			notNull  int
-			dfltVal  sql.NullString
-			pk       int
+			cid     int
+			name    string
+			colType sql.NullString
+			notNull int
+			dfltVal sql.NullString
+			pk      int
 		)
 		if scanErr := colRows.Scan(&cid, &name, &colType, &notNull, &dfltVal, &pk); scanErr != nil {
 			colRows.Close()

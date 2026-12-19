@@ -64,15 +64,15 @@ final class MorePage extends ShellActivity.Page {
 
         content.addView(Ui.heading(a, a.getString(R.string.native_workspaces)));
         addRow(a.getString(R.string.web_map), "",
-                v -> WorkspaceMenu.open(a, WebRoutes.MAP));
+                WorkspaceMenu.openClick(a, WebRoutes.MAP));
         addRow(a.getString(R.string.web_editor), "",
-                v -> WorkspaceMenu.open(a, WebRoutes.EDITOR));
+                WorkspaceMenu.openClick(a, WebRoutes.EDITOR));
         addRow(a.getString(R.string.web_ideas), "",
-                v -> WorkspaceMenu.open(a, WebRoutes.IDEAS));
+                WorkspaceMenu.openClick(a, WebRoutes.IDEAS));
         addRow(a.getString(R.string.web_plan), "",
-                v -> WorkspaceMenu.open(a, WebRoutes.PLAN));
+                WorkspaceMenu.openClick(a, WebRoutes.PLAN));
         addRow(a.getString(R.string.web_output), "",
-                v -> WorkspaceMenu.open(a, WebRoutes.OUTPUT));
+                WorkspaceMenu.openClick(a, WebRoutes.OUTPUT));
         addAssistantRow();
         addRow(a.getString(R.string.web_files), "", Async.startClick(a, WorkspaceFilesActivity.intent(a)));
         addRow(a.getString(R.string.web_settings), "", Async.startClick(a, WorkspaceSettingsActivity.intent(a, "#/settings")));

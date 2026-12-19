@@ -266,7 +266,7 @@
 .chat-proposal-btn.is-confirm{
   border-color:color-mix(in srgb,var(--accent) 55%,var(--line));
   background:var(--accent);
-  color:#fff;
+  color:var(--accent-ink,#fff);
 }
 .chat-proposal-btn.is-confirm:hover:not(:disabled){
   filter:brightness(1.06);

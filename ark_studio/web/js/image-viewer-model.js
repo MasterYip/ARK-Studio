@@ -15,6 +15,10 @@ export const STEP = 1.25;
 export const WHEEL_RATE = 0.0015;
 // Per-event clamp so one fast flick cannot jump straight to the limits.
 const MAX_WHEEL_FACTOR = 2;
+// Trackpad pinch (sent as Ctrl/Cmd + wheel) arrives as many small deltas; its
+// rate is larger than a mouse notch so the gesture follows the fingers.
+export const PINCH_RATE = 0.01;
+const MAX_PINCH_FACTOR = 1.35;
 
 const finite = (value, fallback = 0) => (Number.isFinite(value) ? value : fallback);
 
@@ -56,6 +60,19 @@ export function wheelFactor(deltaY, deltaMode = 0, pageHeight = 800) {
   const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? pageHeight : 1;
   const factor = Math.exp(-finite(deltaY) * unit * WHEEL_RATE);
   return Math.min(MAX_WHEEL_FACTOR, Math.max(1 / MAX_WHEEL_FACTOR, factor));
+}
+
+/** Zoom factor for one trackpad-pinch / Ctrl+wheel event. */
+export function pinchWheelFactor(deltaY, deltaMode = 0, pageHeight = 800) {
+  const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? pageHeight : 1;
+  const factor = Math.exp(-finite(deltaY) * unit * PINCH_RATE);
+  return Math.min(MAX_PINCH_FACTOR, Math.max(1 / MAX_PINCH_FACTOR, factor));
+}
+
+/** Pixels to pan for a plain two-finger scroll / wheel event. */
+export function wheelPanDelta(deltaX, deltaY, deltaMode = 0, pageHeight = 800) {
+  const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? pageHeight : 1;
+  return { x: finite(deltaX) * unit, y: finite(deltaY) * unit };
 }
 
 export function stepScale(scale, direction) {
@@ -103,4 +120,84 @@ export function formatZoom(scale) {
 export function sameView(a, b, epsilon = 0.01) {
   return Boolean(a && b) && Math.abs(a.scale - b.scale) < epsilon / 100
     && Math.abs(a.x - b.x) < epsilon && Math.abs(a.y - b.y) < epsilon;
+}
+
+// ------------------------------------------------------------ document preview
+// Attachments that the media lightbox renders as a document instead of a bare
+// file card: Markdown (rendered with dom.js richText) and plain text/code
+// (shown preformatted).  Extensions are read from the item's original URL,
+// filename, caption/title or a ?path= / ?filename= query parameter; the
+// server's /api/media/N/raw endpoint has no extension of its own.
+const MARKDOWN_DOC_EXT = new Set(["md", "markdown", "mdx", "mdown", "mkd"]);
+const TEXT_DOC_EXT = new Set([
+  "txt", "text", "log", "json", "jsonl", "ndjson", "csv", "tsv", "yaml", "yml", "toml",
+  "xml", "ini", "cfg", "conf", "env", "properties", "tex", "bib", "rst", "srt", "vtt",
+  "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "py", "pyi", "go", "rs", "java",
+  "kt", "swift", "scala", "c", "h", "cc", "cpp", "cxx", "hpp", "cs", "sh", "bash", "zsh",
+  "ps1", "bat", "cmd", "sql", "html", "htm", "css", "scss", "less", "vue", "svelte",
+  "rb", "php", "pl", "lua", "r", "jl", "gradle", "dockerfile", "makefile", "cmake",
+]);
+const DOC_EXT_RE = /\.([a-z][a-z0-9]{0,9})$/i;
+const DOC_CAPTION_EXT_RE = /(?:^|[\s([{"'`/])[^\s/[\]{}"'`]+\.([a-z][a-z0-9]{0,9})(?=$|[\s)\]}"'`,;:])/i;
+const MEDIA_RAW_ENDPOINT_RE = /\/api\/media\/\d+\/(?:raw|thumb|poster)$/i;
+
+function docExtFromPath(raw) {
+  const text = String(raw || "").trim();
+  if (!text || /^(?:data:|blob:)/i.test(text)) return "";
+  let pathText = text;
+  let search = "";
+  const q = pathText.indexOf("?");
+  if (q >= 0) { search = pathText.slice(q + 1); pathText = pathText.slice(0, q); }
+  const hash = pathText.indexOf("#");
+  if (hash >= 0) pathText = pathText.slice(0, hash);
+  const candidates = [];
+  if (search) {
+    for (const part of search.split("&")) {
+      const idx = part.indexOf("=");
+      if (idx < 0) continue;
+      const key = part.slice(0, idx).toLowerCase();
+      if (!["path", "filename", "name", "file"].includes(key)) continue;
+      let value = part.slice(idx + 1).replace(/\+/g, " ");
+      try { value = decodeURIComponent(value); } catch { /* keep raw */ }
+      if (value) { candidates.push(value); break; }
+    }
+  }
+  candidates.push(pathText);
+  for (const candidate of candidates) {
+    if (!candidate || MEDIA_RAW_ENDPOINT_RE.test(candidate)) continue;
+    const base = candidate.replace(/\\/g, "/").split("/").pop() || "";
+    const match = DOC_EXT_RE.exec(base);
+    if (match) return match[1].toLowerCase();
+  }
+  return "";
+}
+
+/**
+ * "markdown" | "text" | "" for a lightbox attachment.  Uses the original
+ * filename/URL first, then the caption/title (which may carry " · from T-1"),
+ * then the MIME type or kind.
+ */
+export function mediaDocKind(item = {}, filename = "") {
+  const kind = String(item.kind || item.mediaKind || "").toLowerCase();
+  if (["image", "video", "audio", "pdf"].includes(kind)) return "";
+  if (kind === "markdown") return "markdown";
+  const pathCandidates = [item.sourceUrl, item.source_url, item.filename, filename, item.url, item.raw_url];
+  let ext = "";
+  for (const candidate of pathCandidates) {
+    ext = docExtFromPath(candidate);
+    if (ext) break;
+  }
+  if (!ext) {
+    for (const candidate of [item.caption, item.title]) {
+      const match = DOC_CAPTION_EXT_RE.exec(String(candidate || ""));
+      if (match) { ext = match[1].toLowerCase(); break; }
+    }
+  }
+  if (MARKDOWN_DOC_EXT.has(ext)) return "markdown";
+  const mime = String(item.mime || item.mime_type || item.contentType || item.content_type || "")
+    .split(";")[0].trim().toLowerCase();
+  if (mime === "text/markdown" || mime === "text/x-markdown") return "markdown";
+  if (TEXT_DOC_EXT.has(ext)) return "text";
+  if (/^(?:text\/(?:plain|csv)|application\/(?:json|xml|x-yaml|x-sh))$/.test(mime)) return "text";
+  return "";
 }

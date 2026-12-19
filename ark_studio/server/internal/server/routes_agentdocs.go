@@ -51,7 +51,9 @@ var GoOnlyRoutes = append([]PortedRoute{
 	mobileGoOnly[2],
 	graphActivityGoOnly[0], // routes_graphactivity.go
 	agentAskGoOnly[0],      // routes_agentask.go
-	projectMediaGoOnly[0],  // projectmedia.go
+	roadmapGoOnly[0],       // routes_roadmap.go
+	roadmapGoOnly[1],
+	projectMediaGoOnly[0], // projectmedia.go
 	projectMediaGoOnly[1],
 	projectMediaGoOnly[2],
 	projectMediaGoOnly[3],

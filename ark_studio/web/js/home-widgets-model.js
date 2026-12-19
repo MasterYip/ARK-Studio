@@ -270,7 +270,7 @@ export function normalizePulse(pulse, fallback = {}) {
           : (idx % AGENT_SERIES_COUNT);
         return {
           ...s,
-          id: s.id || "",
+          id: s.id || "", session_id: s.session_id || s.id || "",
           title: s.title || s.id || "",
           provider: s.provider || s.platform || s.agent || "",
           platform: s.platform || "",
@@ -649,7 +649,7 @@ export const CURVE_WINDOW_META = {
     ticks: ["-1h", "-30m", "now"],
     ticks5: [
       { pos: 0, label: "-1h" }, { pos: 0.25, label: "-45m" }, { pos: 0.5, label: "-30m" },
-      { pos: 0.75, label: "-15m" }, { pos: 1, label: "now" },
+      { pos: 0.75, label: "-15m" }, { pos: 1, label: "now" }, // i18n-ignore: fallback tick token replaced by nowLabel
     ],
   },
   "6h": {
@@ -657,7 +657,7 @@ export const CURVE_WINDOW_META = {
     ticks: ["-6h", "-3h", "now"],
     ticks5: [
       { pos: 0, label: "-6h" }, { pos: 0.25, label: "-4.5h" }, { pos: 0.5, label: "-3h" },
-      { pos: 0.75, label: "-1.5h" }, { pos: 1, label: "now" },
+      { pos: 0.75, label: "-1.5h" }, { pos: 1, label: "now" }, // i18n-ignore: fallback tick token replaced by nowLabel
     ],
   },
   "24h": {
@@ -665,14 +665,14 @@ export const CURVE_WINDOW_META = {
     ticks: ["-24h", "-12h", "now"],
     ticks5: [
       { pos: 0, label: "-24h" }, { pos: 0.25, label: "-18h" }, { pos: 0.5, label: "-12h" },
-      { pos: 0.75, label: "-6h" }, { pos: 1, label: "now" },
+      { pos: 0.75, label: "-6h" }, { pos: 1, label: "now" }, // i18n-ignore: fallback tick token replaced by nowLabel
     ],
   },
   "3d": {
     id: "3d", minutes: 4320, bucketMin: 60, bucketCount: 72,
     ticks: ["-3d", "-1.5d", "now"],
     ticks5: [
-      { pos: 0, label: "-3d" }, { pos: 1 / 3, label: "-2d" }, { pos: 2 / 3, label: "-1d" }, { pos: 1, label: "now" },
+      { pos: 0, label: "-3d" }, { pos: 1 / 3, label: "-2d" }, { pos: 2 / 3, label: "-1d" }, { pos: 1, label: "now" }, // i18n-ignore: fallback tick token replaced by nowLabel
     ],
   },
   "7d": {
@@ -680,7 +680,7 @@ export const CURVE_WINDOW_META = {
     ticks: ["-7d", "-3.5d", "now"],
     ticks5: [
       { pos: 0, label: "-7d" }, { pos: 2 / 7, label: "-5d" }, { pos: 0.5, label: "-3.5d" },
-      { pos: 5 / 7, label: "-2d" }, { pos: 1, label: "now" },
+      { pos: 5 / 7, label: "-2d" }, { pos: 1, label: "now" }, // i18n-ignore: fallback tick token replaced by nowLabel
     ],
   },
   "30d": {
@@ -688,7 +688,7 @@ export const CURVE_WINDOW_META = {
     ticks: ["-30d", "-15d", "now"],
     ticks5: [
       { pos: 0, label: "-30d" }, { pos: 8 / 30, label: "-22d" }, { pos: 0.5, label: "-15d" },
-      { pos: 22 / 30, label: "-8d" }, { pos: 1, label: "now" },
+      { pos: 22 / 30, label: "-8d" }, { pos: 1, label: "now" }, // i18n-ignore: fallback tick token replaced by nowLabel
     ],
   },
 };
@@ -1076,8 +1076,8 @@ export function groupTokenSeries(sessions = [], groupBy = "provider", { fallback
       key = s.project_id || s.project_name || "_";
       label = s.project_name || s.project_id || fallbackLabel;
     } else if (groupBy === "model") {
-      label = cleanProviderVal(s.model) || normalizeProviderLabel(rawProv, "") || fallbackLabel;
-      key = label.toLowerCase();
+      const rawModel = String(s.model || "").trim();
+      label = rawModel && !EMPTY_PROVIDER_VALUES.has(rawModel.toLowerCase()) ? rawModel : fallbackLabel; key = label.toLowerCase();
     } else {
       label = normalizeProviderLabel(rawProv, s.model) || fallbackLabel;
       key = label.toLowerCase();

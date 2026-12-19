@@ -62,11 +62,12 @@ test("a kept player takes the new label", () => {
 
 test("the inspector keeps players across its rebuild", () => {
   const src = readFileSync(new URL("../../ark_studio/web/js/inspector.js", import.meta.url), "utf8");
+  const bodySrc = readFileSync(new URL("../../ark_studio/web/js/inspector-body.js", import.meta.url), "utf8");
   // Collected before the old panel is removed, used by body and thumbnails.
   assert.match(src, /const keptMedia = preview \? new Map\(\) : collectLiveMedia\(drawerRoots\(\), unit\.id\);\n\s+if \(!preview\) \{\n\s+for \(const item of drawerRoots\(\)\)/);
-  assert.match(src, /dataset: preview \? undefined : \{ unitId: String\(unit\.id\) \}/);
+  assert.match(src, /preview \? \{ unitUid: String\(unit\.uid \|\| ""\) \} : \{ unitId: String\(unit\.id\), unitUid: String\(unit\.uid \|\| ""\) \}/);
   assert.match(src, /reuseMedia\(keptMedia, h\("video", \{ src: `\$\{mediaUrl\(item\)\}#t=0\.1`/);
-  assert.match(src, /const media = fresh\.tagName === "IMG" \? fresh : reuseMedia\(keptMedia, fresh\);/);
+  assert.match(bodySrc, /const media = fresh\.tagName === "IMG" \? fresh : reuseMedia\(keptMedia, fresh\);/);
   // The read view's body is only built in Read mode (no hidden second player in Edit).
-  assert.match(src, /unit\.body && readOnly \? readSection\(t\("inspector\.body"\)/);
+  assert.match(src, /!hideBody && unit\.body && readOnly \? collapsibleReadBodySection\(unit, keptMedia\) : null/);
 });

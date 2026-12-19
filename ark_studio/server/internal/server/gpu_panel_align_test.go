@@ -17,6 +17,7 @@ import (
 
 func gpuAlignTestApp(t *testing.T, probeRunner gpu.Runner) (*App, string, string) {
 	t.Helper()
+	isolateTestEnv(t)
 	root := t.TempDir()
 	cfgPath := filepath.Join(root, "gpu_servers.yaml")
 	cfg := `enabled: true

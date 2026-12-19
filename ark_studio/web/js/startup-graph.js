@@ -39,6 +39,33 @@
     root.style.setProperty("--font-scale", String(Number.isFinite(scale) ? Math.max(1, Math.min(1.5, scale)) : 1));
     root.dataset.contrast = display.high_contrast === true ? "high" : "normal";
   } catch (_) {}
+  var bootBg = "";
+  try {
+    var qs = new URLSearchParams(location.search);
+    var safeStyle = qs.get("safe-style") === "1" || qs.get("safe") === "1";
+    if (!safeStyle) {
+      var bc = JSON.parse(localStorage.getItem("ark.styleBootCache") || "null");
+      if (bc && bc.v === 1 && bc.mode === root.dataset.theme) {
+        if (bc.preset) root.dataset.stylePreset = bc.preset;
+        if (bc.density) root.dataset.density = bc.density;
+        if (bc.radius_scale) root.dataset.radiusScale = bc.radius_scale;
+        if (bc.shadow_style) root.dataset.shadowStyle = bc.shadow_style;
+        if (bc.font_sans) root.style.setProperty("--font-sans", bc.font_sans);
+        if (bc.font_display) root.style.setProperty("--font-display", bc.font_display);
+        if (bc.font_mono) root.style.setProperty("--font-mono", bc.font_mono);
+        var e = bc.entry || {};
+        var hexRe = /^#[0-9a-f]{6}$/i;
+        if (hexRe.test(e.bg || "")) { root.style.setProperty("--entry-bg", e.bg); bootBg = e.bg; }
+        if (hexRe.test(e.surface || "")) root.style.setProperty("--entry-surface", e.surface);
+        if (hexRe.test(e.ink || "")) root.style.setProperty("--entry-ink", e.ink);
+        if (hexRe.test(e.sub || "")) root.style.setProperty("--entry-sub", e.sub);
+        if (hexRe.test(e.mute || "")) root.style.setProperty("--entry-mute", e.mute);
+        if (hexRe.test(e.line || "")) root.style.setProperty("--entry-line", e.line);
+        if (hexRe.test(e.accent || "")) root.style.setProperty("--entry-accent", e.accent);
+        if (hexRe.test(e.accentInk || "")) root.style.setProperty("--entry-accent-ink", e.accentInk);
+      }
+    }
+  } catch (_) {}
   var button = document.querySelector("[data-startup-theme-toggle]");
   var paths = {
     light: ["M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z", "M12 1v2", "M12 21v2", "M4.2 4.2l1.4 1.4", "M18.4 18.4l1.4 1.4", "M1 12h2", "M21 12h2", "M4.2 19.8l1.4-1.4", "M18.4 5.6l1.4-1.4"],
@@ -53,7 +80,7 @@
       button.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths[next].map(function (d) { return '<path d="' + d + '"/>'; }).join("") + '</svg>';
     }
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = dark ? "#0f141c" : "#f5f6f8";
+    if (meta) meta.content = bootBg || (dark ? "#0f141c" : "#f5f6f8");
   }
   /* i18n-ignore-end */
   button?.addEventListener("click", function () {

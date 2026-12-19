@@ -12,6 +12,7 @@ import (
 )
 
 func TestReviewNoteRoundTrip(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "Reviews", "")
 	agent := agentHeaders(app)
@@ -57,6 +58,7 @@ func TestReviewNoteRoundTrip(t *testing.T) {
 }
 
 func TestReviewGroupRoutes(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "Groups", "")
 	agent := agentHeaders(app)
@@ -125,6 +127,7 @@ func TestReviewGroupRoutes(t *testing.T) {
 }
 
 func TestReviewKindHTTPRoutes(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "ReviewKind", "")
 	agent := agentHeaders(app)
@@ -178,7 +181,7 @@ func TestReviewKindHTTPRoutes(t *testing.T) {
 	rg := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/reviews", map[string]any{
 		"title": "Plan approval batch", "review_kind": "approval",
 		"review_note": "Approve [Plan A](" + u1 + "#plan) and [Plan B](" + u2 + "#plan).",
-		"members": []any{u1, u2},
+		"members":     []any{u1, u2},
 	}, agent), "create approval group")
 	ref := rg.body["review"].(map[string]any)["id"].(string)
 	if rg.body["review"].(map[string]any)["review_kind"] != "approval" {
@@ -206,6 +209,7 @@ func TestReviewKindHTTPRoutes(t *testing.T) {
 // immediately invalidates /api/me/board cache (no 4s stale window) and surfaces
 // the reopened approval review group on /api/me/board without ?fresh=1.
 func TestReviewGroupPartialSendBackInvalidatesBoardCache(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "GroupCache", "")
 	agent := agentHeaders(app)
@@ -222,7 +226,7 @@ func TestReviewGroupPartialSendBackInvalidatesBoardCache(t *testing.T) {
 	rg := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/reviews", map[string]any{
 		"title": "Two-file plan approval", "review_kind": "approval",
 		"review_note": "Check [A](" + u1 + "#plan) and [B](" + u2 + "#plan).",
-		"members": []any{u1, u2},
+		"members":     []any{u1, u2},
 	}, agent), "create group")
 	ref := rg.body["review"].(map[string]any)["id"].(string)
 

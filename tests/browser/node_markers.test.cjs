@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Optional browser regression (Playwright) against a real ark-server:
 //   ARK_TEST_SERVER=ark_studio/server/ark-server.exe node --test tests/browser/node_markers.test.cjs
 //   (ARK_TEST_BROWSER=<path to Chrome/Edge> to pick a browser; ARK_TEST_SHOTS=<dir> keeps screenshots)

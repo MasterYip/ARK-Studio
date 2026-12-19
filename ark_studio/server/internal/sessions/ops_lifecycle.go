@@ -776,6 +776,7 @@ func (m *Manager) Delete(id string) (*pyjson.Object, error) {
 	if filepath.Dir(folder) != m.Root || !IDRe.MatchString(filepath.Base(folder)) {
 		return nil, serr("refusing to delete outside the session root", 400, "")
 	}
+	m.reclaimSession(s, nil, stopReclaimGrace)
 	if err := os.RemoveAll(folder); err != nil {
 		return nil, serr("could not delete session: "+err.Error(), 400, "")
 	}

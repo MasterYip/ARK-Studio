@@ -35,10 +35,10 @@ const (
 )
 
 var (
-	reWorkerJobs      = pyRe(`^/api/(?:agent/v1/)?workers/([A-Za-z0-9._-]+)/jobs$`, false)
-	reWorkerJob       = pyRe(`^/api/(?:agent/v1/)?workers/([A-Za-z0-9._-]+)/jobs/([A-Za-z0-9._-]+)$`, false)
-	reWorkerJobKill   = pyRe(`^/api/(?:agent/v1/)?workers/([A-Za-z0-9._-]+)/jobs/([A-Za-z0-9._-]+)/kill$`, false)
-	reWorkerSync      = pyRe(`^/api/(?:agent/v1/)?workers/([A-Za-z0-9._-]+)/sync$`, false)
+	reWorkerJobs       = pyRe(`^/api/(?:agent/v1/)?workers/([A-Za-z0-9._-]+)/jobs$`, false)
+	reWorkerJob        = pyRe(`^/api/(?:agent/v1/)?workers/([A-Za-z0-9._-]+)/jobs/([A-Za-z0-9._-]+)$`, false)
+	reWorkerJobKill    = pyRe(`^/api/(?:agent/v1/)?workers/([A-Za-z0-9._-]+)/jobs/([A-Za-z0-9._-]+)/kill$`, false)
+	reWorkerSync       = pyRe(`^/api/(?:agent/v1/)?workers/([A-Za-z0-9._-]+)/sync$`, false)
 	workerRoutesGoOnly = []PortedRoute{
 		{"goonly:exact:" + agentWorkersWSPath, "GET"},
 		{"goonly:exact:" + agentWorkersPath, "GET,HEAD"},

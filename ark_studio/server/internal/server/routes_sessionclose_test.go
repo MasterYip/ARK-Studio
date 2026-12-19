@@ -12,6 +12,7 @@ import (
 // 关闭 / End and 删除 / Delete from the session menu: a closed session leaves
 // the nudger's list; Delete keeps the transcript (archive) unless asked.
 func TestSessionCloseArchiveDeleteAndNudges(t *testing.T) {
+	t.Parallel()
 	app, _ := localGPUApp(t)
 	start := func(title string) string {
 		r := gpuCall(t, app, "POST", "/api/agent-sessions", map[string]any{"platform": "echo", "title": title, "prompt": "hello"}, nil)

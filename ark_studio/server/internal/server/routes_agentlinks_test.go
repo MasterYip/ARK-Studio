@@ -41,6 +41,7 @@ func agentLinksOf(t *testing.T, app *App, auth map[string]string, uid, query str
 }
 
 func TestAgentUnitLinksList(t *testing.T) {
+	t.Parallel()
 	app, auth, a, b, c := agentLinksSetup(t)
 	links := agentLinksOf(t, app, auth, b, "")
 	if len(links) != 3 {
@@ -67,6 +68,7 @@ func TestAgentUnitLinksList(t *testing.T) {
 }
 
 func TestAgentDeleteLinkByPair(t *testing.T) {
+	t.Parallel()
 	app, auth, a, b, c := agentLinksSetup(t)
 	// Two relations between a and b: ambiguous without relation.
 	r := gpuCall(t, app, "DELETE", "/api/agent/v1/links", map[string]any{"source": a, "target": b}, auth)
@@ -127,6 +129,7 @@ func TestAgentDeleteLinkByPair(t *testing.T) {
 }
 
 func TestAgentDeleteAndPatchLinkByID(t *testing.T) {
+	t.Parallel()
 	app, auth, a, _, c := agentLinksSetup(t)
 	links := agentLinksOf(t, app, auth, a, "?relation=part_of")
 	id := pyjson.Str(int64(links[0]["id"].(float64)))
@@ -162,6 +165,7 @@ func TestAgentDeleteAndPatchLinkByID(t *testing.T) {
 }
 
 func TestAgentLinkWritesNeedWriteScope(t *testing.T) {
+	t.Parallel()
 	app, auth, a, b, _ := agentLinksSetup(t)
 	tok, err := app.Org.CreateAgentToken(context.Background(), "local", pyjson.NewObject("scope", "read"))
 	if err != nil {
@@ -188,6 +192,7 @@ func TestAgentLinkWritesNeedWriteScope(t *testing.T) {
 }
 
 func TestAgentLinkRoutesAreGoOnly(t *testing.T) {
+	t.Parallel()
 	ids := map[string]bool{}
 	for _, r := range GoOnlyRoutes {
 		ids[r.ID] = true

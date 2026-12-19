@@ -24,6 +24,7 @@ import (
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/mobile"
 	"arkstudio/go/internal/org"
+	"arkstudio/go/internal/platform/procx"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/server"
 	"arkstudio/go/internal/store"
@@ -587,10 +588,33 @@ func remote(ns pyargparse.Namespace) (int, error) {
 			return true
 		}
 	}
-	var mirror *exec.Cmd
+	var (
+		mirror     *exec.Cmd
+		mirrorDone chan struct{}
+		mirrorDir  string
+	)
 	defer func() {
-		if mirror != nil && mirror.ProcessState == nil {
-			terminate(mirror)
+		if mirror != nil && mirror.Process != nil {
+			stillRunning := true
+			if mirrorDone != nil {
+				select {
+				case <-mirrorDone:
+					stillRunning = false
+				default:
+				}
+			}
+			if stillRunning {
+				procx.GracefulKillTree(mirror.Process.Pid, 3*time.Second)
+				if mirrorDone != nil {
+					select {
+					case <-mirrorDone:
+					case <-time.After(2 * time.Second):
+					}
+				}
+			}
+		}
+		if mirrorDir != "" {
+			unmountSSHFS(mirrorDir)
 		}
 		if alive() {
 			terminate(tunnel)
@@ -634,12 +658,14 @@ func remote(ns pyargparse.Namespace) (int, error) {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return 0, err
 			}
-			mirror = exec.Command(sshfs, target+":"+rpath, dir)
+			mirror = buildSSHFSCommand(sshfs, target, rpath, dir)
 			mirror.Stdout, mirror.Stderr = os.Stdout, os.Stderr
 			if err := mirror.Start(); err != nil {
 				return 0, err
 			}
-			go mirror.Wait() //nolint:errcheck
+			mirrorDir = dir
+			mirrorDone = make(chan struct{})
+			go func() { _ = mirror.Wait(); close(mirrorDone) }()
 			pyprintf("Mirrored %s at %s (sshfs pid %d)\n", rpath, mount, mirror.Process.Pid)
 		} else {
 			eprintln("sshfs is not installed; skipping the optional folder mirror")
@@ -657,6 +683,46 @@ func remote(ns pyargparse.Namespace) (int, error) {
 		case <-sig:
 			return 0, nil
 		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+// buildSSHFSCommand constructs a foreground (`-f`) isolated sshfs command so
+// sshfs never daemonizes away from our defer cleanup (T-0722 A10).
+func buildSSHFSCommand(sshfs, target, rpath, dir string) *exec.Cmd {
+	cmd := exec.Command(sshfs, "-f", target+":"+rpath, dir)
+	procx.Isolate(cmd)
+	return cmd
+}
+
+func sshfsUnmountCommands(goos, dir string) [][]string {
+	if goos == "linux" {
+		return [][]string{
+			{"fusermount3", "-u", dir},
+			{"fusermount", "-u", dir},
+			{"umount", dir},
+		}
+	}
+	return [][]string{{"umount", dir}}
+}
+
+func unmountSSHFS(dir string) {
+	if strings.TrimSpace(dir) == "" {
+		return
+	}
+	for _, argv := range sshfsUnmountCommands(runtime.GOOS, dir) {
+		bin, err := exec.LookPath(argv[0])
+		if err != nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cmd := exec.CommandContext(ctx, bin, argv[1:]...)
+		procx.Isolate(cmd)
+		cmd.WaitDelay = time.Second
+		err = cmd.Run()
+		cancel()
+		if err == nil {
+			return
 		}
 	}
 }

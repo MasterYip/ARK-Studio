@@ -135,7 +135,7 @@ func busyStatsFromItems(items []*pyjson.Object) busyStats {
 		}
 		switch {
 		case killTools[name]:
-			if id := firstString(in, "shell_id", "bash_id", "task_id", "agent_id", "id"); id != "" {
+			if id := firstString(in, "shell_id", "bash_id", "task_id", "agent_id", "job_id", "id"); id != "" {
 				killed[id] = true
 			}
 			switch list := in.Value("receivers").(type) {
@@ -414,6 +414,7 @@ func (m *Manager) Busy(s *Session) Busy {
 		rootPID = s.proc.pid()
 	}
 	turnState := pytext.Lower(strOr(s.Meta.Value("turn_state")))
+	platform := pytext.Lower(strOr(s.Meta.Value("platform")))
 	lastActivity, hasLastActivity := parseActivityTime(s.Meta.Value("last_activity_at"))
 	if !hasLastActivity {
 		lastActivity, hasLastActivity = parseActivityTime(s.Meta.Value("ended_at"))
@@ -453,8 +454,22 @@ func (m *Manager) Busy(s *Session) Busy {
 		staleBgIdle := waiting && hasLastActivity && idleAge > busyStaleGrace
 		staleSubIdle := waiting && hasLastActivity && idleAge > busySubagentStaleGrace
 
-		snap := inspectProcTree(rootPID)
-		if snap.Supported {
+		// DSH internal sub-agents run their foreground commands as descendants
+		// of the root DSH process, and those commands never appear in the
+		// parent transcript. Counting OS descendants would misreport them as
+		// background tasks; the stream bridge forwards job/registered and
+		// job/settled for genuine run_in_background (or promoted) jobs, so the
+		// verified task records are the source of truth for DSH (T-0821).
+		// Keep verified jobs across idle waits; a new DSH `session` event or
+		// job/settled settles any job left over from a dead process.
+		isDSH := platform == "dsh"
+		snap := proctreeSnapshot{}
+		if !isDSH {
+			snap = inspectProcTree(rootPID)
+		}
+		if isDSH {
+			// structured DSH job tasks already set b.Background
+		} else if snap.Supported {
 			fg := stats.activeForegroundCmds
 			if waiting {
 				fg = 0

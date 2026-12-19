@@ -40,8 +40,7 @@ func runAssistantCmd(ctx context.Context, cmd *exec.Cmd, cwd string, env []strin
 	if cmd.Cancel != nil {
 		cmd.Cancel = func() error {
 			if cmd.Process != nil {
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-				return syscall.Kill(cmd.Process.Pid, syscall.SIGKILL)
+				procx.GracefulKillTree(cmd.Process.Pid, 1500*time.Millisecond)
 			}
 			return nil
 		}
@@ -71,18 +70,20 @@ func runAssistantCmd(ctx context.Context, cmd *exec.Cmd, cwd string, env []strin
 	var waitErr error
 	select {
 	case waitErr = <-waitCh:
+		// Reclaim any residual process-group descendants left after leader exit.
+		if pgid > 1 && syscall.Kill(-pgid, 0) != syscall.ESRCH {
+			procx.GracefulKillTree(pgid, time.Second)
+		}
 	case <-timer.C:
 		timedOut = true
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		_ = syscall.Kill(pgid, syscall.SIGKILL)
+		procx.GracefulKillTree(pgid, 1500*time.Millisecond)
 		select {
 		case waitErr = <-waitCh:
 		case <-time.After(2 * time.Second):
 		}
 	case <-ctx.Done():
 		timedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		_ = syscall.Kill(pgid, syscall.SIGKILL)
+		procx.GracefulKillTree(pgid, 1500*time.Millisecond)
 		select {
 		case waitErr = <-waitCh:
 		case <-time.After(2 * time.Second):

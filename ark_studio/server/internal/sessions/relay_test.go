@@ -8,6 +8,7 @@ package sessions
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -26,13 +27,26 @@ func relayManager(t *testing.T, root string) *Manager {
 	}
 	exe, _ := os.Executable()
 	m.Presets = []*pyjson.Object{pyjson.NewObject("id", "claude", "label", "Claude Code", "available", true,
-		"command", []any{exe, "-p", "{prompt}"}, "prompt_mode", "arg", "followup", false)}
+		"command", []any{exe, "fake-claude", "-p", "{prompt}"}, "prompt_mode", "arg", "followup", false)}
 	m.Relay = true
 	t.Cleanup(func() { killAll(m) }) // ends what is still running
 	return m
 }
 
-func alive(pid int) bool { return pid > 0 && syscall.Kill(pid, 0) == nil }
+// alive: a zombie counts as gone — under a subreaper that does not reap it
+// (an outer ARK session relay before T-0736) it would otherwise stay "alive".
+func alive(pid int) bool {
+	if pid <= 0 || syscall.Kill(pid, 0) != nil {
+		return false
+	}
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return true
+	}
+	s := string(raw)
+	f := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
+	return len(f) == 0 || (f[0] != "Z" && f[0] != "X")
+}
 
 func lineCount(m *Manager, s *Session, line string) int {
 	n := 0
@@ -48,7 +62,7 @@ func lineCount(m *Manager, s *Session, line string) int {
 // writes while no server reads), a new manager on the same root re-attaches,
 // takes in the output it missed exactly once, and talks to the agent.
 func TestRelaySessionSurvivesRestart(t *testing.T) {
-	t.Setenv("ARK_FAKE_CLAUDE", "1")
+	t.Parallel()
 	root := t.TempDir()
 	old := relayManager(t, root)
 	s, err := old.Start(nil, pyjson.NewObject("platform", "claude", "prompt", "hello"), "http://127.0.0.1:1", "alice")
@@ -121,7 +135,7 @@ func TestRelaySessionSurvivesRestart(t *testing.T) {
 // Sessions whose process ended while no server ran are finished on Resume:
 // with the exit code when the relay saw it, else stopped with a notice.
 func TestRelayDeadSessionsEnded(t *testing.T) {
-	t.Setenv("ARK_FAKE_CLAUDE", "1")
+	t.Parallel()
 	root := t.TempDir()
 	old := relayManager(t, root)
 	start := func(actor string) *Session {

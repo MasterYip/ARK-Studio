@@ -31,6 +31,7 @@ func trashList(t *testing.T, app *App) []map[string]any {
 }
 
 func TestTrashRoutes(t *testing.T) {
+	t.Parallel()
 	app, _ := chatScopeApp(t)
 	parent, child, other := trashCreate(t, app, "Parent"), trashCreate(t, app, "Child"), trashCreate(t, app, "Other")
 	if r := gpuCall(t, app, "POST", "/api/links", map[string]any{"source": child, "target": parent, "relation": "part_of"}, nil); r.code != 200 {
@@ -89,6 +90,7 @@ func TestTrashRoutes(t *testing.T) {
 }
 
 func TestTrashGoOnlyRoutesListed(t *testing.T) {
+	t.Parallel()
 	ids := map[string]bool{}
 	for _, r := range GoOnlyRoutes {
 		ids[r.ID] = true
@@ -102,6 +104,7 @@ func TestTrashGoOnlyRoutesListed(t *testing.T) {
 }
 
 func TestTrashPermanentDeleteRequiresBothGraphAndFilesCaps(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	ownerHdr := hdrWithProject(sessionCookie(app, "owner"), projectID)
 	anaHdr := hdrWithProject(sessionCookie(app, "ana"), projectID)

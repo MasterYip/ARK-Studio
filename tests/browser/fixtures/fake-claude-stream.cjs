@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // A stand-in for `claude -p --output-format stream-json --verbose`.
 //   default: prints the recorded fixture up to its first task notification
 //            and keeps running (the session stays active);

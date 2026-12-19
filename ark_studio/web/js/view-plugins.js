@@ -678,6 +678,7 @@ export function pluginState(host, granted = []) {
     location: PLUGIN_LOCATIONS.includes(host?.location) ? host.location : "right",
   };
   if (granted.includes("selection:read")) state.selection = host?.selection ? publicNode(host.selection) : null;
+  if (host?.themeVars && typeof host.themeVars === "object") state.themeVars = host.themeVars;
   return state;
 }
 

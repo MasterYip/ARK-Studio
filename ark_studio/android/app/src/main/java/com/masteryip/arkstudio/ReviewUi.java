@@ -476,6 +476,20 @@ final class ReviewUi {
         a.startActivity("task".equals(type) ? TaskActivity.intent(a, uid) : NodeActivity.intent(a, uid));
     }
 
+    private static final class OpenUnitAction
+            implements Runnable, View.OnClickListener, android.content.DialogInterface.OnClickListener {
+        private final BaseActivity a;
+        private final String uid, type;
+        OpenUnitAction(BaseActivity a, String uid, String type) { this.a = a; this.uid = uid; this.type = type; }
+        @Override public void run() { openUnit(a, uid, type); }
+        @Override public void onClick(View v) { openUnit(a, uid, type); }
+        @Override public void onClick(android.content.DialogInterface d, int w) { openUnit(a, uid, type); }
+    }
+
+    static Runnable openUnitRun(BaseActivity a, String uid, String type) { return new OpenUnitAction(a, uid, type); }
+    static View.OnClickListener openUnitClick(BaseActivity a, String uid, String type) { return new OpenUnitAction(a, uid, type); }
+    static android.content.DialogInterface.OnClickListener openUnitDialog(BaseActivity a, String uid, String type) { return new OpenUnitAction(a, uid, type); }
+
     // ------------------------------------------------------------ actions
 
     /** One Needs card action that adapts between full icon+text and compact icon-only buttons. */

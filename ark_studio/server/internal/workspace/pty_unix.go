@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"arkstudio/go/internal/platform/cgroup"
 	"arkstudio/go/internal/platform/procx"
 )
 
@@ -37,6 +38,33 @@ type posixPTY struct {
 // Terminal view, `$SHELL -lc text` on a pseudo-terminal.
 func startPTY(text, dir string, env []string, cols, rows int) (ptyProcess, error) {
 	return startPosixPTY(shellArgv(text), dir, env, cols, rows)
+}
+
+func startScopedPTY(spec cgroup.Spec, text, dir string, env []string, cols, rows int) (ptyProcess, cgroup.Scope, error) {
+	argv := shellArgv(text)
+	if cgroup.SystemdUserAvailable() && len(argv) > 0 {
+		if err := verifyExecutableExists(argv[0]); err != nil {
+			return nil, cgroup.Scope{}, err
+		}
+		wrapped, sc, used := cgroup.WrapCommand(spec, argv)
+		if used {
+			p, err := startPosixPTY(wrapped, dir, cgroup.EnsureSystemdEnv(env), cols, rows)
+			if err == nil {
+				sc.FallbackPID = p.pid()
+				return p, sc, nil
+			}
+		}
+	}
+	p, err := startPosixPTY(argv, dir, env, cols, rows)
+	if err != nil {
+		return nil, cgroup.Scope{}, err
+	}
+	return p, cgroup.Scope{
+		Slice:       spec.Slice,
+		FallbackPID: p.pid(),
+		SHMDir:      spec.SHMDir,
+		StartedAt:   time.Now(),
+	}, nil
 }
 
 // startPosixPTY opens a pseudo-terminal pair (ptmx_*.go) and starts argv as
@@ -130,18 +158,29 @@ func (s shellPTY) Wait() int {
 
 // Kill hangs up the shell's session like closing a terminal window: SIGHUP
 // to its process group (a shell passes it on to its jobs), then SIGKILL
-// for whatever is still there after a grace period.
+// for whatever is still there after a grace period (confirming the whole
+// process group is gone, not just the leader PID).
 func (s shellPTY) Kill(grace time.Duration) {
 	pid := s.pid()
+	if pid <= 1 {
+		return
+	}
 	syscall.Kill(-pid, syscall.SIGHUP) //nolint:errcheck
 	syscall.Kill(pid, syscall.SIGHUP)  //nolint:errcheck
+	bothGone := func() bool {
+		return syscall.Kill(-pid, 0) == syscall.ESRCH && syscall.Kill(pid, 0) == syscall.ESRCH
+	}
 	deadline := time.Now().Add(grace)
 	for time.Now().Before(deadline) {
-		if syscall.Kill(pid, 0) == syscall.ESRCH {
+		if bothGone() {
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	syscall.Kill(-pid, syscall.SIGKILL) //nolint:errcheck
 	syscall.Kill(pid, syscall.SIGKILL)  //nolint:errcheck
+	confirm := time.Now().Add(time.Second)
+	for time.Now().Before(confirm) && !bothGone() {
+		time.Sleep(25 * time.Millisecond)
+	}
 }

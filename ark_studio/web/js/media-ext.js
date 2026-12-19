@@ -78,9 +78,9 @@ export function fileExtensionInfo(media = {}) {
   }
   if (!ext) {
     const kind = String(media?.mediaKind || media?.kind || "").toLowerCase();
-    if (kind === "audio") return { ext: "AUDIO", label: "AUDIO", kind: "audio" };
+    if (kind === "audio") return { ext: "AUDIO", label: "AUDIO", kind: "audio" }; // i18n-ignore: uppercase file-type badge code
     if (kind === "pdf") return { ext: "PDF", label: "PDF", kind: "doc" };
-    return { ext: "", label: "FILE", kind: "file" };
+    return { ext: "", label: "FILE", kind: "file" }; // i18n-ignore: uppercase file-type badge code
   }
   return {
     ext,

@@ -89,7 +89,7 @@ var (
 	projectMarkers = []string{"pyproject.toml", "setup.py", "requirements.txt", "environment.yml",
 		"environment.yaml", "package.json", "Makefile", "Cargo.toml", "CMakeLists.txt",
 		"go.mod", "AGENTS.md", "CLAUDE.md", "README.md"}
-	taskSpaceMarkers = []string{"agent_team_init.md", "setup_answers.yaml", "task_status.md"}
+	taskSpaceMarkers = []string{"agent_team_init.md", "setup_answers.yaml", "task_status.md", ".taskspace", "LARGE_FILES.tsv"}
 )
 
 // Error is SetupError (a ValueError with an HTTP status and code).

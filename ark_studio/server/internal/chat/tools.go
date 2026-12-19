@@ -487,7 +487,7 @@ func (e *Env) tool(name string, args *pyjson.Object) (*pyjson.Object, error) {
 		if err != nil {
 			return nil, err
 		}
-		list := briefUnits(items(data), "uid", "type", "title", "status")
+		list := briefUnits(items(data), "uid", "type", "title", "status", "start_at", "created_at", "updated_at")
 		return e.withProject(t, pyjson.NewObject("total", data.Value("total"), "items", list), list), nil
 	case "list_units":
 		limit, err := intArg(args.Value("limit"), 20)
@@ -511,7 +511,7 @@ func (e *Env) tool(name string, args *pyjson.Object) (*pyjson.Object, error) {
 		if err != nil {
 			return nil, err
 		}
-		list := briefUnits(items(data), "uid", "type", "title", "status", "importance")
+		list := briefUnits(items(data), "uid", "type", "title", "status", "importance", "start_at", "created_at", "updated_at")
 		return e.withProject(t, pyjson.NewObject("total", data.Value("total"), "items", list), list), nil
 	case "get_unit":
 		unit, err := t.Store.GetUnit(e.Ctx, orEmpty(args.Value("ref")))

@@ -10,9 +10,8 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
-import android.graphics.Matrix;
-import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.Animatable;
 import android.graphics.drawable.Drawable;
 import android.media.MediaPlayer;
 import android.net.Uri;
@@ -22,16 +21,15 @@ import android.util.Log;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
-import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.Window;
+import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.TextView;
-import android.widget.VideoView;
 
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -39,8 +37,12 @@ import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.PairingLink;
+import com.masteryip.arkstudio.model.MediaFormat;
+import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Images;
 import com.masteryip.arkstudio.ui.Ui;
+import com.masteryip.arkstudio.ui.ZoomImageController;
+import com.masteryip.arkstudio.ui.ZoomableVideoView;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -94,7 +96,12 @@ public class MediaActivity extends BaseActivity {
     private SeekBar seekBar;
     private TextView timeNow, timeTotal;
     private ProgressBar loading;
-    private VideoView video;
+    private ZoomableVideoView video;
+    private ZoomImageController activeImageZoom;
+    private TextView mediaZoomPill;
+    private WebView activeSvgView;
+    private View svgPrevBtn, svgNextBtn;
+    private int imageLoadToken;
     private String mediaUrl, mediaCaption, mediaKind, mediaProjectId;
     private ArrayList<String> galleryUrls;
     private ArrayList<String> galleryCaptions;
@@ -313,6 +320,15 @@ public class MediaActivity extends BaseActivity {
         timeNow = null;
         timeTotal = null;
         loading = null;
+        activeImageZoom = null;
+        mediaZoomPill = null;
+        imageLoadToken++;
+        if (activeSvgView != null) {
+            try { activeSvgView.destroy(); } catch (RuntimeException ignored) {}
+            activeSvgView = null;
+        }
+        svgPrevBtn = null;
+        svgNextBtn = null;
         for (int i = 0; i < mediaStage.getChildCount(); i++) {
             View child = mediaStage.getChildAt(i);
             if (child != null) child.animate().cancel();
@@ -575,31 +591,143 @@ public class MediaActivity extends BaseActivity {
         return view;
     }
 
+    private static final class DecodedMedia {
+        final MediaFormat.Kind kind;
+        final byte[] svgBytes;
+        final Drawable drawable;
+
+        DecodedMedia(MediaFormat.Kind kind, byte[] svgBytes, Drawable drawable) {
+            this.kind = kind;
+            this.svgBytes = svgBytes;
+            this.drawable = drawable;
+        }
+    }
+
     private void showImage(String url, String caption) {
-        if (ProjectMessageImages.vector(caption)) {
-            View vector = ProjectMessageImages.vectorView(this, url, true, mediaProjectId);
-            vector.setOnLongClickListener(v -> {
-                v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-                openMediaMenu();
-                return true;
-            });
-            mediaStage.addView(vector, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        final int token = ++imageLoadToken;
+        ProgressBar spinner = new ProgressBar(this);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(Color.WHITE));
+        mediaStage.addView(spinner, new FrameLayout.LayoutParams(
+                Ui.dp(this, 36), Ui.dp(this, 36), Gravity.CENTER));
+        if (url == null || url.isEmpty() || api == null || session == null) {
+            spinner.setVisibility(View.GONE);
             return;
         }
-        ImageView image = new ImageView(this);
-        image.setScaleType(ImageView.ScaleType.MATRIX);
-        image.setContentDescription(getString(R.string.image));
-        mediaStage.addView(image, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-        ProjectMessageImages.loadRasterForProject(this, mediaProjectId, url, caption, 2560, image);
-        new Zoom(
-                image,
-                () -> setChromeVisible(!chromeVisible),
-                () -> {
-                    image.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-                    openMediaMenu();
-                },
-                hasGallery() ? this::canSwipeGallery : null,
-                hasGallery() ? delta -> mediaStage.post(() -> stepGalleryAnimated(delta)) : null);
+        Async.run(this, () -> {
+            Images.Payload payload = Images.fetchPayloadCached(this, session, api, mediaProjectId, url);
+            MediaFormat.Kind kind = payload.format != MediaFormat.Kind.OTHER
+                    ? payload.format
+                    : MediaFormat.detect(payload.contentType, caption, payload.data);
+            if (kind == MediaFormat.Kind.PDF) {
+                return new DecodedMedia(kind, null, null);
+            }
+            if (kind == MediaFormat.Kind.SVG) {
+                return new DecodedMedia(kind, payload.data, null);
+            }
+            Drawable d = Images.decodeDrawable(payload.data, 2560);
+            return new DecodedMedia(kind, null, d);
+        }, decoded -> {
+            if (token != imageLoadToken || isFinishing() || isDestroyed()) return;
+            mediaStage.removeView(spinner);
+            if (decoded == null) return;
+            if (decoded.kind == MediaFormat.Kind.PDF) {
+                String rel = FeedReadStateResolver.relativeServerPath(
+                        session == null ? "" : session.serverUrl, url);
+                if (!rel.isEmpty()) {
+                    startActivity(AttachmentActivity.intent(this, rel, caption, mediaProjectId));
+                    finish();
+                    return;
+                }
+            }
+            if (decoded.kind == MediaFormat.Kind.SVG && decoded.svgBytes != null) {
+                mountSvgStage(decoded.svgBytes);
+                return;
+            }
+            ImageView image = new ImageView(this);
+            image.setScaleType(ImageView.ScaleType.MATRIX);
+            image.setContentDescription(getString(R.string.image));
+            mediaStage.addView(image, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+            mediaZoomPill = buildZoomResetPill(56, () -> {
+                if (activeImageZoom != null) activeImageZoom.fit();
+            });
+            ZoomImageController zoom = new ZoomImageController(
+                    image,
+                    () -> setChromeVisible(!chromeVisible),
+                    () -> {
+                        image.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                        openMediaMenu();
+                    },
+                    hasGallery() ? this::canSwipeGallery : null,
+                    hasGallery() ? delta -> mediaStage.post(() -> stepGalleryAnimated(delta)) : null,
+                    this::updateZoomPill);
+            activeImageZoom = zoom;
+            if (decoded.drawable != null) {
+                image.setImageDrawable(decoded.drawable);
+                zoom.fit();
+                if (decoded.drawable instanceof Animatable) {
+                    ((Animatable) decoded.drawable).start();
+                }
+            } else {
+                TextView err = Ui.label(this, getString(R.string.run_download_instead), 14, Color.WHITE, false);
+                err.setGravity(Gravity.CENTER);
+                mediaStage.addView(err, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.CENTER));
+            }
+        }, error -> {
+            if (token != imageLoadToken || isFinishing() || isDestroyed()) return;
+            mediaStage.removeView(spinner);
+            toastError(error);
+        });
+    }
+
+    private void mountSvgStage(byte[] svgBytes) {
+        WebView vector = Images.createSvgWebView(this, svgBytes, true, true);
+        vector.setContentDescription(getString(R.string.image));
+        final GestureDetector tapDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onSingleTapConfirmed(MotionEvent e) {
+                setChromeVisible(!chromeVisible);
+                return true;
+            }
+
+            @Override
+            public void onLongPress(MotionEvent e) {
+                vector.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                openMediaMenu();
+            }
+        });
+        vector.setOnTouchListener((v, event) -> {
+            tapDetector.onTouchEvent(event);
+            return false;
+        });
+        activeSvgView = vector;
+        mediaStage.addView(vector, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        if (hasGallery()) {
+            svgPrevBtn = buildSvgNavPill("‹", -1, Gravity.START | Gravity.CENTER_VERTICAL);
+            svgNextBtn = buildSvgNavPill("›", 1, Gravity.END | Gravity.CENTER_VERTICAL);
+            syncSvgNavButtons();
+        }
+    }
+
+    private View buildSvgNavPill(String label, int delta, int gravity) {
+        TextView btn = Ui.label(this, label, 22f, Color.WHITE, true);
+        btn.setGravity(Gravity.CENTER);
+        btn.setBackground(Ui.rounded(0x99090D14, 0x44FFFFFF, this, 999));
+        Ui.clickable(btn, v -> {
+            if (canSwipeGallery(delta)) stepGalleryAnimated(delta);
+        });
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40), gravity);
+        lp.setMargins(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        mediaStage.addView(btn, lp);
+        return btn;
+    }
+
+    private void syncSvgNavButtons() {
+        if (svgPrevBtn != null) {
+            svgPrevBtn.setVisibility(chromeVisible && canSwipeGallery(-1) ? View.VISIBLE : View.GONE);
+        }
+        if (svgNextBtn != null) {
+            svgNextBtn.setVisibility(chromeVisible && canSwipeGallery(1) ? View.VISIBLE : View.GONE);
+        }
     }
 
     private boolean canSwipeGallery(int delta) {
@@ -608,9 +736,32 @@ public class MediaActivity extends BaseActivity {
         return next >= 0 && next < galleryUrls.size();
     }
 
+    private TextView buildZoomResetPill(int bottomMarginDp, Runnable onReset) {
+        TextView pill = Ui.oneLine(Ui.mediumLabel(this, "", 12f, Color.WHITE));
+        pill.setBackground(Ui.rounded(0xCC0F172A, 0x44FFFFFF, this, 999));
+        pill.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
+        pill.setVisibility(View.GONE);
+        Ui.clickable(pill, v -> onReset.run());
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                Ui.WRAP, Ui.WRAP, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.setMargins(0, 0, 0, Ui.dp(this, bottomMarginDp));
+        mediaStage.addView(pill, lp);
+        return pill;
+    }
+
+    private void updateZoomPill(float scale) {
+        if (mediaZoomPill == null) return;
+        if (scale > 1.12f) {
+            mediaZoomPill.setText(getString(R.string.pdf_zoom_reset, Math.round(scale * 100f)));
+            mediaZoomPill.setVisibility(View.VISIBLE);
+        } else {
+            mediaZoomPill.setVisibility(View.GONE);
+        }
+    }
+
     private void showVideo(String url) {
-        video = new VideoView(this);
-        final VideoView currentVideo = video;
+        video = new ZoomableVideoView(this);
+        final ZoomableVideoView currentVideo = video;
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER);
         mediaStage.addView(video, params);
 
@@ -632,55 +783,22 @@ public class MediaActivity extends BaseActivity {
         mediaStage.addView(loading, new FrameLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40), Gravity.CENTER));
 
         buildVideoControls();
-
-        if (hasGallery()) {
-            final GestureDetector videoGestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-                @Override
-                public boolean onSingleTapConfirmed(MotionEvent e) {
+        mediaZoomPill = buildZoomResetPill(72, () -> {
+            if (video != null) video.resetZoom();
+        });
+        video.setOnScaleChangeListener(this::updateZoomPill);
+        video.setGestures(
+                () -> {
                     setChromeVisible(!chromeVisible);
                     if (chromeVisible) scheduleAutoHide();
-                    return true;
-                }
-
-                @Override
-                public void onLongPress(MotionEvent e) {
-                    video.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                },
+                () -> {
+                    currentVideo.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
                     setChromeVisible(true);
                     openMediaMenu();
-                }
-
-                @Override
-                public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
-                    if (e1 == null || e2 == null) return false;
-                    float dx = e2.getX() - e1.getX();
-                    float dy = e2.getY() - e1.getY();
-                    if (Math.abs(dx) > Math.abs(dy) * 1.15f
-                            && (Math.abs(dx) > Ui.dp(MediaActivity.this, 56) || Math.abs(vx) > 650f)) {
-                        int delta = dx < 0 ? 1 : -1;
-                        if (canSwipeGallery(delta)) {
-                            mediaStage.post(() -> stepGalleryAnimated(delta));
-                            return true;
-                        }
-                    }
-                    return false;
-                }
-            });
-            video.setOnTouchListener((v, event) -> {
-                videoGestures.onTouchEvent(event);
-                return true;
-            });
-        } else {
-            video.setOnClickListener(v -> {
-                setChromeVisible(!chromeVisible);
-                if (chromeVisible) scheduleAutoHide();
-            });
-            video.setOnLongClickListener(v -> {
-                v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-                setChromeVisible(true);
-                openMediaMenu();
-                return true;
-            });
-        }
+                },
+                hasGallery() ? this::canSwipeGallery : null,
+                hasGallery() ? delta -> mediaStage.post(() -> stepGalleryAnimated(delta)) : null);
 
         final boolean sameOrigin = session != null && PairingLink.sameOrigin(session.serverUrl, url);
         Map<String, String> headers = new HashMap<>();
@@ -891,6 +1009,7 @@ public class MediaActivity extends BaseActivity {
         if (topOverlay != null) topOverlay.setVisibility(vis);
         if (videoControls != null) videoControls.setVisibility(vis);
         syncGalleryDots();
+        syncSvgNavButtons();
         setSystemBarsHidden(fullscreen || !visible);
     }
 
@@ -960,6 +1079,10 @@ public class MediaActivity extends BaseActivity {
             try { video.stopPlayback(); } catch (Exception ignored) {}
             video = null;
         }
+        if (activeSvgView != null) {
+            try { activeSvgView.destroy(); } catch (RuntimeException ignored) {}
+            activeSvgView = null;
+        }
         super.onDestroy();
     }
 
@@ -974,154 +1097,5 @@ public class MediaActivity extends BaseActivity {
     @Override
     protected void reload() {
         doneRefreshing();
-    }
-
-    /** Fit-to-screen, pinch zoom (1x-5x), pan, double-tap zoom toggle, long-press menu, and smooth horizontal swipe gallery switching. */
-    private static final class Zoom {
-        interface CanSwipe {
-            boolean can(int delta);
-        }
-
-        interface OnSwipe {
-            void swipe(int delta);
-        }
-
-        private final ImageView view;
-        private final Matrix matrix = new Matrix();
-        private final ScaleGestureDetector scaler;
-        private final GestureDetector gestures;
-        private final CanSwipe canSwipe;
-        private final OnSwipe onSwipe;
-        private final int touchSlop;
-        private float currentScale = 1f;
-        private float downRawX, downRawY, lastX, lastY;
-        private long downTimeMs;
-        private boolean swipingGallery;
-        private boolean swipeCommitted;
-
-        Zoom(ImageView view, Runnable onSingleTap, Runnable onLongPress,
-             CanSwipe canSwipe, OnSwipe onSwipe) {
-            this.view = view;
-            this.canSwipe = canSwipe;
-            this.onSwipe = onSwipe;
-            this.touchSlop = Math.max(8, android.view.ViewConfiguration.get(view.getContext()).getScaledTouchSlop());
-            scaler = new ScaleGestureDetector(view.getContext(), new ScaleGestureDetector.SimpleOnScaleGestureListener() {
-                @Override
-                public boolean onScale(ScaleGestureDetector detector) {
-                    swipingGallery = false;
-                    view.setTranslationX(0f);
-                    float factor = detector.getScaleFactor();
-                    float next = Math.max(0.8f, Math.min(5f, currentScale * factor));
-                    float applied = next / currentScale;
-                    currentScale = next;
-                    matrix.postScale(applied, applied, detector.getFocusX(), detector.getFocusY());
-                    view.setImageMatrix(matrix);
-                    return true;
-                }
-            });
-            gestures = new GestureDetector(view.getContext(), new GestureDetector.SimpleOnGestureListener() {
-                @Override
-                public boolean onSingleTapConfirmed(MotionEvent e) {
-                    if (onSingleTap != null) onSingleTap.run();
-                    return true;
-                }
-
-                @Override
-                public void onLongPress(MotionEvent e) {
-                    if (!scaler.isInProgress() && !swipingGallery && onLongPress != null) onLongPress.run();
-                }
-
-                @Override
-                public boolean onDoubleTap(MotionEvent e) {
-                    if (currentScale > 1.25f) {
-                        fit();
-                    } else {
-                        float applied = 2.5f / currentScale;
-                        currentScale = 2.5f;
-                        matrix.postScale(applied, applied, e.getX(), e.getY());
-                        view.setImageMatrix(matrix);
-                    }
-                    return true;
-                }
-            });
-            view.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-                if (currentScale <= 1.05f) fit();
-            });
-            view.setOnTouchListener((v, event) -> {
-                scaler.onTouchEvent(event);
-                gestures.onTouchEvent(event);
-                switch (event.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        downRawX = event.getRawX();
-                        downRawY = event.getRawY();
-                        downTimeMs = event.getEventTime();
-                        lastX = event.getX();
-                        lastY = event.getY();
-                        swipingGallery = false;
-                        swipeCommitted = false;
-                        view.animate().cancel();
-                        break;
-                    case MotionEvent.ACTION_MOVE:
-                        if (!scaler.isInProgress() && event.getPointerCount() == 1) {
-                            if (currentScale > 1.03f) {
-                                matrix.postTranslate(event.getX() - lastX, event.getY() - lastY);
-                                view.setImageMatrix(matrix);
-                            } else if (onSwipe != null && canSwipe != null) {
-                                float totalDx = event.getRawX() - downRawX;
-                                float totalDy = event.getRawY() - downRawY;
-                                if (!swipingGallery && Math.abs(totalDx) > touchSlop
-                                        && Math.abs(totalDx) > Math.abs(totalDy) * 1.1f) {
-                                    swipingGallery = true;
-                                }
-                                if (swipingGallery) {
-                                    int delta = totalDx < 0 ? 1 : -1;
-                                    float visualDx = canSwipe.can(delta) ? totalDx : totalDx * 0.25f;
-                                    view.setTranslationX(visualDx);
-                                }
-                            }
-                        }
-                        lastX = event.getX();
-                        lastY = event.getY();
-                        break;
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL:
-                        if (currentScale < 1f) fit();
-                        if (event.getActionMasked() == MotionEvent.ACTION_UP
-                                && swipingGallery && !swipeCommitted && onSwipe != null && canSwipe != null) {
-                            float totalDx = event.getRawX() - downRawX;
-                            long dt = Math.max(1L, event.getEventTime() - downTimeMs);
-                            float velocityPxPerSec = Math.abs(totalDx) * 1000f / dt;
-                            float distThreshold = Math.max(Ui.dp(view.getContext(), 56), view.getWidth() * 0.16f);
-                            float flingMinDist = Ui.dp(view.getContext(), 32);
-                            int delta = totalDx < 0 ? 1 : -1;
-                            boolean commit = (Math.abs(totalDx) >= distThreshold
-                                    || (Math.abs(totalDx) >= flingMinDist && velocityPxPerSec >= 320f))
-                                    && canSwipe.can(delta);
-                            if (commit) {
-                                swipeCommitted = true;
-                                onSwipe.swipe(delta);
-                            } else {
-                                view.animate().translationX(0f).setDuration(160).start();
-                            }
-                        } else if (!swipeCommitted && view.getTranslationX() != 0f) {
-                            view.animate().translationX(0f).setDuration(140).start();
-                        }
-                        swipingGallery = false;
-                        break;
-                    default:
-                        break;
-                }
-                return true;
-            });
-        }
-
-        void fit() {
-            Drawable d = view.getDrawable();
-            if (d == null || view.getWidth() == 0) return;
-            currentScale = 1f;
-            matrix.setRectToRect(new RectF(0, 0, d.getIntrinsicWidth(), d.getIntrinsicHeight()),
-                    new RectF(0, 0, view.getWidth(), view.getHeight()), Matrix.ScaleToFit.CENTER);
-            view.setImageMatrix(matrix);
-        }
     }
 }

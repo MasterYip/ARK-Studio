@@ -354,7 +354,7 @@ public final class AssistantActivity extends BaseActivity {
         ActionSheet.Builder sheet = ActionSheet.with(this)
                 .title(getString(R.string.web_assistant))
                 .subtitle(getString(R.string.assistant_unified_scope))
-                .add(ActionSheet.Item.of("refresh", getString(R.string.refresh), 0, 1, this::refreshNow)
+                .add(ActionSheet.Item.of("refresh", getString(R.string.refresh), 0, 1, Links.refreshRun(this))
                         .withEnabled(thread != null && !thread.busy))
                 .add(ActionSheet.Item.of("status", getString(R.string.assistant_status), 0, 1, this::status))
                 .add(ActionSheet.Item.of("settings", getString(R.string.assistant_settings), 0, 1,
@@ -1066,7 +1066,7 @@ public final class AssistantActivity extends BaseActivity {
                 } else {
                     clearContentViews();
                     if (emptyFailure) {
-                        content.addView(stateView(this, thread.loadFailure, this::reload));
+                        content.addView(stateView(this, thread.loadFailure, Links.reloadRun(this)));
                     } else {
                         visibleLimit = INITIAL_VISIBLE_MESSAGES;
                         renderEmptyWelcome();

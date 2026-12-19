@@ -136,7 +136,7 @@ func TestMyBoardTopLevelTokenSeriesAndBatchEndpointIncludeHistoricalOnlyProject(
 
 	writeRollupSession(t, sessRoot, "s_act0000001", map[string]any{
 		"title": "Active Recent", "platform": "claude", "status": "stopped",
-		"project": map[string]any{"id": pActive.ID(), "name": "ActiveProj"},
+		"project":    map[string]any{"id": pActive.ID(), "name": "ActiveProj"},
 		"created_at": t1h, "last_activity_at": t1h,
 		"usage": map[string]any{"input_tokens": 1000, "output_tokens": 500, "total_tokens": 1500},
 	}, []map[string]any{
@@ -144,7 +144,7 @@ func TestMyBoardTopLevelTokenSeriesAndBatchEndpointIncludeHistoricalOnlyProject(
 	})
 	writeRollupSession(t, sessRoot, "s_histproj01", map[string]any{
 		"title": "HistOnly Stopped", "platform": "codex", "status": "stopped",
-		"project": map[string]any{"id": pHist.ID(), "name": "HistOnlyProj"},
+		"project":    map[string]any{"id": pHist.ID(), "name": "HistOnlyProj"},
 		"created_at": t12h, "last_activity_at": t12h,
 		"usage": map[string]any{"input_tokens": 200_000, "output_tokens": 50_000, "total_tokens": 250_000},
 	}, []map[string]any{

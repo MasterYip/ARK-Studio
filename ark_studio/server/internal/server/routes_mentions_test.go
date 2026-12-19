@@ -14,6 +14,7 @@ import (
 )
 
 func TestProjectMentionsGoOnlyListed(t *testing.T) {
+	t.Parallel()
 	found := false
 	for _, r := range GoOnlyRoutes {
 		if r.ID == "goonly:exact:/api/project/mentions" {
@@ -27,6 +28,7 @@ func TestProjectMentionsGoOnlyListed(t *testing.T) {
 }
 
 func TestProjectMentionsEndpointAndPrivacy(t *testing.T) {
+	t.Parallel()
 	w := newJobWakeApp(t)
 	sActive := w.startSession(t, "hello")
 	w.app.Sessions.SetMeta(sActive, "title", "视频字体优化")
@@ -106,8 +108,7 @@ func startAuthFakeSession(t *testing.T, app *App, projectID, owner, title string
 	m := app.Sessions
 	exe, _ := os.Executable()
 	m.Presets = []*pyjson.Object{pyjson.NewObject("id", "claude", "label", "Claude Code", "available", true,
-		"command", []any{exe, "-p", "{prompt}"}, "prompt_mode", "arg", "followup", false)}
-	t.Setenv("ARK_FAKE_CLAUDE_STREAM", "1")
+		"command", []any{exe, "fake-claude-stream", "-p", "{prompt}"}, "prompt_mode", "arg", "followup", false)}
 	s, err := m.Start(nil, pyjson.NewObject("platform", "claude", "prompt", "hello", "title", title), "http://127.0.0.1:1", owner)
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +124,7 @@ func startAuthFakeSession(t *testing.T, app *App, projectID, owner, title string
 }
 
 func TestProjectMentionsRespectsSessionPrivacy(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	sPriv := startAuthFakeSession(t, app, projectID, "owner", "Owner private session", false)
 	sShared := startAuthFakeSession(t, app, projectID, "owner", "Shared team session", true)
@@ -163,6 +165,7 @@ func TestProjectMentionsRespectsSessionPrivacy(t *testing.T) {
 }
 
 func TestMentionRoutingEndToEndSessionAndExternal(t *testing.T) {
+	t.Parallel()
 	w, s1, s2, n := twoSessions(t)
 	uid := agentUnit(t, w.app, agentAs(w.app, s1.ID, ""), map[string]any{"type": "task", "title": "Owned by s1"})
 

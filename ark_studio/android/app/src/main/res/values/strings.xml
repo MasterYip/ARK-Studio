@@ -606,6 +606,7 @@
     <string name="simple_map_mode_node">Node</string>
     <string name="simple_map_mode_timeline">Time-node</string>
     <string name="simple_map_mode_gantt">Gantt</string>
+    <string name="simple_map_mode_roadmap">Roadmap</string>
     <string name="simple_map_open_topic_doc">Open topic workspace</string>
     <string name="simple_map_empty">No nodes match this topic or research line</string>
     <string name="simple_nav_add">Quick create</string>
@@ -629,6 +630,11 @@
     <string name="simple_badge_new">New</string>
     <string name="feed_line_pill_desc">Research lines: %1$s</string>
     <string name="feed_line_pill_all">Research lines\n%1$s</string>
+    <string name="detail_topic_pill">Topic · %1$s</string>
+    <string name="detail_topic_pill_desc">Topics: %1$s</string>
+    <string name="detail_topic_pill_all">Topics\n%1$s</string>
+    <string name="detail_topic_choose">Open topic</string>
+    <string name="detail_line_choose">Open research line</string>
     <string name="simple_media_new_badge">New</string>
     <string name="simple_video_tag">VIDEO</string>
     <string name="simple_play_video">▶ Play video</string>
@@ -964,4 +970,14 @@
     <string name="graph_loading_slow_hint">Taking longer · Tap to retry</string>
     <string name="session_new_short">New</string>
     <string name="session_history_short">History</string>
+    <string name="ar_strip_title">Auto-Research · Round %1$d/%2$d</string>
+    <string name="ar_pause">Pause</string>
+    <string name="ar_resume">Resume</string>
+    <string name="ar_stop">Stop</string>
+    <string name="pdf_prev_page">Prev</string>
+    <string name="pdf_next_page">Next</string>
+    <string name="pdf_page_counter">Page %1$d / %2$d</string>
+    <string name="pdf_jump_title">Go to page</string>
+    <string name="pdf_jump_hint">Page number (1–%1$d)</string>
+    <string name="pdf_zoom_reset">%1$d%% · Reset</string>
 </resources>

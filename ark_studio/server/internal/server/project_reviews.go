@@ -81,12 +81,13 @@ var needsSeenGoOnly = []PortedRoute{{"goonly:exact:" + needsSeenPath, "POST"},
 	{"goonly:exact:" + needsRepliesPath, "GET,HEAD"}, {"goonly:exact:" + needsHistoryPath, "GET,HEAD"}}
 
 type needsCardsEntry struct {
-	sig      string
-	cards    []store.NeedsCard
-	assigned []store.AssignedCard // every person's; AssignedTo picks one
-	replies  []store.ReplyCard    // every person's; RepliesTo picks one
-	lines    map[string][]string  // uid -> lines of work (store.BranchLines)
-	overview *pyjson.Object       // lightweight Hero stats, KPIs & 14-day trend for MyBoard
+	sig       string
+	cards     []store.NeedsCard
+	assigned  []store.AssignedCard // every person's; AssignedTo picks one
+	replies   []store.ReplyCard    // every person's; RepliesTo picks one
+	lines     map[string][]string  // uid -> lines of work (store.BranchLines)
+	assignees map[string]string    // uid -> effective assignee (store.UnitEffectiveAssignees)
+	overview  *pyjson.Object       // lightweight Hero stats, KPIs & 14-day trend for MyBoard
 }
 
 // projectNeedsCards caches the cards per database; the zero value is ready.
@@ -126,6 +127,9 @@ func readNeeds(ctx context.Context, q sqlitedb.Querier) (needsCardsEntry, error)
 	}
 	e.lines, err = store.BranchLines(ctx, q)
 	if err != nil {
+		return e, err
+	}
+	if e.assignees, err = store.UnitEffectiveAssignees(ctx, q); err != nil {
 		return e, err
 	}
 	e.overview, _ = store.BoardOverviewSummary(ctx, q)
@@ -592,7 +596,7 @@ func (c *reqCtx) getNeedsReplies() error {
 		}
 		seen = all[p.ID()]
 	}
-	items = replyEntries(store.RepliesTo(e.replies, user, seen), seen, c.displayNameOf)
+	items = replyEntries(store.RepliesTo(e.replies, user, seen), seen, c.displayNameOf, e.assignees)
 	for _, x := range items { // the agents by session (agent_labels.go)
 		c.labelWriterRow(p.ID(), x.(*pyjson.Object), "author", "author_label")
 	}
@@ -609,17 +613,25 @@ func (c *reqCtx) getNeedsHistory() error {
 	user := c.actor()
 	items := []any{}
 	if user == "" {
-		c.ok(pyjson.NewObject("items", items))
+		c.ok(pyjson.NewObject("items", items, "review_groups", []any{}))
 		return nil
 	}
 	var entries []store.HistoryEntry
+	var rgEntries []store.ReviewGroupHistoryEntry
 	var lines map[string][]string
+	var assignees map[string]string
 	if err := p.Store.DB.Read(c.ctx, func(q sqlitedb.Querier) error {
 		var err error
 		if entries, err = store.NeedsHistory(c.ctx, q, user, needsHistoryMax); err != nil {
 			return err
 		}
-		lines, err = store.BranchLines(c.ctx, q)
+		if rgEntries, err = store.ReviewGroupHistory(c.ctx, q, needsHistoryMax); err != nil {
+			return err
+		}
+		if lines, err = store.BranchLines(c.ctx, q); err != nil {
+			return err
+		}
+		assignees, err = store.UnitEffectiveAssignees(c.ctx, q)
 		return err
 	}); err != nil {
 		return err
@@ -661,6 +673,9 @@ func (c *reqCtx) getNeedsHistory() error {
 		o := pyjson.NewObject("kind", e.Kind, "key", e.Key, "id", e.ID, "uid", e.UID, "title", e.Title,
 			"type", e.Type, "status", e.Status, "who", who, "who_name", name, "body", excerptText(e.Body, 240),
 			"since", e.Since, "state", state, "at", at, "action_at", actionAt, "lines", boardStrings(lines[e.UID]))
+		if a := assignees[e.UID]; a != "" {
+			o.Set("assignee_effective", a)
+		}
 		actor := who
 		if e.Kind == "assigned" {
 			actor = e.Actor
@@ -678,7 +693,8 @@ func (c *reqCtx) getNeedsHistory() error {
 	for _, r := range rows {
 		items = append(items, r.obj)
 	}
-	c.ok(pyjson.NewObject("items", items))
+	reviewGroups := c.serializeReviewGroupHistory(p.ID(), rgEntries, lines)
+	c.ok(pyjson.NewObject("items", items, "review_groups", reviewGroups))
 	return nil
 }
 
@@ -708,13 +724,15 @@ func historyState(e store.HistoryEntry, times map[string]string) (string, string
 // set), or "agent_reply" (an agent answered the person's message: id is the
 // message, parent.body the message, target the conversation of the Sessions
 // sidebar).
-func replyEntries(replies []store.ReplyCard, seen store.NeedsSeen, nameOf func(string) string) []any {
+func replyEntries(replies []store.ReplyCard, seen store.NeedsSeen, nameOf func(string) string, assignees map[string]string) []any {
 	unread := store.NeedsSeen{Items: seen.Items}
 	items := make([]any, 0, len(replies))
 	for _, r := range replies {
 		name := r.Author
 		if a, ok := strings.CutPrefix(r.Author, "agent:"); ok {
 			name = a
+		} else if u := store.AssistantOwner(r.Author); u != "" {
+			name = "Assistant (" + nameOf(u) + ")"
 		} else {
 			name = nameOf(r.Author)
 		}
@@ -731,8 +749,19 @@ func replyEntries(replies []store.ReplyCard, seen store.NeedsSeen, nameOf func(s
 			"author", r.Author, "author_name", name, "body", r.Body,
 			"parent", pyjson.NewObject("id", r.ParentID, "body", excerptText(r.ParentBody, 240)),
 			"at", r.Since, "new", unread.ItemNew(r.Mark()))
+		if to := strings.TrimSpace(r.To); to != "" {
+			item.Set("to", to)
+		}
+		if r.UID != "" && assignees != nil {
+			if a := strings.TrimSpace(assignees[r.UID]); a != "" {
+				item.Set("assignee_effective", a)
+			}
+		}
 		if r.Action != "" {
 			item.Set("action", r.Action)
+			if store.AssistantOwner(r.Author) != "" { // the person's own Assistant acted for them
+				item.Set("by_assistant", true).Set("review_kind", r.ReviewKind)
+			}
 			if r.NoComment {
 				item.Set("no_comment", true)
 			}

@@ -157,8 +157,12 @@ func TestClaudeStreamOrphanTaskAndCaps(t *testing.T) {
 }
 
 func TestClaudeStreamArgs(t *testing.T) {
-	if got := claudeStreamArgs([]string{"claude", "-p", "x"}); strings.Join(got, " ") != "--output-format stream-json --verbose" {
+	if got := claudeStreamArgs([]string{"claude", "-p", "x"}); strings.Join(got, " ") != "--output-format stream-json --verbose --include-partial-messages" {
 		t.Errorf("print mode: %v", got)
+	}
+	t.Setenv("ARK_CLAUDE_PARTIAL_STREAM", "0")
+	if got := claudeStreamArgs([]string{"claude", "-p", "x"}); strings.Join(got, " ") != "--output-format stream-json --verbose" {
+		t.Errorf("print mode with partial disabled: %v", got)
 	}
 	if got := claudeStreamArgs([]string{"claude", "-p", "--output-format", "text", "x"}); got != nil {
 		t.Errorf("explicit format kept: %v", got)

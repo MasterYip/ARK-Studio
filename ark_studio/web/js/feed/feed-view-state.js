@@ -255,7 +255,7 @@ export function buildAiSearchPrompt(query, lang = "en") {
   const q = String(query || "").trim();
   return lang === "zh"
     ? `请作为 AI 搜索助手，结合 ARK 工作台中的相关节点与进展，简明分点回答：「${q}」，引用节点请标注编号（如 T-xxxx）。`
-    : `Act as an AI search assistant. Based on relevant ARK workspace nodes and progress, give a concise bulleted answer for "${q}" and cite node IDs (e.g. T-xxxx).`;
+    : `Act as an AI search assistant. Based on relevant ARK workspace nodes and progress, give a concise bulleted answer for "${q}" and cite node IDs (e.g. T-xxxx).`; // i18n-ignore: bilingual LLM prompt (zh/en)
 }
 
 /**

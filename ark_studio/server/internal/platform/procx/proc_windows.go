@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strconv"
 	"syscall"
+	"time"
 	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
@@ -77,11 +78,38 @@ func WinErrorText(code int) string {
 func exitCode(state *os.ProcessState) int { return state.ExitCode() }
 
 func killProcessTree(pid int) {
+	_ = gracefulKillTree(pid, 4*time.Second)
+}
+
+func gracefulKillTree(pid int, grace time.Duration) bool {
+	if pid <= 0 {
+		return true
+	}
 	taskkill, err := exec.LookPath("taskkill")
 	if err != nil {
 		taskkill = "taskkill"
 	}
+	if grace > 0 {
+		soft := exec.Command(taskkill, "/PID", strconv.Itoa(pid), "/T")
+		hideWindow(soft)
+		_ = soft.Run()
+		deadline := time.Now().Add(grace)
+		for time.Now().Before(deadline) {
+			h, oerr := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+			if oerr != nil {
+				return true
+			}
+			var code uint32
+			gerr := windows.GetExitCodeProcess(h, &code)
+			_ = windows.CloseHandle(h)
+			if gerr != nil || code != 259 { // STILL_ACTIVE
+				return true
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
 	cmd := exec.Command(taskkill, "/PID", strconv.Itoa(pid), "/T", "/F")
 	hideWindow(cmd)
-	cmd.Run() //nolint:errcheck
+	_ = cmd.Run()
+	return true
 }

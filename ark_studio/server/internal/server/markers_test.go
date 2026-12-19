@@ -24,6 +24,7 @@ func markerTagsOf(unit map[string]any) []string {
 }
 
 func TestProjectMarkerSettings(t *testing.T) {
+	t.Parallel()
 	app, _ := activityApp(t, "Markers")
 	r := gpuCall(t, app, "GET", "/api/project/settings", nil, nil)
 	if _, has := r.body["settings"].(map[string]any)["markers"]; r.code != 200 || has {
@@ -57,6 +58,7 @@ func TestProjectMarkerSettings(t *testing.T) {
 }
 
 func TestAgentMarkers(t *testing.T) {
+	t.Parallel()
 	app, _ := chatScopeApp(t)
 	auth := map[string]string{"Authorization": "Bearer " + app.AgentToken(), "X-Agent-Name": "marker"}
 	r := gpuCall(t, app, "GET", "/api/agent/v1/markers", nil, auth)

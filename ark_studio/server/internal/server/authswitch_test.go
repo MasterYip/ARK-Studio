@@ -115,6 +115,7 @@ func accountNames(t *testing.T, app *App, jar browserJar) []string {
 }
 
 func TestAccountSwitchTwoSignIns(t *testing.T) {
+	t.Parallel()
 	app, projectID := authDesktopApp(t)
 	jar := browserJar{}
 	jarLogin(t, app, jar, "owner")
@@ -184,6 +185,7 @@ func mustAudit(t *testing.T, app *App) []any {
 }
 
 func TestAccountSwitchRevokedAndExpired(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	jar := browserJar{}
 	jarLogin(t, app, jar, "owner")
@@ -214,6 +216,7 @@ func TestAccountSwitchRevokedAndExpired(t *testing.T) {
 }
 
 func TestAccountSignOutOneKeepsOther(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	jar := browserJar{}
 	jarLogin(t, app, jar, "owner")
@@ -251,6 +254,7 @@ func TestAccountSignOutOneKeepsOther(t *testing.T) {
 }
 
 func TestAccountSwitchCSRF(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	jar := browserJar{}
 	jarLogin(t, app, jar, "owner")
@@ -274,6 +278,7 @@ func TestAccountSwitchCSRF(t *testing.T) {
 }
 
 func TestAccountSwitchCap(t *testing.T) {
+	t.Parallel()
 	app, _ := authDesktopApp(t)
 	ctx := context.Background()
 	names := []string{"owner", "ana", "vic"}
@@ -307,6 +312,7 @@ func TestAccountSwitchCap(t *testing.T) {
 }
 
 func TestAccountsLocalMode(t *testing.T) {
+	t.Parallel()
 	app := docsApp(t)
 	r := gpuCall(t, app, "GET", authAccountsPath, nil, nil)
 	if r.code != 200 || r.body["enabled"] != false {

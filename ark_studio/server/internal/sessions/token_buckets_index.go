@@ -19,7 +19,7 @@ import (
 
 const (
 	tokenBucketIndexFile    = "token_buckets.v1.json"
-	tokenBucketIndexVersion = 1
+	tokenBucketIndexVersion = 2
 	tokenStreamBufSize      = 256 * 1024
 	tokenIndexFlushBytes    = 64 * 1024
 	tokenIndexFlushInterval = 30 * time.Second
@@ -33,13 +33,14 @@ type TokenWindowReq struct {
 }
 
 type diskTokenSample struct {
-	T int64 `json:"t"`
-	I int64 `json:"i,omitempty"`
-	O int64 `json:"o,omitempty"`
-	C int64 `json:"c,omitempty"`
-	N int64 `json:"n,omitempty"`
-	E int64 `json:"e,omitempty"`
-	R bool  `json:"r,omitempty"`
+	T int64  `json:"t"`
+	M string `json:"m,omitempty"`
+	I int64  `json:"i,omitempty"`
+	O int64  `json:"o,omitempty"`
+	C int64  `json:"c,omitempty"`
+	N int64  `json:"n,omitempty"`
+	E int64  `json:"e,omitempty"`
+	R bool   `json:"r,omitempty"`
 }
 
 type diskClaudeUsage struct {
@@ -59,6 +60,7 @@ type tokenBucketDiskIndex struct {
 	TaskHigh      map[string]int64            `json:"task_high,omitempty"`
 	AgyReported   map[string]map[string]int64 `json:"agy_reported,omitempty"`
 	ClaudeMsgHigh map[string]diskClaudeUsage  `json:"claude_msg_high,omitempty"`
+	CurrentModel  string                      `json:"current_model,omitempty"`
 }
 
 var (
@@ -317,7 +319,7 @@ func (c *sessionTokenCache) compactSamples() {
 		}
 		if sm.at.Before(fineCutoff) {
 			slot := sm.at.Truncate(tokenCoarseSpan)
-			if n := len(kept); n > 0 && kept[n-1].at.Equal(slot) && kept[n-1].reported == sm.reported {
+			if n := len(kept); n > 0 && kept[n-1].at.Equal(slot) && kept[n-1].reported == sm.reported && kept[n-1].model == sm.model {
 				kept[n-1].in += sm.in
 				kept[n-1].out += sm.out
 				kept[n-1].cacheRead += sm.cacheRead
@@ -357,6 +359,7 @@ func (c *sessionTokenCache) loadDiskIndex(folder string, logSize int64) bool {
 		for i, ds := range idx.Samples {
 			c.samples[i] = tokenSample{
 				at:        time.Unix(ds.T, 0).UTC(),
+				model:     c.normalizeSessionModel(ds.M),
 				in:        ds.I,
 				out:       ds.O,
 				cacheRead: ds.C,
@@ -366,6 +369,7 @@ func (c *sessionTokenCache) loadDiskIndex(folder string, logSize int64) bool {
 			}
 		}
 	}
+	c.currentModel = c.normalizeSessionModel(idx.CurrentModel)
 	c.taskToTool = idx.TaskToTool
 	c.childAccum = idx.ChildAccum
 	c.taskHigh = idx.TaskHigh
@@ -386,12 +390,13 @@ func (c *sessionTokenCache) saveDiskIndex(folder string) {
 	}
 	c.compactSamples()
 	idx := tokenBucketDiskIndex{
-		Version:     tokenBucketIndexVersion,
-		Off:         c.off,
-		TaskToTool:  c.taskToTool,
-		ChildAccum:  c.childAccum,
-		TaskHigh:    c.taskHigh,
-		AgyReported: c.agyReported,
+		Version:      tokenBucketIndexVersion,
+		Off:          c.off,
+		TaskToTool:   c.taskToTool,
+		ChildAccum:   c.childAccum,
+		TaskHigh:     c.taskHigh,
+		AgyReported:  c.agyReported,
+		CurrentModel: c.currentModel,
 	}
 	if !c.maxAt.IsZero() {
 		idx.MaxAtUnix = c.maxAt.UTC().Unix()
@@ -401,6 +406,7 @@ func (c *sessionTokenCache) saveDiskIndex(folder string) {
 		for i, sm := range c.samples {
 			idx.Samples[i] = diskTokenSample{
 				T: sm.at.UTC().Unix(),
+				M: sm.model,
 				I: sm.in,
 				O: sm.out,
 				C: sm.cacheRead,

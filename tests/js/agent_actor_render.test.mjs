@@ -22,9 +22,10 @@ function sources() {
   return out;
 }
 
-// Where stripping "agent:" by hand is the fallback itself.
+// Where stripping "agent:" by hand is the fallback itself, owner-username
+// extraction for avatars/search, or monogram seed generation.
 const HELPERS = new Set(["agent-names.js", "components.js", "comments-model.js", "agent-conversation-model.js", "board-model.js",
-  "support-model.js", "agent-messages-model.js"]);
+  "support-model.js", "agent-messages-model.js", "feed-media.js", "submitter-model.js", "users.js"]);
 
 test("views name agent actors through the label helpers", () => {
   const found = [];

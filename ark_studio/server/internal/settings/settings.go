@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"arkstudio/go/internal/assistcfg"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/compat/pyurl"
@@ -386,6 +387,11 @@ func NormalizeAssistant(value any) (*pyjson.Object, error) {
 			out.Set("api_key_env", name)
 		}
 	}
+	if !absent(source, "models") {
+		if models := assistcfg.ReadModels(source.Value("models")); len(models) > 0 {
+			out.Set("models", assistcfg.ModelsToAny(models))
+		}
+	}
 	return out, nil
 }
 
@@ -592,7 +598,7 @@ func PersonalAppearance(value any) *pyjson.Object {
 	if !ok {
 		return out
 	}
-	for _, group := range []string{"palette", "graph", "arrows", "graph_display"} {
+	for _, group := range []string{"palette", "graph", "arrows", "graph_display", "style"} {
 		if v.Value(group) == nil {
 			continue
 		}
@@ -605,6 +611,11 @@ func PersonalAppearance(value any) *pyjson.Object {
 			res, err = personalGraph(v.Value(group))
 		case "graph_display":
 			res, _ = GraphDisplay(v.Value(group), false)
+			if res.Len() == 0 {
+				continue
+			}
+		case "style":
+			res, _ = NormalizeStyle(v.Value(group), false)
 			if res.Len() == 0 {
 				continue
 			}
@@ -626,7 +637,7 @@ func UpdatePersonalAppearance(base, patch any) (*pyjson.Object, error) {
 	}
 	var unknown []string
 	for _, k := range p.Keys() {
-		if k != "palette" && k != "graph" && k != "arrows" && k != "graph_display" {
+		if k != "palette" && k != "graph" && k != "arrows" && k != "graph_display" && k != "style" {
 			unknown = append(unknown, k)
 		}
 	}
@@ -652,6 +663,14 @@ func UpdatePersonalAppearance(base, patch any) (*pyjson.Object, error) {
 			// Go-only (T-0036): sparse per-setting overrides; replaces the
 			// whole group, an empty object clears it.
 			res, err = GraphDisplay(value, true)
+			if err == nil && res.Len() == 0 {
+				merged.Delete(group)
+				continue
+			}
+		case "style":
+			// Go-only (T-0723): personal style preset, tokens and custom CSS;
+			// defaults/empty clears it so JSON stays omitted.
+			res, err = NormalizeStyle(value, true)
 			if err == nil && res.Len() == 0 {
 				merged.Delete(group)
 				continue

@@ -11,18 +11,24 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.format.Formatter;
+import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.model.MediaFormat;
+import com.masteryip.arkstudio.model.TextPreview;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
+import com.masteryip.arkstudio.ui.PinchZoomView;
 import com.masteryip.arkstudio.ui.Ui;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -37,6 +43,7 @@ public class WorkspaceFilesActivity extends BaseActivity {
     private String runId;
     private String path;
     private boolean preview;
+    private PinchZoomView previewZoom;
 
     static Intent intent(Context c) {
         return new Intent(c, WorkspaceFilesActivity.class);
@@ -65,7 +72,8 @@ public class WorkspaceFilesActivity extends BaseActivity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
-        if (scroll != null) state.putInt("scroll_y", scroll.getScrollY());
+        if (previewZoom != null) state.putInt("scroll_y", previewZoom.getDocumentScrollY());
+        else if (scroll != null) state.putInt("scroll_y", scroll.getScrollY());
     }
 
     private String endpoint(String projectPath, String runSuffix, String target) {
@@ -76,21 +84,41 @@ public class WorkspaceFilesActivity extends BaseActivity {
 
     @Override protected void reload() {
         String url = preview ? endpoint("file", "/read", path) : endpoint("tree", "", path);
-        Async.run(this, Async.get(api, url), result -> {
+        Async.run(this, () -> preview ? loadPreview(url) : api.get(url), result -> {
             doneRefreshing();
             content.removeAllViews();
             if (preview) {
-                TextView text = Ui.body(this, result.optString("content"));
-                text.setTypeface(Typeface.MONOSPACE);
-                text.setTextIsSelectable(true);
-                content.addView(text);
+                if (refresher != null) refresher.setVisibility(View.GONE);
+                if (previewZoom == null) {
+                    previewZoom = new PinchZoomView(this);
+                    previewZoom.setBackgroundColor(Ui.bg(this));
+                    stage.addView(previewZoom, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+                }
+                LinearLayout box = Ui.column(this);
+                int pad = Ui.dp(this, 16);
+                box.setPadding(pad, pad, pad, Ui.dp(this, 28));
+                View rendered = buildPreviewView(result.optString("content"));
+                if (result.optBoolean("_truncated", false)) {
+                    LinearLayout wrap = Ui.column(this);
+                    wrap.addView(rendered, Ui.lp(Ui.MATCH, Ui.WRAP));
+                    wrap.addView(Ui.small(this, getString(R.string.text_preview_truncated)),
+                            Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 10, 0, 0));
+                    rendered = wrap;
+                }
+                box.addView(rendered, Ui.lp(Ui.MATCH, Ui.WRAP));
+                previewZoom.setContentView(box);
+                if (restoreScroll > 0) {
+                    int position = restoreScroll;
+                    restoreScroll = 0;
+                    previewZoom.post(() -> previewZoom.scrollDocumentToY(position));
+                }
             } else {
                 renderEntries(result);
-            }
-            if (restoreScroll > 0) {
-                int position = restoreScroll;
-                restoreScroll = 0;
-                scroll.post(() -> scroll.scrollTo(0, position));
+                if (restoreScroll > 0) {
+                    int position = restoreScroll;
+                    restoreScroll = 0;
+                    scroll.post(() -> scroll.scrollTo(0, position));
+                }
             }
         }, error -> {
             if (preview && (error.getStatus() == 413 || error.getStatus() == 415)) {
@@ -101,6 +129,79 @@ public class WorkspaceFilesActivity extends BaseActivity {
                 showError(error);
             }
         });
+    }
+
+    private static final class RawText {
+        final byte[] bytes;
+        final boolean truncated;
+
+        RawText(byte[] bytes, boolean truncated) {
+            this.bytes = bytes;
+            this.truncated = truncated;
+        }
+    }
+
+    private View buildPreviewView(String content) {
+        if (TextPreview.shouldRenderMermaid("", content, path)) {
+            return com.masteryip.arkstudio.ui.MarkdownView.render(
+                    this, "```mermaid\n" + content + "\n```", Links.opener(this));
+        }
+        if (TextPreview.shouldRenderMarkdown("", content, path)) {
+            return com.masteryip.arkstudio.ui.MarkdownView.render(this, content, Links.opener(this));
+        }
+        TextView text = Ui.body(this, content.isEmpty() ? getString(R.string.text_preview_empty) : content);
+        text.setTypeface(Typeface.MONOSPACE);
+        text.setTextIsSelectable(true);
+        return text;
+    }
+
+    /** Reads preview text; falls back to the raw endpoint for non-UTF-8 text (server 415). */
+    private JSONObject loadPreview(String readUrl) throws Exception {
+        try {
+            return api.get(readUrl);
+        } catch (ApiException e) {
+            if (e.getStatus() != 415) throw e;
+            RawText raw = readRawText();
+            TextPreview.Decoded decoded = TextPreview.decode(raw.bytes, raw.truncated);
+            if (decoded == null) throw e;
+            JSONObject out = new JSONObject();
+            out.put("content", decoded.text);
+            out.put("_truncated", decoded.truncated);
+            return out;
+        }
+    }
+
+    private RawText readRawText() throws Exception {
+        String url = api.url(endpoint("raw", "/download", path));
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(30000);
+            connection.setRequestProperty("User-Agent", ArkClient.USER_AGENT);
+            connection.setRequestProperty(ArkClient.TOKEN_HEADER, api.getToken());
+            connection.setRequestProperty(ArkClient.DEVICE_HEADER, ArkClient.deviceId());
+            String projectScope = api.getProjectScope();
+            if (projectScope != null && !projectScope.isEmpty()) {
+                connection.setRequestProperty("X-ARK-Project", projectScope);
+            }
+            int status = connection.getResponseCode();
+            if (status != 200) throw new ApiException(status, "HTTP_" + status, connection.getResponseMessage());
+            int limit = TextPreview.DEFAULT_LIMIT_BYTES;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            boolean truncated = false;
+            try (InputStream in = connection.getInputStream()) {
+                byte[] buffer = new byte[16384];
+                int count;
+                while (out.size() < limit && (count = in.read(buffer, 0, Math.min(buffer.length, limit - out.size()))) > 0) {
+                    out.write(buffer, 0, count);
+                }
+                if (out.size() == limit && in.read() != -1) truncated = true;
+            }
+            return new RawText(out.toByteArray(), truncated);
+        } finally {
+            connection.disconnect();
+        }
     }
 
     private void renderEntries(JSONObject result) {
@@ -129,17 +230,13 @@ public class WorkspaceFilesActivity extends BaseActivity {
                         .add(ActionSheet.Item.of("open", getString(R.string.cm_open_folder),
                                 R.drawable.ic_web_folder, 1, () -> open(target, true)))
                         .add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
-                                R.drawable.ic_web_copy, 2, () -> {
-                                    ActionSheet.copyToClipboard(this, "Path", target);
-                                    toast(getString(R.string.cm_copied, target));
-                                }))
+                                R.drawable.ic_web_copy, 2,
+                                ActionSheet.copyAction(this, "Path", target, getString(R.string.cm_copied, target))))
                         .show());
             } else {
                 String rawUrl = api.url(endpoint("raw", "/download", target));
-                String ext = target.substring(target.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
-                boolean isMedia = ext.equals("png") || ext.equals("jpg") || ext.equals("jpeg")
-                        || ext.equals("gif") || ext.equals("webp") || ext.equals("bmp")
-                        || MediaActivity.isVideo(null, target);
+                MediaFormat.Kind fmt = MediaFormat.detect("", target, null);
+                boolean isMedia = MediaFormat.isImage(fmt) || MediaActivity.isVideo(null, target);
                 if (isMedia) {
                     MediaMenu.attach(this, row, rawUrl, name, "", "", true, () -> open(target, false), null);
                 } else {
@@ -151,8 +248,8 @@ public class WorkspaceFilesActivity extends BaseActivity {
                                         R.drawable.ic_web_overview, 1, () -> open(target, false)));
                         if (runId == null) {
                             sheet.add(ActionSheet.Item.of("editor", getString(R.string.cm_open_in_editor),
-                                    R.drawable.ic_web_edit, 1, () -> startActivity(
-                                            EditorActivity.intent(this, "#/editor?path=" + Uri.encode(target)))));
+                                    R.drawable.ic_web_edit, 1, com.masteryip.arkstudio.ui.Async.start(
+                                            this, EditorActivity.intent(this, "#/editor?path=" + Uri.encode(target)))));
                         }
                         sheet.add(ActionSheet.Item.of("download", getString(R.string.media_action_download),
                                 R.drawable.ic_web_download, 2,
@@ -161,10 +258,8 @@ public class WorkspaceFilesActivity extends BaseActivity {
                                 R.drawable.ic_web_send, 2,
                                 () -> MediaDownload.share(this, rawUrl, name, "file")));
                         sheet.add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
-                                R.drawable.ic_web_copy, 3, () -> {
-                                    ActionSheet.copyToClipboard(this, "Path", target);
-                                    toast(getString(R.string.cm_copied, target));
-                                }));
+                                R.drawable.ic_web_copy, 3,
+                                ActionSheet.copyAction(this, "Path", target, getString(R.string.cm_copied, target))));
                         sheet.show();
                     });
                 }
@@ -220,12 +315,16 @@ public class WorkspaceFilesActivity extends BaseActivity {
     }
 
     private void open(String target, boolean dir) {
-        String extension = target.substring(target.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
-        boolean image = !dir && (extension.equals("png") || extension.equals("jpg") || extension.equals("jpeg")
-                || extension.equals("gif") || extension.equals("webp") || extension.equals("bmp"));
+        MediaFormat.Kind fmt = dir ? MediaFormat.Kind.OTHER : MediaFormat.detect("", target, null);
+        boolean image = MediaFormat.isImage(fmt);
         if (image || (!dir && MediaActivity.isVideo(null, target))) {
             String url = api.url(endpoint("raw", "/download", target));
             startActivity(MediaActivity.intent(this, url, target, image ? "image" : "video"));
+            return;
+        }
+        if (fmt == MediaFormat.Kind.PDF) {
+            String label = target.substring(target.lastIndexOf('/') + 1);
+            startActivity(AttachmentActivity.intent(this, endpoint("raw", "/download", target), label));
             return;
         }
         Intent next = new Intent(getIntent()).putExtra("path", target).putExtra("preview", !dir);

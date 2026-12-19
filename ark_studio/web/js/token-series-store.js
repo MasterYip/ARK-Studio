@@ -3,6 +3,8 @@
 // Lightweight token-series API client, per-scope multi-window TTL cache, idle prefetch,
 // and 404 fallback tracker for instant curve window switching (T-0589 / T-0588).
 import { CURVE_WINDOWS, normalizeCurveWindow } from "./home-widgets-model.js";
+import { tokenSeriesSessionId } from "./token-series-session.js";
+export { tokenSeriesSessionId } from "./token-series-session.js";
 import { serverJSON } from "./widgets/widget-shared.js";
 
 const FRESH_TTL_MS = 30_000;
@@ -340,12 +342,14 @@ export function applyTokenSeriesToPulse(pulse, tokenSeries) {
     12,
   );
   const enriched = rawSessions.filter((s) => s?.id).map((s) => {
-    seen.add(s.id);
-    const m = metaById.get(s.id);
+    const sid = tokenSeriesSessionId(s);
+    seen.add(sid);
+    const m = metaById.get(sid) || metaById.get(s.id);
     const bVals = Array.isArray(s.buckets) ? s.buckets.map((v) => Math.max(0, Number(v) || 0)) : [];
     const tokensWin = s.tokens_1h != null ? Math.max(0, Number(s.tokens_1h) || 0) : bVals.reduce((a, v) => a + v, 0);
     return {
       ...s,
+      session_id: sid,
       provider: s.provider || m?.provider || m?.platform || "",
       platform: s.platform || m?.platform || "",
       model: s.model || m?.model || "",
@@ -361,6 +365,7 @@ export function applyTokenSeriesToPulse(pulse, tokenSeries) {
     if (!it?.id || seen.has(it.id) || String(it.state || "").toLowerCase() !== "running") continue;
     enriched.push({
       id: it.id,
+      session_id: it.id,
       title: it.title || it.id,
       provider: it.provider || it.platform || it.agent || "",
       platform: it.platform || "",

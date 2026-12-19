@@ -1,0 +1,56 @@
+{
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "include": [
+      "ark_studio/web/js/**/*.js",
+      "tests/js/**/*.mjs"
+    ],
+    "ignore": [
+      "ark_studio/web/vendor/**",
+      "ark_studio/web/js/i18n-en.js",
+      "ark_studio/web/js/i18n-zh.js",
+      "ark_studio/web/js/i18n_server.js",
+      "ark_studio/web/js/i18n_server_zh.js",
+      "**/dist/**",
+      "**/build/**",
+      "**/node_modules/**",
+      "**/.worktrees/**"
+    ]
+  },
+  "formatter": {
+    "enabled": false
+  },
+  "organizeImports": {
+    "enabled": false
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "recommended": false,
+      "correctness": {
+        "noConstAssign": "error",
+        "noGlobalObjectCalls": "error",
+        "noInvalidConstructorSuper": "error",
+        "noUnreachable": "error",
+        "noUnsafeFinally": "error",
+        "noUnusedImports": "warn",
+        "noUnusedVariables": "warn"
+      },
+      "security": {
+        "noGlobalEval": "error"
+      },
+      "suspicious": {
+        "noDebugger": "error",
+        "noDuplicateCase": "error",
+        "noDuplicateObjectKeys": "error",
+        "noDuplicateParameters": "error",
+        "noRedeclare": "error",
+        "noUnsafeNegation": "error"
+      }
+    }
+  }
+}

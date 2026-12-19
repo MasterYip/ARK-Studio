@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Optional browser regression (Playwright):
 //   node --test tests/browser/image_copy_menu.test.cjs
 // Right-click on an image preview (attachment thumbnail, lightbox) opens the

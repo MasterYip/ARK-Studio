@@ -12,6 +12,9 @@ import { icon } from "../icons.js";
 import { api } from "../api.js";
 import { confirmDialog, toast } from "../components.js";
 import { userLabel } from "../users.js";
+import { addModelToList, removeModelFromList, resolveLayerModelsState } from "../assistant-models-model.js";
+import { makeSourceBadge, renderAssistantSummaryCard } from "../assistant-models-ui.js";
+import { openAssistantConfigModal } from "../assistant-models-modal.js";
 
 let pending = null;
 // One request for both panels of a Settings page.
@@ -43,215 +46,207 @@ export function serverAssistantPanel(ctx = null, { onChange = null, onDirtyChang
   const body = h("div", { class: "server-assistant-body", "data-server-assistant": "" },
     h("div", { class: "muted" }, t("action.loading")));
 
-  const baseInput = h("input", { class: "input", type: "url", placeholder: "https://tokenhub.tencentmaas.com/v1" });
-  const modelInput = h("input", { class: "input", type: "text", placeholder: "deepseek-v4.1-flash-1017" });
-  const effortInheritOption = h("option", { value: "" }, t("settings.server.assistant_inherit"));
-  const effortSelect = h("select", { class: "select" },
-    effortInheritOption,
-    ["low", "medium", "high", "max"].map((value) => h("option", { value }, // i18n-ignore: API values
-      t(`settings.api.effort_${value}`))));
-  const syncEffortStyle = () => {
-    effortSelect.classList.toggle("is-inherited", !effortSelect.value);
-  };
-  effortSelect.addEventListener("change", syncEffortStyle);
-  const permInheritOption = h("option", { value: "" }, t("settings.server.assistant_inherit"));
-  const permSelect = h("select", { class: "select", "data-server-assistant-permission-mode": "" },
-    permInheritOption,
-    ["read_only", "read_write", "full_access"].map((value) => h("option", { value }, // i18n-ignore: API values
-      t(`settings.api.permission_${value}`))));
-  const syncPermStyle = () => {
-    permSelect.classList.toggle("is-inherited", !permSelect.value);
-  };
-  permSelect.addEventListener("change", syncPermStyle);
-  const timeoutInput = h("input", { class: "input", type: "number", min: "5", max: "600", step: "1", placeholder: "90" });
-  const keyInput = h("input", { class: "input", type: "password", autocomplete: "new-password" });
-
-  const baseHint = h("span", { class: "muted small" });
-  const modelHint = h("span", { class: "muted small" });
-  const effortHint = h("span", { class: "muted small" });
-  const permHint = h("span", { class: "muted small" });
-  const timeoutHint = h("span", { class: "muted small" });
-  const keyHint = h("span", { class: "muted small" });
-  const fileFact = h("div", { class: "settings-footnote" });
-  const testResult = h("span", { class: "muted small" });
-
-  const saveBtn = h("button", { class: "primary-btn sm", type: "button", "data-server-assistant-save": "" },
-    icon("check", "sm"), t("action.save"));
-  const testBtn = h("button", { class: "ghost-btn sm", type: "button", "data-server-assistant-test": "" },
-    icon("sparkles", "sm"), t("settings.api.test"));
-  const clearKeyBtn = h("button", { class: "ghost-btn sm danger", type: "button", hidden: true, "data-server-assistant-clear-key": "" },
-    t("settings.server.assistant_clear_key"));
-
   let current = {};
-  let savedForm = null;
-  let dirty = false;
-  const syncDirty = () => {
-    if (!savedForm) return;
-    const next = baseInput.value.trim() !== savedForm.base_url
-      || modelInput.value.trim() !== savedForm.model
-      || effortSelect.value !== savedForm.reasoning_effort
-      || timeoutInput.value.trim() !== savedForm.timeout
-      || keyInput.value.trim() !== "";
-    if (next !== dirty) {
-      dirty = next;
-      onDirtyChange?.(dirty);
-    }
-  };
-  for (const el of [baseInput, modelInput, timeoutInput, keyInput]) el.addEventListener("input", syncDirty);
-  effortSelect.addEventListener("change", syncDirty);
-
   const sourceText = (field) => {
     const [k, params] = layerSource(current.sources?.[field], current.env_names?.[field]);
     return t(k, params);
   };
+  const effortLabel = (v) => (["low", "medium", "high", "max"].includes(v) ? t(`settings.api.effort_${v}`) : (v || ""));
+  const permLabel = (v) => (["read_only", "read_write", "full_access"].includes(v) ? t(`settings.api.permission_${v}`) : (v || ""));
+
+  const saveGlobalPatch = async (patch) => {
+    const data = await api.saveServerAssistant(patch);
+    paintData(data);
+    onChange?.(data, { saved: true });
+    onDirtyChange?.(false);
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ark:assistant-config-saved"));
+    notify(t("settings.server.assistant_saved"), "ok");
+    return data;
+  };
+
+  const openGlobalModal = ({ focusModels = false } = {}) => {
+    const curEffort = effortLabel(current.reasoning_effort);
+    const curPerm = ["read_only", "read_write", "full_access"].includes(current.permission_mode)
+      ? current.permission_mode : "read_write";
+    const ownFile = (field) => current.sources?.[field] === "file";
+
+    openAssistantConfigModal({
+      layer: "global",
+      title: t("settings.server.assistant_title"),
+      focusModels,
+      notify,
+      initial: {
+        base_url: ownFile("base_url") ? (current.base_url || "") : "",
+        model: ownFile("model") ? (current.model || "") : "",
+        models: Array.isArray(current.models) ? current.models : [],
+        reasoning_effort: ownFile("reasoning_effort") ? (current.reasoning_effort || "") : "",
+        permission_mode: ownFile("permission_mode") ? (current.permission_mode || "") : "",
+        timeout: ownFile("timeout") && current.timeout != null ? String(current.timeout) : "",
+      },
+      placeholders: {
+        base_url: current.base_url || "https://tokenhub.tencentmaas.com/v1",
+        model: current.model || "deepseek-v4.1-flash-1017",
+        effortLabel: curEffort
+          ? t("settings.inherit_from_value", { source: sourceText("reasoning_effort"), value: curEffort })
+          : t("settings.server.assistant_inherit"),
+        permLabel: t("settings.inherit_from_value", { source: sourceText("permission_mode"), value: permLabel(curPerm) }),
+        timeout: current.timeout != null ? String(current.timeout) : "90",
+        key: current.has_key ? t("settings.server.assistant_key_keep") : t("settings.server.assistant_key_placeholder"),
+      },
+      sources: {
+        base_url: current.sources?.base_url || "default",
+        model: current.sources?.model || "default",
+        effort: current.sources?.reasoning_effort || "default",
+        permission_mode: current.sources?.permission_mode || "default",
+        key: current.has_key ? (current.key_source === "env" ? "global" : "none") : "none",
+        keyOwn: current.key_source === "file",
+      },
+      inherited: {
+        base_url: current.base_url || "",
+        model: current.model || "",
+      },
+      onTest: async (draft) => {
+        const bodyDraft = {
+          base_url: draft.base_url,
+          model: draft.model,
+          reasoning_effort: draft.reasoning_effort,
+          timeout: draft.timeout,
+        };
+        if (draft.api_key) bodyDraft.api_key = draft.api_key;
+        return api.testServerAssistant(bodyDraft);
+      },
+      onSave: async (draft) => {
+        try {
+          const payload = {
+            base_url: draft.base_url,
+            model: draft.model,
+            reasoning_effort: draft.reasoning_effort,
+            permission_mode: draft.permission_mode,
+            timeout: draft.timeout,
+          };
+          if (draft.api_key) payload.api_key = draft.api_key;
+          if (draft.models_touched) payload.models = draft.models;
+          await saveGlobalPatch(payload);
+          return true;
+        } catch (err) {
+          notify(err.message || t("simple_feed.error"), "err");
+          return false;
+        }
+      },
+    });
+  };
 
   const paintData = (data) => {
     current = data?.assistant || {};
-    baseInput.value = current.sources?.base_url === "file" ? (current.base_url || "") : "";
-    baseInput.placeholder = current.base_url || "https://tokenhub.tencentmaas.com/v1";
-    modelInput.value = current.sources?.model === "file" ? (current.model || "") : "";
-    modelInput.placeholder = current.model || "deepseek-v4.1-flash-1017";
-    effortSelect.value = current.sources?.reasoning_effort === "file" ? (current.reasoning_effort || "") : "";
-    const inheritedEffortVal = current.reasoning_effort && ["low", "medium", "high", "max"].includes(current.reasoning_effort)
-      ? t(`settings.api.effort_${current.reasoning_effort}`) : (current.reasoning_effort || "");
-    effortInheritOption.textContent = inheritedEffortVal
-      ? t("settings.inherit_from_value", { source: sourceText("reasoning_effort"), value: inheritedEffortVal })
-      : t("settings.server.assistant_inherit");
-    syncEffortStyle();
-    permSelect.value = current.sources?.permission_mode === "file" ? (current.permission_mode || "") : "";
-    const curPerm = current.permission_mode && ["read_only", "read_write", "full_access"].includes(current.permission_mode)
+    onDirtyChange?.(false);
+    clear(body);
+
+    const curPerm = ["read_only", "read_write", "full_access"].includes(current.permission_mode)
       ? current.permission_mode : "read_write";
-    const curPermLabel = t(`settings.api.permission_${curPerm}`);
-    permInheritOption.textContent = t("settings.inherit_from_value", {
-      source: sourceText("permission_mode"),
-      value: curPermLabel,
-    });
-    syncPermStyle();
-    timeoutInput.value = current.sources?.timeout === "file" && current.timeout != null ? String(current.timeout) : "";
-    timeoutInput.placeholder = current.timeout != null ? String(current.timeout) : "90";
-    keyInput.value = "";
-    savedForm = {
-      base_url: baseInput.value.trim(),
-      model: modelInput.value.trim(),
-      reasoning_effort: effortSelect.value,
-      timeout: timeoutInput.value.trim(),
-    };
-    if (dirty) {
-      dirty = false;
-      onDirtyChange?.(false);
-    }
-
-    baseHint.textContent = `${current.base_url || ""} · ${sourceText("base_url")}`;
-    modelHint.textContent = `${current.model || ""} · ${sourceText("model")}`;
-    effortHint.textContent = `${current.reasoning_effort || ""} · ${sourceText("reasoning_effort")}`;
-    permHint.textContent = `${curPermLabel} · ${sourceText("permission_mode")} — ${t("settings.api.permission_mode_help")}`;
-    timeoutHint.textContent = `${current.timeout ?? 90}s · ${sourceText("timeout")}`;
-
     const keyText = !current.has_key ? t("settings.server.key_none")
       : current.key_source === "file" ? t("settings.server.key_file") : t("settings.server.key_env", { name: current.key_env || "" });
-    keyHint.textContent = keyText;
-    keyInput.placeholder = current.has_key
-      ? t("settings.server.assistant_key_keep")
-      : t("settings.server.assistant_key_placeholder");
-    clearKeyBtn.hidden = current.key_source !== "file";
-
-    clear(fileFact);
-    fileFact.append(
+    const modelsState = resolveLayerModelsState({
+      layer: "global",
+      ownModels: Array.isArray(current.models) ? current.models : [],
+      defaultModel: current.model || "",
+    });
+    const fileFact = h("div", { class: "settings-footnote" },
       icon("file", "sm"),
       h("span", { title: current.file || "" },
         h("b", null, t("settings.server.file")), " ",
         h("code", null, current.file || "—"), " · ",
         t(current.file_present ? "settings.server.file_present" : "settings.server.file_missing")));
 
-    if (!body.querySelector(".server-assistant-form")) {
-      clear(body);
-      const fieldRow = (label, inputEl, hintEl, full = false) => h("label", { class: `field${full ? " full" : ""}` },
-        h("span", { class: "field-label" }, label),
-        inputEl,
-        hintEl);
-      body.append(
-        h("div", { class: "server-assistant-form assistant-api-grid" },
-          fieldRow(t("settings.api.base_url"), baseInput, baseHint, true),
-          fieldRow(t("tasks.models.label"), modelInput, modelHint),
-          fieldRow(t("settings.api.effort"), effortSelect, effortHint),
-          fieldRow(t("settings.server.assistant_timeout"), timeoutInput, timeoutHint),
-          fieldRow(t("settings.api.permission_mode"), permSelect, permHint, true),
-          fieldRow(t("settings.api.key"), keyInput, keyHint, true)),
-        h("div", { class: "assistant-api-actions" },
-          saveBtn,
-          testBtn,
-          clearKeyBtn,
-          testResult),
-        fileFact);
-    }
-  };
-
-  const buildPayload = ({ clearKey = false } = {}) => {
-    const payload = {
-      base_url: baseInput.value.trim(),
-      model: modelInput.value.trim(),
-      reasoning_effort: effortSelect.value,
-      permission_mode: permSelect.value,
-      timeout: timeoutInput.value.trim(),
-    };
-    if (clearKey) payload.clear_api_key = true;
-    else if (keyInput.value.trim()) payload.api_key = keyInput.value.trim();
-    return payload;
-  };
-
-  saveBtn.onclick = async () => {
-    saveBtn.disabled = true;
-    testBtn.disabled = true;
-    testResult.textContent = "";
-    try {
-      const data = await api.saveServerAssistant(buildPayload());
-      paintData(data);
-      onChange?.(data, { saved: true });
-      notify(t("settings.server.assistant_saved"), "ok");
-    } catch (err) {
-      notify(err.message || t("simple_feed.error"), "err");
-    } finally {
-      saveBtn.disabled = false;
-      testBtn.disabled = false;
-    }
-  };
-
-  clearKeyBtn.onclick = async () => {
-    if (!(await confirmDialog(t("settings.api.confirm_clear"), {
-      title: t("settings.server.assistant_clear_key"),
-      confirmLabel: t("settings.server.assistant_clear_key"),
-      danger: true,
-    }))) return;
-    saveBtn.disabled = true;
-    clearKeyBtn.disabled = true;
-    testResult.textContent = "";
-    try {
-      const data = await api.saveServerAssistant({ clear_api_key: true });
-      paintData(data);
-      onChange?.(data, { saved: true });
-      notify(t("settings.api.key_cleared"), "ok");
-    } catch (err) {
-      notify(err.message || t("simple_feed.error"), "err");
-    } finally {
-      saveBtn.disabled = false;
-      clearKeyBtn.disabled = false;
-    }
-  };
-
-  testBtn.onclick = async () => {
-    testBtn.disabled = true;
-    testResult.textContent = t("action.loading");
-    try {
-      const res = await api.testServerAssistant(buildPayload());
-      const ms = res?.elapsed_ms != null ? ` (${res.elapsed_ms}ms)` : "";
-      testResult.textContent = `${t("settings.server.assistant_test_ok", { model: res?.model || current.model || "" })}${ms}`;
-      notify(testResult.textContent, "ok");
-    } catch (err) {
-      testResult.textContent = t("settings.api.test_failed", { error: err.message || t("simple_feed.error") });
-      notify(testResult.textContent, "err");
-    } finally {
-      testBtn.disabled = false;
-    }
+    const card = renderAssistantSummaryCard({
+      layer: "global",
+      configured: Boolean(current.has_key),
+      summaryRows: [
+        {
+          label: t("settings.api.base_url"),
+          value: current.base_url || "",
+          mono: true,
+          badge: makeSourceBadge({ own: current.sources?.base_url === "file", customText: sourceText("base_url") }),
+        },
+        {
+          label: t("settings.api.key"),
+          value: keyText,
+          badge: makeSourceBadge({ own: current.key_source === "file", customText: current.key_source === "file" ? t("settings.server.source_file") : (current.has_key ? t("settings.server.source_env", { name: current.key_env || "" }) : t("settings.source_none")) }),
+        },
+        {
+          label: t("settings.api.default_model_label"),
+          value: current.model || "",
+          mono: true,
+          badge: makeSourceBadge({ own: current.sources?.model === "file", customText: sourceText("model") }),
+        },
+        {
+          label: t("settings.api.effort"),
+          value: effortLabel(current.reasoning_effort),
+          badge: makeSourceBadge({ own: current.sources?.reasoning_effort === "file", customText: sourceText("reasoning_effort") }),
+        },
+        {
+          label: t("settings.api.permission_mode"),
+          value: permLabel(curPerm),
+          badge: makeSourceBadge({ own: current.sources?.permission_mode === "file", customText: sourceText("permission_mode") }),
+        },
+        {
+          label: t("settings.server.assistant_timeout"),
+          value: `${current.timeout ?? 90}s`,
+          mono: true,
+          badge: makeSourceBadge({ own: current.sources?.timeout === "file", customText: sourceText("timeout") }),
+        },
+      ],
+      models: modelsState.activeModels,
+      ownModels: modelsState.ownModels,
+      defaultModel: current.model || "",
+      modelsSourceBadge: makeSourceBadge({
+        own: modelsState.ownModels.length > 0,
+        customText: modelsState.ownModels.length ? t("settings.server.source_file") : t("settings.source_default"),
+      }),
+      canClearKey: current.key_source === "file",
+      keyLabel: t("settings.server.assistant_clear_key"),
+      footnote: fileFact,
+      getBaseUrl: () => current.base_url || "",
+      onEdit: () => openGlobalModal({ focusModels: false }),
+      onManageModels: () => openGlobalModal({ focusModels: true }),
+      onTest: async () => {
+        try {
+          const res = await api.testServerAssistant({});
+          const ms = res?.elapsed_ms != null ? ` (${res.elapsed_ms}ms)` : "";
+          notify(`${t("settings.server.assistant_test_ok", { model: res?.model || current.model || "" })}${ms}`, "ok");
+        } catch (err) {
+          notify(t("settings.api.test_failed", { error: err.message || t("simple_feed.error") }), "err");
+        }
+      },
+      onClearKey: async () => {
+        if (!(await confirmDialog(t("settings.api.confirm_clear"), {
+          title: t("settings.server.assistant_clear_key"),
+          confirmLabel: t("settings.server.assistant_clear_key"),
+          danger: true,
+        }))) return;
+        try {
+          const updated = await api.saveServerAssistant({ clear_api_key: true });
+          paintData(updated);
+          onChange?.(updated, { saved: true });
+          if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ark:assistant-config-saved"));
+          notify(t("settings.api.key_cleared"), "ok");
+        } catch (err) {
+          notify(err.message || t("simple_feed.error"), "err");
+        }
+      },
+      onSetDefaultModel: async (m) => {
+        try { await saveGlobalPatch({ model: m }); } catch (err) { notify(err.message || t("simple_feed.error"), "err"); }
+      },
+      onAddModel: async (m) => {
+        const res = addModelToList(modelsState.ownModels.length ? modelsState.ownModels : modelsState.activeModels, m);
+        if (!res.valid) { notify(t("settings.api.model_invalid"), "err"); return; }
+        try { await saveGlobalPatch({ models: res.list }); } catch (err) { notify(err.message || t("simple_feed.error"), "err"); }
+      },
+      onRemoveModel: async (m) => {
+        const next = removeModelFromList(modelsState.ownModels, m);
+        try { await saveGlobalPatch({ models: next.length ? next : null }); } catch (err) { notify(err.message || t("simple_feed.error"), "err"); }
+      },
+    });
+    body.append(card);
   };
 
   load().then((data) => {

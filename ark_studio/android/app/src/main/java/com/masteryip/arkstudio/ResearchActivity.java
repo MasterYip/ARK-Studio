@@ -44,6 +44,8 @@ public final class ResearchActivity extends BaseActivity {
                 paint();
             };
     ResearchGraph topicGraph, infoGraph;
+    RoadmapPanel roadmapPanel;
+    boolean roadmapForceRefresh;
     JSONObject graphSettings, graphVocabulary;
 
     @Override
@@ -51,6 +53,10 @@ public final class ResearchActivity extends BaseActivity {
         keywordHandler.removeCallbacks(updateKeyword);
         if (topicGraph != null) topicGraph.release();
         if (infoGraph != null) infoGraph.release();
+        if (roadmapPanel != null) {
+            roadmapPanel.release();
+            roadmapPanel = null;
+        }
         super.onDestroy();
     }
 
@@ -96,7 +102,7 @@ public final class ResearchActivity extends BaseActivity {
                     "1".equals(options.getQueryParameter("exact"))
                             || "true".equals(options.getQueryParameter("exact"));
             String initialView = options.getQueryParameter("view");
-            if (Arrays.asList("graph", "document", "timeline").contains(initialView))
+            if (Arrays.asList("graph", "document", "timeline", "roadmap").contains(initialView))
                 view = initialView;
         }
         if ("review".equals(destination))
@@ -198,6 +204,7 @@ public final class ResearchActivity extends BaseActivity {
     @Override
     protected void reload() {
         final int request = ++generation;
+        roadmapForceRefresh = "roadmap".equals(view);
         String destination = page, requestedRef = ref, needle = query;
         int from = offset;
         boolean only = exact;
@@ -242,7 +249,7 @@ public final class ResearchActivity extends BaseActivity {
                             return result.put(
                                             "data",
                                             api.get(
-                                                    "/api/units?tags=needs%3Aaccepted&tags=needs%3Asent-back&tags=needs%3Adecided&tags=needs%3Adismissed&sort=updated&slim=1&limit=500"))
+                                                    "/api/units?tags=needs%3Aaccepted&tags=needs%3Asent-back&tags=needs%3Adecided&tags=needs%3Adismissed&sort=outcome&slim=1&limit=500"))
                                     .put("notices", api.get("/api/needs/history"));
                         default:
                             JSONObject topicsResponse = api.get("/api/topics");
@@ -329,6 +336,7 @@ public final class ResearchActivity extends BaseActivity {
             topicGraph.release();
             topicGraph = null;
         }
+        if (roadmapPanel != null) roadmapPanel.setVisibility(android.view.View.GONE);
         boolean topicArea = detail != null && detail.optJSONObject("topic") != null;
         if (topicArea && topicSearchRow != null && topicSearchRow.getParent() == content) {
             while (content.getChildCount() > 1) content.removeViewAt(1);
@@ -546,7 +554,7 @@ public final class ResearchActivity extends BaseActivity {
         ideaAction(tools, R.string.ri_import_short, R.string.ri_import, false, () -> ResearchIdeas.infoHub(this));
         if (!session.isReadOnly())
             ideaAction(tools, R.string.rs_capture, R.string.rs_capture, true, () -> create("idea"));
-        Button more = ideaAction(tools, R.string.ri_more, R.string.nav_more, false, () -> {});
+        Button more = ideaAction(tools, R.string.ri_more, R.string.nav_more, false, Async.NOOP);
         more.setOnClickListener(v -> ActionSheet.with(this)
                 .title(R.string.nav_more)
                 .add(ActionSheet.Item.of("map", getString(R.string.web_map), 0, 0,
@@ -624,17 +632,7 @@ public final class ResearchActivity extends BaseActivity {
                                             dialog.getButton(-1).setEnabled(false);
                                             Async.run(
                                                     this,
-                                                    () ->
-                                                            api.post(
-                                                                    "/api/units",
-                                                                    new JSONObject()
-                                                                            .put("type", type)
-                                                                            .put("title", name)
-                                                                            .put("body", value)
-                                                                            .put("status", "open")
-                                                                            .put(
-                                                                                    "importance",
-                                                                                    "p2")),
+                                                    Async.postKv(api, "/api/units", "type", type, "title", name, "body", value, "status", "open", "importance", "p2"),
                                                     result -> {
                                                         dialog.dismiss();
                                                         JSONObject created =
@@ -644,10 +642,7 @@ public final class ResearchActivity extends BaseActivity {
                                                         else if (created != null) unit(created);
                                                         else reload();
                                                     },
-                                                    error -> {
-                                                        dialog.getButton(-1).setEnabled(true);
-                                                        toastError(error);
-                                                    });
+                                                    Async.enableOnFail(dialog.getButton(-1), this));
                                         }));
         dialog.show();
     }

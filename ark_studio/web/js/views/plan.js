@@ -25,10 +25,12 @@ export function graphPanel(ctx, S) {
     onSelect: (node, dbl, event) => { if (node) ctx.openUnit(node.uid || node.id, event ? { x: event.clientX, y: event.clientY } : null); },
     ...mindGraphOptions(ctx),
     mapGraph: map,
+    roadmap: map,
+    onOpenSettings: map ? () => ctx.openSettingsAt?.("schedules") : null,
     activity: true,
   });
   ctx.trackGraph(graph);
-  graph.setData(S.graph?.nodes || [], S.graph?.edges || [], { selected: null, layout: preferredGraphLayout("force") });
+  graph.setData(S.graph?.nodes || [], S.graph?.edges || [], { selected: null, layout: preferredGraphLayout("force", { roadmap: map }) });
   if (map) {
     syncRevealNotice(ctx, panel);
     // "Locate in research map" / "Show on map": select and centre the node

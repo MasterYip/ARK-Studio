@@ -10,6 +10,7 @@ import (
 )
 
 func TestSessionMirrorQueueNonBlocking(t *testing.T) {
+	t.Parallel()
 	var q sessionMirrorQueue
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -47,6 +48,7 @@ func TestSessionMirrorQueueNonBlocking(t *testing.T) {
 }
 
 func TestSessionMirrorQueueCoalescesBurst(t *testing.T) {
+	t.Parallel()
 	var q sessionMirrorQueue
 	var calls atomic.Int32
 	firstStarted := make(chan struct{})
@@ -123,6 +125,7 @@ func TestSessionMirrorQueueCoalescesBurst(t *testing.T) {
 }
 
 func TestSessionMirrorQueueCancelAndWait(t *testing.T) {
+	t.Parallel()
 	var q sessionMirrorQueue
 	// Calling cancelAndWait on an unknown folder (and zero-value queue) must return immediately.
 	q.cancelAndWait("/sess/missing")

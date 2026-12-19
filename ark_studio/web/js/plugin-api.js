@@ -613,12 +613,25 @@ export function createRateLimits(rules = RATE_LIMITS, now = () => Date.now()) {
 }
 
 // --------------------------------------------------------- what plugins see
-// Palette variables a plugin can copy to match ARK (project:read).
+// Palette & style variables a plugin can copy to match ARK (project:read).
 export const THEME_VARS = [
   "--bg", "--bg2", "--bg3", "--lane", "--card", "--card2", "--line", "--line-soft", "--ink", "--sub", "--mute",
-  "--accent", "--accent-2", "--accent-ink", "--accent-soft", "--green", "--amber", "--red", "--violet", "--pink",
+  "--accent", "--accent-2", "--accent-ink", "--accent-soft", "--accent-glow", "--accent-border",
+  "--green", "--amber", "--red", "--violet", "--pink",
   "--input-bg", "--input-border", "--btn", "--btn-ink", "--btn-hover", "--chip-bg", "--chip-ink",
-  "--radius", "--radius-sm", "--font", "--mono",
+  "--sem-unread", "--sem-unread-solid", "--sem-on-unread", "--sem-unread-bg", "--sem-unread-border",
+  "--sem-seen", "--sem-seen-bg", "--sem-seen-border",
+  "--sem-warn", "--sem-warn-solid", "--sem-on-warn", "--sem-warn-bg", "--sem-warn-border",
+  "--sem-error", "--sem-error-solid", "--sem-on-error", "--sem-error-bg", "--sem-error-border",
+  "--sem-ok", "--sem-ok-solid", "--sem-on-ok", "--sem-ok-bg", "--sem-ok-border",
+  "--sem-running", "--sem-running-solid", "--sem-on-running", "--sem-running-bg", "--sem-running-border",
+  "--sem-info", "--sem-info-solid", "--sem-on-info", "--sem-info-bg", "--sem-info-border",
+  "--sem-comment", "--sem-comment-solid", "--sem-on-comment", "--sem-comment-bg", "--sem-comment-border",
+  "--sem-assigned", "--sem-assigned-solid", "--sem-on-assigned", "--sem-assigned-bg", "--sem-assigned-border",
+  "--radius", "--radius-xs", "--radius-sm", "--radius-md", "--radius-lg", "--radius-xl", "--radius-pill",
+  "--border-width", "--shadow-xs", "--shadow-sm", "--shadow-md", "--shadow-lg", "--shadow-glow",
+  "--motion-fast", "--motion-base", "--motion-slow", "--motion-ease",
+  "--font", "--font-sans", "--font-display", "--font-serif", "--mono", "--font-mono",
 ];
 
 // Colours, lengths and font lists only (no url(), no ; or braces).
@@ -635,6 +648,14 @@ export function publicTheme(mode, readVar) {
     if (value) vars[name] = value;
   }
   return { mode: mode === "dark" ? "dark" : "light", vars };
+}
+
+export function readPublicTheme(doc = typeof document !== "undefined" ? document : null) {
+  if (!doc?.documentElement || typeof getComputedStyle !== "function") return { mode: "light", vars: {} };
+  const root = doc.documentElement;
+  const css = getComputedStyle(root);
+  const mode = root.dataset?.theme === "dark" ? "dark" : "light";
+  return publicTheme(mode, (name) => css.getPropertyValue(name));
 }
 
 const linkPeer = (link, side) => {

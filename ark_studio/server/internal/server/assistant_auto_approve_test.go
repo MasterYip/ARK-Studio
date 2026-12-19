@@ -499,15 +499,15 @@ func TestAutoApprovalPreferenceLearningAndUndoRoundTrip(t *testing.T) {
 
 func TestAutoApprovalGoOnlyRoutesListed(t *testing.T) {
 	want := map[string]bool{
-		"goonly:exact:" + autoApprovalConfigPath:                     true,
-		"goonly:exact:" + autoApprovalProjectPolicyPath:              true,
-		"goonly:exact:" + autoApprovalPrefsPath:                      true,
-		"goonly:exact:" + autoApprovalPrefSuggestPath:                true,
-		`goonly:regex:^/api/auto-approval/preferences/([^/]+)$`:      true,
-		"goonly:exact:" + autoApprovalRecordsPath:                    true,
-		"goonly:exact:" + autoApprovalEvaluatePath:                   true,
-		`goonly:regex:^/api/auto-approval/records/([^/]+)/cancel$`:   true,
-		`goonly:regex:^/api/auto-approval/records/([^/]+)/undo$`:     true,
+		"goonly:exact:" + autoApprovalConfigPath:                   true,
+		"goonly:exact:" + autoApprovalProjectPolicyPath:            true,
+		"goonly:exact:" + autoApprovalPrefsPath:                    true,
+		"goonly:exact:" + autoApprovalPrefSuggestPath:              true,
+		`goonly:regex:^/api/auto-approval/preferences/([^/]+)$`:    true,
+		"goonly:exact:" + autoApprovalRecordsPath:                  true,
+		"goonly:exact:" + autoApprovalEvaluatePath:                 true,
+		`goonly:regex:^/api/auto-approval/records/([^/]+)/cancel$`: true,
+		`goonly:regex:^/api/auto-approval/records/([^/]+)/undo$`:   true,
 	}
 	for _, r := range GoOnlyRoutes {
 		delete(want, r.ID)

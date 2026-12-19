@@ -40,7 +40,6 @@ const (
 	MaxTerminalCommand      = 2000
 	MaxTerminalOutput       = 256 * 1024
 	MaxTerminalEntries      = 2000
-	MaxTerminals            = 8
 	TerminalDefaultTimeout  = 30
 	TerminalMaxTimeout      = 120
 	TerminalDefaultCols     = 80

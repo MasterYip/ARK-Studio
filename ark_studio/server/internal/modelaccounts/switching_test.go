@@ -250,7 +250,7 @@ func TestLowQuotaAvoidance(t *testing.T) {
 	d := Data{
 		SwitchDefault: SwitchPolicy{Mode: SwitchAuto, AvoidLowQuota: true, LowQuotaThreshold: 15},
 		Switching: map[string]SwitchPolicy{
-			"codex": {Order: []string{"ma_low001", "ma_ok0001"}},
+			"codex":  {Order: []string{"ma_low001", "ma_ok0001"}},
 			"claude": {AvoidLowQuota: true, LowQuotaThreshold: 30},
 		},
 	}

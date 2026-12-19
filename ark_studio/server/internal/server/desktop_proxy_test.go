@@ -21,10 +21,10 @@ const androidUA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (
 
 func plainTestApp(t *testing.T, bind string) *App {
 	t.Helper()
+	isolateTestEnv(t)
 	root := t.TempDir()
-	t.Setenv("ARK_PRIVATE_DIR", filepath.Join(root, "private"))
 	app, err := NewApp(Config{Root: filepath.Join(root, "projects"), NoDemo: true,
-		SessionsRoot: filepath.Join(root, "sessions")}, nil)
+		SessionsRoot: filepath.Join(root, "sessions"), PrivateDir: filepath.Join(root, "private")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +78,7 @@ func desktopCookie(t *testing.T, gate http.Handler) *http.Cookie {
 // app" page). The window's cookie makes it the app wherever it seems to
 // come from; without it the reason is named; a phone still pairs.
 func TestDesktopWindowThroughProxyIsNotAPhone(t *testing.T) {
+	t.Parallel()
 	app := plainTestApp(t, "127.0.0.1")
 	gate := desktopgate.New(app, "s3cret", 8765, app.IssuedToken)
 	cookie := desktopCookie(t, gate)
@@ -116,6 +117,7 @@ func TestDesktopWindowThroughProxyIsNotAPhone(t *testing.T) {
 // Without the desktop gate (a plain loopback server), a desktop browser
 // that seems non-local gets "not_local", never a request for a phone code.
 func TestSessionReasonNotLocalForDesktopClients(t *testing.T) {
+	t.Parallel()
 	app := plainTestApp(t, "127.0.0.1")
 	r := callVia(app, "/api/mobile/session", "198.51.100.4:40000", "127.0.0.1:8765",
 		map[string]string{"User-Agent": webKitGTKUA, "Via": "1.1 proxy"})
@@ -137,6 +139,7 @@ func TestSessionReasonNotLocalForDesktopClients(t *testing.T) {
 // Phones keep the pairing page: through the tunnel, and from a phone
 // browser on the LAN.
 func TestPhonesStillPair(t *testing.T) {
+	t.Parallel()
 	app := tunnelTestApp(t)
 	r := viaCF(t, app, "GET", "/api/mobile/session", nil, map[string]string{"User-Agent": androidUA})
 	if r.code != 200 || r.body["required"] != true || r.body["reason"] != "" {

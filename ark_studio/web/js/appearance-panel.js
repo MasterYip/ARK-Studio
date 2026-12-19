@@ -11,7 +11,7 @@ import { getUiMode, setUiMode } from "./ui-mode.js";
 const THEME_MODES = ["system", "light", "dark"];
 const UI_MODE_OPTIONS = ["simple", "full"]; // i18n-ignore: mode ids, labels from t()
 
-export function appearancePanel(user = "local", { onChangeLanguage = null } = {}) {
+export function appearancePanel(user = "local", { onChangeLanguage = null, askSwitch = (run) => run() } = {}) {
   const prefs = displayPrefs();
   let currentUiMode = getUiMode(user);
   const modeButtons = [];
@@ -42,8 +42,7 @@ export function appearancePanel(user = "local", { onChangeLanguage = null } = {}
           "aria-pressed": String(currentUiMode === mode),
           onclick: () => {
             if (currentUiMode === mode) return;
-            currentUiMode = setUiMode(mode, user);
-            syncModeButtons();
+            askSwitch(() => { currentUiMode = setUiMode(mode, user); syncModeButtons(); });
           },
         },
           h("div", { class: "ui-mode-settings-title" },
@@ -57,8 +56,11 @@ export function appearancePanel(user = "local", { onChangeLanguage = null } = {}
     h("option", { value: "en", selected: getLang() === "en" }, t("profile.lang_en")),
     h("option", { value: "zh", selected: getLang() === "zh" }, t("profile.lang_zh")));
   lang.addEventListener("change", () => {
-    window.dispatchEvent(new CustomEvent("ark:pref-change", { detail: { lang: lang.value } }));
-    onChangeLanguage?.(lang.value);
+    const next = lang.value;
+    askSwitch(() => {
+      window.dispatchEvent(new CustomEvent("ark:pref-change", { detail: { lang: next } }));
+      onChangeLanguage?.(next);
+    }, () => { lang.value = getLang(); });
   });
   const theme = h("select", { class: "input", "data-theme-pref": "", "aria-label": t("profile.theme") },
     ...THEME_MODES.map(mode => h("option", {

@@ -171,8 +171,8 @@ func TestSSHOptimizationsAndSystemParsing(t *testing.T) {
 	if strings.Contains(SystemCommand, "--query-compute-apps=pid ") {
 		t.Fatalf("SystemCommand must reuse $apps instead of running a duplicate compute-apps query")
 	}
-	if !strings.Contains(SystemCommand, "timeout 2 nvidia-smi pmon") {
-		t.Fatalf("SystemCommand must cap pmon with timeout 2 and gate on non-empty apps")
+	if !strings.Contains(SystemCommand, "timeout -k 1 -s KILL 2 nvidia-smi pmon") {
+		t.Fatalf("SystemCommand must cap pmon with timeout -k 1 -s KILL 2 and gate on non-empty apps")
 	}
 	if !strings.Contains(SystemCommand, "/proc/stat") {
 		t.Fatalf("SystemCommand must use fast /proc/stat CPU sample")

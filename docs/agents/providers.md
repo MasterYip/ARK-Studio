@@ -9,8 +9,9 @@ honest, read-only layers around that transport:
    own checkout without touching the primary working tree.
 
 Neither layer installs software, starts a login flow or pushes/merges commits.
-The only network call is the optional model-list request described under
-[Model discovery](#model-discovery), which runs on an explicit refresh only.
+The only network calls are the optional model-list requests described under
+[Model discovery](#model-discovery): the first look at a provider and an
+explicit refresh may query it, and the result is cached between probes.
 
 ## Provider catalog
 
@@ -77,7 +78,7 @@ read-only and bounded, and none starts a model run or spends tokens.
 | Claude Code | `~/.claude/settings.json` (`model`, `effortLevel`, `env.ANTHROPIC_MODEL` and `ANTHROPIC_DEFAULT_*_MODEL`), then the builtin aliases `opus`/`sonnet`/`haiku`/`fable`. Claude Code has no list command. Effort levels are the ones `claude --help` documents. |
 | Gemini CLI | `~/.gemini/settings.json` `model`; `gemini --list-models --output-format json` once, then on an explicit refresh (without credentials in its environment Gemini lists its built-in catalog). Versions without the list get Gemini's aliases `auto`, `pro`, `flash`, `flash-lite`. Gemini has no reasoning-effort option. |
 | Antigravity CLI | `agy models` once, then on an explicit refresh (it needs a sign-in and the network; the probe gets the proxy variables); without a list, the model families of agy 1.5.20. Efforts `low` … `max`; a slug that ends in an effort (`gemini-3.8-flash-high`) gets no `--effort`. |
-| DeepSeek Harness | the ARK assistant model; on an explicit refresh, `GET {base_url}/models` on the assistant endpoint (Settings → Assistant) with its key. DSH has no list command. |
+| DeepSeek Harness | the ARK assistant model and curated `models` from `$ARK_PRIVATE_DIR/assistant.json` (default `~/.ark/assistant.json`), then `GET {base_url}/models` on the assistant endpoint (Settings → Assistant) with its key on the first look and on an explicit refresh (falling back to `/v1/models` when the base has no version suffix); DSH key and `DEEPSEEK_BASE_URL` environment variables are safe fallbacks. When offline or refused, the configured default and curated models remain listed. DSH has no list command. |
 | Cursor Agent | builtin only. There is no verified list command. |
 
 Rules:
@@ -382,7 +383,7 @@ edit and remove.
 | Gemini CLI | `GEMINI_CLI_HOME` (its `.gemini` holds `oauth_creds.json`) | `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL` |
 | OpenCode | `XDG_DATA_HOME` (`opencode/auth.json`, `opencode auth login`) | one provider variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) |
 | Cursor Agent | none | `CURSOR_API_KEY` |
-| DeepSeek Harness | none | `DEEPSEEK_API_KEY` / `TENCENTHUB_API_KEY` / `DSH_API_KEY` |
+| DeepSeek Harness | none | `DEEPSEEK_API_KEY` / `TENCENTHUB_API_KEY` / `DSH_API_KEY`, `DEEPSEEK_BASE_URL` |
 
 **Gemini CLI.** A Google sign-in runs `gemini` in the login terminal with
 `NO_BROWSER=true`: it prints a Google link and reads the authorization code
@@ -395,12 +396,13 @@ with a folder of its own whose `settings.json` is the server's with
 `security.auth.selectedType` set to `gemini-api-key`. Gemini sessions get
 `GEMINI_CLI_TRUST_WORKSPACE=true`.
 
-**Models.** An API-key account of Codex, Claude Code or Gemini CLI asks its
-relay (or the official API) which models the key can use: `GET
-{base}/v1beta/models` (Gemini, `x-goog-api-key`), `GET {base}/v1/models`
-(Anthropic form), `GET {base}/models` (OpenAI form), through the account's
-proxy. The list is read when the account is first shown, by "Read models",
-and when the providers are refreshed. Every account can also name extra
+**Models.** An API-key account of Codex, Claude Code, Gemini CLI or DeepSeek
+Harness asks its relay (or the official API) which models the key can use:
+`GET {base}/v1beta/models` (Gemini, `x-goog-api-key`), `GET {base}/v1/models`
+(Anthropic form), `GET {base}/models` (OpenAI form, falling back to
+`{base}/v1/models` when the base has no version suffix and `/models` returns
+404), through the account's proxy. The list is read when the account is first
+shown, by "Read models", and when the providers are refreshed. Every account can also name extra
 models (for example ones the relay does not list). The Run dialog's model
 list follows the chosen account: the relay's list instead of the agent's own
 when there is one, plus the extra models marked "manual". A refusal keeps the

@@ -8,6 +8,40 @@ import (
 	"arkstudio/go/internal/sqlitedb"
 )
 
+// syncGroupMemberNeedsTag ensures a review-group member records its latest
+// needs outcome tag ("needs:accepted" / "needs:sent-back") even when submitted
+// under P6 without setting the member itself to status="review". Pending
+// units (in review or open decisions) keep their pending needs tag untouched.
+func syncGroupMemberNeedsTag(w *wtx, unitID int64, outcome, actor string) error {
+	if outcome != "accepted" && outcome != "sent-back" {
+		return nil
+	}
+	row, ok, err := sqlitedb.QueryOne(w.ctx, w.q, "SELECT uid, title, type, status, archived FROM units WHERE id=?", unitID)
+	if err != nil || !ok {
+		return err
+	}
+	if needsPending(row.Str("type"), row.Str("status"), row.Int("archived") != 0) != "" {
+		return nil
+	}
+	tags, err := tagsOfRow(w.ctx, w.q, unitID, false)
+	if err != nil {
+		return err
+	}
+	oldNeeds := needsOf(tags)
+	if oldNeeds == outcome {
+		return nil
+	}
+	if _, err := w.q.ExecContext(w.ctx, "DELETE FROM unit_tags WHERE unit_id=? AND substr(tag,1,?)=?",
+		unitID, len(needsNS)+1, needsNS+":"); err != nil {
+		return err
+	}
+	if _, err := w.q.ExecContext(w.ctx, "INSERT OR IGNORE INTO unit_tags(unit_id,tag) VALUES(?,?)",
+		unitID, needsNS+":"+outcome); err != nil {
+		return err
+	}
+	return logNeeds(w, actor, unitID, row.Get("uid"), row.Get("title"), oldNeeds, outcome)
+}
+
 // setOpenReviewRoundKind makes the group's review kind authoritative for the
 // unit's currently open review round, creating one for legacy units that are
 // in review without a round row (T-0542 / AUD-09).

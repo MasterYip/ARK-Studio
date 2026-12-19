@@ -24,8 +24,7 @@ func inboxFakeSession(t *testing.T, app *App, projectID, actor, title string) *s
 	m := app.Sessions
 	exe, _ := os.Executable()
 	m.Presets = []*pyjson.Object{pyjson.NewObject("id", "claude", "label", "Claude Code", "available", true,
-		"command", []any{exe, "-p", "{prompt}"}, "prompt_mode", "arg", "followup", false)}
-	t.Setenv("ARK_FAKE_CLAUDE_STREAM", "1")
+		"command", []any{exe, "fake-claude-stream", "-p", "{prompt}"}, "prompt_mode", "arg", "followup", false)}
 	s, err := m.Start(nil, pyjson.NewObject("platform", "claude", "title", title, "prompt", "hello"), "http://127.0.0.1:1", actor)
 	if err != nil {
 		t.Fatal(err)

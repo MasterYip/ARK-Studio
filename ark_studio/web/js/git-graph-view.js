@@ -22,11 +22,11 @@ const LANE_W = 14;
 const LIMITS = [50, 100, 200, 500];
 const COLUMN_KEY = "ark.gitgraph.columns.v1";
 const COLUMNS = [
-  { key: "graph", label: "graph", min: 70 },
-  { key: "description", label: "description", min: 160 },
-  { key: "date", label: "date", min: 100 },
-  { key: "author", label: "author", min: 100 },
-  { key: "commit", label: "commit", min: 80 },
+  { key: "graph", min: 70 },
+  { key: "description", min: 160 },
+  { key: "date", min: 100 },
+  { key: "author", min: 100 },
+  { key: "commit", min: 80 },
 ];
 
 // SVG elements MUST be created in SVG_NS via createElementNS; using HTML

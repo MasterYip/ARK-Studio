@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 const assert = require('node:assert/strict');
 const { createServer } = require('node:http');
 const { readFile, mkdir } = require('node:fs/promises');

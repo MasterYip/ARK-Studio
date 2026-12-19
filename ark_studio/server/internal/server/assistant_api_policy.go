@@ -77,6 +77,9 @@ var (
 	rePolicyUnitMemberDel    = regexp.MustCompile(`\A/api/units/[^/]+/members/[^/]+\z`)
 	rePolicyUnitReview       = regexp.MustCompile(`\A/api/units/[^/]+/review\z`)
 	rePolicyUnitClaimChecks  = regexp.MustCompile(`\A/api/units/[^/]+/claim-checks\z`)
+	rePolicyUnitAutoResRead  = regexp.MustCompile(`\A/api/(?:agent/v1/)?units/[^/]+/auto-research(?:/rounds)?\z`)
+	rePolicyUnitAutoResSafe  = regexp.MustCompile(`\A/api/(?:agent/v1/)?units/[^/]+/auto-research/(?:pause|stop)\z`)
+	rePolicyUnitAutoResCtrl  = regexp.MustCompile(`\A/api/(?:agent/v1/)?units/[^/]+/auto-research(?:/(?:resume|advance|rollback))?\z`)
 	rePolicyUnitHistory      = regexp.MustCompile(`\A/api/units/[^/]+/history(?:/[^/]+)?\z`)
 	rePolicyUnitHistRollback = regexp.MustCompile(`\A/api/units/[^/]+/history/[^/]+/rollback\z`)
 	rePolicyUnitArchive      = regexp.MustCompile(`\A/api/units/[^/]+/archive\z`)
@@ -84,39 +87,39 @@ var (
 	rePolicyUnitInsertBetw   = regexp.MustCompile(`\A/api/units/[^/]+/insert-between\z`)
 	rePolicyUnitUngroup      = regexp.MustCompile(`\A/api/units/[^/]+/ungroup\z`)
 
-	rePolicyAgentUnit        = regexp.MustCompile(`\A/api/agent/v1/units/[^/]+\z`)
-	rePolicyAgentUnitSub     = regexp.MustCompile(`\A/api/agent/v1/units/[^/]+/(?:comments|members|links|review|claim-checks)\z`)
-	rePolicyAgentUnitHist    = regexp.MustCompile(`\A/api/agent/v1/units/[^/]+/history(?:/[^/]+)?\z`)
-	rePolicyAgentLinkID      = regexp.MustCompile(`\A/api/agent/v1/links/\d+\z`)
-	rePolicyAgentReview      = regexp.MustCompile(`\A/api/agent/v1/reviews/[^/]+\z`)
-	rePolicyAgentGPUJob      = regexp.MustCompile(`\A/api/agent/v1/gpu/jobs/[^/]+(?:/logs)?\z`)
-	rePolicyAgentSetup       = regexp.MustCompile(`\A/api/agent/v1/setup/[a-z][a-z-]*\z`)
+	rePolicyAgentUnit     = regexp.MustCompile(`\A/api/agent/v1/units/[^/]+\z`)
+	rePolicyAgentUnitSub  = regexp.MustCompile(`\A/api/agent/v1/units/[^/]+/(?:comments|members|links|review|claim-checks)\z`)
+	rePolicyAgentUnitHist = regexp.MustCompile(`\A/api/agent/v1/units/[^/]+/history(?:/[^/]+)?\z`)
+	rePolicyAgentLinkID   = regexp.MustCompile(`\A/api/agent/v1/links/\d+\z`)
+	rePolicyAgentReview   = regexp.MustCompile(`\A/api/agent/v1/reviews/[^/]+\z`)
+	rePolicyAgentGPUJob   = regexp.MustCompile(`\A/api/agent/v1/gpu/jobs/[^/]+(?:/logs)?\z`)
+	rePolicyAgentSetup    = regexp.MustCompile(`\A/api/agent/v1/setup/[a-z][a-z-]*\z`)
 
-	rePolicyLinkID           = regexp.MustCompile(`\A/api/links/\d+\z`)
-	rePolicyMediaInfo        = regexp.MustCompile(`\A/api/media/\d+\z`)
-	rePolicyReview           = regexp.MustCompile(`\A/api/reviews/[^/]+\z`)
-	rePolicyReviewDecide     = regexp.MustCompile(`\A/api/reviews/[^/]+/decide\z`)
-	rePolicyReviewComments   = regexp.MustCompile(`\A/api/reviews/[^/]+/comments\z`)
-	rePolicyReviewResolve    = regexp.MustCompile(`\A/api/reviews/[^/]+/comments/\d+/resolve\z`)
-	rePolicyTrashUnit        = regexp.MustCompile(`\A/api/trash/[^/]+\z`)
-	rePolicyBlackboxRestore  = regexp.MustCompile(`\A/api/blackbox/[^/]+/restore\z`)
+	rePolicyLinkID          = regexp.MustCompile(`\A/api/links/\d+\z`)
+	rePolicyMediaInfo       = regexp.MustCompile(`\A/api/media/\d+\z`)
+	rePolicyReview          = regexp.MustCompile(`\A/api/reviews/[^/]+\z`)
+	rePolicyReviewDecide    = regexp.MustCompile(`\A/api/reviews/[^/]+/decide\z`)
+	rePolicyReviewComments  = regexp.MustCompile(`\A/api/reviews/[^/]+/comments\z`)
+	rePolicyReviewResolve   = regexp.MustCompile(`\A/api/reviews/[^/]+/comments/\d+/resolve\z`)
+	rePolicyTrashUnit       = regexp.MustCompile(`\A/api/trash/[^/]+\z`)
+	rePolicyBlackboxRestore = regexp.MustCompile(`\A/api/blackbox/[^/]+/restore\z`)
 
-	rePolicySession          = regexp.MustCompile(`\A/api/agent-sessions/[^/]+\z`)
-	rePolicySessionReadSub   = regexp.MustCompile(`\A/api/agent-sessions/[^/]+/(?:transcript|logs|artifacts|artifacts/read|media|approvals|notes|side-asks)\z`)
-	rePolicySessionNotes     = regexp.MustCompile(`\A/api/agent-sessions/[^/]+/notes\z`)
-	rePolicySessionValidate  = regexp.MustCompile(`\A/api/agent-sessions/[^/]+/context/validate\z`)
-	rePolicySessionMutate    = regexp.MustCompile(`\A/api/agent-sessions/[^/]+/(?:stop|archive|continue|fork|relaunch|input|steer)\z`)
-	rePolicySessionApproval  = regexp.MustCompile(`\A/api/agent-sessions/[^/]+/approvals/[^/]+\z`)
-	rePolicySessionCtx       = regexp.MustCompile(`\A/api/session-contexts/[^/]+\z`)
+	rePolicySession         = regexp.MustCompile(`\A/api/agent-sessions/[^/]+\z`)
+	rePolicySessionReadSub  = regexp.MustCompile(`\A/api/agent-sessions/[^/]+/(?:transcript|logs|artifacts|artifacts/read|media|approvals|notes|side-asks)\z`)
+	rePolicySessionNotes    = regexp.MustCompile(`\A/api/agent-sessions/[^/]+/notes\z`)
+	rePolicySessionValidate = regexp.MustCompile(`\A/api/agent-sessions/[^/]+/context/validate\z`)
+	rePolicySessionMutate   = regexp.MustCompile(`\A/api/agent-sessions/[^/]+/(?:stop|archive|continue|fork|relaunch|input|steer)\z`)
+	rePolicySessionApproval = regexp.MustCompile(`\A/api/agent-sessions/[^/]+/approvals/[^/]+\z`)
+	rePolicySessionCtx      = regexp.MustCompile(`\A/api/session-contexts/[^/]+\z`)
 
-	rePolicyGPUJob           = regexp.MustCompile(`\A/api/gpu/jobs/[^/]+\z`)
-	rePolicyGPUJobLogs       = regexp.MustCompile(`\A/api/gpu/jobs/[^/]+/logs\z`)
-	rePolicyGPUJobCancel     = regexp.MustCompile(`\A/api/gpu/jobs/[^/]+/cancel\z`)
+	rePolicyGPUJob       = regexp.MustCompile(`\A/api/gpu/jobs/[^/]+\z`)
+	rePolicyGPUJobLogs   = regexp.MustCompile(`\A/api/gpu/jobs/[^/]+/logs\z`)
+	rePolicyGPUJobCancel = regexp.MustCompile(`\A/api/gpu/jobs/[^/]+/cancel\z`)
 
-	rePolicyWorkerJobs       = regexp.MustCompile(`\A/api/workers/[^/]+/jobs\z`)
-	rePolicyWorkerJob        = regexp.MustCompile(`\A/api/workers/[^/]+/jobs/[^/]+\z`)
-	rePolicyWorkerJobKill    = regexp.MustCompile(`\A/api/workers/[^/]+/jobs/[^/]+/kill\z`)
-	rePolicyWorkerSync       = regexp.MustCompile(`\A/api/workers/[^/]+/sync\z`)
+	rePolicyWorkerJobs    = regexp.MustCompile(`\A/api/workers/[^/]+/jobs\z`)
+	rePolicyWorkerJob     = regexp.MustCompile(`\A/api/workers/[^/]+/jobs/[^/]+\z`)
+	rePolicyWorkerJobKill = regexp.MustCompile(`\A/api/workers/[^/]+/jobs/[^/]+/kill\z`)
+	rePolicyWorkerSync    = regexp.MustCompile(`\A/api/workers/[^/]+/sync\z`)
 
 	rePolicyInboxItemConfirm = regexp.MustCompile(`\A/api/inbox/items/[^/]+/(?:accept|delete|reject)\z`)
 	rePolicySkill            = regexp.MustCompile(`\A/api/skills/[^/]+(?:/(?:prompt|agent))?\z`)
@@ -310,7 +313,7 @@ func routeSafetyTierWithBody(method, rawPath string, body *pyjson.Object) Assist
 				return Tier0Read
 			}
 		}
-		if rePolicySessionValidate.MatchString(path) {
+		if rePolicySessionValidate.MatchString(path) || isReadOnlyComputeSkillPost(path) || isAutoResearchScreenPost(path) {
 			return Tier0Read
 		}
 	}
@@ -360,7 +363,7 @@ func isTier0ReadPath(path string) bool {
 		"/api/projects", "/api/project", "/api/project/overview", "/api/project/settings",
 		"/api/project/assignees", "/api/project/mentions", "/api/project/support",
 		"/api/project/branches", "/api/project/branches/suggest", "/api/project/branches/topic", "/api/project/branch-topic",
-		"/api/project/schedules", "/api/project/schedules/transcript", "/api/schedules",
+		"/api/project/schedules", "/api/project/schedules/transcript", "/api/schedules", "/api/project/roadmap",
 		"/api/blackbox",
 		// Setup, skills, providers (read-only), infohub, assistant read-only helpers, org self-summary
 		"/api/setup/paths", "/api/setup/status",
@@ -372,7 +375,7 @@ func isTier0ReadPath(path string) bool {
 		"/api/org",
 		// Read-only agent API mirrors
 		"/api/agent/v1/context", "/api/agent/v1/insights", "/api/agent/v1/units",
-		"/api/agent/v1/reviews", "/api/agent/v1/markers", "/api/agent/v1/branches",
+		"/api/agent/v1/reviews", "/api/agent/v1/markers", "/api/agent/v1/branches", "/api/agent/v1/roadmap",
 		"/api/agent/v1/project/branches", "/api/agent/v1/project/branches/suggest",
 		"/api/agent/v1/schedules", "/api/agent/v1/setup/paths", "/api/agent/v1/setup/status",
 		"/api/agent/v1/rules", "/api/agent/v1/prompts", "/api/agent/v1/workers", "/api/agent/v1/gpu/jobs":
@@ -384,6 +387,8 @@ func isTier0ReadPath(path string) bool {
 		rePolicyUnitMembers.MatchString(path) ||
 		rePolicyUnitReview.MatchString(path) ||
 		rePolicyUnitClaimChecks.MatchString(path) ||
+		path == autoResearchRunsPath ||
+		rePolicyUnitAutoResRead.MatchString(path) ||
 		rePolicyUnitHistory.MatchString(path) ||
 		rePolicyReview.MatchString(path) ||
 		rePolicySession.MatchString(path) ||
@@ -428,7 +433,8 @@ func isTier1Write(method, path string) bool {
 			rePolicyReview.MatchString(path) ||
 			rePolicyReviewComments.MatchString(path) ||
 			rePolicyReviewResolve.MatchString(path) ||
-			rePolicySessionNotes.MatchString(path)
+			rePolicySessionNotes.MatchString(path) ||
+			rePolicyUnitAutoResSafe.MatchString(path)
 
 	case "PATCH":
 		if hasPathPrefix(path, "/api/prompts") {
@@ -521,7 +527,8 @@ func isTier2Confirm(method, path string) bool {
 			rePolicyReviewDecide.MatchString(path) ||
 			rePolicyInboxItemConfirm.MatchString(path) ||
 			rePolicySetupWrite.MatchString(path) ||
-			rePolicyAgentSetup.MatchString(path)
+			rePolicyAgentSetup.MatchString(path) ||
+			rePolicyUnitAutoResCtrl.MatchString(path)
 	}
 	return false
 }
@@ -684,6 +691,16 @@ func AssistantAPICatalog() []AssistantAPIEndpoint {
 		{Method: "GET", Path: "/api/setup/paths", Tier: Tier0Read, Domain: "system", Description: "Get task-space and workspace paths on this device", ProjectScope: true},
 		{Method: "GET", Path: "/api/setup/status", Tier: Tier0Read, Domain: "system", Description: "Get setup health check status", ProjectScope: true},
 		{Method: "GET", Path: "/api/skills", Tier: Tier0Read, Domain: "skills", Description: "List installed ARK skills", ProjectScope: true},
+		{Method: "POST", Path: "/api/skills/rrsi/round", Tier: Tier0Read, Domain: "skills", Description: "Evaluate an RRSI candidate round (pure compute, read-only)", ProjectScope: true},
+		{Method: "POST", Path: "/api/skills/rrsi/history", Tier: Tier0Read, Domain: "skills", Description: "Compute RRSI edit-history snapshot and stall/prune state (read-only)", ProjectScope: true},
+		{Method: "POST", Path: "/api/skills/rrsi/leakage", Tier: Tier0Read, Domain: "skills", Description: "Scan candidate diff or text for evaluation leakage (read-only)", ProjectScope: true},
+		{Method: "POST", Path: "/api/skills/auto-research/decide", Tier: Tier0Read, Domain: "skills", Description: "Evaluate an Auto-Research round for Keep/Discard/Escalate (pure compute, read-only)", ProjectScope: true},
+		{Method: "POST", Path: "/api/skills/auto-research/validate", Tier: Tier0Read, Domain: "skills", Description: "Validate an Auto-Research experiment_spec.json or budget payload (read-only)", ProjectScope: true},
+		{Method: "POST", Path: "/api/skills/repo-maintenance/validate", Tier: Tier0Read, Domain: "skills", Description: "Validate a repo-maintenance preflight verification report or checklist (pure compute, read-only)", ProjectScope: true},
+		{Method: "GET", Path: "/api/units/{id}/auto-research", Tier: Tier0Read, Domain: "skills", Description: "Inspect Auto-Research loop status, rounds, and parsed ark-metrics on a task or experiment", ProjectScope: true},
+		{Method: "POST", Path: "/api/units/{id}/auto-research/pause", Tier: Tier1Write, Domain: "skills", Description: "Pause an active Auto-Research loop", Capability: org.CapRunAgents, ProjectScope: true},
+		{Method: "POST", Path: "/api/units/{id}/auto-research/stop", Tier: Tier1Write, Domain: "skills", Description: "Stop an active Auto-Research loop", Capability: org.CapRunAgents, ProjectScope: true},
+		{Method: "POST", Path: "/api/units/{id}/auto-research", Tier: Tier2Confirm, Domain: "skills", Description: "Enable/configure an Auto-Research loop on a task (requires user confirmation)", Capability: org.CapRunAgents, ProjectScope: true},
 		{Method: "GET", Path: "/api/providers", Tier: Tier0Read, Domain: "system", Description: "List available agent CLI providers and models", ProjectScope: true},
 		{Method: "GET", Path: "/api/providers/acp-engines", Tier: Tier0Read, Domain: "system", Description: "List configured declarative ACP engines (read-only)", ProjectScope: true},
 		{Method: "GET", Path: "/api/infohub/candidates", Tier: Tier0Read, Domain: "infohub", Description: "List available InfoHub SQLite databases", ProjectScope: true},

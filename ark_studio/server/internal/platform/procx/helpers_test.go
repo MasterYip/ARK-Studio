@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestOSErrorText(t *testing.T) {
@@ -61,5 +62,27 @@ func TestExitCode(t *testing.T) {
 	_ = cmd.Run()
 	if got := ExitCode(cmd.ProcessState); got != 3 {
 		t.Fatalf("ExitCode = %d, want 3", got)
+	}
+}
+
+func TestGracefulKillTreeEscalatesAndConfirms(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX trap SIGTERM escalation test")
+	}
+	cmd := exec.Command("/bin/sh", "-c", `trap "" TERM; sleep 300 & wait`)
+	Isolate(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = cmd.Wait() }()
+	pid := cmd.Process.Pid
+	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
+	time.Sleep(100 * time.Millisecond)
+
+	if !GracefulKillTree(pid, 200*time.Millisecond) {
+		t.Fatalf("GracefulKillTree(%d) failed to confirm exit", pid)
+	}
+	if err := syscall.Kill(-pid, 0); err != syscall.ESRCH {
+		t.Fatalf("process group -%d survived GracefulKillTree (err=%v)", pid, err)
 	}
 }

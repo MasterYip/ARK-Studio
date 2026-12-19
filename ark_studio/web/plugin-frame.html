@@ -47,6 +47,12 @@
       root.setAttribute("data-theme", dark ? "dark" : "light");
       root.style.colorScheme = dark ? "dark" : "light";
       root.lang = state.lang || "en";
+      var vars = state.themeVars;
+      if (vars && typeof vars === "object") {
+        for (var name in vars) if (/^--[a-z0-9-]+$/.test(name)) root.style.setProperty(name, vars[name]);
+        var alias = { "--bg": "--ark-bg", "--bg2": "--ark-bg2", "--ink": "--ark-ink", "--sub": "--ark-sub", "--line": "--ark-line", "--accent": "--ark-accent" };
+        for (var src in alias) if (vars[src]) root.style.setProperty(alias[src], vars[src]);
+      }
     }
     var listeners = {};
     var mediaUrls = {};

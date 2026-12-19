@@ -20,7 +20,8 @@ import { t, typeLabel, statusLabel, impLabel } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api, mediaUrl, authenticatedUrl } from "./api.js";
 import { openImageLightbox, openMediaLightbox } from "./image-viewer.js";
-import { mediaPreviewable } from "./editor-media.js";
+import { mediaDocKind } from "./image-viewer-model.js";
+import { mediaSource, mediaPreviewable } from "./editor-media.js";
 import { mediaKinds } from "./node-model.js";
 import { commentsSection } from "./comments.js";
 import { reviewPanel, acceptUnit, sendBackUnit } from "./needs-ui.js";
@@ -142,7 +143,7 @@ export function resolveSplitMediaUrl(item) {
   return "";
 }
 
-function renderMediaWidget(container, unit) {
+function renderMediaWidget(container, unit, ctx = null) {
   if (!unit) {
     container.appendChild(h("div", { class: "ark-split-empty muted" }, t("split.no_unit")));
     return;
@@ -162,12 +163,13 @@ function renderMediaWidget(container, unit) {
       type: "button",
       title: caption,
       onclick: () => {
-        if (mediaPreviewable(item)) {
+        if (mediaPreviewable(item) || mediaDocKind(item)) {
           openMediaLightbox({
             items,
             index,
             title: unit.title || unit.uid || "",
             srcOf: (m) => resolveSplitMediaUrl(m),
+            onEdit: ctx?.openInEditor ? (m) => ctx.openInEditor(mediaSource(m, unit), { preview: true }) : undefined,
           });
         } else if (isImg && src) {
           openImageLightbox({ src, alt: caption, title: caption });
@@ -320,7 +322,7 @@ export function mountNativeWidget(container, widget, { ctx = null, unit = null, 
     clear(container);
     if (kind === "body") renderBodyWidget(container, targetUnit, ctx);
     else if (kind === "comments") renderCommentsWidget(container, targetUnit, ctx, onReload);
-    else if (kind === "media") renderMediaWidget(container, targetUnit);
+    else if (kind === "media") renderMediaWidget(container, targetUnit, ctx);
     else if (kind === "review-bar") renderReviewBarWidget(container, targetUnit, ctx, onReload);
     else if (kind === "outline") renderOutlineWidget(container, targetUnit, { ctx, onHeadingClick });
     else renderCustomWidget(container, widget, { onCleanup });

@@ -18,6 +18,7 @@ import (
 // dist/ folder (webui.Beside) is under the test's control.
 func apkApp(t *testing.T) (*App, string) {
 	t.Helper()
+	isolateTestEnv(t)
 	root := t.TempDir()
 	web := filepath.Join(root, "web")
 	if err := os.MkdirAll(web, 0o755); err != nil {

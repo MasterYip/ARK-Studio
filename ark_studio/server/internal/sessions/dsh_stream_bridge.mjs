@@ -12,7 +12,10 @@
 //   EOF                             -> wait for active turn, flush session, exit(0)
 //
 // Stdout NDJSON protocol (matches @deepseek-ai/dsh-headless `--json` schema):
-//   session, status, thinking, text, tool_call, tool_result, error, final.
+//   session, status, thinking, text, tool_call, tool_result, error, final,
+//   plus `job` lifecycle records for background/promoted jobs (T-0821):
+//   {"type":"job","phase":"registered", ...}
+//   {"type":"job","phase":"settled", ...}
 
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
@@ -117,6 +120,208 @@ function resultText(blocks) {
     if (block && block.type === 'text' && typeof block.text === 'string') out += block.text
   }
   return out
+}
+
+// DSH registers every bash/pwsh/terminal/workflow invocation as a job and
+// publishes durable `job/registered` / `job/settled` Session events. Foreground
+// commands register and settle inside one tool result, so only jobs explicitly
+// started with run_in_background (or promoted to the background when a
+// foreground call times out) are forwarded. The ARK transcript parser turns
+// these records into running background tasks and settles them on job/settled.
+export function createJobTracker(emit) {
+  const callBackground = new Map()
+  const pendingJobs = new Map()
+  const activeJobs = new Map()
+
+  function emitJob(phase, base, extra) {
+    const event = {
+      type: 'job',
+      phase,
+      jobId: base.jobId,
+      kind: base.kind,
+      label: base.label,
+    }
+    if (base.startedAt !== undefined) event.startedAt = base.startedAt
+    if (base.toolCall !== undefined) event.toolCall = base.toolCall
+    if (extra !== undefined) Object.assign(event, extra)
+    emit(event)
+  }
+
+  function rememberCall(callId, input) {
+    if (typeof callId !== 'string' || callId === '') return
+    const background = input !== null && typeof input === 'object' && input.run_in_background === true
+    callBackground.set(callId, background)
+  }
+
+  function onJobRegistered(data) {
+    if (data === null || typeof data !== 'object') return
+    const jobId = typeof data.jobId === 'string' ? data.jobId : ''
+    if (jobId === '') return
+    const tc = data.toolCall !== null && typeof data.toolCall === 'object' ? data.toolCall : undefined
+    let toolCall
+    if (tc !== undefined) {
+      toolCall = {}
+      if (typeof tc.callId === 'string' && tc.callId !== '') toolCall.callId = tc.callId
+      if (typeof tc.rootCallId === 'string' && tc.rootCallId !== '') toolCall.rootCallId = tc.rootCallId
+      if (Object.keys(toolCall).length === 0) toolCall = undefined
+    }
+    const background = (toolCall?.callId !== undefined && callBackground.get(toolCall.callId) === true)
+      || (toolCall?.rootCallId !== undefined && callBackground.get(toolCall.rootCallId) === true)
+    const base = {
+      jobId,
+      kind: typeof data.kind === 'string' ? data.kind : '',
+      label: typeof data.label === 'string' ? data.label : '',
+    }
+    if (typeof data.startedAt === 'number') base.startedAt = data.startedAt
+    if (toolCall !== undefined) base.toolCall = toolCall
+    if (background) {
+      activeJobs.set(jobId, base)
+      emitJob('registered', base)
+    } else {
+      pendingJobs.set(jobId, base)
+    }
+  }
+
+  function onToolResult(callId, result) {
+    if (typeof callId !== 'string' || callId === '') return
+    if (typeof result === 'string' && result !== '') {
+      const match = /(?:moved to|started) background job ([A-Za-z0-9_.:-]+)/.exec(result)
+      if (match !== null && pendingJobs.has(match[1])) {
+        const base = pendingJobs.get(match[1])
+        pendingJobs.delete(match[1])
+        activeJobs.set(match[1], base)
+        emitJob('registered', base)
+      }
+    }
+    callBackground.delete(callId)
+  }
+
+  function onJobSettled(data) {
+    if (data === null || typeof data !== 'object') return
+    const jobId = typeof data.jobId === 'string' ? data.jobId : ''
+    if (jobId === '') return
+    if (pendingJobs.has(jobId)) {
+      pendingJobs.delete(jobId)
+      return
+    }
+    const base = activeJobs.get(jobId)
+    if (base === undefined) return
+    activeJobs.delete(jobId)
+    const extra = {
+      status: typeof data.status === 'string' ? data.status : 'completed',
+    }
+    if (typeof data.finishedAt === 'number') extra.finishedAt = data.finishedAt
+    if (typeof data.cause === 'string') extra.cause = data.cause
+    if (typeof data.detail === 'string') extra.detail = data.detail
+    if (typeof data.producerReported === 'boolean') extra.producerReported = data.producerReported
+    emitJob('settled', base, extra)
+  }
+
+  // A graceful stdin EOF/process teardown kills owned jobs before DSH can
+  // persist their settlements; tell ARK so the transcript does not keep them
+  // running across a resume.
+  function settleActiveTeardown() {
+    for (const base of activeJobs.values()) {
+      emitJob('settled', base, { status: 'killed', cause: 'teardown', finishedAt: Date.now() })
+    }
+    activeJobs.clear()
+    pendingJobs.clear()
+    callBackground.clear()
+  }
+
+  return { rememberCall, onJobRegistered, onToolResult, onJobSettled, settleActiveTeardown }
+}
+
+// DSH subagent lifecycle (T-0831). The root Session persists
+// `subagent/catalog` facts (childId <-> name/label) and emits the Cordis
+// `subagent/end` edge when a published child settles; the parent's durable
+// `user/message` with source.kind === "subagent-settled" is the same
+// settlement claimed at the parent's next step. Forward both so ARK can settle
+// finished children immediately instead of waiting for a model-issued
+// `list_agents` snapshot.
+export function createSubagentTracker(emit) {
+  const children = new Map() // childId -> { name, label, mode }
+  const live = new Set()
+  const ended = new Map() // childId -> true until its settlement notice is consumed
+
+  function entryFor(childId) {
+    return typeof childId === 'string' && childId !== '' ? children.get(childId) : undefined
+  }
+
+  function emitSubagent(phase, childId, extra) {
+    const entry = entryFor(childId)
+    const event = { type: 'subagent', phase, childId }
+    if (entry?.name) event.name = entry.name
+    if (extra !== undefined) Object.assign(event, extra)
+    emit(event)
+  }
+
+  function onCatalog(data) {
+    if (data === null || typeof data !== 'object') return
+    const childId = typeof data.childId === 'string' ? data.childId : ''
+    if (childId === '') return
+    const name = typeof data.name === 'string' ? data.name : ''
+    const label = typeof data.label === 'string' ? data.label : ''
+    const mode = typeof data.mode === 'string' ? data.mode : ''
+    children.set(childId, { name, label, mode })
+    live.add(childId)
+    const event = { type: 'subagent', phase: 'registered', childId }
+    if (name !== '') event.name = name
+    if (label !== '') event.label = label
+    if (mode !== '') event.mode = mode
+    emit(event)
+  }
+
+  // `subagent/start` fires before the new child's catalog append, so it only
+  // reactivates an already cataloged continuable child; the initial start is
+  // covered by the caller's `subagent` tool_call/tool_result.
+  function onStart(info) {
+    if (info === null || typeof info !== 'object') return
+    const childId = typeof info.id === 'string' ? info.id : ''
+    const entry = entryFor(childId)
+    if (entry === undefined || entry.name === '') return
+    live.add(childId)
+    ended.delete(childId)
+    emit({ type: 'subagent', phase: 'started', childId, name: entry.name })
+  }
+
+  function onEnd(info) {
+    if (info === null || typeof info !== 'object') return
+    const childId = typeof info.id === 'string' ? info.id : ''
+    if (childId === '' || !children.has(childId)) return
+    live.delete(childId)
+    const event = { source: 'lifecycle' }
+    if (typeof info.stopReason === 'string' && info.stopReason !== '') event.stopReason = info.stopReason
+    ended.set(childId, true)
+    emitSubagent('settled', childId, event)
+  }
+
+  function onUserMessage(message) {
+    if (message === null || typeof message !== 'object') return
+    const source = message.source
+    if (source === null || typeof source !== 'object' || source.kind !== 'subagent-settled') return
+    const childId = typeof source.senderSessionId === 'string' ? source.senderSessionId : ''
+    if (childId === '') return
+    if (ended.delete(childId)) return // lifecycle edge already reported this settlement
+    live.delete(childId)
+    const event = { source: 'notice' }
+    if (typeof source.stopReason === 'string' && source.stopReason !== '') event.stopReason = source.stopReason
+    if (typeof source.summary === 'string' && source.summary !== '') event.summary = source.summary
+    emitSubagent('settled', childId, event)
+  }
+
+  function settleActiveTeardown() {
+    for (const childId of live) {
+      const entry = entryFor(childId)
+      const event = { source: 'teardown', stopReason: 'aborted' }
+      if (entry?.name) event.name = entry.name
+      emit({ type: 'subagent', phase: 'settled', childId, ...event })
+    }
+    live.clear()
+    ended.clear()
+  }
+
+  return { onCatalog, onStart, onEnd, onUserMessage, settleActiveTeardown }
 }
 
 function streamUsage(stream) {
@@ -333,6 +538,8 @@ async function run(ctx, config, exit) {
   let stepUsage = { usage: undefined, complete: true }
   let failure
   let disposed = false
+  const jobTracker = createJobTracker(writeLine)
+  const subagentTracker = createSubagentTracker(writeLine)
 
   const stopSession = ctx.on('session/event', (session, event) => {
     if (session !== agent.session || disposed) return
@@ -371,29 +578,57 @@ async function run(ctx, config, exit) {
       case 'turn/end':
         writeLine({ type: 'status', phase: 'turn_end', turn: event.data.turn, reason: event.data.reason })
         return
-      case 'tool/call':
+      case 'tool/call': {
+        const input = parseArguments(event.data.arguments)
+        jobTracker.rememberCall(event.data.callId, input)
         writeLine({
           type: 'tool_call',
           callId: event.data.callId,
           tool: event.data.name,
-          input: parseArguments(event.data.arguments),
+          input,
         })
         return
+      }
       case 'tool/result': {
         if (event.surfaceOp !== 'append') return
         const message = event.data.message
+        const text = resultText(message.content)
+        // A promoted foreground bash call names its job only in the result;
+        // surface its registration before the tool_result so the parser can
+        // associate it with this call.
+        jobTracker.onToolResult(message.toolCallId, text)
         writeLine({
           type: 'tool_result',
           callId: message.toolCallId,
           status: message.isError === true ? 'error' : 'completed',
-          result: resultText(message.content),
+          result: text,
           ...(event.data.error === undefined ? {} : { error: event.data.error }),
         })
         return
       }
+      case 'job/registered':
+        jobTracker.onJobRegistered(event.data)
+        return
+      case 'job/settled':
+        jobTracker.onJobSettled(event.data)
+        return
+      case 'subagent/catalog':
+        subagentTracker.onCatalog(event.data)
+        return
+      case 'user/message':
+        subagentTracker.onUserMessage(event.data)
+        return
       default:
         return
     }
+  })
+
+  const stopSubagentStart = ctx.on('subagent/start', (info) => {
+    if (!disposed) subagentTracker.onStart(info)
+  })
+
+  const stopSubagentEnd = ctx.on('subagent/end', (info) => {
+    if (!disposed) subagentTracker.onEnd(info)
   })
 
   const stopErrors = ctx.on('agent/error', ({ agent: subject, error }) => {
@@ -492,9 +727,21 @@ async function run(ctx, config, exit) {
 
   const cleanup = () => {
     if (disposed) return
+    try {
+      jobTracker.settleActiveTeardown()
+    } catch {
+      // stdout may already be closed during forced process teardown
+    }
+    try {
+      subagentTracker.settleActiveTeardown()
+    } catch {
+      // stdout may already be closed during forced process teardown
+    }
     disposed = true
     rl.close()
     stopErrors()
+    stopSubagentStart()
+    stopSubagentEnd()
     stopSession()
   }
   ctx.on('dispose', cleanup)

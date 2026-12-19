@@ -3,6 +3,10 @@
 package schedules
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -134,14 +138,21 @@ func TestRecoverStale(t *testing.T) {
 }
 
 func TestNormalizeCaps(t *testing.T) {
-	task := Task{Name: " x ", Prompt: "p", Spec: Spec{Kind: "hours", Every: 2}, MaxSteps: 999, MaxWrites: -1, MaxTokens: 10_000_000}
+	task := Task{Name: " x ", Prompt: "p", Spec: Spec{Kind: "hours", Every: 2}, MaxSteps: 999, MaxWrites: 9999, MaxTokens: 10_000_000}
 	if err := Normalize(&task); err != nil {
 		t.Fatal(err)
 	}
-	if task.Name != "x" || task.Mode != "suggest" || task.MaxSteps != MaxSteps || task.MaxWrites != DefaultWrites || task.MaxTokens != MaxTokens {
+	if task.Name != "x" || task.Mode != "suggest" || task.MaxSteps != MaxSteps || task.MaxWrites != MaxWrites || task.MaxTokens != MaxTokens {
 		t.Fatalf("normalized: %+v", task)
 	}
-	for _, bad := range []Task{{Prompt: "p", Spec: task.Spec}, {Name: "n", Spec: task.Spec}, {Name: "n", Prompt: "p", Mode: "auto", Spec: task.Spec}} {
+	for _, bad := range []Task{
+		{Prompt: "p", Spec: task.Spec},
+		{Name: "n", Spec: task.Spec},
+		{Name: "n", Prompt: "p", Mode: "auto", Spec: task.Spec},
+		{Name: "n", Prompt: "p", Spec: task.Spec, MaxSteps: -1},
+		{Name: "n", Prompt: "p", Spec: task.Spec, MaxWrites: -1},
+		{Name: "n", Prompt: "p", Spec: task.Spec, MaxTokens: -1},
+	} {
 		if Normalize(&bad) == nil {
 			t.Errorf("accepted %+v", bad)
 		}
@@ -151,5 +162,185 @@ func TestNormalizeCaps(t *testing.T) {
 		if err := Normalize(&tt); err != nil {
 			t.Errorf("template %s: %v", tpl.ID, err)
 		}
+	}
+}
+
+func TestNormalizeLeavesZeroTokensUnlimited(t *testing.T) {
+	task := Task{Name: "roadmap", Prompt: "p", Spec: Spec{Kind: "hours", Every: 2}}
+	if err := Normalize(&task); err != nil {
+		t.Fatal(err)
+	}
+	if task.MaxSteps != 0 || task.MaxWrites != 0 || task.MaxTokens != 0 {
+		t.Fatalf("default limits = (steps=%d, writes=%d, tokens=%d), want all unlimited (0)", task.MaxSteps, task.MaxWrites, task.MaxTokens)
+	}
+	explicit := task
+	explicit.MaxSteps = 12
+	explicit.MaxWrites = 30
+	explicit.MaxTokens = 2_000_000
+	if err := Normalize(&explicit); err != nil {
+		t.Fatal(err)
+	}
+	if explicit.MaxSteps != 12 || explicit.MaxWrites != 30 || explicit.MaxTokens != 2_000_000 {
+		t.Fatalf("explicit positive limits altered: %+v", explicit)
+	}
+	negative := task
+	negative.MaxTokens = -1
+	if err := Normalize(&negative); err == nil {
+		t.Fatalf("negative token limit should fail closed, got nil error (%+v)", negative)
+	}
+}
+
+func TestOnlyOneRoadmapTemplate(t *testing.T) {
+	tpl, ok := TemplateByID(RoadmapTemplate)
+	if !ok || !tpl.Builtin {
+		t.Fatalf("roadmap template = (%+v, %v), want builtin template", tpl, ok)
+	}
+	if _, dup := TemplateByID(LineRoadmapTemplate); dup {
+		t.Fatal("duplicate line-roadmaps template should not be listed in Templates")
+	}
+	builtins := 0
+	for _, candidate := range Templates {
+		if candidate.Builtin {
+			builtins++
+		}
+	}
+	if builtins != 1 {
+		t.Fatalf("builtin template count = %d, want 1", builtins)
+	}
+}
+
+func TestRoadmapTemplatePromptStyle(t *testing.T) {
+	tpl, ok := TemplateByID(RoadmapTemplate)
+	if !ok {
+		t.Fatal("roadmap template missing")
+	}
+	if got := len([]rune(legacyRoadmapPrompt)); got != 567 {
+		t.Fatalf("legacy roadmap prompt length = %d, want 567", got)
+	}
+	if tpl.Prompt == legacyRoadmapPrompt || tpl.Prompt == "" {
+		t.Fatal("roadmap template prompt was not updated")
+	}
+	for _, want := range []string{
+		"用语", "语言平实", "晦涩行话", "自行编造的缩写",
+		"专有名词", "通用领域术语", "DAgger", "BC", "PPO",
+		"第一次出现时", "全称", "标题", "说明", "总结",
+	} {
+		if !strings.Contains(tpl.Prompt, want) {
+			t.Errorf("roadmap prompt missing %q", want)
+		}
+	}
+	if err := Normalize(&Task{Name: tpl.Name, Prompt: tpl.Prompt, Spec: tpl.Spec, Mode: tpl.Mode}); err != nil {
+		t.Fatalf("roadmap template prompt invalid: %v", err)
+	}
+}
+
+func writeScheduleFile(t *testing.T, dir string, f *File) []byte {
+	t.Helper()
+	raw, err := json.MarshalIndent(f, "", " ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, FileName), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// Saved roadmap tasks still on the old default prompt are upgraded on Load
+// (and persisted), while customized prompts and other templates stay intact.
+func TestRoadmapPromptMigrationOnLoad(t *testing.T) {
+	tpl, _ := TemplateByID(RoadmapTemplate)
+	dir := t.TempDir()
+	base := Task{
+		Name: tpl.Name, Template: RoadmapTemplate, Spec: tpl.Spec, Mode: "suggest",
+		Owner: "owner", CreatedAt: "2026-12-01T00:00:00Z", UpdatedAt: "2026-12-01T00:00:00Z",
+	}
+	oldTask := base
+	oldTask.ID, oldTask.Prompt = "st_old", legacyRoadmapPrompt
+	customTask := base
+	customTask.ID, customTask.Prompt = "st_custom", legacyRoadmapPrompt+"\n自定义补充"
+	otherTask := base
+	otherTask.ID, otherTask.Template, otherTask.Prompt = "st_other", "branch-tags", legacyRoadmapPrompt
+	writeScheduleFile(t, dir, &File{
+		Tasks: []Task{oldTask, customTask, otherTask},
+		State: map[string]State{"st_old": {LastStatus: "ok", LastRunID: "sr_1"}},
+		Runs:  []Run{{ID: "sr_1", Task: "st_old", Status: "ok"}},
+	})
+
+	f, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Tasks[0].Prompt; got != tpl.Prompt {
+		t.Fatalf("old roadmap prompt not migrated on Load: got %d runes, want %d runes", len([]rune(got)), len([]rune(tpl.Prompt)))
+	}
+	if f.Tasks[1].Prompt != customTask.Prompt {
+		t.Fatal("custom roadmap prompt was modified on Load")
+	}
+	if f.Tasks[2].Prompt != legacyRoadmapPrompt {
+		t.Fatal("non-roadmap task prompt was modified on Load")
+	}
+	if st := f.State["st_old"]; st.LastStatus != "ok" || st.LastRunID != "sr_1" || len(f.Runs) != 1 {
+		t.Fatalf("migration disturbed state/runs: %+v %+v", st, f.Runs)
+	}
+
+	// Persisted: the file on disk is migrated and a second Load is a no-op.
+	raw, err := os.ReadFile(filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disk File
+	if err := json.Unmarshal(raw, &disk); err != nil {
+		t.Fatal(err)
+	}
+	if disk.Tasks[0].Prompt != tpl.Prompt {
+		t.Fatal("migrated prompt was not persisted on Load")
+	}
+	if disk.Tasks[1].Prompt != customTask.Prompt || disk.Tasks[2].Prompt != legacyRoadmapPrompt {
+		t.Fatal("Load persistence changed custom or non-roadmap prompts")
+	}
+	if _, err := Load(dir); err != nil {
+		t.Fatal(err)
+	}
+	raw2, err := os.ReadFile(filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw2) != string(raw) {
+		t.Fatal("second Load rewrote an already migrated file")
+	}
+}
+
+// Update (save path) also upgrades a legacy default prompt before writing.
+func TestRoadmapPromptMigrationOnUpdate(t *testing.T) {
+	tpl, _ := TemplateByID(RoadmapTemplate)
+	dir := t.TempDir()
+	oldTask := Task{
+		ID: "st_old", Name: tpl.Name, Prompt: legacyRoadmapPrompt, Template: RoadmapTemplate,
+		Spec: tpl.Spec, Mode: "suggest", Owner: "owner",
+	}
+	customPrompt := "我的自定义路线图提示词"
+	customTask := Task{
+		ID: "st_custom", Name: tpl.Name, Prompt: customPrompt, Template: RoadmapTemplate,
+		Spec: tpl.Spec, Mode: "suggest", Owner: "owner",
+	}
+	writeScheduleFile(t, dir, &File{Tasks: []Task{oldTask, customTask}, State: map[string]State{}})
+
+	if err := Update(dir, func(f *File) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disk File
+	if err := json.Unmarshal(raw, &disk); err != nil {
+		t.Fatal(err)
+	}
+	if disk.Tasks[0].Prompt != tpl.Prompt {
+		t.Fatal("Update did not migrate the legacy roadmap prompt")
+	}
+	if disk.Tasks[1].Prompt != customPrompt {
+		t.Fatal("Update changed a customized roadmap prompt")
 	}
 }

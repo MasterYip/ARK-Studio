@@ -27,6 +27,7 @@ import (
 
 func chatScopeApp(t *testing.T) (*App, *project.Project) {
 	t.Helper()
+	isolateTestEnv(t)
 	root := t.TempDir()
 	app, err := NewApp(Config{Root: filepath.Join(root, "projects"), NoDemo: true,
 		SessionsRoot: filepath.Join(root, "sessions")}, nil)
@@ -138,6 +139,7 @@ func mustChatUser(t *testing.T, c *reqCtx, p *project.Project) *string {
 }
 
 func TestChatLocalModeKeepsLegacyRows(t *testing.T) {
+	t.Parallel()
 	app, p := chatScopeApp(t)
 	ctx := context.Background()
 	r := gpuCall(t, app, "GET", "/api/chat?limit=400", nil, nil)
@@ -170,6 +172,7 @@ func TestChatLocalModeKeepsLegacyRows(t *testing.T) {
 }
 
 func TestChatAccountModeScope(t *testing.T) {
+	t.Parallel()
 	app, p := chatScopeApp(t)
 	ctx := context.Background()
 	if err := app.Org.Bootstrap(ctx, "owner", "x", false, nil); err != nil {

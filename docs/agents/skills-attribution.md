@@ -19,6 +19,7 @@ documentation, plus the required license texts under
 | `agent-team` | `agent-team-workflow` | vendored snapshot (no git metadata) | MIT, Copyright (c) 2026 Raymon Yip | contract, roles, task IDs, worktrees, gates, evidence, templates reimplemented for ARK task units |
 | `rrsi` | `google-research/rrsi` | `be50316e1db05914068a973f322770ef08ed7ba1` (2026-09-23) | Apache-2.0, Copyright 2026 The rrsi Authors / Google LLC | component/budget/history/selection/critic core reimplemented with the standard library |
 | `design` | `academic-design-workflow` | vendored snapshot v0.1.0 | MIT, Academic Design Workflow contributors | theme schema, semantic-role checks, source/asset rules, quality gates and artifact verification reimplemented with the standard library |
+| `repo-maintenance` | `obra/superpowers`, `anthropics/claude-plugins-official`, `agentskills/agentskills` | clean-room principles adaptation (2026-12) | MIT (`obra/superpowers`) and Apache-2.0 (`claude-plugins-official`, `agentskills`) | four-stage TDD/debugging/verification discipline, multi-perspective diff review matrix, standard `SKILL.md` YAML frontmatter, and ARK-native deterministic preflight/claimcheck validators |
 
 ## `agent-team` source mapping
 
@@ -73,6 +74,16 @@ The paper citation:
 The example theme is an original ARK asset built to satisfy the adapted
 schema; it is not a copy of a vendor theme.
 
+## `repo-maintenance` source mapping
+
+| Upstream concept | ARK implementation | What changed |
+|---|---|---|
+| `obra/superpowers` (MIT): `test-driven-development`, `systematic-debugging`, `verification-before-completion`, `finishing-a-development-branch` | `assets/repo-maintenance/SKILL.md`, `tdd-and-debugging.md`, `templates/bug_triage_report.md` | clean-room rewrite tailored to ARK's polyglot Go/Web/Android/Rust/Python worktree workflow and `scripts/dev/preflight.py` |
+| `anthropics/claude-plugins-official` (Apache-2.0): `pr-review-toolkit` review dimensions | `assets/repo-maintenance/preflight-and-review.md` | clean-room six-lens diff review matrix aligned with ARK ratchets, cross-end contracts, and Assistant API safety tiers |
+| `agentskills/agentskills` (Apache-2.0): `SKILL.md` YAML frontmatter specification | `assets/repo-maintenance/SKILL.md` | valid standard YAML frontmatter for cross-harness skill discovery |
+| ARK-native deterministic verification | `repo_maintenance.py`, `internal/skillkit/repomaintenance.go`, `internal/store/claimcheck_preflight.go`, MCP `ark_repo_maintenance_validate` | pure-compute preflight report validator (`head_sha`, `branch`, `exit_code == 0`, executed commands, zero silent-skipped mandatory gates, domain-matched gate coverage) and fenced `ark-preflight` claimcheck |
+| CC BY-SA 4.0 and Source-Available third-party skills | strictly excluded (never copied or derived) | incompatible with ARK's AGPL-3.0-only + commercial dual license |
+
 ## Licenses
 
 Full license texts are shipped in `ark_studio/server/internal/skillkit/LICENSES/`:
@@ -84,8 +95,15 @@ Full license texts are shipped in `ark_studio/server/internal/skillkit/LICENSES/
   contributors. The vendor snapshot declares MIT in `pyproject.toml` but ships
   no standalone LICENSE file; the standard MIT text is reproduced here with
   that copyright notice.
+- `superpowers-MIT.txt` — MIT, Copyright (c) 2025 Jesse Vincent
+  (`obra/superpowers`), covering adapted engineering discipline principles in
+  `repo-maintenance`.
+- `claude-plugins-official-APACHE-2.0.txt` — Apache License 2.0, covering
+  clean-room adapted review dimensions and `SKILL.md` frontmatter conventions
+  from `anthropics/claude-plugins-official` and `agentskills/agentskills`.
 
 These notices apply to the adapted portions. ARK's own code remains under the
 repository's license. No upstream project endorses ARK, and the names
-`agent-team-workflow`, `RRSI` and `academic-design-workflow` are used only to
-describe provenance.
+`agent-team-workflow`, `RRSI`, `academic-design-workflow`, `obra/superpowers`,
+`claude-plugins-official`, and `agentskills` are used only to describe
+provenance.

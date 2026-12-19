@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import { gpuOwnership } from "../../ark_studio/web/js/gpu-model.js";
+import { gpuOwnership, serverOccupied } from "../../ark_studio/web/js/gpu-model.js";
 
 const gpu = { index: 0, memory_total_mb: 24000, memory_used_mb: 13000, utilization_pct: 100 };
 const job = (id, extra = {}) => ({ id, status: "running", gpu_indices: [0], ...extra });
@@ -61,3 +61,55 @@ test("no owned processes means nothing highlighted on bars, but allocated job ow
   assert.equal(own.allocatedOnly, true);
   assert.deepEqual(own.jobIds, ["j1"]);
 });
+
+test("external_script job with empty gpu_indices matches proc.job_id via job.external_id", () => {
+  const h200 = { index: 2, memory_total_mb: 143771, memory_used_mb: 120000, utilization_pct: 99 };
+  const extJob = {
+    id: "gpu_a76b6f040cad4695",
+    external_id: "j_20261215T013346_11184742",
+    status: "running",
+    server: "qz-h200-4x",
+    gpu_indices: [],
+  };
+  const procs = [
+    { gpu_index: 2, job_id: "j_20261215T013346_11184742", memory_mb: 115000, sm_pct: 96 },
+  ];
+  const own = gpuOwnership(h200, procs, [extJob], { processUtilAvailable: true });
+  assert.equal(own.processAttributed, true);
+  assert.equal(own.allocatedOnly, false);
+  assert.equal(own.memMb, 115000);
+  assert.equal(own.utilPct, 96);
+  assert.deepEqual(own.jobIds, ["gpu_a76b6f040cad4695"]);
+  assert.equal(own.memByJob["gpu_a76b6f040cad4695"], 115000);
+  assert.equal(own.jobs[0], extJob);
+
+  const srv = {
+    server: "qz-h200-4x",
+    backend: "external_script",
+    telemetry_level: "rich",
+    gpus: [h200],
+    system: { processes: procs, process_util_available: true },
+  };
+  assert.equal(serverOccupied(srv, [extJob]), true);
+});
+
+test("processes using job.id and job.external_id coalesce to canonical job.id and id wins on collision", () => {
+  const extJob = { id: "gpu_1", external_id: "ext_1", status: "running", gpu_indices: [] };
+  const own = gpuOwnership(gpu, [
+    { gpu_index: 0, job_id: "gpu_1", memory_mb: 4000, sm_pct: 30 },
+    { gpu_index: 0, job_id: "ext_1", memory_mb: 6000, sm_pct: 45 },
+  ], [extJob], { processUtilAvailable: true });
+  assert.deepEqual(own.jobIds, ["gpu_1"]);
+  assert.equal(own.memMb, 10000);
+  assert.equal(own.memByJob["gpu_1"], 10000);
+  assert.equal(own.utilPct, 75);
+
+  const jobA = { id: "gpu_a", external_id: "gpu_b", status: "running", gpu_indices: [] };
+  const jobB = { id: "gpu_b", external_id: "ext_b", status: "running", gpu_indices: [] };
+  const col = gpuOwnership(gpu, [
+    { gpu_index: 0, job_id: "gpu_b", memory_mb: 3000, sm_pct: 20 },
+  ], [jobA, jobB], { processUtilAvailable: true });
+  assert.deepEqual(col.jobIds, ["gpu_b"]);
+  assert.equal(col.jobs[0], jobB);
+});
+

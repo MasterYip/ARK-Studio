@@ -104,7 +104,7 @@ final class TunnelFlows {
                 .setCancelable(false)
                 .setNegativeButton(R.string.cancel, (d, which) -> {
                     // Withdraw the request so it leaves the computer's list.
-                    Async.run(a, () -> ArkClient.cancelClaim(base, claimId, secret), ignored -> { }, Async.ignoreErr());
+                    Async.run(a, () -> ArkClient.cancelClaim(base, claimId, secret), null, Async.ignoreErr());
                 })
                 .create();
         boolean[] stopped = {false};

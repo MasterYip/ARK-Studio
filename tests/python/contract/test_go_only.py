@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -614,6 +616,33 @@ class GraphDisplayTest(unittest.TestCase):
             text = (REPO / "ark_studio/server/internal/settings" / name).read_text(encoding="utf-8")
             self.assertIn('"graph_display"', text, name)
         self.assertIn('"mind_layout"', (REPO / "ark_studio/server/internal/org/admin.go").read_text(encoding="utf-8"))
+
+
+class RecordedFixturePathsTest(unittest.TestCase):
+    """T-0807: recorded fixtures keep Windows separators in projects.path;
+    extraction and copy must rewrite them to usable native paths."""
+
+    @staticmethod
+    def project_path(org: Path) -> str:
+        con = sqlite3.connect(str(org))
+        try:
+            row = con.execute("SELECT path FROM projects").fetchone()
+        finally:
+            con.close()
+        assert row is not None
+        return row[0]
+
+    def test_recorded_fixture_rewrites_windows_recorded_path(self):
+        from serverctl import copy_fixture, recorded_fixture
+
+        with tempfile.TemporaryDirectory(prefix="ark-fixture-path-") as tmp:
+            target = Path(tmp) / "fixture-local"
+            fixture = recorded_fixture(target, "local")
+            self.assertEqual(Path(self.project_path(target / "org.sqlite3")),
+                             target.resolve() / "projects" / "contract-fixture.ark")
+            copied = copy_fixture(Path(fixture["data_dir"]), Path(tmp) / "data-local")
+            self.assertEqual(Path(self.project_path(copied / "org.sqlite3")),
+                             copied.resolve() / "projects" / "contract-fixture.ark")
 
 
 if __name__ == "__main__":

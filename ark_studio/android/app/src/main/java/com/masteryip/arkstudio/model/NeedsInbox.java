@@ -126,7 +126,7 @@ public final class NeedsInbox {
                     key = value(raw, "id");
                     break;
                 case "reply":
-                    if (!raw.optBoolean("new")) continue;
+                    if (!raw.optBoolean("new") && !raw.optBoolean("_kept")) continue;
                     key = value(raw, "key");
                     break;
                 default:

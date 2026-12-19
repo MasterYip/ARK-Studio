@@ -1,0 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+/* Folded activity groups (T-0804): thought steps inside the expanded rows. */
+.sw-act-thought .sw-thought-body{padding:6px 0 0}
+.sw-act-thought-head .sw-msg-time{margin-left:auto;color:var(--mute);font-size:var(--fs-xs)}
+.sw-act-thought.running .sw-act-label{background:linear-gradient(90deg,var(--mute) 0%,var(--mute) 35%,var(--ink) 50%,var(--mute) 65%,var(--mute) 100%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:swshine 1.8s linear infinite}

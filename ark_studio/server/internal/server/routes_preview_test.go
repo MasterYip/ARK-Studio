@@ -26,6 +26,7 @@ func previewGet(app *App, target string, headers map[string]string) *httptest.Re
 }
 
 func TestHTMLPreviewIsTokenScopedAndSandboxed(t *testing.T) {
+	t.Parallel()
 	app, team := authDesktopApp(t) // ana and vic: read on Team
 	row, ok, err := app.Org.ProjectRow(context.Background(), team)
 	if err != nil || !ok {

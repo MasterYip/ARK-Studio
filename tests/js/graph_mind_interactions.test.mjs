@@ -7,9 +7,14 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { loadGraphCore, loadNodeGraphLayout, loadNodeCard, loadGraphSprites, loadMindLayout, loadGraphChange } from "./load_graph_core.mjs";
 
-async function fixture(layout = "mind") {
-  const calls = [];
-  const settings = { mindMarkerScale: 0.7, showMindImages: false };
+// Reuse one compiled VM module graph across tests to avoid Node 20 V8 GC
+// crashes (SIGSEGV) when creating dozens of vm.SourceTextModule contexts.
+let sharedGraphModule = null;
+let activeCalls = [];
+let activeSettings = { mindMarkerScale: 0.7, showMindImages: false };
+
+async function loadSharedGraphModule() {
+  if (sharedGraphModule) return sharedGraphModule;
   const context = vm.createContext({ window: {}, document: {}, setTimeout, clearTimeout });
   const core = await loadGraphCore(context);
   const graphModule = new vm.SourceTextModule(
@@ -21,9 +26,9 @@ async function fixture(layout = "mind") {
       clamp: (n, min, max) => Math.max(min, Math.min(max, n)),
     },
     "./i18n.js": { t: (s) => s, hasKey: () => false, typeLabel: (s) => s, statusLabel() {}, relLabel() {} },
-    "./icons.js": { icon() {}, drawStatusIcon: (...args) => calls.push(["status", ...args.slice(1)]) },
+    "./icons.js": { icon() {}, drawStatusIcon: (...args) => activeCalls.push(["status", ...args.slice(1)]) },
     "./physics.js": { normalizeGraphPhysics: (s) => s, GRAPH_DEFAULTS: {} },
-    "./mind-settings.js": { getMindSettings: () => { calls.push(["settings"]); return settings; } },
+    "./mind-settings.js": { getMindSettings: () => { activeCalls.push(["settings"]); return activeSettings; } },
     "./shortcuts.js": { getTagShortcuts: () => ({}), shortcutMatches() {} },
     "./context-menu.js": { openContextMenu() {} },
     "./image-copy.js": { imageCopyMenuItems: () => [] },
@@ -67,6 +72,16 @@ async function fixture(layout = "mind") {
         for (const [name, value] of Object.entries(imports[specifier])) this.setExport(name, value);
       }, { context }));
   await graphModule.evaluate();
+  sharedGraphModule = graphModule;
+  return graphModule;
+}
+
+async function fixture(layout = "mind") {
+  const calls = [];
+  const settings = { mindMarkerScale: 0.7, showMindImages: false };
+  activeCalls = calls;
+  activeSettings = settings;
+  const graphModule = await loadSharedGraphModule();
   const graph = Object.create(graphModule.namespace.GraphView.prototype);
   Object.assign(graph, {
     layout, mode: "read", nodes: [], edges: [], byId: new Map(), collapsed: new Set(),
@@ -460,7 +475,7 @@ test("the auto layout button is shown for Mind and the node graph only; 3D for F
 
 test("the tree layout is gone: stored names fall back, other layouts leave 3D", async () => {
   const { graph, ns } = await fixture("force");
-  assert.equal(ns.GRAPH_LAYOUTS.join(","), "force,mind,node,timeline");
+  assert.equal(ns.GRAPH_LAYOUTS.join(","), "force,mind,node,timeline,roadmap");
   assert.equal(ns.graphLayoutOf("tree"), "force");
   assert.equal(ns.graphLayoutOf("timeline"), "timeline");
   assert.equal(ns.graphLayoutOf(undefined, "node"), "node");

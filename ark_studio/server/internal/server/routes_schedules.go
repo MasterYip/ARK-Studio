@@ -16,8 +16,9 @@ package server
 //   GET  /api/project/schedules/transcript  ?run=<id>: one run's messages
 //
 // A task runs with the project's Assistant (D-0049): the project and global
-// settings for the model, and only the project's key, read from the server
-// environment variable the project names (api_key_env, allowlisted).  No
+// settings for the model, and the project's key, read from the server
+// environment variable the project names (api_key_env, allowlisted), or the
+// server's global Assistant key when the project names none (D-0671).  No
 // one's personal key or access is used; writes are logged as
 // "assistant:schedule:<id>".  Without a usable project key a task cannot be
 // switched on or run, and saved tasks that are on wait (the payload's
@@ -74,6 +75,11 @@ func (c *reqCtx) schedulesGet() error {
 	if err != nil {
 		return err
 	}
+	// Roadmap suggestions have a before/after preview and dedicated acceptance
+	// (Map > Roadmap, T-0818).
+	if pyjson.Str(c.query.First("action", "")) == "roadmap_preview" {
+		return c.roadmapPreviewGet(p)
+	}
 	f, err := schedules.Load(p.Path)
 	if err != nil {
 		return err
@@ -111,7 +117,7 @@ func scheduleNeedsKeyErr(reason string) error {
 	case org.ProjectKeyUnset:
 		msg += "The key variable named in Settings › Project › Agents & AI › Assistant (project) is not set on the server; a server admin must set it."
 	default:
-		msg += "Name a key variable in Settings › Project › Agents & AI › Assistant (project); a server admin must set it on the server."
+		msg += "Neither the project nor the server has an Assistant key: name a key variable in Settings › Project › Agents & AI › Assistant (project) and have a server admin set it, or have a server admin set the server's Assistant key."
 	}
 	return apiErr(409, msg, scheduleNeedsKey)
 }
@@ -147,7 +153,21 @@ func schedulesPayload(f *schedules.File, canEdit bool, keyReason, keyEnv string,
 		failing = append(failing, pyjson.NewObject("id", t.ID, "name", t.Name, "error", st.LastError, "at", st.LastRunAt,
 			"failures", int64(st.Failures)))
 	}
-	return pyjson.NewObject("tasks", tasks, "runs", runs, "failing", failing, "templates", scheduleJSON(schedules.Templates),
+	// Built-in tasks not saved yet: shown as off, one click switches them on.
+	builtin := []any{}
+	for _, tpl := range schedules.Templates {
+		if !tpl.Builtin {
+			continue
+		}
+		saved := false
+		for _, t := range f.Tasks {
+			saved = saved || t.Template == tpl.ID
+		}
+		if !saved {
+			builtin = append(builtin, scheduleJSON(tpl))
+		}
+	}
+	return pyjson.NewObject("tasks", tasks, "builtin", builtin, "runs", runs, "failing", failing, "templates", scheduleJSON(schedules.Templates),
 		"can_edit", canEdit, "project_key", pyjson.NewObject("ready", keyReason == org.ProjectKeyReady, "reason", keyReason, "env", keyEnv), "limits", pyjson.NewObject("max_steps", int64(schedules.MaxSteps), "max_writes", int64(schedules.MaxWrites),
 			"max_tokens", int64(schedules.MaxTokens)))
 }
@@ -155,6 +175,11 @@ func schedulesPayload(f *schedules.File, canEdit bool, keyReason, keyEnv string,
 // schedulesPost answers both POST routes (project admins).
 func (c *reqCtx) schedulesPost(body *pyjson.Object) error {
 	p, err := c.requireManage()
+	if err != nil && pyjson.Str(body.Value("action")) == "accept_roadmap" && c.hasCap(org.CapEditGraph) {
+		// T-0822: paired full phones and graph editors may accept a roadmap suggestion;
+		// D-0366 still blocks every other schedule mutation for mobile sessions.
+		p, err = c.require("read")
+	}
 	if err != nil {
 		return err
 	}
@@ -164,6 +189,7 @@ func (c *reqCtx) schedulesPost(body *pyjson.Object) error {
 	if err != nil {
 		return err
 	}
+	var applied, acceptedUnit *pyjson.Object
 	switch pyjson.Str(body.Value("action")) {
 	case "save":
 		raw := pyjson.Dumps(body.Value("task"))
@@ -245,14 +271,33 @@ func (c *reqCtx) schedulesPost(body *pyjson.Object) error {
 			return apiErr(409, "this task is running already", "SCHEDULE_RUNNING")
 		}
 		go c.app.runSchedule(context.Background(), p, *t, run)
+	case "apply_roadmap":
+		var aerr error
+		applied, aerr = c.applyRoadmapProposal(p, pyjson.Str(body.Value("run")))
+		if aerr != nil {
+			return aerr
+		}
+	case "accept_roadmap":
+		var aerr error
+		applied, acceptedUnit, aerr = c.acceptRoadmapProposal(p, pyjson.Str(body.Value("run")), pyjson.Str(body.Value("unit")))
+		if aerr != nil {
+			return aerr
+		}
 	default:
-		return apiErr(400, `action must be "save", "delete" or "run"`, "")
+		return apiErr(400, `action must be "save", "delete", "run", "apply_roadmap" or "accept_roadmap"`, "")
 	}
 	f, err := schedules.Load(p.Path)
 	if err != nil {
 		return err
 	}
-	c.ok(schedulesPayload(f, true, keyReason, keyEnv, now))
+	payload := schedulesPayload(f, true, keyReason, keyEnv, now)
+	if applied != nil {
+		payload.Set("applied", applied)
+	}
+	if acceptedUnit != nil {
+		payload.Set("unit", acceptedUnit)
+	}
+	c.ok(payload)
 	return nil
 }
 
@@ -364,6 +409,10 @@ func (a *App) executeSchedule(ctx context.Context, p *project.Project, t schedul
 	extra = append(extra, scheduleSessionTools(ctx, a, p, t, actor)...)
 	req := chat.ScheduledRequest{Name: t.Name, Prompt: t.Prompt, Suggest: t.Mode != "apply", MaxSteps: t.MaxSteps,
 		MaxWrites: t.MaxWrites, MaxTokens: t.MaxTokens, Extra: extra}
+	if isRoadmapScheduleTask(t) && req.Suggest {
+		req.WrapUpPrompt = roadmapSuggestWrapUpPrompt
+		req.MinProposals = 1
+	}
 	runner := scheduleRunner
 	if runner == nil {
 		runner = func(env *chat.Env, req chat.ScheduledRequest) (*chat.ScheduledResult, error) {
@@ -378,10 +427,13 @@ func (a *App) executeSchedule(ctx context.Context, p *project.Project, t schedul
 		return result, err
 	}
 	if req.Suggest && len(result.Proposals) > 0 {
+		run.ProposalSummary = truncate(summarizeProposals(result.Proposals), 600)
+		run.CanApplyRoadmap = hasRoadmapProposal(result.Proposals)
 		uid, err := fileProposals(ctx, p.Store, t, *run, result, actor, who)
 		if err != nil {
 			return result, err
 		}
+		saveRunProposals(p.Path, run.ID, result.Proposals)
 		run.Review = uid
 		if u, uerr := p.Store.GetUnit(ctx, uid); uerr == nil && u != nil {
 			a.onUnitNeedsReview(p, u, t.Owner)
@@ -396,6 +448,7 @@ func fileProposals(ctx context.Context, st *store.Store, t schedules.Task, run s
 	b.WriteString("## 建议的改动 {#changes}\n\n")
 	for i, op := range r.Proposals {
 		b.WriteString(fmt.Sprintf("%d. %s\n", i+1, proposalLine(op)))
+		writeRoadmapProposalPreview(&b, op)
 	}
 	b.WriteString("\n## 总结 {#summary}\n\n")
 	b.WriteString(strings.TrimSpace(r.Message))
@@ -406,8 +459,16 @@ func fileProposals(ctx context.Context, st *store.Store, t schedules.Task, run s
 	b.WriteString("\n```\n")
 	title := fmt.Sprintf("定时任务建议：%s · %s", t.Name, clock.Now().UTC().Format("2006-01-02"))
 	note := fmt.Sprintf("看 [建议的改动](#changes)：定时任务「%s」提出 %d 项改动，都还没有执行；接受后由人或 agent 照此修改。", t.Name, len(r.Proposals))
-	unit, err := st.CreateUnit(ctx, pyjson.NewObject("type", "artifact", "title", title, "body", b.String(), "status", "review",
-		"importance", "p3", "origin", "schedule", "review_note", note), actor, who)
+	data := pyjson.NewObject("type", "artifact", "title", title, "body", b.String(), "status", "review",
+		"importance", "p3", "origin", "schedule", "review_note", note)
+	if hasRoadmapProposal(r.Proposals) {
+		note = fmt.Sprintf("看 [建议的改动](#changes)：定时任务「%s」生成了路线图更新建议（尚未写入）；请到「地图 › 路线图」页对照当前与建议路线图，点击「接受并更新路线图」一键写入；退回或批注可通过该审阅节点进行。", t.Name)
+		data.Set("review_note", note)
+		if meta := roadmapProposalMetaForRun(t, run, r.Proposals); meta != nil {
+			data.Set("meta", pyjson.NewObject("roadmap_proposal", meta))
+		}
+	}
+	unit, err := st.CreateUnit(ctx, data, actor, who)
 	if err != nil {
 		return "", err
 	}
@@ -429,6 +490,21 @@ func proposalLine(v any) string {
 	case "add_tags":
 		args, _ := o.Value("args").(*pyjson.Object)
 		return fmt.Sprintf("给 %s 加标签 %s", pyjson.Str(args.Value("ref")), string(pyjson.Dumps(args.Value("tags"))))
+	case "save_roadmap":
+		args, _ := o.Value("args").(*pyjson.Object)
+		doc, _ := args.Value("roadmap").(*pyjson.Object)
+		var lanes, points []any
+		if doc != nil {
+			lanes, _ = doc.Value("lanes").([]any)
+			points, _ = doc.Value("points").([]any)
+		}
+		base, _ := args.Value("base_revision").(int64)
+		where := "路线图"
+		if scope := singleLineText(roadmapScopeArg(args)); scope != "" {
+			where = fmt.Sprintf("路线图（%s）", strings.ReplaceAll(scope, "`", "'"))
+		}
+		return fmt.Sprintf("更新%s：%d 行、%d 个点（基于修订 %d；可到「地图 › 路线图」页对照预览并点击「接受并更新路线图」写入，完整文档见下方 JSON）",
+			where, len(lanes), len(points), base)
 	case "message_agent_session":
 		args, _ := o.Value("args").(*pyjson.Object)
 		cleanMD := func(s string) string {
@@ -449,8 +525,8 @@ func proposalLine(v any) string {
 	return string(pyjson.Dumps(o))
 }
 
-// scheduleTools are the extra tools of a run: the line helpers and a tag
-// writer that only adds.
+// scheduleTools are the extra tools of a run: the line helpers, a tag writer
+// that only adds, and the roadmap (read, and replace as a whole).
 func scheduleTools(ctx context.Context, st *store.Store, actor string, who store.Who) []chat.ExtraTool {
 	spec := func(name, desc string, props *pyjson.Object, required ...any) *pyjson.Object {
 		params := pyjson.NewObject("type", "object", "properties", props)
@@ -491,7 +567,56 @@ func scheduleTools(ctx context.Context, st *store.Store, actor string, who store
 				}
 				return pyjson.NewObject("uid", ref, "added", list), nil
 			}},
+		{Name: "get_roadmap", Spec: spec("get_roadmap", "A roadmap (Roadmap view): {scope, revision, roadmap: {goal, lanes, points}, limits, warnings, own}. Without scope it is the project's, and scoped lists the topics and lines that keep their own. scope topic:<uid> or line:<line tag> reads that topic's or line's; one without its own (own false) shows the part of the project's that comes from its units, with revision 0. limits is the size that suits the scope (lanes, points, side branches; soft) with the hard ceilings under max; warnings say where the current roadmap is larger. Each point has id, lane, branch, date, kind (start, ok, fail, turn), label, note, sources (unit uids), from (earlier point ids).", pyjson.NewObject("scope", str)),
+			Run: func(args *pyjson.Object) (*pyjson.Object, error) {
+				out, err := st.ScopedRoadmap(ctx, roadmapScopeArg(args))
+				if err != nil {
+					return pyjson.NewObject("error", err.Error()), nil
+				}
+				return out, nil
+			}},
+		{Name: "save_roadmap", Write: true, Spec: spec("save_roadmap", "Replace the roadmap with a complete new document. base_revision is the revision get_roadmap returned (0 when there is none). Each lane: id, name (<=24 chars), question (<=60), now, next. Each point: id, lane, branch (0 main line), date YYYY-MM-DD, kind, label (<=30 CJK chars), note, sources (1-8 unit uids), from (point ids not later than it). The answer lists warnings when it is larger than limits. scope as in get_roadmap (empty: the project's).",
+			pyjson.NewObject("base_revision", pyjson.NewObject("type", "integer", "minimum", 0), "roadmap", pyjson.NewObject("type", "object"), "scope", str), "base_revision", "roadmap"),
+			Run: func(args *pyjson.Object) (*pyjson.Object, error) {
+				doc, base, msg := roadmapArgs(args)
+				if msg != "" {
+					return pyjson.NewObject("error", msg), nil
+				}
+				saved, err := st.SaveScopedRoadmap(ctx, roadmapScopeArg(args), doc, base, actor)
+				if err != nil {
+					return pyjson.NewObject("error", err.Error()), nil
+				}
+				return pyjson.NewObject("revision", saved.Revision, "scope", saved.Scope, "warnings", roadmapWarnings(saved.Warnings)), nil
+			},
+			Check: func(args *pyjson.Object) *pyjson.Object {
+				doc, base, msg := roadmapArgs(args)
+				if msg != "" {
+					return pyjson.NewObject("error", msg)
+				}
+				checked, err := st.CheckScopedRoadmap(ctx, roadmapScopeArg(args), doc, base)
+				if err != nil {
+					return pyjson.NewObject("error", err.Error())
+				}
+				return pyjson.NewObject("warnings", roadmapWarnings(checked.Warnings))
+			}},
 	}
+}
+
+func roadmapScopeArg(args *pyjson.Object) string {
+	scope, _ := args.Value("scope").(string)
+	return scope
+}
+
+func roadmapArgs(args *pyjson.Object) (*pyjson.Object, int64, string) {
+	doc, ok := args.Value("roadmap").(*pyjson.Object)
+	if !ok {
+		return nil, 0, "roadmap is required: {goal, lanes, points}"
+	}
+	base, ok := args.Value("base_revision").(int64)
+	if !ok {
+		return nil, 0, "base_revision is required: the revision get_roadmap returned (0 when there is none)"
+	}
+	return doc, base, ""
 }
 
 // ------------------------------------------------------------ scheduler

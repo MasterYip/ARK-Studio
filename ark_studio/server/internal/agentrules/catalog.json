@@ -99,7 +99,7 @@
     },
     {"id": "finish-turn", "kind": "required", "scope": "ark", "order": 97, "title": {"en": "Finish in the turn what you start in it", "zh": "本轮开始的事在本轮做完"}, "text": {"en": "Finish in the turn what you start in it: when you say you will do something now (start agents, create units, run a step), make those calls before you end the turn; never end a turn with only an announcement. A failed command does not end the turn: try another way, or record in ARK exactly what blocks you. Sub-agents and background commands you start inside your session stop when your turn ends: wait for their results before you end it, and never report work as started or running when nothing runs it.", "zh": "本轮开始的事在本轮做完：你说现在就做某件事（启动代理、创建节点、执行一步）时，在结束这一轮之前完成对应的调用；不要以只有宣告的回复结束一轮。命令失败不是一轮的结束：换一种方法，或把具体的阻碍记进 ARK。你在会话里启动的子代理和后台命令会随这一轮结束而停止：结束前等它们的结果，没有任何进程在运行的工作，不要说成已启动或正在运行。"}},
     {
-      "id": "plan-approval", "kind": "preference", "scope": "personal", "order": 110, "default": true,
+      "id": "plan-approval", "kind": "preference", "scope": "both", "order": 110, "default": true,
       "title": {"en": "Wait for my approval of a plan", "zh": "计划需要我批准"},
       "text": {
         "en": "Plans need my approval: before running anything for a new plan, put it in the task with status \"review\", review_kind \"approval\" and an anchored review_note, then wait until I approve it (approval moves the task to active, not done).",
@@ -111,7 +111,7 @@
       }
     },
     {
-      "id": "summary-comment", "kind": "preference", "scope": "personal", "order": 120, "default": true,
+      "id": "summary-comment", "kind": "preference", "scope": "both", "order": 120, "default": true,
       "title": {"en": "Session summary as a comment", "zh": "会话总结写成评论"},
       "text": {
         "en": "Post one short summary comment on the main task (done, open, blocked, next), only when I end the session or stop you.",
@@ -123,7 +123,7 @@
       }
     },
     {
-      "id": "language", "kind": "preference", "scope": "personal", "order": 130, "default": true,
+      "id": "language", "kind": "preference", "scope": "both", "order": 130, "default": true,
       "title": {"en": "Language of records", "zh": "记录使用的语言"},
       "params": [{"id": "records_language", "choices": ["auto", "zh", "en"], "default": "auto",
                   "label": {"en": "Language", "zh": "语言"}}],
@@ -138,13 +138,13 @@
       }
     },
     {
-      "id": "progress-format", "kind": "preference", "scope": "personal", "order": 140, "default": true, "silent": true,
+      "id": "progress-format", "kind": "preference", "scope": "both", "order": 140, "default": true, "silent": true,
       "title": {"en": "Progress line timestamp", "zh": "进展记录时间格式"},
       "params": [{"id": "progress_format", "default": "YYYY-MM-DD HH:MM UTC", "max": 40,
                   "label": {"en": "Timestamp format", "zh": "时间格式"}}]
     },
     {
-      "id": "task-folder", "kind": "preference", "scope": "project", "order": 150, "default": true,
+      "id": "task-folder", "kind": "preference", "scope": "both", "order": 150, "default": true,
       "title": {"en": "Task folder linked on the node", "zh": "任务文件夹链接在节点上"},
       "params": [
         {"id": "folder_pattern", "default": "YYYYMMDD_<task ID>-<name>", "max": 80, "label": {"en": "Folder name", "zh": "文件夹名称"}},
@@ -156,7 +156,7 @@
       }
     },
     {
-      "id": "evidence-command", "kind": "preference", "scope": "project", "order": 160, "default": false,
+      "id": "evidence-command", "kind": "preference", "scope": "both", "order": 160, "default": false,
       "title": {"en": "Results state how to reproduce them", "zh": "结果写明复现命令"},
       "text": {
         "en": "Each result unit states the exact command that reproduces it, in a code span (for example `python3 run.py --seed 1`).",
@@ -164,7 +164,7 @@
       }
     },
     {
-      "id": "no-kill-by-name", "kind": "preference", "scope": "project", "order": 170, "default": false,
+      "id": "no-kill-by-name", "kind": "preference", "scope": "both", "order": 170, "default": false,
       "title": {"en": "Stop processes by PID only", "zh": "只按 PID 停止进程"},
       "text": {
         "en": "Stop only processes you started, by PID; never kill processes by image or program name.",
@@ -172,7 +172,7 @@
       }
     },
     {
-      "id": "plain-copy", "kind": "preference", "scope": "project", "order": 180, "default": false,
+      "id": "plain-copy", "kind": "preference", "scope": "both", "order": 180, "default": false,
       "title": {"en": "Plain text in UI and documents", "zh": "界面和文档用平实文字"},
       "text": {
         "en": "In UI text and documents for me: no assistant tone (\"Certainly\", \"Here is\"), no notes about your own changes, no leftover placeholders or chat markup.",
@@ -180,7 +180,7 @@
       }
     },
     {
-      "id": "deploy-policy", "kind": "preference", "scope": "project", "order": 190, "default": false,
+      "id": "deploy-policy", "kind": "preference", "scope": "both", "order": 190, "default": false,
       "title": {"en": "Deployment policy", "zh": "部署策略"},
       "params": [{"id": "deploy_policy", "default": "ask me before every deploy", "max": 300,
                   "label": {"en": "Policy", "zh": "策略"}}],
@@ -208,14 +208,14 @@
       }
     },
     {
-      "id": "test-gate", "kind": "preference", "scope": "project", "order": 200, "default": false,
+      "id": "test-gate", "kind": "preference", "scope": "both", "order": 200, "default": false,
       "title": {"en": "Test gate before merging", "zh": "合并前的测试关卡"},
       "params": [{"id": "gate_policy", "default": "run the project's quick gate before every merge", "max": 300,
                   "label": {"en": "Gate", "zh": "关卡"}}],
       "text": {"en": "Tests: {{gate_policy}}.", "zh": "测试：{{gate_policy}}。"}
     },
     {
-      "id": "worker-model", "kind": "preference", "scope": "personal", "order": 210, "default": false,
+      "id": "worker-model", "kind": "preference", "scope": "both", "order": 210, "default": false,
       "title": {"en": "Model for sub-agents", "zh": "子代理使用的模型"},
       "params": [{"id": "worker_model", "default": "the model I name in chat", "max": 80,
                   "label": {"en": "Model", "zh": "模型"}}],
@@ -224,7 +224,7 @@
         "zh": "启动子代理时使用 {{worker_model}}；如果不可用，直接说明，不要换用其他模型。"
       }
     },
-    {"id": "review-groups", "kind": "preference", "scope": "project", "order": 220, "default": true, "title": {"en": "One delivery, one review", "zh": "一次交付，一次审阅"}, "text": {"en": "One delivery, one review: when one delivery puts two or more different units up for review, submit one review group (POST /api/agent/v1/reviews {title, summary, review_note, review_kind?, members}) with an anchored review_note (`review_kind`: \"acceptance\" by default for deliverables, or \"approval\" for a multi-unit plan approval), and do not also set the members to review. A single unit is set to review with its review_note; never create a group of one.", "zh": "一次交付，一次审阅：一次交付让两个或更多不同节点需要审阅时，提交一个审阅组（POST /api/agent/v1/reviews {title, summary, review_note, review_kind?, members}），附带有锚点的 review_note（`review_kind` 默认为交付验收 \"acceptance\"，多节点方案审批传 \"approval\"），不要再把各成员设为 review。只有一个节点时把它设为 review 并附 review_note；绝不要建只有一个成员的组。"}, "off_text": {"en": "When one delivery puts several units up for review, set each to review with its own anchored review_note.", "zh": "一次交付有多个节点需要审阅时，把每个节点设为 review，各自附带有锚点的 review_note。"}},
+    {"id": "review-groups", "kind": "preference", "scope": "both", "order": 220, "default": true, "title": {"en": "One delivery, one review", "zh": "一次交付，一次审阅"}, "text": {"en": "One delivery, one review: when one delivery puts two or more different units up for review, submit one review group (POST /api/agent/v1/reviews {title, summary, review_note, review_kind?, members}) with an anchored review_note (`review_kind`: \"acceptance\" by default for deliverables, or \"approval\" for a multi-unit plan approval), and do not also set the members to review. A single unit is set to review with its review_note; never create a group of one.", "zh": "一次交付，一次审阅：一次交付让两个或更多不同节点需要审阅时，提交一个审阅组（POST /api/agent/v1/reviews {title, summary, review_note, review_kind?, members}），附带有锚点的 review_note（`review_kind` 默认为交付验收 \"acceptance\"，多节点方案审批传 \"approval\"），不要再把各成员设为 review。只有一个节点时把它设为 review 并附 review_note；绝不要建只有一个成员的组。"}, "off_text": {"en": "When one delivery puts several units up for review, set each to review with its own anchored review_note.", "zh": "一次交付有多个节点需要审阅时，把每个节点设为 review，各自附带有锚点的 review_note。"}},
     {
       "id": "parallel-subagents", "kind": "preference", "scope": "both", "order": 230, "default": true,
       "title": {"en": "Parallelize independent work with sub-agents", "zh": "用子代理并行处理独立任务"},
@@ -245,12 +245,24 @@
          "label": {"en": "Sync interval (days)", "zh": "同步间隔（天）"}}
       ],
       "text": {
-        "en": "Periodic task-space Git sync: when the project's task space (from GET /api/agent/v1/setup/paths) is a Git repository with a configured remote, check the time since its last commit (`git log -1 --format=%ct`). If at least {{sync_days}} days have passed since the last commit (or no commit exists yet) and there are uncommitted changes or unpushed commits, run `scripts/taskspace.py check` if present (never commit secrets or oversized binaries), commit the task-space changes if dirty, then `git pull --rebase` and push to its configured remote (never force-push). This is my standing approval for these periodic task-space pushes where the setup policy says push: ask (not where it says deny). Report any check, conflict, or push failure in the task body instead of retrying silently. When the last commit is newer than {{sync_days}} days, skip periodic committing unless I ask.",
-        "zh": "任务空间定期 Git 同步：当项目的任务空间（来自 GET /api/agent/v1/setup/paths）是配置了远程的 Git 仓库时，检查距离上一次提交的时间（`git log -1 --format=%ct`）。若距离上一次提交已满 {{sync_days}} 天（或尚无提交）且存在未提交改动或未推送提交，若存在 `scripts/taskspace.py` 先运行 `scripts/taskspace.py check`（绝不提交密钥或超限二进制文件），工作区有改动时提交任务空间改动，再执行 `git pull --rebase` 并推送到已配置的远程（绝不强制推送）。这是我对任务空间定期同步推送的长期批准，适用于配置策略为 push: ask 的情况（策略为 deny 时不适用）。检查失败、冲突或推送失败写进任务正文，不要默默重试。距离上次提交不足 {{sync_days}} 天时，除非我明确要求，否则跳过定期提交。"
+        "en": "Periodic task-space Git sync: when the project's task space (from GET /api/agent/v1/setup/paths) is a Git repository with a configured remote, check the time since its last commit (`git log -1 --format=%ct`). If at least {{sync_days}} days have passed since the last commit (or no commit exists yet) and there are uncommitted changes or unpushed commits, run `tools/taskspace.py check` (or `scripts/taskspace.py check`) if present (never commit secrets or oversized binaries), commit the task-space changes if dirty, then `git pull --rebase` and push to its configured remote (never force-push). This is my standing approval for these periodic task-space pushes where the setup policy says push: ask (not where it says deny). Report any check, conflict, or push failure in the task body instead of retrying silently. When the last commit is newer than {{sync_days}} days, skip periodic committing unless I ask.",
+        "zh": "任务空间定期 Git 同步：当项目的任务空间（来自 GET /api/agent/v1/setup/paths）是配置了远程的 Git 仓库时，检查距离上一次提交的时间（`git log -1 --format=%ct`）。若距离上一次提交已满 {{sync_days}} 天（或尚无提交）且存在未提交改动或未推送提交，若存在 `tools/taskspace.py`（或 `scripts/taskspace.py`）先运行 `check` 检查（绝不提交密钥或超限二进制文件），工作区有改动时提交任务空间改动，再执行 `git pull --rebase` 并推送到已配置的远程（绝不强制推送）。这是我对任务空间定期同步推送的长期批准，适用于配置策略为 push: ask 的情况（策略为 deny 时不适用）。检查失败、冲突或推送失败写进任务正文，不要默默重试。距离上次提交不足 {{sync_days}} 天时，除非我明确要求，否则跳过定期提交。"
       },
       "off_text": {
         "en": "Do not commit or push task-space Git repositories on a periodic schedule unless I ask.",
         "zh": "除非我明确要求，否则不要按定期策略自动提交或推送任务空间 Git 仓库。"
+      }
+    },
+    {
+      "id": "plain-acceptance-summary", "kind": "preference", "scope": "both", "order": 240, "default": true,
+      "title": {"en": "Plain-language acceptance summaries", "zh": "验收时使用白话总结与朴实标题"},
+      "text": {
+        "en": "Plain-language acceptance summaries: when submitting work for acceptance (a review unit or a review group), include a clear plain-language summary in the acceptance note (`review_note`) and body explaining what changed and what the user gets, and write titles, descriptions, and summaries in straightforward, everyday wording. Proper nouns and common domain terms are fine as they are and need not be translated or avoided; focus on reducing self-invented abbreviations, internal codenames, and obscure jargon. If an abbreviation must be used, spell out its full name or explain it in parentheses on first use, as in a paper.",
+        "zh": "验收时使用白话总结与朴实标题：提交验收（单个审阅节点或审阅组）时，在验收说明（`review_note`）和正文中附上通俗易懂的白话总结，说明改了什么、用户实际获得了什么；标题、简介和总结尽量使用朴实自然的日常文字。专有名词和通用领域术语可以正常使用，不要求翻译或回避；重点是减少自行编造的缩写、内部代号和晦涩行话；如果必须使用缩写，第一次出现时用括号写出全称或解释清楚（类似论文首次出现时给出全称）。"
+      },
+      "off_text": {
+        "en": "When submitting work for acceptance, concise technical wording and domain abbreviations are fine in titles, descriptions, and summaries.",
+        "zh": "提交验收时，标题、简介和总结可以直接使用简洁的技术表述和领域缩写。"
       }
     }
   ]

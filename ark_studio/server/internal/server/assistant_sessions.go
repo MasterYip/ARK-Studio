@@ -224,12 +224,13 @@ func (c *reqCtx) assistantSessionBridge(runCtx context.Context, cur *project.Pro
 }
 
 // canAccessSession enforces D-0174 + schedule transcript privacy:
-// - local no-auth mode: allowed;
-// - scheduled task in auth mode (sharedOnly=true): only shared=true sessions
-//   (own shared sessions, or any teammate's shared session if role=="admin"),
-//   so private sessions are never leaked into project-readable schedule logs;
-// - interactive Assistant in auth mode: own sessions (private or shared), plus
-//   teammates' shared=true sessions when caller has admin role.
+//   - local no-auth mode: allowed;
+//   - scheduled task in auth mode (sharedOnly=true): only shared=true sessions
+//     (own shared sessions, or any teammate's shared session if role=="admin"),
+//     so private sessions are never leaked into project-readable schedule logs;
+//   - interactive Assistant in auth mode: own sessions (private or shared), plus
+//     teammates' shared=true sessions when caller has admin role.
+//
 // Private sessions of OTHER accounts are NEVER accessible.
 func (b *assistantSessionBridge) canAccessSession(s *sessions.Session, role string) bool {
 	if b.app.Auth() == nil {

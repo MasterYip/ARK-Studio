@@ -453,7 +453,7 @@ public abstract class BaseActivity extends AppCompatActivity implements Async.Fa
         inboxBadgeView = inboxAction.badge;
         actions.addView(inboxAction.container, Ui.lp(Ui.dp(this, 32), Ui.dp(this, 44)));
         Ui.BadgedIcon boardAction = Ui.iconActionWithBadge(this, R.drawable.ic_web_overview,
-                getString(R.string.shell_my_board), true, v -> WorkspaceMenu.open(this, "#/myboard"));
+                getString(R.string.shell_my_board), true, WorkspaceMenu.openClick(this, "#/myboard"));
         boardBadgeView = boardAction.badge;
         actions.addView(boardAction.container, Ui.lp(Ui.dp(this, 32), Ui.dp(this, 44)));
         accountButton = new UserAvatar(this, MainActivity.displayUser(session), 24);
@@ -507,7 +507,7 @@ public abstract class BaseActivity extends AppCompatActivity implements Async.Fa
                     org.json.JSONObject profile = response == null ? null : response.optJSONObject("profile");
                     if (profile != null) applyProfileAvatar(profile);
                 }
-            }, error -> { /* Initials remain available on an offline header. */ });
+            }, Async.ignoreErr());
         }
         if (projectButton != null) {
             projectButton.setContentDescription(getString(R.string.main_menu));
@@ -807,7 +807,7 @@ public abstract class BaseActivity extends AppCompatActivity implements Async.Fa
             return;
         }
         content.removeAllViews();
-        content.addView(stateView(this, error, this::reload));
+        content.addView(stateView(this, error, Links.reloadRun(this)));
     }
 
     public static LinearLayout stateView(BaseActivity a, ApiException error, Runnable retry) {
@@ -854,7 +854,7 @@ public abstract class BaseActivity extends AppCompatActivity implements Async.Fa
     protected void toast(CharSequence text) { Toast.makeText(this, text, Toast.LENGTH_SHORT).show(); }
     protected void onLeaveToServerList() {}
     void resetServerListBackGate() { serverListBack.reset(); }
-    protected boolean handleBackToServerList() { return serverListBack.handle(this); }
+    protected boolean handleBackToServerList() { return MapScopeRequest.returnToCaller(this) || serverListBack.handle(this); }
 
     /** For writes: explain read-only / failures without replacing the screen. */
     protected void toastError(ApiException error) {

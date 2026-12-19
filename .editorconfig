@@ -16,5 +16,8 @@ indent_size = 2
 [*.{sh,service}]
 end_of_line = lf
 
+[*.go]
+indent_style = tab
+
 [*.md]
 trim_trailing_whitespace = false

@@ -28,11 +28,12 @@ const (
 )
 
 // StorageCommand is the df section appended to SystemCommand: POSIX local-only
-// output in bytes with a 2s timeout so hung NFS/FUSE/Lustre mounts never stall
-// GPU probing; pseudo filesystems are excluded where df supports -x (BusyBox
-// and older df fall back to the plain local call; ParseStorage filters again).
-const StorageCommand = "echo " + storageMarker + "; timeout 2 df -PlB1 -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null " +
-	"|| timeout 2 df -PlB1 2>/dev/null || true"
+// output in bytes with a hard-kill 2s timeout so hung NFS/FUSE/Lustre mounts
+// never stall GPU probing; pseudo filesystems are excluded where df supports -x
+// (BusyBox and older df fall back to the plain local call; ParseStorage filters
+// again).
+const StorageCommand = "echo " + storageMarker + "; timeout -k 1 -s KILL 2 df -PlB1 -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null " +
+	"|| timeout -k 1 -s KILL 2 df -PlB1 2>/dev/null || true"
 
 // Mount is one parsed df row.
 type Mount struct {

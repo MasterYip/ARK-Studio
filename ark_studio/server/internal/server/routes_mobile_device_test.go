@@ -48,6 +48,7 @@ func activePairs(t *testing.T, app *App) []map[string]any {
 }
 
 func TestPhoneSignInsWithDeviceIDAreOneDevice(t *testing.T) {
+	t.Parallel()
 	app, team := authDesktopApp(t)
 	first, _ := phoneLogin(t, app, team, testPhoneID)
 	second, pair := phoneLogin(t, app, team, testPhoneID)
@@ -74,6 +75,7 @@ func TestPhoneSignInsWithDeviceIDAreOneDevice(t *testing.T) {
 }
 
 func TestOldAppSignInsMergeAndStale(t *testing.T) {
+	t.Parallel()
 	app, team := authDesktopApp(t)
 	a, _ := phoneLogin(t, app, team, "")
 	b, _ := phoneLogin(t, app, team, "")

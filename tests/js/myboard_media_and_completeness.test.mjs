@@ -572,3 +572,34 @@ test("completeness checks: app.js myboard fast path, non-destructive refresh, an
   assert.match(thumbGo, /thumbConcurrency\s*=\s*4/);
   assert.match(thumbGo, /thumbSlotWait\s*=/);
 });
+
+test("openMediaLightbox prefers onEdit over onOpen for the header and file-card Open buttons and closes first", () => {
+  env.overlayRoot.replaceChildren();
+  const opened = [];
+  const edited = [];
+  const item = { id: 5, kind: "file", url: "assets/files/app-release.apk", raw_url: "/api/media/5/raw", caption: "app-release.apk" };
+  const openBox = (onEdit) => imageViewerMod.openMediaLightbox({
+    items: [item], index: 0, srcOf: (m) => m.raw_url,
+    onOpen: (m) => opened.push(m),
+    onEdit,
+  });
+
+  const lb = openBox((m) => edited.push(m));
+  const headerBtn = env.doc.querySelector(".iv-media-overlay .iv-open");
+  assert.ok(headerBtn, "header Open button is rendered when onEdit is given");
+  assert.ok(env.doc.querySelector(".iv-media-overlay .iv-file"), "unknown file keeps the file card");
+  headerBtn.dispatchEvent({ type: "click" });
+  assert.equal(edited.length, 1, "header Open calls onEdit");
+  assert.equal(edited[0].id, 5);
+  assert.equal(opened.length, 0, "onOpen is not called when onEdit is present");
+  assert.equal(env.doc.querySelector(".iv-media-overlay"), null, "lightbox closes before opening the editor");
+  lb.close();
+
+  openBox((m) => edited.push(m));
+  const cardBtn = env.doc.querySelector(".iv-media-overlay .iv-file-open");
+  assert.ok(cardBtn, "file-card Open button is rendered when onEdit is given");
+  cardBtn.dispatchEvent({ type: "click" });
+  assert.equal(edited.length, 2, "file-card Open calls onEdit");
+  assert.equal(opened.length, 0);
+  assert.equal(env.doc.querySelector(".iv-media-overlay"), null, "file-card Open closes the lightbox");
+});

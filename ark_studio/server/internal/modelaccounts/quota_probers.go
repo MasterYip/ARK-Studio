@@ -8,6 +8,7 @@ package modelaccounts
 //   3. Codex ChatGPT OAuth (GET https://chatgpt.com/backend-api/wham/usage, fallback rollout-*.jsonl)
 //   4. Official credit APIs: OpenRouter (/api/v1/key + /api/v1/credits) & DeepSeek (/user/balance)
 //   5. Custom relay safe GET probe chain: /api/usage/token -> /v1/dashboard/billing/* -> /v1/credits
+//      (API-key accounts, and subscription folders that sign in with a stored key, T-0732)
 //
 // Security & anti-abuse guarantees:
 //   - Zero inference / billing endpoints ever called (no /chat/completions, /messages, /responses).
@@ -346,7 +347,7 @@ func parseJSONFloat(v any) (float64, bool) {
 
 type agyQuotaProber struct{}
 
-func (agyQuotaProber) Name() string { return "antigravity_cli" }
+func (agyQuotaProber) Name() string       { return "antigravity_cli" }
 func (agyQuotaProber) TTL() time.Duration { return QuotaCLITTL }
 func (agyQuotaProber) Capabilities(a Account) (QuotaCaps, bool) {
 	if a.Harness == HarnessAntigravity && a.Subscription() {
@@ -382,10 +383,11 @@ func (agyQuotaProber) Probe(in QuotaProbeInput) Quota {
 
 type claudeOAuthQuotaProber struct{}
 
-func (claudeOAuthQuotaProber) Name() string { return "claude_oauth" }
+func (claudeOAuthQuotaProber) Name() string       { return "claude_oauth" }
 func (claudeOAuthQuotaProber) TTL() time.Duration { return QuotaHTTPTTL }
 func (claudeOAuthQuotaProber) Capabilities(a Account) (QuotaCaps, bool) {
-	if a.Harness == HarnessClaude && a.Subscription() {
+	// A key folder has no Claude.ai sign-in to ask (T-0732).
+	if a.Harness == HarnessClaude && a.Subscription() && !IsKeyFolder(a) {
 		return QuotaCaps{CanRefresh: true, Mode: "upstream"}, true
 	}
 	return QuotaCaps{}, false
@@ -469,10 +471,12 @@ func probeClaudeOAuthUsage(in QuotaProbeInput, token string, now time.Time) Quot
 
 type codexWhamQuotaProber struct{}
 
-func (codexWhamQuotaProber) Name() string { return "codex_wham" }
+func (codexWhamQuotaProber) Name() string       { return "codex_wham" }
 func (codexWhamQuotaProber) TTL() time.Duration { return QuotaHTTPTTL }
 func (codexWhamQuotaProber) Capabilities(a Account) (QuotaCaps, bool) {
-	if a.Harness == HarnessCodex && a.Subscription() {
+	// A key folder has no ChatGPT sign-in to ask; its relay is probed
+	// instead (customRelayQuotaProber, T-0732).
+	if a.Harness == HarnessCodex && a.Subscription() && !IsKeyFolder(a) {
 		return QuotaCaps{CanRefresh: true, Mode: "upstream"}, true
 	}
 	return QuotaCaps{}, false

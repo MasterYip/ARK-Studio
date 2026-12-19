@@ -37,8 +37,8 @@ html[data-theme="dark"] .login-card { box-shadow: 0 12px 48px #0003; }
 .login-input:-webkit-autofill { -webkit-text-fill-color: var(--entry-ink); box-shadow: 0 0 0 40px var(--entry-bg) inset; }
 .login-remember { display: flex; gap: 9px; align-items: center; color: var(--entry-mute); font-size: var(--fs-sm); cursor: pointer; }
 .login-remember input { width: 16px; height: 16px; margin: 0; accent-color: var(--entry-accent); }
-.login-submit { height: 44px; border: 0; border-radius: 5px; background: #2861df; color: #fff; font: 600 var(--fs-body) system-ui,sans-serif; cursor: pointer; }
-.login-submit:hover { background: #2156cb; }
+.login-submit { height: 44px; border: 0; border-radius: var(--radius-sm, 5px); background: var(--entry-accent, #2861df); color: var(--entry-accent-ink, #fff); font: 600 var(--fs-body) var(--font-sans, system-ui, sans-serif); cursor: pointer; }
+.login-submit:hover { background: color-mix(in srgb, var(--entry-accent, #2861df) 88%, #000); }
 .login-submit:focus-visible { outline: 2px solid var(--entry-accent); outline-offset: 3px; }
 .login-submit:disabled { cursor: progress; opacity: .65; }
 .login-submit-busy, .login-submit.is-busy .login-submit-label { display: none; }

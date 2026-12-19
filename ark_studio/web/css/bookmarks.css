@@ -95,12 +95,21 @@
 .bm-card-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .bm-pill{display:inline-flex;align-items:center;padding:1px 7px;border-radius:99px;font-size:var(--fs-2xs);font-weight:600;background:var(--bg2);color:var(--sub)}
 .bm-pill.is-proj{background:color-mix(in srgb,var(--accent) 12%,var(--bg2));color:var(--accent)}
+.bm-pill.is-group{background:color-mix(in srgb,var(--accent) 14%,var(--bg2));color:var(--accent)}
 .bm-pill.is-ok{background:color-mix(in srgb,var(--ok) 15%,var(--bg2));color:var(--ok)}
 .bm-pill.is-warn{background:color-mix(in srgb,var(--warn) 16%,var(--bg2));color:var(--warn)}
 .bm-uid{font-size:var(--fs-2xs);font-family:var(--font-mono);color:var(--mute)}
 .bm-who,.bm-time{font-size:var(--fs-2xs);color:var(--mute)}
 .bm-card-title{font-size:var(--fs-body);font-weight:600;color:var(--ink);line-height:1.4}
 .bm-card-excerpt{font-size:var(--fs-xs);color:var(--sub);line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hist-members{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-top:2px}
+.hist-member-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);background:var(--bg2);color:var(--ink);font-size:var(--fs-2xs);font-family:var(--font-mono);font-weight:600;cursor:pointer;transition:border-color .12s,background .12s}
+.hist-member-pill:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:color-mix(in srgb,var(--accent) 10%,var(--bg2))}
+.hist-member-pill.is-ok .hist-member-mark{color:var(--ok)}
+.hist-member-pill.is-warn{border-color:color-mix(in srgb,var(--warn) 42%,var(--line));background:color-mix(in srgb,var(--warn) 10%,var(--bg2))}
+.hist-member-pill.is-warn .hist-member-mark{color:var(--warn)}
+.hist-member-pill.is-more{font-family:inherit;color:var(--sub);font-weight:500}
+.review-history-members{padding-top:0}
 .bm-card-tags{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:2px}
 .bm-tag-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:99px;border:1px solid color-mix(in srgb,var(--bm-color,var(--line)) 35%,var(--line));background:color-mix(in srgb,var(--bm-color,var(--bg2)) 10%,var(--bg2));color:var(--ink);font-size:var(--fs-2xs);font-weight:500}
 .bm-tag-pill.is-folder{border-color:var(--line);background:var(--bg2);color:var(--ink)}

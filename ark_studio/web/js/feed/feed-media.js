@@ -410,6 +410,30 @@ export function extractBranchTree(items, { projectIds = null, assignee = "" } = 
   return { roots, unassignedCount, totalCount };
 }
 
+/**
+ * Returns deduplicated assignee identities matching an item (T-0730 / D-0589):
+ * the unit's effective assignee, plus the comment/reply/waiting-session
+ * recipient (`replyToUser`) on comment and waiting_answer/session items so
+ * filtering by assignee keeps both "units I own" and "replies to me".
+ */
+export function itemAssignees(item) {
+  const out = [];
+  const seen = new Set();
+  const add = (raw) => {
+    const clean = String(raw || "").trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+  add(item?.assignee);
+  if (item?.kind === "comment" || item?.kind === "waiting_answer" || item?.kind === "session") {
+    add(item?.replyToUser);
+  }
+  return out;
+}
+
 /** Extracts assignee filter options with counts (plus unassignedCount). */
 export function extractAssigneeOptions(items, { projectIds = null, branch = "" } = {}) {
   const projSet = projectIds && projectIds.size ? projectIds : null;
@@ -421,15 +445,23 @@ export function extractAssigneeOptions(items, { projectIds = null, branch = "" }
     if (projSet && !projSet.has(it.projectId)) continue;
     if (!matchesBranch(it, branch)) continue;
     totalCount += 1;
-    const a = String(it.assignee || "").trim();
-    if (!a) {
+    const list = itemAssignees(it);
+    if (!list.length) {
       unassignedCount += 1;
       continue;
     }
-    counts.set(a, (counts.get(a) || 0) + 1);
+    for (const a of list) {
+      const key = a.toLowerCase();
+      const entry = counts.get(key);
+      if (entry) {
+        entry.count += 1;
+        if (entry.name === key && a !== key) entry.name = a;
+      } else {
+        counts.set(key, { name: a, count: 1 });
+      }
+    }
   }
-  const assignees = [...counts.entries()]
-    .map(([name, count]) => ({ name, count }))
+  const assignees = [...counts.values()]
     .sort((a, b) => (b.count - a.count) || a.name.localeCompare(b.name));
   return { assignees, unassignedCount, totalCount };
 }
@@ -483,6 +515,7 @@ export function buildSimpleFeedItemSig(it, { expanded = false } = {}) {
     it.authorSessionId || "",
     it.authorUser || "",
     it.assignee || "",
+    it.replyToUser || "",
     it.noticeAction || "",
     it.claimChecks?.summary ? `${it.claimChecks.summary.total || 0}/${it.claimChecks.summary.errors || 0}/${it.claimChecks.summary.warnings || 0}` : "",
   ].join(":");
@@ -515,9 +548,10 @@ export function feedCardTopPill(item, { projectScoped = false, members = null } 
 
 export function matchesAssignee(item, assignee) {
   if (!assignee) return true;
-  const cur = String(item?.assignee || "").trim();
-  if (assignee === NO_ASSIGNEE_VALUE) return !cur;
-  return cur === assignee;
+  const list = itemAssignees(item);
+  if (assignee === NO_ASSIGNEE_VALUE) return list.length === 0;
+  const target = String(assignee).trim().toLowerCase();
+  return list.some((a) => a.toLowerCase() === target);
 }
 
 

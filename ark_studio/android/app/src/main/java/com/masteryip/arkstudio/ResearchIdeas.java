@@ -85,10 +85,7 @@ final class ResearchIdeas {
                             d.getButton(-1).setEnabled(false);
                             Async.run(
                                     a,
-                                    () ->
-                                            a.api.post(
-                                                    "/api/assistant/extract",
-                                                    new JSONObject().put("text", value)),
+                                    Async.postKv(a.api, "/api/assistant/extract", "text", value),
                                     res -> {
                                         d.dismiss();
                                         a.reload();
@@ -97,10 +94,7 @@ final class ResearchIdeas {
                                         if (!created.isEmpty()) a.unit(created.get(0));
                                         else a.toast(a.getString(R.string.node_no_results));
                                     },
-                                    e -> {
-                                        d.getButton(-1).setEnabled(true);
-                                        a.toastError(e);
-                                    });
+                                    Async.enableOnFail(d.getButton(-1), a));
                         });
     }
 
@@ -144,11 +138,7 @@ final class ResearchIdeas {
                                         apply.setEnabled(false);
                                         Async.run(
                                                 a,
-                                                () ->
-                                                        a.api.post(
-                                                                "/api/assistant/apply",
-                                                                new JSONObject()
-                                                                        .put("insight", item)),
+                                                Async.postKv(a.api, "/api/assistant/apply", "insight", item),
                                                 done -> {
                                                     dialog.dismiss();
                                                     a.reload();
@@ -291,13 +281,7 @@ final class ResearchIdeas {
                     R.string.ri_import,
                     (d, w) ->
                             a.call(
-                                    () ->
-                                            a.api.post(
-                                                    "/api/infohub/import",
-                                                    new JSONObject()
-                                                            .put("path", path)
-                                                            .put("key", text(node, "uid"))
-                                                            .put("as_idea", 1)),
+                                    Async.postKv(a.api, "/api/infohub/import", "path", path, "key", text(node, "uid"), "as_idea", 1),
                                     answer -> {
                                         JSONObject unit = answer.optJSONObject("unit");
                                         a.reload();

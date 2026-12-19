@@ -400,7 +400,7 @@ test("[P1 #1 & #2] split-layout-ui enforces Escape focus/ownership, cleans up cu
     "./icons.js": "export const icon = () => null;",
     "./api.js": "export const api = { unit: async () => ({}) }; export const mediaUrl = (m) => m?.url || ''; export const authenticatedUrl = (u) => u;",
     "./image-viewer.js": "export const openImageLightbox = () => {}; export const openMediaLightbox = () => {};",
-    "./editor-media.js": "export const mediaPreviewable = () => false;",
+    "./editor-media.js": "export const mediaPreviewable = () => false; export const mediaSource = () => ({});",
     "./node-model.js": "export const mediaKinds = () => ({});",
     "./comments.js": "export const commentsSection = () => document.createElement('div');",
     "./needs-ui.js": "export const reviewPanel = () => null; export const acceptUnit = () => {}; export const sendBackUnit = () => {};",

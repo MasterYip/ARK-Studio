@@ -11,6 +11,7 @@ import { attachImageContextMenu } from "./image-copy.js";
 import { openModal } from "./components.js";
 import { mediaKinds } from "./node-model.js";
 import { reuseMedia } from "./media-keep.js";
+import { buildDecisionQuickCapsules } from "./concept-help.js";
 
 export function collapsibleReadBodySection(unit, keptMedia = null) {
   const FOLD_THRESHOLD_PX = 460;
@@ -71,10 +72,14 @@ export function collapsibleReadBodySection(unit, keptMedia = null) {
   requestAnimationFrame(measure);
   setTimeout(measure, 180);
 
+  const quickCapsules = unit?.type === "decision" && unit?.status === "open"
+    ? h("div", { class: "inspector-decision-capsules" }, buildDecisionQuickCapsules(unit))
+    : null;
   return h("section", { class: "read-section read-body-section" },
     h("div", { class: "read-section-head" },
       h("h4", null, t("inspector.body")),
       headToggle),
+    quickCapsules,
     h("div", { class: "read-body-frame" }, bodyEl, footToggle));
 }
 

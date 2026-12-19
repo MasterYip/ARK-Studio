@@ -1,0 +1,13 @@
+/* Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * Compact contextual quick-ask capsules ("小胶囊") that open ARK's AI Assistant. */
+.concept-capsules-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
+.concept-capsule{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));background:color-mix(in srgb,var(--accent) 6%,var(--panel));color:var(--accent);font-size:var(--fs-xs);font-weight:var(--fw-medium);line-height:1.35;cursor:pointer;text-decoration:none;white-space:nowrap;flex:none;transition:background .12s ease,border-color .12s ease}
+.concept-capsule svg{width:12px;height:12px;flex:none}
+.concept-capsule:hover{background:color-mix(in srgb,var(--accent) 14%,var(--panel));border-color:color-mix(in srgb,var(--accent) 52%,var(--line))}
+.concept-capsule.is-link{color:var(--sub);border-color:var(--line);background:var(--bg2)}
+.concept-capsule.is-link:hover{color:var(--ink);background:var(--panel)}
+.setupres-concept-host{margin:-2px 0 2px}
+.setupres-concept-host .concept-capsules-row{margin-top:0}
+.sf-decision-options .concept-capsules-row{margin-top:0;padding-top:0;border-top:none}
+.inspector-decision-capsules{margin:0 0 8px}

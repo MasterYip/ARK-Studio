@@ -51,9 +51,14 @@ final class HomeMessages {
             }
         }
         JSONArray assigned = feeds.field("/api/needs/assigned", "items");
-        JSONArray replies = feeds.field("/api/needs/replies", "items");
+        JSONArray replies = com.masteryip.arkstudio.model.AssistantNoticesModel.withKeptReplies(
+                project, feeds.field("/api/needs/replies", "items"));
         if (groups == null && assigned == null && replies == null && feeds.failure != null)
             throw feeds.failure;
+        if (replies == null && groups != null && groups.optJSONArray("reply") != null) {
+            replies = com.masteryip.arkstudio.model.AssistantNoticesModel.withKeptReplies(
+                    project, groups.optJSONArray("reply"));
+        }
         JSONArray unread = feeds.field("/api/needs/new", "new_keys");
         boolean allowDoneSessions = com.masteryip.arkstudio.model.SimpleFeedModel.isBoardDoneUnreadEnabled(board);
         JSONArray entries = NeedsInbox.merge(needs, groups, assigned, replies, unread, allowDoneSessions);
@@ -120,7 +125,7 @@ final class HomeMessages {
             case "assigned":
                 if (uid.isEmpty()) return;
                 card.addView(Ui.small(a, uid + " · " + Labels.of(a, item.optString("status"))));
-                Ui.clickable(card, v -> ReviewUi.openUnit(a, uid, item.optString("type")));
+                Ui.clickable(card, ReviewUi.openUnitClick(a, uid, item.optString("type")));
                 String assignedKey = ReviewUi.str(item, "key");
                 if (assignedKey.isEmpty()) assignedKey = "a:" + uid;
                 final String targetAssignedKey = assignedKey;
@@ -162,6 +167,10 @@ final class HomeMessages {
                 NodeMenu.attach(a, card, item, assignedExtra);
                 break;
             case "reply":
+                if (com.masteryip.arkstudio.model.AssistantNoticesModel.isByAssistant(item)) {
+                    AssistantNoticesUi.renderProNoticeCard(a, card, titleRow, item, refresh);
+                    break;
+                }
                 String replyBody = ReviewUi.str(item, "body");
                 TextView preview = Ui.small(a, replyBody);
                 preview.setMaxLines(3);
@@ -187,17 +196,15 @@ final class HomeMessages {
                     if (!uid.isEmpty()) {
                         sheet.add(ActionSheet.Item.of("open_unit", a.getString(R.string.ni_details),
                                 R.drawable.ic_web_overview, 1,
-                                () -> ReviewUi.openUnit(a, uid, item.optString("type"))));
+                                ReviewUi.openUnitRun(a, uid, item.optString("type"))));
                         sheet.add(ActionSheet.Item.of("node_actions", a.getString(R.string.ni_actions),
                                 R.drawable.ic_web_more, 1,
                                 () -> NodeMenu.show(a, card, item, true)));
                     }
                     if (!replyBody.isEmpty()) {
                         sheet.add(ActionSheet.Item.of("copy_text", a.getString(R.string.cm_copy_text),
-                                R.drawable.ic_web_copy, 2, () -> {
-                                    ActionSheet.copyToClipboard(a, "Reply", replyBody);
-                                    a.toast(a.getString(R.string.cm_copied_plain));
-                                }));
+                                R.drawable.ic_web_copy, 2,
+                                ActionSheet.copyAction(a, "Reply", replyBody, a.getString(R.string.cm_copied_plain))));
                     }
                     sheet.show();
                 });
@@ -307,7 +314,7 @@ final class HomeMessages {
                         .setNegativeButton(android.R.string.cancel, null);
         if (!uid.isEmpty())
             dialog.setNeutralButton(
-                    R.string.open, (d, w) -> ReviewUi.openUnit(a, uid, item.optString("type")));
+                    R.string.open, ReviewUi.openUnitDialog(a, uid, item.optString("type")));
         boolean canReply = !a.session.isReadOnly() && (agent || !uid.isEmpty());
         if (canReply) dialog.setView(draft).setPositiveButton(R.string.send, null);
         AlertDialog editor = dialog.show();
@@ -345,18 +352,8 @@ final class HomeMessages {
                                 a.toast(a.getString(R.string.home_reply_sent));
                                 Async.run(
                                         a,
-                                        () ->
-                                                api.post(
-                                                        "/api/needs/seen",
-                                                        new JSONObject()
-                                                                .put(
-                                                                        "items",
-                                                                        new JSONArray()
-                                                                                .put(
-                                                                                        item
-                                                                                                .getString(
-                                                                                                        "key")))),
-                                        seen -> refresh.run(),
+                                        Async.postKv(api, "/api/needs/seen", "items", new JSONArray().put(item.optString("key"))),
+                                        Async.then(refresh),
                                         a);
                             },
                             error -> {

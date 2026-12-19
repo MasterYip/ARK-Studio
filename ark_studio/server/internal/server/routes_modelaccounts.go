@@ -193,7 +193,7 @@ func accountRateLimits(root string, a modelaccounts.Account, u *sessions.Account
 	if u != nil {
 		best = u.RateLimits
 	}
-	if a.Subscription() && a.Harness == modelaccounts.HarnessCodex {
+	if a.Subscription() && a.Harness == modelaccounts.HarnessCodex && !modelaccounts.IsKeyFolder(a) { // T-0732: no ChatGPT rollouts
 		if dir := modelaccounts.AccountDir(root, a); dir != "" {
 			if rl := providers.CodexHomeRateLimits(dir); rl != nil &&
 				(best == nil || pyjson.Str(rl.Value("at")) > pyjson.Str(best.Value("at"))) {
@@ -419,10 +419,7 @@ func accountFromBody(a modelaccounts.Account, body *pyjson.Object) modelaccounts
 	if v, ok := body.Get("models"); ok {
 		a.Models = stringsFrom(v)
 	}
-	if b, present := parseBudgetFromBody(body); present {
-		a.Budget = b
-	}
-	return a
+	return accountExtrasFromBody(a, body) // budget, steer_hold (routes_modelaccounts_extras.go)
 }
 
 func accountDetail(a modelaccounts.Account) *pyjson.Object {

@@ -31,3 +31,7 @@ func shellCommand(text string) *exec.Cmd {
 	}
 	return cmd
 }
+
+func setNewSession(*exec.Cmd) {}
+
+func shellArgv(text string) []string { return []string{cmdExe(), "/d", "/s", "/c", text} }

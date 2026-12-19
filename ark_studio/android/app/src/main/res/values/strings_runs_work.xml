@@ -13,6 +13,8 @@
     <string name="run_deny">Deny</string>
     <string name="run_request_decided">Decision sent</string>
     <string name="run_save_copy">Save a copy</string>
+    <string name="text_preview_empty">This file is empty.</string>
+    <string name="text_preview_truncated">This file is larger than the preview limit; only the beginning is shown.</string>
     <string name="run_download_instead">This file has no text preview. Save a copy to open it in another app.</string>
     <string name="run_file_saved">File saved</string>
     <string name="run_write_failed">Could not write to this location.</string>

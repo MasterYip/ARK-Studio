@@ -25,6 +25,8 @@ import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.Transcript;
 import com.masteryip.arkstudio.model.UnreadBadges;
 import com.masteryip.arkstudio.ui.ActionSheet;
+import com.masteryip.arkstudio.ui.AdaptiveLayout;
+import com.masteryip.arkstudio.ui.AdaptiveWidth;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.MarkdownView;
 import com.masteryip.arkstudio.ui.Ui;
@@ -47,6 +49,7 @@ import java.util.concurrent.Future;
  * rows, and the live agent conversation list with inline unread badges.
  */
 final class SimpleMessagesPage extends ShellActivity.Page {
+    private final Runnable reloadRun = new Runnable() { @Override public void run() { load(true); } };
 
     private static final class Payload {
         final JSONObject runs;
@@ -80,6 +83,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
 
     SimpleMessagesPage(ShellActivity activity) {
         super(activity);
+        AdaptiveLayout.centerScrollContent(scroll, AdaptiveWidth.Column.READING);
         scroll.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(a));
         scroll.setClipToPadding(false);
         content.setPadding(0, 0, 0, Ui.dp(a, 32));
@@ -871,7 +875,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         TextView text = Ui.oneLine(Ui.mediumLabel(a, label, 12.5f, ZhihuReviewCardView.zhihuTitle(a)));
         text.setGravity(Gravity.CENTER);
         tile.addView(text, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 5, 0, 0));
-        Ui.clickable(tile, v -> { if (onClick != null) onClick.run(); });
+        Ui.clickable(tile, com.masteryip.arkstudio.ui.Async.click(onClick));
         return tile;
     }
 
@@ -904,7 +908,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                             pillBg,
                             () -> openHighlightedItem(item));
                     NodeMenu.attachFeedItem(a, waitRow, item.toFeedItem(),
-                            () -> openHighlightedItem(item), () -> load(true));
+                            () -> openHighlightedItem(item), reloadRun);
                     host.addView(waitRow, Ui.lp(Ui.MATCH, Ui.WRAP));
                 }
             } else {
@@ -946,7 +950,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                             redBg,
                             () -> openHighlightedItem(item));
                     NodeMenu.attachFeedItem(a, errRow, item.toFeedItem(),
-                            () -> openHighlightedItem(item), () -> load(true));
+                            () -> openHighlightedItem(item), reloadRun);
                     host.addView(errRow, Ui.lp(Ui.MATCH, Ui.WRAP));
                 }
             } else {
@@ -1020,9 +1024,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
             row.addView(pill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 10, 0, 0, 0));
         }
 
-        Ui.clickable(row, v -> {
-            if (onClick != null) onClick.run();
-        });
+        Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(onClick));
         return row;
     }
 
@@ -1095,9 +1097,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         if (!bold) tv.setTypeface(Ui.medium(a));
         tv.setBackground(Ui.rounded(bg, 0, a, 999));
         tv.setPadding(Ui.dp(a, 10), Ui.dp(a, 4.5f), Ui.dp(a, 10), Ui.dp(a, 4.5f));
-        Ui.clickable(tv, v -> {
-            if (onClick != null) onClick.run();
-        });
+        Ui.clickable(tv, com.masteryip.arkstudio.ui.Async.click(onClick));
         return tv;
     }
 
@@ -1245,7 +1245,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                     openRun.run();
                 }
             } else {
-                SessionMenu.show(a, s, null, true, () -> load(true), () -> load(true));
+                SessionMenu.show(a, s, null, true, reloadRun, reloadRun);
             }
         });
         return row;

@@ -9,6 +9,7 @@ import {
   filterNeeds, needsOutcomeTags, needsValueOf, pruneSelection, reviewHash, reviewView, selectAll, selectedItems,
   selectionState, sortMineFirst, splitForReview, toggleNeedsValue,
 } from "../../ark_studio/web/js/needs-model.js";
+import { WORKSPACE_TABS, workspaceForTab } from "../../ark_studio/web/js/workspace-routes.js";
 
 const web = new URL("../../ark_studio/web/", import.meta.url);
 const read = (path) => readFile(new URL(path, web), "utf8");
@@ -69,16 +70,18 @@ test("review routes", () => {
 });
 
 test("app.js routes #/research/review like the other Research sub-tabs", async () => {
+  assert.deepEqual(WORKSPACE_TABS.research, ["ideas", "plan", "review"]);
+  assert.equal(workspaceForTab("review"), "research");
   const app = await read("js/app.js");
-  assert.match(app, /research: \["ideas", "plan", "review"\]/);
+  assert.match(app, /import \{[^}]*WORKSPACE_TABS[^}]*workspaceForTab[^}]*\} from "\.\/workspace-routes\.js"/);
   assert.match(app, /if \(view === "review"\) return \{ tab: "review", sub: "story", workspace, reviewView: reviewView\(parts\[2\]\) \}/);
   assert.match(app, /if \(tab === "review"\) return reviewHash\(S\.reviewView\)/);
   assert.match(app, /add\(t\("nav\.review"\), S\.tab === "review", \(\) => navigateWorkspace\("research", "review"\)/);
   assert.match(app, /case "review": return lazyView\(host, VIEW_MODULES\.review, "renderReview"\)/);
   // Back/forward between waiting and history re-renders; a deep link sets it on boot too.
   assert.match(app, /route\.reviewView === reviewView\(S\.reviewView\)/);
-  // ... and so does a restored page after a project switch (project-state-model.js).
-  assert.equal(app.match(/if \(route\.reviewView\) S\.reviewView = route\.reviewView;/g)?.length, 3);
+  // ... and across boot, targetHash project switch, restored page, and hashchange.
+  assert.equal(app.match(/if \(route\.reviewView\) S\.reviewView = route\.reviewView;/g)?.length, 4);
   const state = await read("js/state.js");
   assert.match(state, /review: "list"/);
   assert.match(state, /review: \[\]/);

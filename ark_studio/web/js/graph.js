@@ -21,7 +21,7 @@ import { loadForcePositions, saveForcePositions, clearForcePositions, nodePositi
 import {
   displayColor, darkSoftActive,
   stepForce, forceSettleStep, forceTicksForFrame, slowCanvas, thinLink, FORCE_SETTLE, forceNodeRadius, drawForceNode, focusNeighborhood, arrowSize, addArrowhead, arrowInset,
-  paintArrowheads, arrowResolver, normalizeArrowSettings, ARROW_HEADS, graphDeleteTarget,
+  paintArrowheads, arrowResolver, normalizeArrowSettings, ARROW_HEADS, graphDeleteTarget, circlePositions,
 } from "./graph-core.js";
 import {
   layeredLayout, placeNewNodes, routeNodeEdges, cubicAt, timelineLayout, NODE_W, NODE_H,
@@ -379,18 +379,10 @@ export function getActiveGraphPhysics() {
   return { ...ACTIVE_PHYSICS };
 }
 
-function circlePositions(nodes, radius = 240) {
-  const n = Math.max(1, nodes.length);
-  nodes.forEach((node, i) => {
-    const a = (Math.PI * 2 * i) / n - Math.PI / 2;
-    node.x = Math.cos(a) * radius;
-    node.y = Math.sin(a) * radius;
-  });
-}
-
 // The graph layouts, in picker order.  A layout name that is no longer
 // offered (the former "tree") falls back to `fallback`.
-export const GRAPH_LAYOUTS = ["force", "mind", "node", "timeline"];
+export const GRAPH_LAYOUTS = ["force", "mind", "node", "timeline", "roadmap"];
+const LAYOUT_LABELS = { force: "graph.force", mind: "graph.mind", node: "graph.layout_node", timeline: "graph.layout_timeline", roadmap: "graph.layout_roadmap" };
 // What the timeline shows first: how one piece of work led to the next.
 // Others (assignees, hosts, citations, uses, ...) are one click away in the
 // edge filter.
@@ -637,6 +629,14 @@ export class GraphView {
     }).catch((err) => { this._timelineLanesLoading = false; this.opts.onError?.(err); });
   }
 
+  // The Roadmap layout lies over the canvas (graph-roadmap.js).
+  _syncRoadmap() {
+    if (this._roadmap || this.layout !== "roadmap") { this._roadmap?.layoutChanged(); return; }
+    import("./graph-roadmap.js").then(({ attachRoadmap }) => {
+      if (!this._destroyed && !this._roadmap) this._roadmap = attachRoadmap(this);
+    }).catch((err) => this.opts.onError?.(err));
+  }
+
   _build() {
     clear(this.host);
     this.host.classList.add("graph-host-inner");
@@ -679,10 +679,8 @@ export class GraphView {
         // onLayoutChange: the layout picked here (pages that keep their own choice).
         onchange: (e) => { this.setLayout(e.target.value); this.opts.onLayoutChange?.(this.layout); },
       },
-        h("option", { value: "force" }, t("graph.force")),
-        h("option", { value: "mind" }, t("graph.mind")),
-        h("option", { value: "node" }, t("graph.layout_node")),
-        h("option", { value: "timeline" }, t("graph.layout_timeline"))),
+        // The roadmap: the project map, and a topic or line page with its scope.
+        GRAPH_LAYOUTS.filter((id) => id !== "roadmap" || this.opts.roadmap).map((id) => h("option", { value: id }, t(LAYOUT_LABELS[id])))),
       this.view3dBtn = graph3DAvailable({ webgl: typeof WebGLRenderingContext !== "undefined", backdrop: this.opts.backdrop })
         ? h("button", {
           class: "graph-3d-btn", type: "button", "aria-pressed": "false", title: t("graph3d.toggle"), "aria-label": t("graph3d.toggle"),
@@ -745,8 +743,7 @@ export class GraphView {
 
   _buildSidebarTools() {
     const spec = this.opts.sidebarToolbar || {};
-    const labels = { force: "graph.force", mind: "graph.mind", node: "graph.layout_node", timeline: "graph.layout_timeline" };
-    const layouts = (spec.layouts || ["force", "mind"]).filter((id) => labels[id]);
+    const layouts = (spec.layouts || ["force", "mind"]).filter((id) => LAYOUT_LABELS[id]);
     const tool = (title, content, onClick, extra = "") => h("button", {
       class: `graph-tool-opt ${extra}`.trim(), type: "button", title, "aria-label": title, onclick: onClick,
     }, content);
@@ -768,7 +765,7 @@ export class GraphView {
       h("select", {
         class: "graph-sel", title: t("graph.layout"), "aria-label": t("graph.layout"),
         onchange: (event) => spec.onLayout?.(event.target.value),
-      }, layouts.map((id) => h("option", { value: id, selected: id === this.layout ? true : undefined }, t(labels[id])))),
+      }, layouts.map((id) => h("option", { value: id, selected: id === this.layout ? true : undefined }, t(LAYOUT_LABELS[id])))),
       ...(spec.extra || []),
       h("span", { class: "sep" }),
       this.forceRelayoutBtn, this.zoomInBtn, this.zoomOutBtn, fitBtn,
@@ -1286,6 +1283,7 @@ export class GraphView {
     if (this.forceRelayoutBtn) this.forceRelayoutBtn.hidden = !isForce;
     if (this.zoomInBtn) this.zoomInBtn.hidden = isForce;
     if (this.zoomOutBtn) this.zoomOutBtn.hidden = isForce;
+    this._syncRoadmap();
     const isTimeline = this.layout === "timeline";
     this.timelineLanesBtn?.classList.toggle("hidden", !isTimeline);
     if (isTimeline && this.timelineLanesBtn && !this._timelineLanes) this._loadTimelineLanes();
@@ -2137,6 +2135,7 @@ export class GraphView {
     import("./image-viewer.js").then(({ openMediaLightbox }) => openMediaLightbox({
       items, index, title: node.title || "", srcOf: imageMediaSrc,
       onOpen: this.opts.onMediaOpen ? (item) => this.opts.onMediaOpen(item) : null,
+      onEdit: this.opts.onMediaEditor ? (item) => this.opts.onMediaEditor(item, node) : undefined,
     })).catch((err) => this.opts.onError?.(err));
   }
 
@@ -2485,7 +2484,7 @@ export class GraphView {
       // Incremental new nodes settle gently around their neighbours while saved nodes stay anchored.
       this._held = new Set(this.nodes.filter((node) => !missingIds.has(node.id)).map((node) => node.id));
       this.alpha = Math.max(this.alpha, 0.3);
-    } else if (!warm) {
+    } else if (!warm || this.layout === "roadmap") {
       // Do not run the synchronous warm-up during a filter transition: it
       // moves every existing node before the first painted frame.  A gentle
       // reheat lets the force layout rebalance after the complete first paint.
@@ -2951,15 +2950,13 @@ export class GraphView {
     this.visibleRelations = this._initialRelations(layout);
     if (!this.opts.compact && this.opts.persistLayout !== false) localStorage.setItem("ark.graphLayout", layout);
     this._closeEditor();
-    if (this.opts.compact) {
-      if (this.opts.sidebarToolbar) this._syncNodeTools();
-      return;
-    }
+    if (this.opts.compact) { if (this.opts.sidebarToolbar) this._syncNodeTools(); return; }
     this.setMode(savedGraphMode(), { persist: false });
     this._syncEdgeFilter();
     this._syncNodeTools();
     this.hintEl && (this.hintEl.textContent = layout === "mind" ? t("graph.mind_hint") : t("graph.hint"));
     this._pendingForceFit = layout === "force";
+    if (layout === "roadmap") { this.running = false; this._cancelCameraAnimation(); return; }
     if (layout === "mind") { this._mindShift = null; this._mindOffsets = new Map(); }
     if (layout === "force") {
       this._centreOnGravity();
@@ -3009,7 +3006,7 @@ export class GraphView {
   }
 
   _start() {
-    if (!this.nodes.length) return;
+    if (!this.nodes.length || this.layout === "roadmap") return;
     this._tally("start");
     for (const node of this.nodes) {
       if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) {
@@ -3159,7 +3156,7 @@ export class GraphView {
     // The 3D view draws instead (the 2D canvas is hidden under it).
     if (this._view3d) { this._view3d.sync(); return; }
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || this.layout === "roadmap") return;
     if (this.layout === "mind") { this._drawMind(); return; }
     if (this._isNode()) { this._drawNode(); return; }
     if (!this._tileRender && this._sceneTilesUsable() && this._drawSceneTiles()) return;
@@ -5849,7 +5846,7 @@ export class GraphView {
   }
 
   zoomBy(factor) {
-    if (this._view3d) { this._view3d.zoomBy(factor); return; }
+    if (this._view3d || this.layout === "roadmap") { (this._view3d || this._roadmap)?.zoomBy(factor); return; }
     this._userInteracted = true;
     const cx = this.width / 2, cy = this.height / 2;
     const before = this._world(cx, cy);
@@ -5969,6 +5966,7 @@ export class GraphView {
   }
 
   fit({ animate = false } = {}) {
+    if (this.layout === "roadmap") { if (animate) this._roadmap?.resetView(); return; }
     if (!this.nodes.length) return;
     if (this._view3d) { this._view3d.resetView(animate); return; }
     this._tally("fit");
@@ -6878,6 +6876,7 @@ export class GraphView {
     this._activity = null;
     this._timelineLanes?.destroy();
     this._timelineLanes = null;
+    this._roadmap?.destroy();
     this._view3d?.destroy();
     this._view3d = null;
     if (this._resumeCanvas) {

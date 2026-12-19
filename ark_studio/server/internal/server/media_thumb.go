@@ -65,9 +65,9 @@ func thumbWidthFor(raw string) int {
 }
 
 var (
-	reMediaThumb = regexp.MustCompile(`\A/api/media/(\d+)/thumb\z`)
-	thumbImages  = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true}
-	thumbVideos  = map[string]bool{".mp4": true, ".webm": true, ".mov": true, ".m4v": true, ".ogv": true}
+	reMediaThumb  = regexp.MustCompile(`\A/api/media/(\d+)/thumb\z`)
+	thumbImages   = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true}
+	thumbVideos   = map[string]bool{".mp4": true, ".webm": true, ".mov": true, ".m4v": true, ".ogv": true}
 	thumbSlots    = make(chan struct{}, thumbConcurrency)
 	thumbFlightMu sync.Mutex
 	thumbFlights  = map[string]*thumbFlight{}

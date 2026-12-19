@@ -40,6 +40,7 @@ public final class InboxActivity extends BaseActivity {
             project = state.getString("project", "");
         }
         buildFrame(getString(R.string.status_inbox), true);
+        AdaptiveLayout.centerScrollContent(scroll, AdaptiveWidth.Column.READING);
         setSubtitle(session.user);
         if (!session.isReadOnly()) addAction("+", v -> newItem());
         reload();
@@ -421,12 +422,7 @@ public final class InboxActivity extends BaseActivity {
                         android.R.string.ok,
                         (d, w) ->
                                 call(
-                                        () ->
-                                                api.post(
-                                                        accept
-                                                                ? "/api/inbox/accept"
-                                                                : "/api/inbox/seen",
-                                                        new JSONObject().put("ids", ids)),
+                                        Async.postKv(api, accept ? "/api/inbox/accept" : "/api/inbox/seen", "ids", ids),
                                         result -> {
                                             StringBuilder failures = new StringBuilder();
                                             for (JSONObject filed :
@@ -487,18 +483,7 @@ public final class InboxActivity extends BaseActivity {
                         R.string.oe_save,
                         (d, w) ->
                                 call(
-                                        () ->
-                                                api.post(
-                                                        "/api/inbox/prefs",
-                                                        new JSONObject()
-                                                                .put("auto_apply", auto.isChecked())
-                                                                .put(
-                                                                        "threshold",
-                                                                        (40
-                                                                                        + 5
-                                                                                                * threshold
-                                                                                                        .getProgress())
-                                                                                / 100.0)),
+                                        Async.postKv(api, "/api/inbox/prefs", "auto_apply", auto.isChecked(), "threshold", (40 + 5 * threshold.getProgress()) / 100.0),
                                         reloadDone))
                 .show();
     }
@@ -732,10 +717,7 @@ public final class InboxActivity extends BaseActivity {
                                         dialog.dismiss();
                                         reload();
                                     },
-                                    e -> {
-                                        dialog.getButton(-1).setEnabled(true);
-                                        toastError(e);
-                                    });
+                                    Async.enableOnFail(dialog.getButton(-1), this));
                         });
     }
 }

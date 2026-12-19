@@ -296,6 +296,7 @@ func TestLaunchFlags(t *testing.T) {
 	CodexVersion = func(string) [3]int { return [3]int{0, 169, 0} }
 	defer func() { CodexVersion = old }()
 	m := streamManager(t)
+	t.Setenv("ARK_FAKE_CLAUDE", "1")
 	t.Setenv("ARK_CLAUDE_STREAM", "0")
 	exe, _ := os.Executable()
 	m.Presets = []*pyjson.Object{

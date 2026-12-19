@@ -16,10 +16,10 @@ import (
 )
 
 const (
-	branchAssignPath        = "/api/project/branches/assign"
-	agentBranchSuggestPath  = "/api/agent/v1/project/branches/suggest"
-	agentBranchRenamePath   = "/api/agent/v1/project/branches/rename"
-	agentBranchAssignPath   = "/api/agent/v1/project/branches/assign"
+	branchAssignPath       = "/api/project/branches/assign"
+	agentBranchSuggestPath = "/api/agent/v1/project/branches/suggest"
+	agentBranchRenamePath  = "/api/agent/v1/project/branches/rename"
+	agentBranchAssignPath  = "/api/agent/v1/project/branches/assign"
 )
 
 var branchAssignRoutesGoOnly = []PortedRoute{

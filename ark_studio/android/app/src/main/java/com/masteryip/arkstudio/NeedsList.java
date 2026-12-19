@@ -112,7 +112,7 @@ final class NeedsList {
             if (String.valueOf(metadata).equals(String.valueOf(next))) return;
             metadata = next;
             refreshWhenIdle();
-        }, error -> { /* Server tags remain usable while offline. */ });
+        }, Async.ignoreErr());
     }
 
     private void loadMessages(boolean fresh) {

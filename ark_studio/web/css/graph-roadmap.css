@@ -1,0 +1,89 @@
+/* Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * Roadmap graph layout (js/graph-roadmap.js, T-0754).
+ */
+.graph-is-roadmap > canvas,
+.graph-is-roadmap > .graph-top,
+.graph-is-roadmap > .graph-hint,
+.graph-is-roadmap > .graph-legend,
+.graph-is-roadmap > .graph-empty,
+.graph-is-roadmap > .graph-tools > .graph-mode,
+.graph-is-roadmap > .graph-tools > .graph-mode + .sep,
+.graph-is-roadmap > .graph-tools > .graph-edge-filter-btn,
+.graph-is-roadmap > .graph-tools > .graph-help-btn { display: none !important; }
+
+.roadmap-panel .graph-roadmap-head { padding-right: 146px; }
+/* Full screen: the panel fills the window, with or without the Fullscreen API. */
+.roadmap-panel.roadmap-is-fullscreen {
+  width: 100vw; height: 100vh; max-width: none; max-height: none;
+  border: 0; border-radius: 0; background: var(--bg); color: var(--ink);
+}
+.roadmap-panel.roadmap-is-fullscreen.roadmap-fullscreen-fallback { position: fixed; inset: 0; z-index: 80; }
+.roadmap-panel.roadmap-is-fullscreen .graph-host { height: 100%; min-height: 0; }
+.graph-roadmap {
+  position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column;
+  background: var(--bg); color: var(--ink);
+}
+.graph-roadmap.hidden { display: none; }
+.graph-roadmap-head { padding: 10px 250px 6px 14px; font-size: var(--fs-sm); }
+.graph-roadmap-head p { margin: 0 0 4px; line-height: 1.5; }
+.graph-roadmap-head .graph-roadmap-derived { color: var(--muted); font-size: var(--fs-xs); }
+.graph-roadmap-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--sub); font-size: var(--fs-xs); }
+.graph-roadmap-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.graph-roadmap-legend .rm-faint { width: 22px; height: 4px; border-radius: 2px; background: currentColor; opacity: .4; }
+.graph-roadmap-legend .rm-owner { font-style: normal; }
+.graph-roadmap-scroll {
+  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.graph-roadmap-scroll.is-panning, .graph-roadmap-scroll.is-panning .rm-point { cursor: grabbing; }
+.graph-roadmap-canvas { position: relative; display: flex; width: max-content; }
+.graph-roadmap-lanes { position: sticky; left: 0; z-index: 1; flex: 0 0 182px; background: var(--bg); border-right: 1px solid var(--line); }
+.graph-roadmap-lanes > div { position: absolute; left: 0; right: 0; padding: 6px 10px; overflow: hidden; border-left: 3px solid var(--rm); }
+.graph-roadmap-lanes b { display: block; font-size: 14px; line-height: 18px; color: color-mix(in srgb, var(--rm) 70%, var(--ink)); }
+.graph-roadmap-lanes span { display: block; font-size: 11.5px; line-height: 16px; color: var(--sub); }
+.graph-roadmap-plot { position: relative; flex: none; }
+.graph-roadmap-plot svg { display: block; }
+.graph-roadmap-now { position: absolute; right: 0; padding: 6px 10px 0 0; box-sizing: border-box; font-size: 12.5px; line-height: 16px; }
+.graph-roadmap-now p { margin: 0 0 5px; }
+
+.rm-lane { fill: color-mix(in srgb, var(--ink) 4%, transparent); }
+.rm-rule { stroke: var(--line); }
+.rm-now-rule { stroke: var(--mute); stroke-dasharray: 3 3; }
+.rm-date { fill: var(--sub); font-size: 11.5px; }
+.rm-edge { fill: none; stroke: var(--rm); stroke-width: 2.8; stroke-linecap: round; }
+.rm-main { stroke-width: 5; }
+.rm-unlinked { opacity: .4; }
+.rm-arrow { fill: var(--rm); }
+.rm-mark { fill: var(--rm); stroke: var(--bg); stroke-width: 2; }
+.rm-start { fill: var(--bg); stroke: var(--rm); stroke-width: 3; }
+.rm-fail { fill: var(--bg); stroke: var(--sem-error); }
+.rm-cross { fill: none; stroke: var(--sem-error); stroke-width: 2.2; }
+.rm-label { fill: var(--ink); font-size: 12.5px; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+.rm-owner { fill: var(--sem-comment); color: var(--sem-comment); font-size: 11.5px; font-weight: 700; }
+.rm-point { cursor: pointer; outline: none; }
+.rm-hit { fill: transparent; }
+.rm-point:hover .rm-hit { fill: color-mix(in srgb, var(--accent) 9%, transparent); }
+.rm-point.on .rm-hit, .rm-point:focus-visible .rm-hit { fill: color-mix(in srgb, var(--accent) 14%, transparent); stroke: var(--accent); }
+
+.graph-roadmap-detail { border-top: 1px solid var(--line); padding: 10px 14px; max-height: 42%; overflow: auto; font-size: var(--fs-sm); background: var(--card); }
+.graph-roadmap-detail.hidden { display: none; }
+.graph-roadmap-detail p { margin: 6px 0; max-width: 90ch; line-height: 1.55; }
+.graph-roadmap-detail-head { display: flex; align-items: baseline; gap: 10px; }
+.graph-roadmap-detail-head span { color: var(--sub); font-size: var(--fs-xs); }
+.graph-roadmap-detail-head button { margin-left: auto; }
+.graph-roadmap-sources { display: flex; flex-wrap: wrap; gap: 6px; }
+.graph-roadmap-sources button { display: inline-flex; gap: 6px; max-width: min(340px, 100%); }
+.graph-roadmap-sources button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graph-roadmap-empty { max-width: 46ch; margin: 12vh auto 0; padding: 0 16px; text-align: center; color: var(--sub); line-height: 1.6; }
+.graph-roadmap-empty strong { color: var(--ink); }
+.graph-roadmap-settings { margin-top: 10px; }
+
+@media (max-width: 700px) {
+  .graph-roadmap-head { padding: 46px 14px 6px; }
+  .roadmap-panel .graph-roadmap-head { padding: 10px 132px 6px 12px; }
+  .graph-roadmap-lanes { flex-basis: 92px; }
+  .graph-roadmap-lanes > div { padding: 8px 6px; }
+  .graph-roadmap-lanes b { font-size: 12.5px; line-height: 16px; }
+  .graph-roadmap-lanes span { display: none; }
+}

@@ -24,9 +24,11 @@ import (
 
 func homeApp(t *testing.T) *App {
 	t.Helper()
+	isolateTestEnv(t)
 	root := t.TempDir()
 	app, err := NewApp(Config{Root: filepath.Join(root, "projects"), NoDemo: true,
-		SessionsRoot: filepath.Join(root, "sessions")}, nil)
+		SessionsRoot:   filepath.Join(root, "sessions"),
+		RequestTimeout: 5 * time.Minute}, nil) // seeded project creation under -race + parallel load can exceed the 30s production default (T-0827)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +81,7 @@ func topicUnits(t *testing.T, p *project.Project) int {
 }
 
 func TestBlankProjectHasNoBuiltInTopics(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	p := homeCreate(t, app, "Blank study", "")
 	if n := topicUnits(t, p); n != 0 {
@@ -110,6 +113,7 @@ func TestBlankProjectHasNoBuiltInTopics(t *testing.T) {
 }
 
 func TestPaperAndDemoKeepBuiltInTopics(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	for _, template := range []string{"paper", "demo"} {
 		homeCreate(t, app, "With topics "+template, template)
@@ -147,6 +151,7 @@ func kpiNow(ov map[string]any, key string) float64 {
 }
 
 func TestOverviewLeavesTopicsOutOfKPIs(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	p := homeCreate(t, app, "KPI study", "paper")
 	before := overviewOf(t, app)
@@ -172,6 +177,7 @@ func TestOverviewLeavesTopicsOutOfKPIs(t *testing.T) {
 }
 
 func TestOverviewAgents(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	p := homeCreate(t, app, "Agent study", "")
 	agents := overviewOf(t, app)["agents"].(map[string]any)
@@ -238,6 +244,7 @@ func seedShift(key string, now time.Time) int { return project.SeedShiftDays(key
 // providers in project settings; installed/ready providers are enabled out of
 // the box, while explicit project-level or personal disables still work.
 func TestNewProjectInheritsReadyAgentProvidersAndRespectsExplicitDisable(t *testing.T) {
+	t.Parallel()
 	app := homeApp(t)
 	homeCreate(t, app, "Ready Out Of The Box", "blank")
 

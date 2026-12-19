@@ -36,8 +36,8 @@ android {
         applicationId 'com.masteryip.arkstudio'
         minSdk 26
         targetSdk arkTargetSdk
-        versionCode 101
-        versionName '2.4.1'
+        versionCode 117
+        versionName '2.4.2'
         // The app ships English and Chinese; keep library strings to the same languages.
         resourceConfigurations += ['en', 'zh']
         buildConfigField 'String', 'PRIVACY_POLICY_URL', escapeBuildConfig(arkPrivacyUrl)
@@ -97,6 +97,12 @@ android {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
     }
+}
+
+// Keep file names and line numbers for crash stack traces while omitting unused LocalVariableTable
+// debug symbols from shipped direct/preview/store DEX payloads.
+tasks.withType(JavaCompile).configureEach {
+    options.debugOptions.debugLevel = 'source,lines'
 }
 
 apply from: '../shared/update/update.gradle'

@@ -145,3 +145,33 @@ func TestParseDarwinProcArgs2(t *testing.T) {
 		t.Fatalf("short raw: got %q", got)
 	}
 }
+
+func TestBusyProctreeCodexCodeModeHostIsPlumbing(t *testing.T) {
+	const codexBin = "/home/u/.local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/"
+	byPID := map[int]procNode{
+		4000: {pid: 4000, ppid: 1, pgrp: 4000, comm: "node", cmdline: "node /home/u/.local/bin/codex exec --json", alive: true},
+		4001: {pid: 4001, ppid: 4000, pgrp: 4000, comm: "codex", cmdline: codexBin + "codex exec --json", alive: true},
+		4002: {pid: 4002, ppid: 4001, pgrp: 4000, comm: "ark-server", cmdline: "/home/u/.local/bin/ark-server mcp", alive: true},
+		// Linux truncates comm to 15 bytes: codex-code-mode-host -> codex-code-mode.
+		4003: {pid: 4003, ppid: 4001, pgrp: 4000, comm: "codex-code-mode", cmdline: codexBin + "codex-code-mode-host --listen grpc+stdio://", alive: true},
+	}
+	snap := buildProctreeSnapshot(4000, byPID, nil)
+	if !snap.Supported {
+		t.Fatal("expected Supported=true")
+	}
+	if len(snap.Procs) != 0 {
+		t.Fatalf("idle Codex tree: expected no background processes, got %+v", snap.Procs)
+	}
+
+	byPID[4010] = procNode{pid: 4010, ppid: 4001, pgrp: 4000, comm: "python3", cmdline: "python3 train.py", alive: true, elapsedSecs: 30}
+	snap = buildProctreeSnapshot(4000, byPID, nil)
+	if len(snap.Procs) != 1 || snap.Procs[0].PID != 4010 {
+		t.Fatalf("expected only the training process, got %+v", snap.Procs)
+	}
+
+	for _, comm := range []string{"codex-code-mode", "codex-code-mode-host", "codex-code-mode-host.exe"} {
+		if !isPlumbingProcess(comm, "") {
+			t.Errorf("isPlumbingProcess(%q) = false, want true", comm)
+		}
+	}
+}
