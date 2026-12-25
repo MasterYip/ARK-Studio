@@ -81,12 +81,14 @@ test('background work keeps a session running between turns', { skip: !chromium 
         return got.status === 'idle' && got.busy ? got : null;
       });
       assert.ok(busy.capabilities?.stream_input, 'a long-lived session');
-      assert.deepEqual(busy.busy, { subagents: 1, background: 1 }, 'the watcher does not count');
+      assert.deepEqual(busy.busy, { subagents: 1, native_subagents: 1, background: 1 }, 'the watcher does not count');
       const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
       await context.addInitScript((l) => {
         localStorage.setItem('ark.prefsV2', '1');
         localStorage.setItem('ark.lang', l);
         localStorage.setItem('ark.welcome.v1:local', '1');
+        localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+        localStorage.setItem('ark.uiMode.v1:local', 'full');
       }, lang);
       const page = await context.newPage();
       const errors = [];
@@ -102,6 +104,8 @@ test('background work keeps a session running between turns', { skip: !chromium 
       // The compact header: name and live state only; the rest is in Session properties.
       assert.equal(await page.locator('.sw-main-head .sw-title-meta, .sw-main-bar').count(), 0, 'one header row');
       assert.equal(await page.locator('.sw-main-head', { hasText: s.id }).count(), 0, 'no session id in the header');
+      const rightToggle = page.locator('.wb-status-toggle[data-layout="right"]');
+      if (await rightToggle.count() && (await rightToggle.getAttribute('aria-pressed')) !== 'true') await rightToggle.click();
       await page.locator('.sw-side [data-fact="session_id"]', { hasText: s.id }).waitFor();
       await page.locator('.sw-side [data-fact="live"] .sw-live.running').waitFor();
       await page.locator('.sw-side [data-fact="access"]').waitFor();
@@ -146,8 +150,8 @@ test('background work keeps a session running between turns', { skip: !chromium 
         .some((i) => i.type === 'message' && /echo: finish background/.test(i.text || '')));
       const steers = (await api(base, 'GET', `/api/agent-sessions/${s.id}`)).session.steer_queue || [];
       assert.ok(!steers.some((x) => x.status === 'queued'), 'not queued');
-      // All work done: idle, no reason, the button is Send again.
-      await head.locator('.sw-status.idle').waitFor({ timeout: 20000 });
+      // All work done: done/idle, no reason, the button is Send again.
+      await head.locator('.sw-status.done, .sw-status.idle').first().waitFor({ timeout: 20000 });
       assert.equal(await head.locator('[data-busy-note]').count(), 0);
       await until(async () => (await page.locator('.sw-send[data-stop-background]').count()) === 0, 10000);
       await page.screenshot({ path: path.join(shots, `session-idle-${lang}.png`) });

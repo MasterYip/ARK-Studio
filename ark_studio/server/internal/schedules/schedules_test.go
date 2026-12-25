@@ -224,10 +224,14 @@ func TestRoadmapTemplatePromptStyle(t *testing.T) {
 		"用语", "语言平实", "晦涩行话", "自行编造的缩写",
 		"专有名词", "通用领域术语", "DAgger", "BC", "PPO",
 		"第一次出现时", "全称", "标题", "说明", "总结",
+		"merge", "合流", "branch_purpose", "研究目的", "支线",
 	} {
 		if !strings.Contains(tpl.Prompt, want) {
 			t.Errorf("roadmap prompt missing %q", want)
 		}
+	}
+	if strings.Contains(strings.ToLower(tpl.Prompt), "git") {
+		t.Errorf("roadmap prompt must stay in plain research wording without git jargon")
 	}
 	if err := Normalize(&Task{Name: tpl.Name, Prompt: tpl.Prompt, Spec: tpl.Spec, Mode: tpl.Mode}); err != nil {
 		t.Fatalf("roadmap template prompt invalid: %v", err)
@@ -342,5 +346,22 @@ func TestRoadmapPromptMigrationOnUpdate(t *testing.T) {
 	}
 	if disk.Tasks[1].Prompt != customPrompt {
 		t.Fatal("Update changed a customized roadmap prompt")
+	}
+}
+
+func TestRoadmapPromptV2MigrationOnLoad(t *testing.T) {
+	tpl, _ := TemplateByID(RoadmapTemplate)
+	dir := t.TempDir()
+	v2Task := Task{
+		ID: "st_v2", Name: tpl.Name, Prompt: legacyRoadmapPromptV2, Template: RoadmapTemplate,
+		Spec: tpl.Spec, Mode: "suggest", Owner: "owner",
+	}
+	writeScheduleFile(t, dir, &File{Tasks: []Task{v2Task}, State: map[string]State{}})
+	f, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Tasks[0].Prompt != tpl.Prompt {
+		t.Fatalf("legacyRoadmapPromptV2 was not migrated on Load")
 	}
 }

@@ -205,7 +205,8 @@ func serve(o *options) (int, error) {
 		}
 		app.StartMobileTunnel()                                     // Go only: Settings › Mobile › Cloudflare Tunnel
 		app.StartSessionNudge(context.Background(), 30*time.Second) // Go only: wake idle ARK-launched agents (T-0053)
-		app.StartSchedules(context.Background(), time.Minute)       // Go only: scheduled Assistant tasks
+		app.StartSchedules(context.Background(), time.Minute)       // Go only: scheduled Assistant & coding-session tasks
+		app.StartHeartbeat(context.Background(), 5*time.Second)     // Go only: coalesced heartbeat queue & webhook retries (T-0762/T-0763)
 		app.StartInboxTriage(context.Background(), 10*time.Minute)  // Go only: Inbox proposals for pending items
 	}
 	var handler http.Handler = app

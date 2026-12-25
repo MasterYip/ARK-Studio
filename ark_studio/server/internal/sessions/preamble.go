@@ -82,6 +82,7 @@ func (m *Manager) sessionPreamble(h *Hooks, s *Session, preset, projectRef *pyjs
 			"- Remote workstation mirror attached (ARK_WORKER_ID / ARK_WORKER_NAME / ARK_WORKER_OS): your working directory (ARK_WORKER_MIRROR_DIR) is bidirectionally mirrored with the user's local computer over HTTPS/WSS in sub-second deltas; read/edit files directly with your native tools.",
 			"  To run commands non-blockingly on the user's computer, POST {\"cmd\":\"...\",\"cwd_rel\":\"\"} to $ARK_URL/api/agent/v1/workers/$ARK_WORKER_ID/jobs and poll GET .../jobs/<job_id>?offset=N (never blocks your turn).")
 	}
+	lines = append(lines, m.devicePreambleLines(h, s, actor, pid, access)...)
 	if envHas(env, "ARKT", "") {
 		scope := "read-only scope"
 		if access == "full_access" {
@@ -92,13 +93,17 @@ func (m *Manager) sessionPreamble(h *Hooks, s *Session, preset, projectRef *pyjs
 			"  Every agent API call: $ARK_URL/api/agent/v1/... with `Authorization: Bearer $ARKT`, `X-ARK-Project: $ARK_PROJECT` and `X-ARK-Session: $ARK_SESSION_ID`.",
 			"  Do not use a token pasted into this chat, files in ~/.ark/tokens or any other token, and do not save $ARKT to a file; it ends with the session.",
 			"  Read it from the environment in each command (\"$ARKT\"); never print it.",
-			"- Task ownership & peer sessions: Do not claim or edit tasks owned by another active ARK session (check owner_session/owned_by_you in /api/agent/v1/context and for_you in /api/agent/v1/updates) unless the person explicitly asks you to take over.",
+			"- Task ownership & peer sessions: Do not claim or edit tasks owned or checked out by another active ARK session (check checkout/owner_session/owned_by_you in /api/agent/v1/context and for_you in /api/agent/v1/updates) unless the person explicitly asks you to take over.",
+			"  Before modifying a shared task in multi-agent work, acquire a transactional checkout lock via POST /api/agent/v1/units/<uid>/checkout (HTTP 409 UNIT_CHECKED_OUT if held by another live session) and release it when done via POST /api/agent/v1/units/<uid>/release (or MCP tools ark_unit_checkout / ark_unit_release).",
 			"  To coordinate or hand off a task to a sibling session in the same project, list peers via GET /api/agent/v1/sessions and message one via POST /api/agent/v1/sessions/<id>/message {\"body\":\"...\",\"kind\":\"handoff|message|fyi\",\"unit\":\"T-...\"} (same project/account only; never bounce messages back and forth).")
 	} else {
 		lines = append(lines, "- This session has no ARK agent token: read through the task API with ARK_READ_TOKEN (see ARK-TASK.md); do not use any other token.")
 	}
 	lines = append(lines, "- Permission mode and workspace: ARK-TASK.md in your workspace.")
 	lines = append(lines, providerProfileGuidance(platform, model, access)...)
+	if start != nil && start.Ancestry != nil && strings.TrimSpace(start.Ancestry.Summary) != "" {
+		lines = append(lines, "- Goal ancestry: "+strings.TrimSpace(start.Ancestry.Summary))
+	}
 	if start != nil {
 		lines = append(lines, "- Your first step is the Start section at the end of this block; do not ask for a pasted prompt.")
 	}
@@ -124,36 +129,30 @@ func (m *Manager) rulesReminder(h *Hooks, s *Session, preset, projectRef *pyjson
 	if h == nil || h.CoreRules == nil || pyjson.Truthy(preset.Value("demo")) {
 		return ""
 	}
-	switch pyjson.Str(preset.Value("id")) {
-	case "gemini", PlatformAntigravity, "dsh":
-	default:
+	if !DriverFor(pyjson.Str(preset.Value("id"))).Capabilities().DefaultTurnReminder {
+		return ""
+	}
+	return m.buildCompactAnchor(h, s, preset, projectRef, actor, "")
+}
+
+func (m *Manager) sessionAncestrySummary(s *Session) string {
+	if s == nil {
 		return ""
 	}
 	m.mu.Lock()
-	on := true // on for those two platforms unless the session turned it off
-	if v := s.Meta.Value("rules_reminder"); v != nil {
-		on = pyjson.Truthy(v)
-	}
-	m.mu.Unlock()
-	if !on {
+	defer m.mu.Unlock()
+	if s.Meta == nil {
 		return ""
 	}
-	pid := strOr(projectRef.Value("id"))
-	rules := strings.TrimSpace(h.CoreRules(pid, actor))
-	if rules == "" {
+	st, ok := s.Meta.Value("start").(*pyjson.Object)
+	if !ok || st == nil {
 		return ""
 	}
-	version := ""
-	if h.CoreRulesVersion != nil {
-		version = strings.TrimSpace(h.CoreRulesVersion(pid, actor))
+	anc, ok := st.Value("ancestry").(*pyjson.Object)
+	if !ok || anc == nil {
+		return ""
 	}
-	head := "ARK RULES REMINDER"
-	if version != "" {
-		head += " (rules " + version + ")"
-	}
-	head += ", project " + strOr(projectRef.Value("name")) + " (" + pid + "), session " + s.ID +
-		": added by ARK, not typed by the person.  The rules hold for the whole conversation, also after a compaction."
-	return head + "\n" + rules
+	return strings.TrimSpace(strOr(anc.Value("summary")))
 }
 
 // handoffRulesAnchor is a compact rule re-anchor placed inside a switch/fresh
@@ -178,12 +177,18 @@ func (m *Manager) handoffRulesAnchor(h *Hooks, s *Session, preset, projectRef *p
 		head += " · rules " + version
 	}
 	name := strOr(projectRef.Value("name"))
-	return strings.Join([]string{
+	lines := []string{
 		head,
 		"- You are continuing ARK session `" + s.ID + "` in project " + name + " (" + pid + "). All ARK core rules and preferences remain strictly in force across harness switches (see `ARK-SESSION-BLOCK.md` or `GET /api/agent/v1/rules`).",
+	}
+	if anc := m.sessionAncestrySummary(s); anc != "" {
+		lines = append(lines, "- Goal ancestry: "+anc)
+	}
+	lines = append(lines,
 		"- Keep all plans, progress, open questions/decisions, and deliverables in ARK — never summarize plans or finished work only in chat.",
 		"- Follow the two-stage review protocol: submit plans with `review_kind: \"approval\"` before execution and deliverables with `review_kind: \"acceptance\"` (using a review group when delivering 2+ units), always with an anchored `review_note`, and check `GET /api/agent/v1/updates` & `GET /api/agent/v1/context` before writing.",
-	}, "\n")
+	)
+	return strings.Join(lines, "\n")
 }
 
 func codexFallbackForResume(resumeID, preamble string) string {
@@ -226,8 +231,27 @@ func startChoice(v any) *sessionstart.Chosen {
 	return c
 }
 
+func startAncestryObject(a *sessionstart.Ancestry) *pyjson.Object {
+	if a == nil || strings.TrimSpace(a.Summary) == "" {
+		return nil
+	}
+	chain := make([]any, 0, len(a.Chain))
+	for _, n := range a.Chain {
+		chain = append(chain, pyjson.NewObject("uid", n.UID, "type", n.Type, "title", n.Title, "status", n.Status))
+	}
+	decs := make([]any, 0, len(a.Decisions))
+	for _, d := range a.Decisions {
+		decs = append(decs, pyjson.NewObject("uid", d.UID, "title", d.Title))
+	}
+	return pyjson.NewObject("project", a.Project, "chain", chain, "decisions", decs, "summary", a.Summary, "truncated", a.Truncated)
+}
+
 func startObject(st *sessionstart.Start) *pyjson.Object {
-	return pyjson.NewObject("mode", st.Mode, "title", st.Title, "summary", st.Summary, "task", st.Task, "text", st.Text, "at", NowISO())
+	o := pyjson.NewObject("mode", st.Mode, "title", st.Title, "summary", st.Summary, "task", st.Task, "text", st.Text, "at", NowISO())
+	if anc := startAncestryObject(st.Ancestry); anc != nil {
+		o.Set("ancestry", anc)
+	}
+	return o
 }
 
 // resumeStart is the start of a later run: what the session was doing.

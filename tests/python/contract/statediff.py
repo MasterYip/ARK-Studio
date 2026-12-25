@@ -134,7 +134,8 @@ class StateNormalizer:
 # (unit_assignments, ark_studio/server/internal/store/assignments.go).
 GO_ONLY_TABLES = ("project_last_writer", "project_invites", "org_options", "review_rounds", "review_groups",
                   "review_group_members", "review_group_comments", "review_seen", "unit_aliases", "unit_assignments",
-                  "owner_action_notices", "session_seen")
+                  "owner_action_notices", "session_seen", "unit_leases", "external_links", "webhook_rules",
+                  "webhook_deliveries")
 
 
 def _dump_sqlite(path: Path, norm: StateNormalizer) -> dict:

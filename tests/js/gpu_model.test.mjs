@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import { gpuOwnership, serverOccupied } from "../../ark_studio/web/js/gpu-model.js";
+import { gpuOwnership, serverOccupied, jobBadges, filterQueueJobs } from "../../ark_studio/web/js/gpu-model.js";
 
 const gpu = { index: 0, memory_total_mb: 24000, memory_used_mb: 13000, utilization_pct: 100 };
 const job = (id, extra = {}) => ({ id, status: "running", gpu_indices: [0], ...extra });
@@ -111,5 +111,30 @@ test("processes using job.id and job.external_id coalesce to canonical job.id an
   ], [jobA, jobB], { processUtilAvailable: true });
   assert.deepEqual(col.jobIds, ["gpu_b"]);
   assert.equal(col.jobs[0], jobB);
+});
+
+test("external_watch jobs never mark local servers occupied and expose provider/webhook badges + filtering", () => {
+  const extWatch = {
+    id: "gpu_ext_1",
+    execution_mode: "external_watch",
+    provider: "inspire",
+    external_id: "convex-run-015",
+    status: "running",
+    server: "local-a",
+    callback_enabled: true,
+    gpu_indices: [],
+  };
+  const srv = { server: "local-a", backend: "ssh_gpu", gpus: [gpu], system: { processes: [] } };
+  assert.equal(serverOccupied(srv, [extWatch]), false);
+
+  const badges = jobBadges(extWatch);
+  assert.equal(badges.some((b) => b.kind === "provider" && b.rawLabel === "Inspire"), true);
+  assert.equal(badges.some((b) => b.kind === "external_watch" && b.labelKey === "tasks.gpu.badge_external_watch"), true);
+  assert.equal(badges.some((b) => b.kind === "webhook" && b.labelKey === "tasks.gpu.badge_webhook"), true);
+
+  const localJob = { id: "gpu_loc_1", execution_mode: "managed", status: "running", gpu_count: 1 };
+  assert.equal(filterQueueJobs([extWatch, localJob], "all").length, 2);
+  assert.deepEqual(filterQueueJobs([extWatch, localJob], "external").map((j) => j.id), ["gpu_ext_1"]);
+  assert.deepEqual(filterQueueJobs([extWatch, localJob], "local").map((j) => j.id), ["gpu_loc_1"]);
 });
 

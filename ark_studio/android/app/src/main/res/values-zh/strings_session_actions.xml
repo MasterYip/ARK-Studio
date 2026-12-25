@@ -1,8 +1,6 @@
 <resources>
-    <string name="run_overview">概览</string>
     <string name="run_subagents">子智能体</string>
     <string name="run_background">后台任务</string>
-    <string name="run_session_media">媒体</string>
     <string name="run_documents">文档</string>
     <string name="run_outputs">产物</string>
     <string name="run_stored_files">浏览会话文件</string>
@@ -18,8 +16,6 @@
     <string name="run_usage_pending">等待用量数据</string>
     <string name="run_initial_prompt">初始提示词</string>
     <string name="run_command">命令</string>
-    <string name="run_directory">工作目录</string>
-    <string name="run_worktree">工作树</string>
     <string name="run_parent">父会话</string>
     <string name="run_no_items">暂无内容</string>
     <string name="run_rescan">重新扫描</string>
@@ -42,7 +38,6 @@
     <string name="run_created">创建时间</string>
     <string name="run_kind">关系</string>
     <string name="run_branch">分支</string>
-    <string name="run_effort">推理强度</string>
     <string name="run_show_task">打开关联任务</string>
     <string name="run_copy_path">复制路径</string>
     <string name="run_session_actions">会话操作</string>
@@ -55,10 +50,8 @@
     <string name="ext_mine">我的任意智能体</string>
     <string name="ext_message">给智能体发消息</string>
     <string name="ext_earlier">更早的消息</string>
-    <string name="ext_online">在线</string>
     <string name="ext_unread">%1$d 条未读</string>
     <string name="ext_sent">已发送</string>
-    <string name="ext_delivered">已送达</string>
     <string name="ext_seen">已读</string>
     <string name="ext_replied">已回复</string>
     <string name="ext_max_refs">最多可附上 10 个节点</string>

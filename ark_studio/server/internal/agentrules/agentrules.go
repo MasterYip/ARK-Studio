@@ -288,6 +288,52 @@ func contains(list []string, v string) bool {
 	return false
 }
 
+// ComposeOptions customizes rule composition for ARK-launched vs external agents (T-0941).
+type ComposeOptions struct {
+	LaunchContext string // "ark_launched" trims external-watcher C8 / device-id C10 boilerplate
+}
+
+// ComposeForSession composes rules for an ARK-launched session, trimming
+// external-agent watcher & manual device-id boilerplate while keeping the
+// canonical rule version hash tied to the user's composed settings.
+func (c *Catalog) ComposeForSession(project, personal Settings, opts ComposeOptions) Composed {
+	comp := c.Compose(project, personal)
+	if opts.LaunchContext != "ark_launched" {
+		return comp
+	}
+	trimLines := func(lines []string, lang string) []string {
+		out := make([]string, 0, len(lines))
+		for _, line := range lines {
+			switch {
+			case strings.HasPrefix(line, "C1."):
+				if lang == "zh" {
+					out = append(out, "C1. 首次写入前先读状态：调用 ark_context_read / ark_setup_read / ark_updates_poll（或 GET /api/agent/v1/context、/setup、/docs/agents/working-mode-core.md）；完整长文 working-mode.md 按需查阅。")
+				} else {
+					out = append(out, "C1. Read before your first write: call ark_context_read / ark_setup_read / ark_updates_poll (or GET /api/agent/v1/context, /setup, and /docs/agents/working-mode-core.md; read full working-mode.md only when you need detailed examples).")
+				}
+			case strings.HasPrefix(line, "C8."):
+				if lang == "zh" {
+					out = append(out, "C8. 本会话由 ARK 启动（ARK_WAKE=ark），人类回复或审批时 ARK 会自动唤醒你：不要启动 watcher，也不要保存 token 文件，始终使用环境变量 $ARKT。")
+				} else {
+					out = append(out, "C8. This session is ARK-launched (ARK_WAKE=ark): ARK wakes you automatically when people reply or approve. Start no watcher, save no token file, and always use $ARKT.")
+				}
+			case strings.HasPrefix(line, "C10."):
+				if lang == "zh" {
+					out = append(out, "C10. 只在已登记目录写文件：用 ark_setup_paths（或 GET /api/agent/v1/setup/paths?unit=<UID>）获取 task_folder.path，将产物/日志/脚本放入对应任务目录，临时文件放会话工作区或系统 tmp，并在 ARK 中写明绝对路径与设备名。")
+				} else {
+					out = append(out, "C10. Write files only in registered paths: query ark_setup_paths (or GET /api/agent/v1/setup/paths?unit=<UID>) for task_folder.path; place deliverables/logs/renders there, keep scratch in the session workspace or OS tmp, and record absolute paths with this device name in ARK.")
+				}
+			default:
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	comp.Lines.EN = trimLines(comp.Lines.EN, "en")
+	comp.Lines.ZH = trimLines(comp.Lines.ZH, "zh")
+	return comp
+}
+
 // Compose applies project then personal settings to the catalog.  For "both"
 // preference rules, resolution follows default -> project -> personal so the
 // project provides the baseline and personal settings override on top.

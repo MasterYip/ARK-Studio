@@ -30,22 +30,36 @@ func TestGraphDisplayStrict(t *testing.T) {
 		t.Errorf("got %s\nwant %s", s, want)
 	}
 	for body, msg := range map[string]string{
-		`{"mind": {"zoom": 1}}`:                      "unknown graph display setting: mind.zoom",
-		`{"tree": {}}`:                               "unknown graph display tab: tree",
-		`{"mind": {"align": "right"}}`:               "mind.align must be one of left, center",
-		`{"mind": {"show_images": 1}}`:               "mind.show_images must be true or false",
-		`{"force": {"marker_scale": 9}}`:             "force.marker_scale must be between 0.5 and 2.5",
-		`{"force": {"marker_scale": true}}`:          "force.marker_scale must be a number",
-		`{"local": {"depth": 1.5}}`:                  "local.depth must be a whole number",
-		`{"local": 3}`:                               "graph display local must be an object",
-		`{"mind": {"image_size": "big"}}`:            "mind.image_size must be a number",
-		`{"general": {"transitions": "yes"}}`:        "general.transitions must be true or false",
-		`{"general": {"remember_positions": "yes"}}`: "general.remember_positions must be true or false",
-		`{"general": {"remember_positions": 1}}`:     "general.remember_positions must be true or false",
+		`{"mind": {"zoom": 1}}`:                       "unknown graph display setting: mind.zoom",
+		`{"tree": {}}`:                                "unknown graph display tab: tree",
+		`{"mind": {"align": "right"}}`:                "mind.align must be one of left, center",
+		`{"mind": {"show_images": 1}}`:                "mind.show_images must be true or false",
+		`{"force": {"marker_scale": 9}}`:              "force.marker_scale must be between 0.5 and 2.5",
+		`{"force": {"marker_scale": true}}`:           "force.marker_scale must be a number",
+		`{"local": {"depth": 1.5}}`:                   "local.depth must be a whole number",
+		`{"local": 3}`:                                "graph display local must be an object",
+		`{"mind": {"image_size": "big"}}`:             "mind.image_size must be a number",
+		`{"general": {"transitions": "yes"}}`:         "general.transitions must be true or false",
+		`{"general": {"remember_positions": "yes"}}`:  "general.remember_positions must be true or false",
+		`{"general": {"remember_positions": 1}}`:      "general.remember_positions must be true or false",
+		`{"force": {"node_size_metric": "pagerank"}}`: "force.node_size_metric must be one of degree, in_degree, out_degree, importance, uniform",
+		`{"force": {"node_size_scale": "exp"}}`:       "force.node_size_scale must be one of sqrt, linear, log, power",
+		`{"force": {"node_size_min": 2}}`:             "force.node_size_min must be between 3 and 16",
+		`{"force": {"node_size_max": 90}}`:            "force.node_size_max must be between 14 and 64",
+		`{"force": {"node_size_contrast": 3}}`:        "force.node_size_contrast must be between 0.5 and 2.5",
 	} {
 		if _, err := GraphDisplay(gdLoad(t, body), true); err == nil || err.Error() != msg {
 			t.Errorf("%s: got %v, want %q", body, err, msg)
 		}
+	}
+	// T-0926: force node size fields accept valid values and preserve schema order.
+	gotForce, err := GraphDisplay(gdLoad(t, `{"force": {"node_size_contrast": 1.35, "node_size_max": 56, "node_size_min": 4, "node_size_scale": "linear", "node_size_metric": "in_degree"}}`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantForce := `{"force": {"node_size_metric": "in_degree", "node_size_scale": "linear", "node_size_min": 4.0, "node_size_max": 56.0, "node_size_contrast": 1.35}}`
+	if s := string(pyjson.Dumps(gotForce)); s != wantForce {
+		t.Errorf("got %s\nwant %s", s, wantForce)
 	}
 	// general.remember_positions accepts booleans and preserves schema order.
 	gotGen, err := GraphDisplay(gdLoad(t, `{"general": {"remember_positions": false, "transitions": true}}`), true)

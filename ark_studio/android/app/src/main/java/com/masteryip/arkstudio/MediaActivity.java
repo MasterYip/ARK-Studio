@@ -226,7 +226,12 @@ public class MediaActivity extends BaseActivity {
             kind = (galleryKinds != null && galleryIndex < galleryKinds.size())
                     ? galleryKinds.get(galleryIndex) : kind;
         }
-        isVideoMode = !("image".equals(kind) || (kind == null && !isVideo(null, url)));
+        int mode = com.masteryip.arkstudio.model.PdfRouting.classifyMediaViewerMode(kind, url, caption);
+        if (mode == com.masteryip.arkstudio.model.PdfRouting.MODE_PDF && !hasGallery()) {
+            openPdfAndFinish(url == null ? "" : url, caption == null ? "" : caption);
+            return;
+        }
+        isVideoMode = mode == com.masteryip.arkstudio.model.PdfRouting.MODE_VIDEO;
         mediaUrl = url == null ? "" : url;
         mediaCaption = caption == null ? "" : caption;
         mediaKind = isVideoMode ? "video" : "image";
@@ -251,6 +256,17 @@ public class MediaActivity extends BaseActivity {
         buildGalleryDots();
         bindCurrentMedia();
         applyFullscreenState();
+    }
+
+    private void openPdfAndFinish(String url, String caption) {
+        String rel = FeedReadStateResolver.relativeServerPath(
+                session == null ? "" : session.serverUrl, url);
+        if (!rel.isEmpty()) {
+            startActivity(AttachmentActivity.intent(this, rel, caption, mediaProjectId, caption, "pdf"));
+        } else if (url != null && !url.trim().isEmpty()) {
+            MediaDownload.openWith(this, url, caption, "pdf", mediaProjectId);
+        }
+        finish();
     }
 
     private boolean hasGallery() {
@@ -284,7 +300,8 @@ public class MediaActivity extends BaseActivity {
                 ? galleryCaptions.get(galleryIndex) : "";
         String kind = (galleryKinds != null && galleryIndex < galleryKinds.size())
                 ? galleryKinds.get(galleryIndex) : null;
-        isVideoMode = !("image".equals(kind) || (kind == null && !isVideo(null, mediaUrl)));
+        isVideoMode = com.masteryip.arkstudio.model.PdfRouting.classifyMediaViewerMode(
+                kind, mediaUrl, mediaCaption) == com.masteryip.arkstudio.model.PdfRouting.MODE_VIDEO;
         mediaKind = isVideoMode ? "video" : "image";
         position = 0;
         endMs = 0;
@@ -366,7 +383,8 @@ public class MediaActivity extends BaseActivity {
                     ? galleryCaptions.get(idx) : "";
             String adjKind = (galleryKinds != null && idx < galleryKinds.size())
                     ? galleryKinds.get(idx) : null;
-            boolean adjIsVideo = !("image".equals(adjKind) || (adjKind == null && !isVideo(null, adjUrl)));
+            boolean adjIsVideo = com.masteryip.arkstudio.model.PdfRouting.classifyMediaViewerMode(
+                    adjKind, adjUrl, adjCap) == com.masteryip.arkstudio.model.PdfRouting.MODE_VIDEO;
             if (!adjIsVideo) {
                 if (ProjectMessageImages.vector(adjCap)) continue;
                 Images.loadForProject(this, api, session, mediaProjectId, adjUrl, 2560, new ImageView(this));
@@ -631,13 +649,8 @@ public class MediaActivity extends BaseActivity {
             mediaStage.removeView(spinner);
             if (decoded == null) return;
             if (decoded.kind == MediaFormat.Kind.PDF) {
-                String rel = FeedReadStateResolver.relativeServerPath(
-                        session == null ? "" : session.serverUrl, url);
-                if (!rel.isEmpty()) {
-                    startActivity(AttachmentActivity.intent(this, rel, caption, mediaProjectId));
-                    finish();
-                    return;
-                }
+                openPdfAndFinish(url, caption);
+                return;
             }
             if (decoded.kind == MediaFormat.Kind.SVG && decoded.svgBytes != null) {
                 mountSvgStage(decoded.svgBytes);

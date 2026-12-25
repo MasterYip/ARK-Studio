@@ -194,6 +194,9 @@ func (c *reqCtx) personalSettingsPost(path string, body *pyjson.Object) (bool, e
 	case "assistant":
 		out, err = c.app.Org.SavePersonalAssistant(c.ctx, c.actor(), body)
 	case "agents":
+		if err := c.checkPersonalAgentsSavePolicy(body); err != nil {
+			return true, err
+		}
 		out, err = c.app.Org.SavePersonalAgents(c.ctx, c.actor(), body, settings.PresetIDs())
 	case "environment":
 		out, err = c.app.Org.SavePersonalEnvironment(c.ctx, c.actor(), body)

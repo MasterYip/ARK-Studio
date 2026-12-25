@@ -6,8 +6,10 @@
 // to the default first sub-tab.
 
 const STORAGE_KEY = "ark.workspaceSubtabs.v1";
+const MAP_VIEW_KEY = "ark.mapView.v1";
 const VALID_EXECUTE = new Set(["board", "sessions", "gpu", "resources"]);
 const VALID_OUTPUT = new Set(["assets", "distribution"]);
+const VALID_MAP_VIEWS = new Set(["roadmap", "graph", "gantt"]);
 
 function defaultStorage() {
   try {
@@ -68,4 +70,34 @@ export function savedWorkspaceSubtab(workspace, { simpleMode = false } = {}, sto
   if (workspace === "execute" && !VALID_EXECUTE.has(saved)) return null;
   if (workspace === "output" && !VALID_OUTPUT.has(saved)) return null;
   return saved;
+}
+
+function loadMapViews(storage = defaultStorage()) {
+  if (!storage) return {};
+  try {
+    const parsed = JSON.parse(storage.getItem(MAP_VIEW_KEY) || "{}");
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Remembers the user's preferred Map view ("roadmap" | "graph" | "gantt") per project. */
+export function rememberMapView(projectId, view, storage = defaultStorage()) {
+  const clean = String(view || "").trim();
+  if (!VALID_MAP_VIEWS.has(clean) || !storage) return;
+  const key = String(projectId || "__default__");
+  const map = loadMapViews(storage);
+  if (map[key] === clean) return;
+  map[key] = clean;
+  try {
+    storage.setItem(MAP_VIEW_KEY, JSON.stringify(map));
+  } catch { /* storage unavailable */ }
+}
+
+/** Recalls the persisted Map view for `projectId`, defaulting to "roadmap". */
+export function recallMapView(projectId, storage = defaultStorage()) {
+  const key = String(projectId || "__default__");
+  const saved = loadMapViews(storage)[key];
+  return VALID_MAP_VIEWS.has(saved) ? saved : "roadmap";
 }

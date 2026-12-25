@@ -257,7 +257,7 @@ final class NeedsList {
 
         // Row 1: Category filter tabs (icon + count on narrow screens, full labels when width fits).
         List<VisibleKind> visibleKinds = new ArrayList<>();
-        visibleKinds.add(new VisibleKind("", a.getString(R.string.home_filter_all),
+        visibleKinds.add(new VisibleKind("", a.getString(R.string.graph_all),
                 R.drawable.ic_web_inbox, total, totalUnseen, kind.isEmpty()));
         for (int i = 0; i < KINDS.length; i++) {
             int count = counts.getOrDefault(KINDS[i], 0);
@@ -440,7 +440,7 @@ final class NeedsList {
                 a.getString(f.labelRes),
                 labels,
                 shown,
-                a.getString(R.string.home_filter_all),
+                a.getString(R.string.graph_all),
                 () -> {
                     prefs.edit().remove(key).apply();
                     paint();

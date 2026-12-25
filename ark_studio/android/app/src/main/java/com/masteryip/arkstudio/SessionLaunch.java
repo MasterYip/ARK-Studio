@@ -96,6 +96,7 @@ final class SessionLaunch implements View.OnClickListener {
     private TextView remoteTypeLabel;
     private TextView remoteOnlinePill;
     private LinearLayout remoteWorkerCard;
+    private SessionDeviceAffinityCard deviceAffinityCard;
     private TextView workerValueView;
     private TextView workerRefreshBtn;
     private TextView workerStatusHint;
@@ -196,11 +197,12 @@ final class SessionLaunch implements View.OnClickListener {
                  Scanner reader = new Scanner(in, "UTF-8").useDelimiter("\\A")) {
                 catalog.put("builtins", new JSONObject(reader.next()));
             }
-            catalog.put("trees", optional("/api/worktrees"))
-                    .put("library", optional("/api/prompts"))
+            JSONObject devResp = optionalFresh("/api/devices");
+            JSONObject workResp = optionalFresh("/api/workers");
+            catalog.put("trees", optional("/api/worktrees")).put("library", optional("/api/prompts"))
                     .put("units", optional("/api/units?limit=400&facets=0"))
                     .put("facts", optional("/api/agent-sessions/start?task=" + ArkClient.enc(suggestedTask)))
-                    .put("workers_resp", optionalFresh("/api/workers"));
+                    .put("workers_resp", workResp).put("devices_resp", devResp.has("devices") ? devResp : workResp);
             if (!parentId.isEmpty()) {
                 catalog.put("parent", optional("/api/agent-sessions/" + ArkClient.enc(parentId))
                         .optJSONObject("session"));
@@ -430,10 +432,13 @@ final class SessionLaunch implements View.OnClickListener {
         body.setFocusableInTouchMode(true);
         body.setPadding(Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 16));
 
-        // Card 0: Session Target Switcher (Server vs Remote PC) + Remote Computer Card
+        // Card 0: Session Target Switcher (Server vs Remote PC) + Remote Computer / External Devices Card
         body.addView(buildSessionTypeSwitcher(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
         remoteWorkerCard = buildRemoteWorkerCard();
         body.addView(remoteWorkerCard, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
+        deviceAffinityCard = new SessionDeviceAffinityCard(a, remembered.getString("preferred_devices", ""), this::refreshDevices);
+        deviceAffinityCard.setDevices(SessionLaunchUiFormat.parseDevices(catalog.optJSONObject("devices_resp")));
+        body.addView(deviceAffinityCard.view(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
 
         // Card 1: Agent & Access
         body.addView(buildAgentAndAccessCard(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
@@ -586,7 +591,7 @@ final class SessionLaunch implements View.OnClickListener {
         pickerArea.setTag("worker"); Ui.clickable(pickerArea, this);
         topRow.addView(pickerArea, Ui.lp(0, Ui.WRAP, 1f));
 
-        workerRefreshBtn = Ui.oneLine(Ui.label(a, s(R.string.sl_worker_refresh), 12f, accent, true));
+        workerRefreshBtn = Ui.oneLine(Ui.label(a, s(R.string.refresh), 12f, accent, true));
         workerRefreshBtn.setBackground(Ui.rounded(
                 ColorUtils.setAlphaComponent(accent, dark ? 36 : 20),
                 ColorUtils.setAlphaComponent(accent, dark ? 92 : 52), a, 999));
@@ -699,6 +704,7 @@ final class SessionLaunch implements View.OnClickListener {
         }
 
         remoteWorkerCard.setVisibility(isRemote ? View.VISIBLE : View.GONE);
+        if (deviceAffinityCard != null) deviceAffinityCard.setVisible(!isRemote);
         if (treeSection != null) treeSection.setVisibility(isRemote ? View.GONE : View.VISIBLE);
         if (cwdSection != null) {
             boolean showCwd = !isRemote && tree != null && tree.id().isEmpty();
@@ -767,20 +773,21 @@ final class SessionLaunch implements View.OnClickListener {
         workerRefreshBtn.setAlpha(0.55f);
         String keepId = selectedWorker != null ? selectedWorker.id : remembered.getString("worker_id", "");
         Async.run(a, () -> optionalFresh("/api/workers"), res -> {
-            refreshingWorkers = false;
-            workerRefreshBtn.setEnabled(true);
-            workerRefreshBtn.setAlpha(1f);
+            refreshingWorkers = false; workerRefreshBtn.setEnabled(true); workerRefreshBtn.setAlpha(1f);
             if (dialog == null || !dialog.isShowing()) return;
             workers = SessionLaunchUiFormat.parseWorkers(res);
             selectedWorker = SessionLaunchUiFormat.pickOnlineWorker(workers, keepId);
-            syncWorkerUi();
-            syncSessionTypeUi();
-        }, err -> {
-            refreshingWorkers = false;
-            workerRefreshBtn.setEnabled(true);
-            workerRefreshBtn.setAlpha(1f);
-            a.toastError(err);
-        });
+            syncWorkerUi(); syncSessionTypeUi();
+        }, err -> { refreshingWorkers = false; workerRefreshBtn.setEnabled(true); workerRefreshBtn.setAlpha(1f); a.toastError(err); });
+    }
+
+    private void refreshDevices() {
+        if (deviceAffinityCard == null) return;
+        deviceAffinityCard.setRefreshing(true);
+        Async.run(a, () -> { JSONObject r = optionalFresh("/api/devices"); return r.has("devices") ? r : optionalFresh("/api/workers"); }, res -> {
+            deviceAffinityCard.setRefreshing(false);
+            if (dialog != null && dialog.isShowing()) deviceAffinityCard.setDevices(SessionLaunchUiFormat.parseDevices(res));
+        }, err -> { deviceAffinityCard.setRefreshing(false); a.toastError(err); });
     }
 
     private void mintWorkerToken(TextView btn) {
@@ -822,7 +829,7 @@ final class SessionLaunch implements View.OnClickListener {
 
         // Account, Model (+ custom), Effort
         account = new PickerRow(card, R.string.sl_account, true);
-        model = new PickerRow(card, R.string.sw_model_name, true);
+        model = new PickerRow(card, R.string.prefs_model, true);
         customModel = styledInput(s(R.string.sl_custom), false);
         customModel.setVisibility(View.GONE);
         card.addView(customModel, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
@@ -954,7 +961,7 @@ final class SessionLaunch implements View.OnClickListener {
 
         taskClearBtn = Ui.label(a, "✕", 13f, ZhihuReviewCardView.zhihuMuted(a), true);
         taskClearBtn.setGravity(Gravity.CENTER);
-        taskClearBtn.setContentDescription(s(R.string.sl_clear));
+        taskClearBtn.setContentDescription(s(R.string.simple_search_history_clear));
         taskClearBtn.setVisibility(View.GONE);
         Ui.clickable(taskClearBtn, v -> {
             task.setText("");
@@ -1189,7 +1196,7 @@ final class SessionLaunch implements View.OnClickListener {
 
     private void models(String wanted) {
         List<LaunchCatalog.Option> list = LaunchCatalog.models(selectedProvider.data, account.selected.data);
-        list.add(0, opt("", s(R.string.sw_default)));
+        list.add(0, opt("", s(R.string.ui_mode_default)));
         list.add(opt("__custom", s(R.string.sl_custom)));
         boolean known = false;
         for (LaunchCatalog.Option row : list) {
@@ -1212,7 +1219,7 @@ final class SessionLaunch implements View.OnClickListener {
             available = selectedProvider.data.optJSONArray("efforts");
         }
         if (available != null && available.length() > 0) {
-            choices.add(opt("", s(R.string.sw_default)));
+            choices.add(opt("", s(R.string.ui_mode_default)));
             for (String e : LaunchCatalog.strings(available)) {
                 choices.add(opt(e, e));
             }
@@ -1238,7 +1245,7 @@ final class SessionLaunch implements View.OnClickListener {
                 options.add(row);
             }
         }
-        if (!options.isEmpty()) options.add(0, opt("", s(R.string.sw_default)));
+        if (!options.isEmpty()) options.add(0, opt("", s(R.string.ui_mode_default)));
         agent.reset(options, selectedProvider.id.equals(remembered.getString("platform", ""))
                 ? remembered.getString("agent", "") : "");
         refreshAdvancedSummary();
@@ -1282,54 +1289,33 @@ final class SessionLaunch implements View.OnClickListener {
         String worktreeVal = isRemote ? "" : tree.id();
         String cwdVal = (isRemote || !worktreeVal.isEmpty()) ? "" : cwd.getText().toString().trim();
 
+        List<String> prefDevs = (!isRemote && deviceAffinityCard != null) ? deviceAffinityCard.selectedIds() : Collections.emptyList();
         JSONObject body;
         try {
-            body = new JSONObject()
-                    .put("platform", selectedProvider.id)
-                    .put("task", uid)
-                    .put("parent_id", parentId)
-                    .put("title", sessionTitle)
-                    .put("model", modelName)
-                    .put("effort", effort.id())
-                    .put("access_mode", selectedAccess.id)
-                    .put("worktree", worktreeVal)
-                    .put("cwd", cwdVal)
-                    .put("agent", agent.id())
-                    .put("model_account", account.id())
-                    .put("prompt", message)
-                    .put("session_type", sessionType)
-                    .put("worker_id", workerId)
-                    .put("start", startBody(begin, uid))
-                    .put("client_request_id", requestId);
-        } catch (JSONException invalid) {
-            a.toast(invalid.getMessage());
-            return;
-        }
+            body = new JSONObject().put("platform", selectedProvider.id).put("task", uid).put("parent_id", parentId)
+                    .put("title", sessionTitle).put("model", modelName).put("effort", effort.id())
+                    .put("access_mode", selectedAccess.id).put("worktree", worktreeVal).put("cwd", cwdVal)
+                    .put("agent", agent.id()).put("model_account", account.id()).put("prompt", message)
+                    .put("session_type", sessionType).put("worker_id", workerId)
+                    .put("preferred_devices", new JSONArray(prefDevs))
+                    .put("start", startBody(begin, uid)).put("client_request_id", requestId);
+        } catch (JSONException invalid) { a.toast(invalid.getMessage()); return; }
 
-        launchButton.setEnabled(false);
-        launchButton.setText(R.string.sl_launching);
+        launchButton.setEnabled(false); launchButton.setText(R.string.sl_launching);
         Async.run(a, () -> {
-            if (!uid.isEmpty() && !taskTitles.containsKey(uid)) {
-                a.api.getFresh("/api/units/" + ArkClient.enc(uid));
-            }
+            if (!uid.isEmpty() && !taskTitles.containsKey(uid)) a.api.getFresh("/api/units/" + ArkClient.enc(uid));
             return a.api.post("/api/agent-sessions", body);
         }, result -> {
             SharedPreferences.Editor pref = remembered.edit();
-            for (String key : new String[]{"platform", "model", "effort", "worktree", "agent"}) {
-                pref.putString(key, body.optString(key));
-            }
-            pref.putString("account", body.optString("model_account"))
-                    .putString("access", body.optString("access_mode"))
+            for (String key : new String[]{"platform", "model", "effort", "worktree", "agent"}) pref.putString(key, body.optString(key));
+            pref.putString("account", body.optString("model_account")).putString("access", body.optString("access_mode"))
                     .putString("start", begin != null ? begin.id : "free");
             if (!workerId.isEmpty()) pref.putString("worker_id", workerId);
+            if (!isRemote && deviceAffinityCard != null) pref.putString("preferred_devices", deviceAffinityCard.selectedCsv());
             pref.apply();
             if (dialog != null) dialog.dismiss();
             dialogs.open(result.optJSONObject("session"));
-        }, error -> {
-            launchButton.setEnabled(true);
-            launchButton.setText(R.string.sl_launch);
-            a.toastError(error);
-        });
+        }, error -> { launchButton.setEnabled(true); launchButton.setText(R.string.sl_launch); a.toastError(error); });
     }
 
     // --------------------------------------------------- UI Helpers

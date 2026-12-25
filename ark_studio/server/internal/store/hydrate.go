@@ -320,6 +320,21 @@ func (s *Store) hydrateWith(ctx context.Context, q sqlitedb.Querier, rows []sqli
 	if err != nil {
 		return nil, err
 	}
+	uidByID := make(map[int64]string, len(rows))
+	rowIDs := make([]any, len(rows))
+	for i, r := range rows {
+		id := r.Int("id")
+		uidByID[id] = r.Str("uid")
+		rowIDs[i] = id
+	}
+	checkouts, err := activeCheckoutsFor(ctx, q, rowIDs, uidByID)
+	if err != nil {
+		return nil, err
+	}
+	extLinks, err := externalLinksFor(ctx, q, rowIDs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]*pyjson.Object, len(rows))
 	for i, r := range rows {
 		id := r.Int("id")
@@ -337,6 +352,12 @@ func (s *Store) hydrateWith(ctx context.Context, q sqlitedb.Querier, rows []sqli
 		}
 		if ts := outcomeTimes[id]; ts != "" {
 			out[i].Set("outcome_at", ts)
+		}
+		if lease := checkouts[id]; lease != nil {
+			out[i].Set("checkout", lease.Object())
+		}
+		if links := extLinks[id]; len(links) > 0 {
+			out[i].Set("external_links", links)
 		}
 	}
 	return out, nil

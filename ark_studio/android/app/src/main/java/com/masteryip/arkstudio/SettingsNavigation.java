@@ -27,7 +27,7 @@ import java.util.Locale;
 final class SettingsNavigation {
     static final int[] SCOPES = {
         R.string.prefs_personal,
-        R.string.prefs_project,
+        R.string.sp_project,
         R.string.web_settings_scope_admin_label,
         R.string.prefs_device
     };

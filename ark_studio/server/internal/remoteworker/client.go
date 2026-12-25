@@ -29,8 +29,9 @@ type ClientConfig struct {
 	Dir               string // local workspace directory to expose (required for workspace/hybrid)
 	WorkerID          string // optional stable worker ID (auto-derived if empty)
 	Name              string // display name (defaults to hostname)
-	Mode              string // "workspace" (default) | "compute" | "hybrid"
+	Mode              string // "device" | "workspace" (default) | "compute" | "hybrid"
 	Scope             string // "personal" (default) | "project" | "org"
+	ProjectID         string // optional project ID when Scope == "project"
 	WorkRoots         []string
 	GPUAllow          []int
 	Labels            []string
@@ -71,10 +72,10 @@ func normalizeMode(raw string) (string, error) {
 		return ModeWorkspace, nil
 	}
 	switch m {
-	case ModeWorkspace, ModeCompute, ModeHybrid:
+	case ModeDevice, ModeWorkspace, ModeCompute, ModeHybrid:
 		return m, nil
 	default:
-		return "", fmt.Errorf("unsupported worker mode %q (want workspace, compute, or hybrid)", raw)
+		return "", fmt.Errorf("unsupported worker mode %q (want device, workspace, compute, or hybrid)", raw)
 	}
 }
 
@@ -109,7 +110,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 
 	var absDir string
 	var mirror *MirrorEngine
-	if cfg.Mode != ModeCompute {
+	if cfg.Mode != ModeCompute && cfg.Mode != ModeDevice {
 		if strings.TrimSpace(cfg.Dir) == "" {
 			return nil, errors.New("workspace dir is required")
 		}
@@ -143,8 +144,8 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	}
 	if cfg.WorkerID == "" {
 		suffix := filepath.Base(absDir)
-		if cfg.Mode == ModeCompute && suffix == "" {
-			suffix = "compute"
+		if (cfg.Mode == ModeCompute || cfg.Mode == ModeDevice) && (suffix == "" || suffix == ".") {
+			suffix = cfg.Mode
 		}
 		cfg.WorkerID = sanitizeID(cfg.Name+"-"+suffix, randomID("wk_"))
 	} else {
@@ -161,13 +162,15 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	}
 
 	var sup *ComputeSupervisor
-	if cfg.Mode == ModeCompute || cfg.Mode == ModeHybrid {
+	if cfg.Mode == ModeDevice || cfg.Mode == ModeCompute || cfg.Mode == ModeHybrid {
 		roots := append([]string(nil), cfg.WorkRoots...)
 		if len(roots) == 0 && absDir != "" {
 			roots = []string{absDir}
 		}
 		if len(roots) == 0 {
-			if cwd, cerr := os.Getwd(); cerr == nil && cwd != "" {
+			if home, herr := os.UserHomeDir(); herr == nil && home != "" {
+				roots = []string{home}
+			} else if cwd, cerr := os.Getwd(); cerr == nil && cwd != "" {
 				roots = []string{cwd}
 			}
 		}
@@ -270,6 +273,8 @@ func (c *Client) RunOnce(ctx context.Context) error {
 	defer conn.Close(wsock.CloseNormal, "") //nolint:errcheck
 
 	// 1. Send hello.
+	hostname, _ := os.Hostname()
+	homeDir, _ := os.UserHomeDir()
 	hello := HelloPayload{
 		WorkerID:  c.cfg.WorkerID,
 		Name:      c.cfg.Name,
@@ -280,6 +285,9 @@ func (c *Client) RunOnce(ctx context.Context) error {
 		Version:   c.cfg.Version,
 		Mode:      c.cfg.Mode,
 		Scope:     c.cfg.Scope,
+		ProjectID: c.cfg.ProjectID,
+		Hostname:  hostname,
+		HomeDir:   homeDir,
 	}
 	if c.cfg.Dir != "" {
 		hello.RootName = filepath.Base(c.cfg.Dir)
@@ -310,8 +318,8 @@ func (c *Client) RunOnce(ctx context.Context) error {
 	}
 	var welcome WelcomePayload
 	_ = json.Unmarshal(env.Payload, &welcome)
-	if c.cfg.Mode == ModeCompute {
-		c.cfg.Logf("connected as %s (mode=compute, scope=%s, exec=%v)", welcome.WorkerID, c.cfg.Scope, c.cfg.AllowExec)
+	if c.cfg.Mode == ModeCompute || c.cfg.Mode == ModeDevice {
+		c.cfg.Logf("connected as %s (mode=%s, scope=%s, exec=%v)", welcome.WorkerID, c.cfg.Mode, c.cfg.Scope, c.cfg.AllowExec)
 	} else {
 		c.cfg.Logf("connected as %s -> server mirror %s (mode=%s, exec=%v, ro=%v)", welcome.WorkerID, welcome.MirrorDir, c.cfg.Mode, c.cfg.AllowExec, c.cfg.ReadOnly)
 	}
@@ -642,6 +650,8 @@ func (c *Client) handleServerMessage(ctx context.Context, in Envelope, enqueue f
 			resp := c.supervisor.EnsureEnv(ctx, p)
 			enqueue(MsgEnvResult, reqID, resp)
 		}(in.ID, req)
+	default:
+		c.handleDeviceMessage(ctx, in, enqueue)
 	}
 }
 
@@ -655,7 +665,7 @@ func (c *Client) runAsyncJob(parent context.Context, req ExecStartPayload, enque
 		})
 		return
 	}
-	workDir, err := SafeSubdir(c.cfg.Dir, req.CwdRel)
+	workDir, err := c.resolveDeviceWorkDir(req.CwdRel)
 	if err != nil {
 		enqueue(MsgExecExit, req.JobID, ExecExitPayload{
 			JobID:    req.JobID,

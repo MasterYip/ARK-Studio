@@ -111,11 +111,13 @@ test('filters rail keeps its scroll offset; Min. links filters graph and list', 
         localStorage.setItem('ark.prefsV2', '1');
         localStorage.setItem('ark.lang', lang);
         localStorage.setItem('ark.welcome.v1:local', '1');
+        localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+        localStorage.setItem('ark.uiMode.v1:local', 'full');
       }, lang);
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
-      await page.goto(`${base}/?lang=${lang}#/map`);
+      await page.goto(`${base}/?lang=${lang}&view=graph#/map`);
       await page.locator('.guidance-invite .btn.ghost').click({ timeout: 4000 }).catch(() => {});
       // The project's starter note (no links) is drawn too.
       await until(async () => (await mapUids(page))?.length >= all.length, 30000)
@@ -167,7 +169,8 @@ test('filters rail keeps its scroll offset; Min. links filters graph and list', 
       await until(async () => (await page.locator('.rail .tag-filter.on').count()) === 0);
       await page.waitForTimeout(700);
       const afterRemove = await scrollTop(page);
-      assert.ok(Math.abs(afterRemove - chipTop) <= 4, `removing the active chip keeps scroll: ${chipTop} -> ${afterRemove}`);
+      const afterMax = (await scroller(page)).max;
+      assert.ok(Math.abs(afterRemove - Math.min(chipTop, afterMax)) <= 4, `removing the active chip keeps scroll: ${chipTop} -> ${afterRemove} (max ${afterMax})`);
 
       // --- 2. Min. links.
       await setScroll(page, 0);

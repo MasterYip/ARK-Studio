@@ -96,7 +96,7 @@ final class CommandPalette {
                 () -> WorkspaceForms.create(owner,"",Links.reloadRun(owner)));
         route(R.string.nav_runs,WebRoutes.RUNS);
         route(R.string.status_inbox,"#/inbox");
-        command(R.string.menu_theme_short,() -> WorkspaceMenu.toggleTheme(owner));
+        command(R.string.prefs_theme,() -> WorkspaceMenu.toggleTheme(owner));
         command(R.string.menu_language,() -> WorkspaceMenu.toggleLanguage(owner));
         if (!owner.session.isReadOnly()) command(R.string.wi_import, () -> WorkspaceImport.show(owner));
         route(R.string.menu_export,"#/export");

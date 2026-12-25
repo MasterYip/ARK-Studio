@@ -49,7 +49,12 @@ import java.util.concurrent.Future;
  * rows, and the live agent conversation list with inline unread badges.
  */
 final class SimpleMessagesPage extends ShellActivity.Page {
-    private final Runnable reloadRun = new Runnable() { @Override public void run() { load(true); } };
+    private final Runnable reloadRun = new Runnable() {
+        @Override public void run() {
+            SimpleFeedCache.invalidate();
+            load(true);
+        }
+    };
 
     private static final class Payload {
         final JSONObject runs;
@@ -599,10 +604,10 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                 .append(queues.waitingCount()).append(',')
                 .append(queues.errors.size()).append('|');
         for (SimpleFeedModel.MessageItem it : queues.waiting) {
-            sb.append('W').append(it.key).append(':').append(it.updatedAt).append(';');
+            sb.append('W').append(it.key).append(':').append(it.updatedAt).append(':').append(it.title).append(';');
         }
         for (SimpleFeedModel.MessageItem it : queues.errors) {
-            sb.append('E').append(it.key).append(':').append(it.updatedAt).append(';');
+            sb.append('E').append(it.key).append(':').append(it.updatedAt).append(':').append(it.title).append(';');
         }
         sb.append('|').append(visibleSessions.size()).append('|');
         BadgeStore store = BadgeStore.get();
@@ -907,7 +912,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                             sub,
                             ZhihuReviewCardView.zhihuMuted(a),
                             Fmt.ago(a, item.updatedAt),
-                            a.getString(R.string.simple_msg_badge_waiting),
+                            a.getString(R.string.simple_msg_waiting),
                             pillFg,
                             pillBg,
                             () -> openHighlightedItem(item));
@@ -1244,7 +1249,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                     JSONObject projObj = new JSONObject()
                             .put("id", sessProjId)
                             .put("name", sessProjName.isEmpty() ? sessProjId : sessProjName);
-                    SessionMenu.showCrossProject(a, projObj, s, openRun);
+                    SessionMenu.showCrossProject(a, projObj, s, openRun, reloadRun);
                 } catch (org.json.JSONException ignored) {
                     openRun.run();
                 }
@@ -1273,14 +1278,14 @@ final class SimpleMessagesPage extends ShellActivity.Page {
             return pill;
         }
         if ("waiting".equals(unseen) || "waiting".equals(boardState)) {
-            TextView pill = Ui.oneLine(Ui.label(a, a.getString(R.string.simple_msg_badge_waiting),
+            TextView pill = Ui.oneLine(Ui.label(a, a.getString(R.string.simple_msg_waiting),
                     10f, Ui.semOnWarn(a), true));
             pill.setBackground(Ui.rounded(Ui.semWarnSolid(a), 0, a, 999));
             pill.setPadding(Ui.dp(a, 6.5f), Ui.dp(a, 2), Ui.dp(a, 6.5f), Ui.dp(a, 2));
             return pill;
         }
         if (!unseen.isEmpty() || doneUnread) {
-            TextView pill = Ui.oneLine(Ui.label(a, a.getString(R.string.simple_msg_badge_unread),
+            TextView pill = Ui.oneLine(Ui.label(a, a.getString(R.string.simple_unread_badge),
                     10f, Ui.semOnUnread(a), true));
             pill.setBackground(Ui.rounded(Ui.semUnreadSolid(a), 0, a, 999));
             pill.setPadding(Ui.dp(a, 6.5f), Ui.dp(a, 2), Ui.dp(a, 6.5f), Ui.dp(a, 2));

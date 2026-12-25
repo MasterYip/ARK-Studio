@@ -8,9 +8,10 @@ import { clear, h } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import {
-  isRoadmapProposalItem, pendingRoadmapRuns, roadmapAcceptBody, roadmapMapHash, roadmapPreviewPending,
-  roadmapProposalDocument, roadmapProposalMeta, roadmapProposalRunId,
-  roadmapProposalState, roadmapProposalSummary, parseMapQuery, selectRoadmapProposal,
+  isRoadmapProposalItem, pendingRoadmapRuns, roadmapAcceptBody, roadmapHighlightForView, roadmapMapHash,
+  roadmapPreviewPending, roadmapProposalCopyKeys, roadmapProposalDocument, roadmapProposalMeta,
+  roadmapProposalRunId, roadmapProposalSourceKind, roadmapProposalState, roadmapProposalSummary,
+  parseMapQuery, selectRoadmapProposal,
 } from "./schedules-model.js";
 
 export { isRoadmapProposalItem };
@@ -63,7 +64,7 @@ export function roadmapProposalCardActions({ mkBtn, open, label = "" }) {
 }
 
 /** The review panel + roadmap preview controller mounted by Map > Roadmap. */
-export function createRoadmapProposalReview(ctx, roadmapPanel) {
+export function createRoadmapProposalReview(ctx, roadmapPanel, { onRunRoadmapSchedule = null, getRunScheduleState = null } = {}) {
   const host = h("div", { class: "roadmap-proposal-host", "data-roadmap-proposal-host": "1" });
   let previews = [];
   let selectedRun = "";
@@ -76,8 +77,49 @@ export function createRoadmapProposalReview(ctx, roadmapPanel) {
   let loadSeq = 0;
   let refreshTimer = 0;
   let disposed = false;
+  let lastRenderSig = "";
+  let hasRendered = false;
 
   const current = () => previews.find((p) => p.run === selectedRun) || previews[0] || null;
+  const resolveRunAction = (p, st, sourceKind) => {
+    if (!p || !st?.stale || sourceKind !== "schedule" || typeof onRunRoadmapSchedule !== "function") return null;
+    if (typeof getRunScheduleState === "function") {
+      const state = getRunScheduleState(p);
+      if (!state || !state.visible) return null;
+      return { running: Boolean(state.running), disabled: Boolean(state.disabled), title: String(state.title || "") };
+    }
+    return { running: false, disabled: false, title: "" };
+  };
+  const renderSignature = () => {
+    const active = current();
+    const activeSource = active ? roadmapProposalSourceKind(active) : "";
+    const activeState = active ? roadmapProposalState(active) : null;
+    const runAction = resolveRunAction(active, activeState, activeSource);
+    return JSON.stringify({
+      selectedRun,
+      view,
+      busy,
+      error,
+      ...(typeof onRunRoadmapSchedule === "function" ? { runAction } : {}),
+      previews: previews.map((pv) => ({
+        run: pv.run || "",
+        task: pv.task || "",
+        task_name: pv.task_name || "",
+        scope: pv.scope || "",
+        base_revision: pv.base_revision ?? null,
+        current_revision: pv.current_revision ?? null,
+        stale: Boolean(pv.stale),
+        applied_at: pv.applied_at || "",
+        applied_revision: pv.applied_revision || 0,
+        review_unit: pv.review_unit || "",
+        review_status: pv.review_status || "",
+        state: roadmapProposalState(pv),
+        summary: roadmapProposalSummary(pv),
+        current: roadmapProposalDocument(pv, "current"),
+        proposed: roadmapProposalDocument(pv, "proposed"),
+      })),
+    });
+  };
 
   function applyDocument() {
     const p = current();
@@ -85,10 +127,15 @@ export function createRoadmapProposalReview(ctx, roadmapPanel) {
       roadmapPanel.setDocument?.(null);
       return;
     }
-    roadmapPanel.setDocument?.(roadmapProposalDocument(p, view));
+    const highlight = roadmapHighlightForView(p, view);
+    roadmapPanel.setDocument?.(roadmapProposalDocument(p, view), { highlight });
   }
 
   function render() {
+    const sig = renderSignature();
+    if (hasRendered && sig === lastRenderSig) return;
+    lastRenderSig = sig;
+    hasRendered = true;
     clear(host);
     const p = current();
     if (!p) {
@@ -97,6 +144,8 @@ export function createRoadmapProposalReview(ctx, roadmapPanel) {
       return;
     }
     host.hidden = false;
+    const sourceKind = roadmapProposalSourceKind(p);
+    const copy = roadmapProposalCopyKeys(p);
     const st = roadmapProposalState(p);
     const sum = roadmapProposalSummary(p);
     const scopeLabel = p.scope
@@ -123,14 +172,23 @@ export function createRoadmapProposalReview(ctx, roadmapPanel) {
       warning = h("div", { class: "roadmap-proposal-warning is-retired", "data-roadmap-proposal-state": "retired", role: "status" },
         icon("info", "sm"), h("div", null,
           h("strong", null, t("schedule.roadmap_retired_title")),
-          h("p", null, t("schedule.roadmap_retired"))));
+          h("p", null, t(copy.retired))));
     } else if (st.stale) {
       warning = h("div", { class: "roadmap-proposal-warning is-stale", "data-roadmap-proposal-state": "stale", role: "alert" },
         icon("alert", "sm"), h("div", null,
           h("strong", null, t("schedule.roadmap_stale_title")),
-          h("p", null, t("schedule.roadmap_stale_warning", { base: p.base_revision, current: p.current_revision })),
-          h("p", { class: "muted" }, t("schedule.roadmap_rerun_hint"))));
+          h("p", null, t(copy.staleWarning, { base: p.base_revision, current: p.current_revision })),
+          h("p", { class: "muted" }, t(copy.rerunHint))));
     }
+    const activeHighlight = roadmapPreviewPending(p) ? roadmapHighlightForView(p, view) : null;
+    const highlightChip = activeHighlight
+      ? h("span", {
+        class: `roadmap-proposal-highlight-chip ${view === "proposed" ? "is-diff-added" : "is-diff-removed"}`,
+        "data-roadmap-proposal-highlight": view === "proposed" ? "added" : "removed",
+      },
+      h("i", { class: "rm-diff-dot", "aria-hidden": "true" }),
+      t(view === "proposed" ? "schedule.roadmap_highlight_added" : "schedule.roadmap_highlight_removed"))
+      : null;
     const summary = h("div", { class: "roadmap-proposal-summary", "data-roadmap-proposal-summary": "1" },
       h("span", { "data-roadmap-proposal-counts": "1" }, t("schedule.roadmap_summary", {
         currentLanes: sum.currentLanes, currentPoints: sum.currentPoints,
@@ -140,11 +198,16 @@ export function createRoadmapProposalReview(ctx, roadmapPanel) {
         addedLanes: sum.addedLanes, addedPoints: sum.addedPoints,
         removedLanes: sum.removedLanes, removedPoints: sum.removedPoints,
       })) : null,
+      highlightChip,
+      sum.changed && (sum.addedBranches || sum.addedMerges) ? h("span", { class: "muted", "data-roadmap-proposal-branches": "1" }, t("schedule.roadmap_diff_branches_merges", {
+        addedBranches: sum.addedBranches, addedMerges: sum.addedMerges,
+      })) : null,
       sum.goalChanged ? h("span", { class: "muted", "data-roadmap-proposal-goal": "1" }, t("schedule.roadmap_goal_changed")) : null);
-    const canAccept = !st.applied && !st.retired;
+    const canAccept = !st.applied && !st.retired && !st.stale;
     const acceptBtn = h("button", {
       class: "btn sm primary", type: "button", "data-accept-roadmap": p.run,
       disabled: busy || !canAccept ? true : undefined,
+      title: st.stale ? t("schedule.roadmap_accept_stale_hint", { base: p.base_revision, current: p.current_revision }) : undefined,
       onclick: () => accept(p),
     }, icon("check", "sm"), t(busy ? "schedule.roadmap_accepting" : "schedule.roadmap_accept"));
     const reviewBtn = p.review_unit ? h("button", {
@@ -152,7 +215,20 @@ export function createRoadmapProposalReview(ctx, roadmapPanel) {
       title: t("schedule.roadmap_review_unit_hint"),
       onclick: () => ctx?.openUnit?.(p.review_unit),
     }, icon("message", "sm"), t("schedule.roadmap_review_unit")) : null;
-    const schedulesBtn = typeof ctx?.openSettingsAt === "function" ? h("button", {
+    const runAction = resolveRunAction(p, st, sourceKind);
+    let rerunBtn = null;
+    if (runAction) {
+      rerunBtn = h("button", {
+        class: `btn sm primary roadmap-run-btn${runAction.running ? " is-running" : ""}`,
+        type: "button",
+        "data-roadmap-rerun-schedule": p.run,
+        disabled: runAction.disabled ? true : undefined,
+        title: runAction.title || undefined,
+        "aria-busy": runAction.running ? "true" : "false",
+        onclick: (event) => onRunRoadmapSchedule(p, event?.currentTarget || rerunBtn),
+      }, icon("refresh", "sm"), t(runAction.running ? "schedule.roadmap_updating_btn" : "schedule.roadmap_rerun_now"));
+    }
+    const schedulesBtn = sourceKind === "schedule" && typeof ctx?.openSettingsAt === "function" ? h("button", {
       class: "btn sm ghost", type: "button", "data-roadmap-open-schedules": "1",
       onclick: () => ctx.openSettingsAt("schedules"),
     }, icon("clock", "sm"), t("schedule.roadmap_open_schedules")) : null;
@@ -170,18 +246,19 @@ export function createRoadmapProposalReview(ctx, roadmapPanel) {
       }, `${item.scope ? t("schedule.roadmap_scope_scoped", { scope: item.scope }) : t("schedule.roadmap_scope_project")} · ${item.task_name || item.run}`))) : null;
     host.append(h("section", {
       class: `roadmap-proposal${st.stale ? " is-stale" : ""}`, "data-roadmap-proposal-panel": p.run,
+      "data-roadmap-source-kind": sourceKind,
       "aria-label": t("schedule.roadmap_review_title"),
     },
     h("div", { class: "roadmap-proposal-head" },
       h("div", null,
         h("h2", { class: "roadmap-proposal-title" }, t("schedule.roadmap_review_title")),
         h("p", { class: "roadmap-proposal-meta" }, meta),
-        h("p", { class: "roadmap-proposal-meta" }, t("schedule.roadmap_review_subtitle"))),
+        h("p", { class: "roadmap-proposal-meta" }, t(copy.subtitle))),
       toggle),
     warning,
     summary,
     error ? h("div", { class: "roadmap-proposal-error", role: "alert" }, t("schedule.roadmap_load_failed"), " ", error) : null,
-    h("div", { class: "roadmap-proposal-actions" }, acceptBtn, reviewBtn, schedulesBtn,
+    h("div", { class: "roadmap-proposal-actions" }, acceptBtn, rerunBtn, reviewBtn, schedulesBtn,
       h("span", { class: "spacer" }), switchList)));
     applyDocument();
   }
@@ -285,11 +362,15 @@ export function createRoadmapProposalReview(ctx, roadmapPanel) {
     const pref = String(nextPreferred || "").trim();
     const changed = pref !== preferredRun;
     if (changed) preferredRun = pref;
-    if (!loaded || (changed && pref)) load();
-    else if (pref && selectedRun !== pref) {
+    if (!loaded || (changed && pref)) {
+      load();
+      return;
+    }
+    if (pref && selectedRun !== pref) {
       selectedRun = pref;
       autoProposed = "";
       load();
+      return;
     }
     applyDocument();
   }
@@ -317,8 +398,13 @@ export function createRoadmapProposalReview(ctx, roadmapPanel) {
     panel: host,
     sync,
     reload: load,
+    refreshRunAction() {
+      if (!disposed && loaded) render();
+    },
     destroy() {
       disposed = true;
+      hasRendered = false;
+      lastRenderSig = "";
       clearTimeout(refreshTimer);
       if (typeof window !== "undefined") {
         window.removeEventListener("ark:revision", onRevision);

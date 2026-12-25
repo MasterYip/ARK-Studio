@@ -213,7 +213,7 @@ final class SettingsAppearanceSection {
         };
         String[] vals = {"system", "light", "dark"};
         String[] labels = {
-            a.getString(R.string.prefs_system),
+            a.getString(R.string.language_follow_system),
             a.getString(R.string.prefs_light),
             a.getString(R.string.prefs_dark)
         };
@@ -379,7 +379,7 @@ final class SettingsAppearanceSection {
             SettingsUi.actionButton(
                     a,
                     actions,
-                    a.getString(R.string.setp_reset),
+                    a.getString(R.string.simple_scope_reset),
                     false,
                     false,
                     () -> {
@@ -594,7 +594,7 @@ final class SettingsAppearanceSection {
                 SettingsUi.actionButton(
                         a,
                         actions,
-                        a.getString(R.string.setp_reset),
+                        a.getString(R.string.simple_scope_reset),
                         false,
                         true,
                         () -> savePaletteOverride(null));
@@ -651,7 +651,7 @@ final class SettingsAppearanceSection {
                 darkMode ? 0xFF93A2B6 : 0xFF475569,
                 darkMode ? 0xFF232D3D : 0xFFEEF1F5),
                 Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
-        chips.addView(Ui.chip(a, a.getString(R.string.setp_sem_preview_running),
+        chips.addView(Ui.chip(a, a.getString(R.string.run_running),
                 run != null ? run.base : Ui.semRunning(a),
                 run != null ? run.bg : Ui.semRunningBg(a)),
                 Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
@@ -663,7 +663,7 @@ final class SettingsAppearanceSection {
                 warn != null ? warn.base : Ui.semWarn(a),
                 warn != null ? warn.bg : Ui.semWarnBg(a)),
                 Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
-        chips.addView(Ui.chip(a, a.getString(R.string.setp_sem_preview_error),
+        chips.addView(Ui.chip(a, a.getString(R.string.simple_msg_badge_error),
                 err != null ? err.base : Ui.semError(a),
                 err != null ? err.bg : Ui.semErrorBg(a)),
                 Ui.lp(Ui.WRAP, Ui.WRAP));
@@ -733,7 +733,7 @@ final class SettingsAppearanceSection {
         EditText statuses =
                 a.field(
                         card,
-                        R.string.graph_status,
+                        R.string.run_status,
                         TextUtils.join(", ", stringList(filter.optJSONArray("statuses"))),
                         2600);
         a.save(

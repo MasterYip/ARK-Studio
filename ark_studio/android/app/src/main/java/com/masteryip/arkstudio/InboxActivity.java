@@ -228,7 +228,7 @@ public final class InboxActivity extends BaseActivity {
                     .setEnabled(page > 0);
             button(
                             controls,
-                            getString(R.string.node_next),
+                            getString(R.string.pdf_next_page),
                             () -> {
                                 page++;
                                 cards(section);
@@ -270,7 +270,7 @@ public final class InboxActivity extends BaseActivity {
         body.addView(MarkdownView.render(this, text(item, "body"), Links.opener(this)));
         String[] itemKeys = {"source", "channel", "sender", "received_at", "due_at", "note"};
         int[] itemLabels = {R.string.label_source, R.string.in_channel, R.string.in_sender,
-                R.string.in_received, R.string.in_due, R.string.label_note};
+                R.string.in_received, R.string.in_due, R.string.type_note};
         for (int i = 0; i < itemKeys.length; i++)
             metadata(body, itemLabels[i], text(item, itemKeys[i]));
         JSONObject proposal = item.optJSONObject("proposal");
@@ -340,7 +340,7 @@ public final class InboxActivity extends BaseActivity {
                 boolean seen = item.optBoolean("seen");
                 button(
                         body,
-                        getString(seen ? R.string.inbox_unseen : R.string.inbox_seen),
+                        getString(seen ? R.string.badge_mark_unread : R.string.badge_mark_read),
                         () -> {
                             dialog.dismiss();
                             call(
@@ -367,8 +367,8 @@ public final class InboxActivity extends BaseActivity {
                 if (group == 2)
                     button(
                             body,
-                            getString(R.string.inbox_reopen),
-                            () -> confirm(item, path + "reopen", R.string.inbox_reopen, dialog));
+                            getString(R.string.simple_comment_mark_reopen),
+                            () -> confirm(item, path + "reopen", R.string.simple_comment_mark_reopen, dialog));
                 button(
                         body,
                         getString(R.string.inbox_remove),
@@ -573,8 +573,8 @@ public final class InboxActivity extends BaseActivity {
 
     private void newItem() {
         LinearLayout fields = Ui.card(this);
-        EditText title = field(fields, R.string.field_title, ""),
-                body = Ui.multiline(this, getString(R.string.field_body));
+        EditText title = field(fields, R.string.share_title_label, ""),
+                body = Ui.multiline(this, getString(R.string.body));
         fields.addView(body);
         EditText url = field(fields, R.string.inbox_source, "");
         saveDialog(
@@ -607,7 +607,7 @@ public final class InboxActivity extends BaseActivity {
                                 "name",
                                 getString(R.string.in_choose_project)),
                         base.get("project"));
-        EditText title = field(fields, R.string.field_title, base.get("title")),
+        EditText title = field(fields, R.string.share_title_label, base.get("title")),
                 parent = field(fields, R.string.inbox_parent, base.get("parent")),
                 line = field(fields, R.string.inbox_line, base.get("line"));
         LinkedHashMap<String, String> types = new LinkedHashMap<>();

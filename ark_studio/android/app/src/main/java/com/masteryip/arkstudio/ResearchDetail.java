@@ -419,7 +419,11 @@ final class ResearchDetail {
                                 "caption",
                                 media.optString("name", a.getString(R.string.rs_attachment)));
                         String mKind = media.optString("kind", "");
-                        Runnable openMedia = com.masteryip.arkstudio.ui.Async.start(a, MediaActivity.intent(a, url, cap, mKind.isEmpty() ? null : mKind));
+                        Runnable openMedia = () -> {
+                            if (!FeedReadStateResolver.openMediaItemIfNonMedia(a, media, url)) {
+                                a.startActivity(MediaActivity.intent(a, url, cap, mKind.isEmpty() ? null : mKind));
+                            }
+                        };
                         Button btn = a.button(section, cap, openMedia);
                         MediaMenu.attach(a, btn, url, cap, mKind, "media:" + mediaId, true, openMedia, null);
                     }

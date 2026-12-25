@@ -345,8 +345,9 @@ func toolCaught(err error) bool {
 	var me *store.MovedError
 	var mge *store.MergedError
 	var rne *store.ReviewNoteError
+	var rpe *store.RoadmapProposalError
 	return errors.As(err, &se) || errors.As(err, &ve) || errors.As(err, &ae) ||
-		errors.As(err, &me) || errors.As(err, &mge) || errors.As(err, &rne)
+		errors.As(err, &me) || errors.As(err, &mge) || errors.As(err, &rne) || errors.As(err, &rpe)
 }
 
 func errMessage(err error) string {
@@ -354,6 +355,7 @@ func errMessage(err error) string {
 	var ve *pyerr.ValueError
 	var pe *PyError
 	var rne *store.ReviewNoteError
+	var rpe *store.RoadmapProposalError
 	switch {
 	case errors.As(err, &se):
 		return se.Message
@@ -363,6 +365,8 @@ func errMessage(err error) string {
 		return pe.Message
 	case errors.As(err, &rne):
 		return rne.Message
+	case errors.As(err, &rpe):
+		return rpe.Message
 	}
 	return err.Error()
 }

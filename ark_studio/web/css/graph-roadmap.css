@@ -31,40 +31,194 @@
 .graph-roadmap-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--sub); font-size: var(--fs-xs); }
 .graph-roadmap-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .graph-roadmap-legend .rm-faint { width: 22px; height: 4px; border-radius: 2px; background: currentColor; opacity: .4; }
+.graph-roadmap-legend .rm-legend-dash { width: 22px; height: 0; border-top: 2.5px dashed currentColor; opacity: .75; }
+.graph-roadmap-legend .rm-legend-stalled { width: 22px; height: 0; border-top: 2.5px dashed var(--sem-error, var(--red)); opacity: .78; }
+.graph-roadmap-legend .rm-legend-cross { width: 22px; height: 0; border-top: 2px dotted currentColor; opacity: .85; }
 .graph-roadmap-legend .rm-owner { font-style: normal; }
 .graph-roadmap-scroll {
+  --rm-lanes-w: 182px;
   flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
   cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
 }
 .graph-roadmap-scroll.is-panning, .graph-roadmap-scroll.is-panning .rm-point { cursor: grabbing; }
-.graph-roadmap-canvas { position: relative; display: flex; width: max-content; }
-.graph-roadmap-lanes { position: sticky; left: 0; z-index: 1; flex: 0 0 182px; background: var(--bg); border-right: 1px solid var(--line); }
-.graph-roadmap-lanes > div { position: absolute; left: 0; right: 0; padding: 6px 10px; overflow: hidden; border-left: 3px solid var(--rm); }
+.graph-roadmap-canvas { position: relative; display: flex; flex: none; }
+.graph-roadmap-lanes { position: sticky; left: 0; z-index: 3; flex: none; background: var(--bg); border-right: 1px solid var(--line); }
+.graph-roadmap-lanes-clip { position: absolute; inset: 0; overflow: hidden; }
+.graph-roadmap-lanes-cap {
+  position: sticky; top: 0; z-index: 6; width: 100%; height: 26px; box-sizing: border-box;
+  background: var(--bg); border-bottom: 1px solid var(--line); pointer-events: none;
+}
+.graph-roadmap-lanes-inner { position: absolute; top: 0; left: 0; width: var(--rm-lanes-w); transform-origin: 0 0; }
+.graph-roadmap-lanes-inner > div { position: absolute; left: 0; right: 0; padding: 6px 10px; overflow: hidden; border-left: 3px solid var(--rm); }
+.graph-roadmap-lanes-inner > div.is-stalled,
+.rm-lane-card.is-stalled { background: color-mix(in srgb, var(--sem-error, var(--red)) 4%, var(--bg)); }
+.rm-lane-head { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; }
+.rm-lane-card .rm-lane-head { flex-wrap: nowrap; min-width: 0; }
+.rm-lane-card .rm-lane-head b { min-width: 0; }
+.rm-stalled-badge {
+  display: inline-flex; align-items: center; flex: none;
+  padding: 0 6px; height: 17px; border-radius: 99px;
+  font-style: normal; font-size: var(--fs-2xs, 10px); font-weight: 700; line-height: 1; white-space: nowrap;
+  color: var(--sem-error, var(--red));
+  background: color-mix(in srgb, var(--sem-error, var(--red)) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sem-error, var(--red)) 35%, transparent);
+}
 .graph-roadmap-lanes b { display: block; font-size: 14px; line-height: 18px; color: color-mix(in srgb, var(--rm) 70%, var(--ink)); }
 .graph-roadmap-lanes span { display: block; font-size: 11.5px; line-height: 16px; color: var(--sub); }
 .graph-roadmap-plot { position: relative; flex: none; }
+.graph-roadmap-dates {
+  position: sticky; top: 0; z-index: 5; width: 100%; height: 26px; box-sizing: border-box;
+  background: var(--bg); border-bottom: 1px solid var(--line); pointer-events: none; overflow: hidden;
+}
+.graph-roadmap-dates-inner { position: absolute; top: 0; left: 0; height: 26px; transform-origin: 0 0; }
+.rm-date-tick {
+  position: absolute; top: 0; height: 26px; box-sizing: border-box;
+  display: inline-flex; align-items: center; padding-left: 8px;
+  border-left: 1px solid var(--line); color: var(--sub); font-size: 11.5px; line-height: 1; white-space: nowrap;
+}
+.rm-date-tick.rm-date-now { border-left: 1px dashed var(--mute); padding-left: 24px; }
+.graph-roadmap-stage-clip { position: absolute; inset: 0; overflow: hidden; }
+.graph-roadmap-stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 .graph-roadmap-plot svg { display: block; }
 .graph-roadmap-now { position: absolute; right: 0; padding: 6px 10px 0 0; box-sizing: border-box; font-size: 12.5px; line-height: 16px; }
 .graph-roadmap-now p { margin: 0 0 5px; }
+
+/* Start-of-branch purpose pill: begins at branch start and sticks beside the lane bar as you scroll across the branch. */
+.rm-branch-span { position: absolute; height: 22px; pointer-events: none; z-index: 2; }
+.rm-branch-pin { position: sticky; left: calc(var(--rm-lanes-w) + 8px); display: block; overflow: hidden; pointer-events: auto; }
+.rm-branch-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 21px; padding: 0 8px 0 6px; border: 1px solid color-mix(in srgb, var(--rm) 36%, var(--line));
+  border-left: 3px solid var(--rm); border-radius: 5px;
+  background: color-mix(in srgb, var(--rm) 10%, var(--bg)); color: var(--ink);
+  font: inherit; font-size: 11px; line-height: 1; white-space: nowrap; overflow: hidden;
+  cursor: pointer; pointer-events: auto; transform-origin: 0 0;
+  transition: background .12s ease, border-color .12s ease;
+}
+.rm-branch-badge:hover { background: color-mix(in srgb, var(--rm) 18%, var(--bg)); border-color: var(--rm); }
+.rm-branch-badge.is-stalled { border-color: color-mix(in srgb, var(--sem-error, var(--red)) 45%, var(--line)); }
+.rm-branch-badge b { font-weight: 600; color: color-mix(in srgb, var(--rm) 74%, var(--ink)); flex: none; }
+.rm-branch-badge .rm-branch-purpose { color: var(--sub); overflow: hidden; text-overflow: ellipsis; max-width: 24ch; }
+.rm-branch-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--rm); flex: none; display: inline-block; }
+.rm-branch-state {
+  font-style: normal; font-size: 10px; padding: 1px 5px; border-radius: 99px; flex: none;
+  background: color-mix(in srgb, var(--rm) 14%, transparent); color: color-mix(in srgb, var(--rm) 78%, var(--ink));
+}
+.rm-branch-state.is-dropped { background: color-mix(in srgb, var(--sem-error) 14%, transparent); color: var(--sem-error); }
+.rm-branch-state.is-merged { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--sub); }
+.rm-branch-state.is-stalled {
+  color: var(--sem-error, var(--red));
+  background: color-mix(in srgb, var(--sem-error, var(--red)) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sem-error, var(--red)) 35%, transparent);
+  font-weight: 700;
+}
+
+/* Segmented left-rail labels for a row reused by sequential research lines
+ * (T-0857, D-0738): each lane's card starts at its time segment and sticks to
+ * the left rail edge while scrolled, scaling with the canvas transform. */
+.rm-lane-span { position: absolute; pointer-events: none; z-index: 4; }
+.rm-lane-pin { position: sticky; left: 0; display: block; overflow: hidden; pointer-events: auto; }
+.rm-lane-card {
+  box-sizing: border-box; padding: 6px 10px; border-left: 3px solid var(--rm);
+  background: var(--bg); color: var(--ink); transform-origin: 0 0;
+}
+.rm-lane-card b {
+  display: block; font-size: 14px; line-height: 18px; color: color-mix(in srgb, var(--rm) 70%, var(--ink));
+  overflow-wrap: anywhere;
+}
+.rm-lane-card span {
+  display: block; font-size: 11.5px; line-height: 16px; color: var(--sub);
+  overflow-wrap: anywhere;
+}
 
 .rm-lane { fill: color-mix(in srgb, var(--ink) 4%, transparent); }
 .rm-rule { stroke: var(--line); }
 .rm-now-rule { stroke: var(--mute); stroke-dasharray: 3 3; }
 .rm-date { fill: var(--sub); font-size: 11.5px; }
-.rm-edge { fill: none; stroke: var(--rm); stroke-width: 2.8; stroke-linecap: round; }
+.rm-edge { fill: none; stroke: var(--rm); stroke-width: 2.8; stroke-linecap: round; transition: opacity .15s ease, stroke-width .15s ease; }
 .rm-main { stroke-width: 5; }
+.rm-edge-cross { stroke-dasharray: 6 4; stroke-width: 2.4; }
+.rm-branch-tail { stroke-dasharray: 6 5; stroke-width: 2.4; opacity: .78; }
+.rm-branch-tail-arrow { fill: none; stroke: var(--rm); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .82; }
+.rm-edge.is-stalled { stroke: var(--sem-error, var(--red)); stroke-dasharray: 6 5; opacity: .55; }
+.rm-edge.rm-main.is-stalled { stroke-width: 3.6; }
+.rm-stalled-bar { fill: none; stroke: var(--sem-error, var(--red)); stroke-width: 2.6; stroke-linecap: round; opacity: .88; }
+.rm-stalled-bar.is-branch { stroke-width: 2.2; }
+.rm-stop-stub { stroke-width: 2.4; opacity: .7; }
+.rm-stop-bar { fill: none; stroke: var(--sem-error); stroke-width: 2.6; stroke-linecap: round; }
 .rm-unlinked { opacity: .4; }
 .rm-arrow { fill: var(--rm); }
 .rm-mark { fill: var(--rm); stroke: var(--bg); stroke-width: 2; }
 .rm-start { fill: var(--bg); stroke: var(--rm); stroke-width: 3; }
+.rm-merge-outer { fill: var(--bg); stroke: var(--rm); stroke-width: 3; }
+.rm-merge-core { fill: var(--rm); stroke: none; }
 .rm-fail { fill: var(--bg); stroke: var(--sem-error); }
 .rm-cross { fill: none; stroke: var(--sem-error); stroke-width: 2.2; }
 .rm-label { fill: var(--ink); font-size: 12.5px; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
 .rm-owner { fill: var(--sem-comment); color: var(--sem-comment); font-size: 11.5px; font-weight: 700; }
-.rm-point { cursor: pointer; outline: none; }
+.rm-point { cursor: pointer; outline: none; transition: opacity .15s ease; }
 .rm-hit { fill: transparent; }
 .rm-point:hover .rm-hit { fill: color-mix(in srgb, var(--accent) 9%, transparent); }
 .rm-point.on .rm-hit, .rm-point:focus-visible .rm-hit { fill: color-mix(in srgb, var(--accent) 14%, transparent); stroke: var(--accent); }
+
+/* Proposal diff highlights (T-0886): added nodes/lanes in proposed view, removed in current view. */
+.rm-diff-bg { pointer-events: none; stroke-width: 1.4; }
+.rm-point.is-diff-added .rm-diff-bg {
+  fill: color-mix(in srgb, var(--sem-ok) 15%, var(--bg));
+  stroke: color-mix(in srgb, var(--sem-ok) 58%, transparent);
+}
+.rm-point.is-diff-removed .rm-diff-bg {
+  fill: color-mix(in srgb, var(--sem-error) 15%, var(--bg));
+  stroke: color-mix(in srgb, var(--sem-error) 58%, transparent);
+}
+.rm-point.is-diff-added .rm-label { stroke: color-mix(in srgb, var(--sem-ok) 15%, var(--bg)); }
+.rm-point.is-diff-removed .rm-label { stroke: color-mix(in srgb, var(--sem-error) 15%, var(--bg)); }
+.rm-lane.is-diff-added { fill: color-mix(in srgb, var(--sem-ok) 9%, transparent); }
+.rm-lane.is-diff-removed { fill: color-mix(in srgb, var(--sem-error) 9%, transparent); }
+.graph-roadmap-lanes-inner > div.is-diff-added,
+.rm-lane-card.is-diff-added {
+  background: color-mix(in srgb, var(--sem-ok) 13%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sem-ok) 45%, transparent);
+}
+.graph-roadmap-lanes-inner > div.is-diff-removed,
+.rm-lane-card.is-diff-removed {
+  background: color-mix(in srgb, var(--sem-error) 13%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sem-error) 45%, transparent);
+}
+.graph-roadmap-legend .rm-legend-swatch {
+  display: inline-block; width: 14px; height: 11px; border-radius: 3px; border: 1.4px solid transparent;
+}
+.graph-roadmap-legend .rm-legend-swatch.is-diff-added {
+  background: color-mix(in srgb, var(--sem-ok) 18%, var(--bg));
+  border-color: color-mix(in srgb, var(--sem-ok) 65%, transparent);
+}
+.graph-roadmap-legend .rm-legend-swatch.is-diff-removed {
+  background: color-mix(in srgb, var(--sem-error) 18%, var(--bg));
+  border-color: color-mix(in srgb, var(--sem-error) 65%, transparent);
+}
+.rm-diff-badge {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 99px;
+  font-size: 11px; font-weight: 600; border: 1px solid transparent;
+}
+.rm-diff-badge.is-diff-added {
+  background: color-mix(in srgb, var(--sem-ok) 14%, transparent);
+  border-color: color-mix(in srgb, var(--sem-ok) 48%, transparent);
+  color: var(--sem-ok);
+}
+.rm-diff-badge.is-diff-removed {
+  background: color-mix(in srgb, var(--sem-error) 14%, transparent);
+  border-color: color-mix(in srgb, var(--sem-error) 48%, transparent);
+  color: var(--sem-error);
+}
+
+/* Interactive lineage trace on hover or selection. */
+.rm-tracing .rm-edge:not(.is-hi),
+.rm-tracing .rm-branch-tail,
+.rm-tracing .rm-branch-tail-arrow,
+.rm-tracing .rm-stalled-bar { opacity: .16; }
+.rm-tracing .rm-point:not(.is-hi) { opacity: .28; }
+.rm-tracing .rm-edge.is-hi { opacity: 1; stroke-width: 4.2; }
+.rm-tracing .rm-edge.rm-main.is-hi { stroke-width: 5.5; }
 
 .graph-roadmap-detail { border-top: 1px solid var(--line); padding: 10px 14px; max-height: 42%; overflow: auto; font-size: var(--fs-sm); background: var(--card); }
 .graph-roadmap-detail.hidden { display: none; }
@@ -72,6 +226,14 @@
 .graph-roadmap-detail-head { display: flex; align-items: baseline; gap: 10px; }
 .graph-roadmap-detail-head span { color: var(--sub); font-size: var(--fs-xs); }
 .graph-roadmap-detail-head button { margin-left: auto; }
+.graph-roadmap-detail-branch {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px;
+  padding: 3px 8px; border-radius: 6px; border-left: 3px solid var(--rm);
+  background: color-mix(in srgb, var(--rm) 9%, transparent); font-size: var(--fs-xs);
+}
+.graph-roadmap-relations { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; font-size: var(--fs-xs); }
+.rm-rel-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-rel-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--rm); flex: none; display: inline-block; }
 .graph-roadmap-sources { display: flex; flex-wrap: wrap; gap: 6px; }
 .graph-roadmap-sources button { display: inline-flex; gap: 6px; max-width: min(340px, 100%); }
 .graph-roadmap-sources button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -79,11 +241,84 @@
 .graph-roadmap-empty strong { color: var(--ink); }
 .graph-roadmap-settings { margin-top: 10px; }
 
+/* T-0915: Map header concept help, Scope selector pill, Empty roadmap guidance card, Dense graph banner */
+.map-title-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.map-help-anchor { position: relative; display: inline-flex; align-items: center; }
+.map-help-popover {
+  position: absolute; top: calc(100% + 8px); left: 0; z-index: 60; width: min(360px, calc(100vw - 32px));
+  padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--card, var(--panel)); color: var(--ink); box-shadow: 0 10px 28px rgba(0, 0, 0, .24);
+  font-size: var(--fs-xs); line-height: 1.5; text-align: left;
+}
+.map-help-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.map-help-popover-head strong { font-size: var(--fs-sm); }
+.map-help-popover-summary { margin: 0 0 8px; color: var(--sub); }
+.map-help-popover-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
+.map-help-popover-list li { padding: 7px 9px; border-radius: 7px; background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.map-help-item-head { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; color: var(--ink); }
+.map-help-popover-list p { margin: 0; color: var(--sub); }
+.map-help-popover-foot { display: flex; justify-content: flex-end; }
+
+.map-scope-pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px;
+  border-radius: 999px; border: 1px solid var(--line); background: var(--card, var(--panel));
+  color: var(--ink); font: inherit; font-size: var(--fs-xs); cursor: pointer; max-width: 240px;
+  transition: border-color .12s ease, background .12s ease;
+}
+.map-scope-pill:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--card, var(--panel))); }
+.map-scope-pill.is-scoped {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent) 11%, var(--card, var(--panel)));
+  color: var(--accent);
+}
+.map-scope-kicker { color: var(--sub); flex: none; }
+.map-scope-pill.is-scoped .map-scope-kicker { color: color-mix(in srgb, var(--accent) 76%, var(--sub)); }
+.map-scope-value { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.map-empty-roadmap-card {
+  max-width: 540px; margin: 8vh auto 0; padding: 24px 22px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--card, var(--panel));
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+.map-empty-icon {
+  width: 40px; height: 40px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent);
+}
+.map-empty-title { font-size: var(--fs-md, 15px); color: var(--ink); }
+.map-empty-desc { margin: 0; max-width: 44ch; font-size: var(--fs-sm); color: var(--sub); line-height: 1.55; }
+.map-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+.map-empty-actions .graph-roadmap-settings { margin-top: 0; }
+.map-empty-chips-wrap { width: 100%; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.map-empty-chips-label { font-size: var(--fs-xs); color: var(--sub); }
+.map-empty-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.map-empty-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--bg2, var(--bg)); color: var(--ink);
+  font: inherit; font-size: var(--fs-xs); cursor: pointer; max-width: 220px;
+  transition: border-color .12s ease, background .12s ease;
+}
+.map-empty-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-empty-chip-count { font-style: normal; font-size: 10.5px; color: var(--sub); }
+.map-empty-chip:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); color: var(--accent); }
+
+.map-dense-banner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px;
+  padding: 9px 12px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: color-mix(in srgb, var(--accent) 7%, var(--card, var(--panel)));
+}
+.map-dense-copy { flex: 1 1 260px; font-size: var(--fs-xs); line-height: 1.5; color: var(--ink); }
+.map-dense-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+
 @media (max-width: 700px) {
   .graph-roadmap-head { padding: 46px 14px 6px; }
   .roadmap-panel .graph-roadmap-head { padding: 10px 132px 6px 12px; }
-  .graph-roadmap-lanes { flex-basis: 92px; }
-  .graph-roadmap-lanes > div { padding: 8px 6px; }
+  .graph-roadmap-scroll { --rm-lanes-w: 92px; }
+  .graph-roadmap-lanes-inner > div { padding: 8px 6px; }
   .graph-roadmap-lanes b { font-size: 12.5px; line-height: 16px; }
   .graph-roadmap-lanes span { display: none; }
+  .rm-branch-badge .rm-branch-purpose { max-width: 14ch; }
+  .rm-lane-card { padding: 8px 6px; }
+  .rm-lane-card b { font-size: 12.5px; line-height: 16px; }
+  .rm-lane-card span { display: none; }
+  .rm-stalled-badge { padding: 0 4px; height: 15px; font-size: 9.5px; }
 }

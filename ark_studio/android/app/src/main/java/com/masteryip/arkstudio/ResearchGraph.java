@@ -366,7 +366,7 @@ final class ResearchGraph implements GraphCanvas.Listener {
                             R.drawable.ic_web_overview, 1, () -> open(node)))
                     .add(ActionSheet.Item.of("copy", owner.getString(R.string.ni_copy),
                             R.drawable.ic_web_copy, 2,
-                            ActionSheet.copyAction(owner, "UID", node.uid, owner.getString(R.string.ni_copied_uid, node.uid))))
+                            ActionSheet.copyAction(owner, "UID", node.uid, owner.getString(R.string.media_copied_ref, node.uid))))
                     .show();
             return;
         }

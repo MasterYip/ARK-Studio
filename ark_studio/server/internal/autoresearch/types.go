@@ -45,6 +45,7 @@ type BudgetConfig struct {
 	MaxRounds   int     `json:"max_rounds"`
 	MaxGPUHours float64 `json:"max_gpu_hours"`
 	MaxTokens   int64   `json:"max_tokens"`
+	MaxUSD      float64 `json:"max_usd,omitempty"`
 	StallWindow int     `json:"stall_window"`
 	Delta       float64 `json:"delta"`
 	Beta0       float64 `json:"beta0"`

@@ -25,8 +25,10 @@ import (
 	"arkstudio/go/internal/chat"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
+	"arkstudio/go/internal/costledger"
 	"arkstudio/go/internal/diskguard"
 	"arkstudio/go/internal/gpu"
+	"arkstudio/go/internal/heartbeat"
 	"arkstudio/go/internal/modelaccounts"
 	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/platform/procx"
@@ -152,6 +154,20 @@ type App struct {
 	// Model accounts (routes_modelaccounts.go), created on first use.
 	modelAccounts     *modelaccounts.Store
 	modelAccountsOnce sync.Once
+
+	// Wave 2 PM governance (T-0761 USD cost ledger + T-0762 webhooks + T-0763 heartbeat queue).
+	CostLedger               *costledger.Ledger
+	costLedgerOnce           sync.Once
+	budgetOverrideMu         sync.Mutex
+	webhooks                 webhookState
+	Heartbeat                *heartbeat.Queue
+	heartbeatOnce            sync.Once
+	heartbeatLoopOnce        sync.Once
+	heartbeatDeliverOverride func(ctx context.Context, entry heartbeat.WakeEntry, mergedPrompt string) error
+
+	// Wave 3 PM governance (T-0764 remote MCP + OAuth 2.1, T-0765 public share links).
+	oauthState oauthRuntimeState
+	shareState publicShareRuntimeState
 }
 
 var (
@@ -241,6 +257,8 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 	a.Sessions.TurnInspector = a.inspectSessionTurn
 	a.Sessions.SetSteerHoldResolver(a.sessionSteerHold) // routes_modelaccounts_extras.go (T-0733)
 	a.Sessions.GPUServersForProject = a.sessionGPUServers
+	a.Sessions.ListExternalDevices = a.sessionExternalDevices
+	a.configureBudgetGate() // routes_cost_ledger.go (T-0761)
 	// Sessions whose last turn ended before the waiting check or before
 	// Assistant API inspection: run once after Org & TurnInspector are wired,
 	// then patrol periodically for any un-inspected recent finishes.
@@ -372,6 +390,9 @@ func (a *App) Close() {
 	if a.AutoResearch != nil {
 		a.AutoResearch.Close()
 	}
+	a.closeCostLedger()
+	a.closeOAuth()
+	a.closePublicShares()
 	if a.Blackbox != nil {
 		a.Blackbox.Stop()
 	}

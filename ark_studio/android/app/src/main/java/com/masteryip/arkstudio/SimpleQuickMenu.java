@@ -147,7 +147,7 @@ final class SimpleQuickMenu {
 
         // -------------------------------- 2b. 负责人筛选（可折叠，按已选工程实时联动计数）
         final String currentUser = a.session != null && a.session.user != null ? a.session.user : "";
-        final String unassignedLabel = a.getString(R.string.simple_scope_unassigned);
+        final String unassignedLabel = a.getString(R.string.label_assign);
         final List<SimpleFeedModel.AssigneeOption> initialAssignees = computeScopedAssignees(
                 a, projects, allFeedItems, currentUser, unassignedLabel);
         if (!initialAssignees.isEmpty() || UiModeStore.hasActiveFeedAssigneeFilter(a, a.session)) {
@@ -495,7 +495,7 @@ final class SimpleQuickMenu {
                 ZhihuReviewCardView.zhihuTitle(a)));
         row.addView(summaryTv, Ui.lp(0, Ui.WRAP, 1f));
 
-        String cue = a.getString(expanded ? R.string.simple_scope_collapse : R.string.simple_scope_expand)
+        String cue = a.getString(expanded ? R.string.review_collapse : R.string.myboard_unfold)
                 + (expanded ? " ▴" : " ▾");
         TextView cueTv = Ui.oneLine(Ui.mediumLabel(a, cue, 12f, ZhihuReviewCardView.zhihuBlue(a)));
         row.addView(cueTv, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
@@ -717,6 +717,6 @@ final class SimpleQuickMenu {
         int mode = ThemeGuard.savedNightMode(a);
         if (mode == AppCompatDelegate.MODE_NIGHT_NO) return a.getString(R.string.prefs_light);
         if (mode == AppCompatDelegate.MODE_NIGHT_YES) return a.getString(R.string.prefs_dark);
-        return a.getString(R.string.prefs_system);
+        return a.getString(R.string.language_follow_system);
     }
 }

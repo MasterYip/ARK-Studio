@@ -11,6 +11,81 @@
 /** How long the page must stay clean before a postponed repaint runs. */
 export const SETTLE_MS = 300;
 
+const HIDDEN_ANCESTOR = ".settings-tab-pane.hidden, .hidden, [hidden], .view-hidden, .search-hidden";
+
+function hasHiddenClass(node) {
+  const cls = node?.classList;
+  if (!cls || typeof cls.contains !== "function") return false;
+  return cls.contains("hidden") || cls.contains("view-hidden") || cls.contains("search-hidden");
+}
+
+function isNodeHidden(node) {
+  if (!node || typeof node !== "object") return false;
+  if (node.hidden === true || hasHiddenClass(node)) return true;
+  if (typeof node.closest === "function") return Boolean(node.closest(HIDDEN_ANCESTOR));
+  for (let cur = node.parentElement; cur; cur = cur.parentElement) {
+    if (cur.hidden === true || hasHiddenClass(cur)) return true;
+  }
+  return false;
+}
+
+function isInClosedDetails(node) {
+  if (!node || typeof node !== "object") return false;
+  if (typeof node.closest === "function") {
+    for (let details = node.closest("details"); details; details = details.parentElement?.closest?.("details")) {
+      if (!details.open) return true;
+    }
+    return false;
+  }
+  for (let cur = node; cur; cur = cur.parentElement) {
+    if (String(cur.tagName || "").toUpperCase() === "DETAILS" && !cur.open) return true;
+  }
+  return false;
+}
+
+function isUnfocusedAutofill(target) {
+  if (!target || typeof target.matches !== "function") return false;
+  let autofilled = false;
+  for (const selector of [":-webkit-autofill", ":autofill"]) {
+    try {
+      if (target.matches(selector)) { autofilled = true; break; }
+    } catch { /* unsupported pseudo-class in this engine */ }
+  }
+  if (!autofilled) return false;
+  const active = target.ownerDocument?.activeElement
+    ?? (typeof document !== "undefined" ? document.activeElement : null);
+  return active !== target;
+}
+
+/**
+ * True when an input/change event should be ignored by Settings dirty tracking:
+ * target/container lives in a hidden tab pane or hidden ancestor, inside a
+ * closed <details>, or on an unfocused browser-autofilled input (T-0963).
+ */
+export function isHiddenOrAutofillEvent(event, container = null) {
+  const target = event?.target || null;
+  const scope = container || event?.currentTarget || null;
+  if (isNodeHidden(target) || isNodeHidden(scope)) return true;
+  if (isInClosedDetails(target) || isInClosedDetails(scope)) return true;
+  if (isUnfocusedAutofill(target)) return true;
+  return false;
+}
+
+/** Compares live Profile form fields + avatar draft against the loaded saved profile. */
+export function isProfileDraftDirty(profile, { name, bio, email, lang, defaultLang = "", avatar = null } = {}) {
+  if (!profile) return false;
+  if (String(name || "").trim() !== String(profile.display_name || "").trim()) return true;
+  if (String(bio || "").trim() !== String(profile.bio || "").trim()) return true;
+  if (String(email || "").trim() !== String(profile.email || "").trim()) return true;
+  if (String(lang || "") !== String(profile.prefs?.lang || defaultLang || "")) return true;
+  if (!avatar) return false;
+  if (avatar.blob) return true;
+  const savedKind = profile.avatar?.kind === "image" ? "image" : "initials";
+  if (avatar.kind !== savedKind) return true;
+  if (savedKind === "initials" && (avatar.color || "") !== (profile.avatar?.color || "")) return true;
+  return false;
+}
+
 /**
  * `page()`: the mounted Settings page ({mounted, dirty}) or null;
  * `confirm(kind)`: resolves true when the person accepts losing the edits.

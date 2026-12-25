@@ -344,7 +344,7 @@ public final class AssistantActivity extends BaseActivity {
 
         topBar.addView(new View(this), Ui.lp(0, 1, 1));
 
-        topBar.addView(icon(SPARKLES, getString(R.string.assistant_status), 18, this::status),
+        topBar.addView(icon(SPARKLES, getString(R.string.run_status), 18, this::status),
                 Ui.lp(dp(36), dp(44)));
         topBar.addView(icon(MORE, getString(R.string.nav_more), 20, this::showAssistantMenu),
                 Ui.lp(dp(38), dp(44)));
@@ -356,8 +356,8 @@ public final class AssistantActivity extends BaseActivity {
                 .subtitle(getString(R.string.assistant_unified_scope))
                 .add(ActionSheet.Item.of("refresh", getString(R.string.refresh), 0, 1, Links.refreshRun(this))
                         .withEnabled(thread != null && !thread.busy))
-                .add(ActionSheet.Item.of("status", getString(R.string.assistant_status), 0, 1, this::status))
-                .add(ActionSheet.Item.of("settings", getString(R.string.assistant_settings), 0, 1,
+                .add(ActionSheet.Item.of("status", getString(R.string.run_status), 0, 1, this::status))
+                .add(ActionSheet.Item.of("settings", getString(R.string.web_settings), 0, 1,
                         Async.start(this, WorkspaceSettingsActivity.intent(this, "#/settings/assistant"))));
         if (!session.isReadOnly()) {
             boolean hasHistory = thread != null && thread.messages.length() > 0;
@@ -677,7 +677,7 @@ public final class AssistantActivity extends BaseActivity {
         if (busy && !hasPayload) {
             boolean canStop = !readOnly && !stopping;
             sendBtn.setEnabled(canStop);
-            sendBtn.setContentDescription(getString(stopping ? R.string.assistant_stopping : R.string.assistant_stop));
+            sendBtn.setContentDescription(getString(stopping ? R.string.stopping : R.string.assistant_stop));
             sendBtn.setImageDrawable(new SessionIcons(this, STOP, Ui.cardColor(this), 16));
             sendBtn.setBackground(Ui.rounded(canStop ? Ui.text(this) : Ui.faint(this), 0, this, 30));
         } else if (busy) {
@@ -700,7 +700,7 @@ public final class AssistantActivity extends BaseActivity {
         String text = message.getText().toString();
         boolean hasPayload = !text.trim().isEmpty() || !stagedAttachments.isEmpty();
         if (thread.busy && !hasPayload) {
-            thread.stop(Accounts.client(session), getString(R.string.assistant_stopping));
+            thread.stop(Accounts.client(session), getString(R.string.stopping));
             paintControls();
             return;
         }
@@ -767,7 +767,7 @@ public final class AssistantActivity extends BaseActivity {
     }
 
     private void status() {
-        WorkspaceSheet sheet = new WorkspaceSheet(this, R.string.assistant_status);
+        WorkspaceSheet sheet = new WorkspaceSheet(this, R.string.run_status);
         ScrollView pane = new ScrollView(this);
         LinearLayout body = Ui.column(this);
         pane.addView(body);
@@ -776,7 +776,7 @@ public final class AssistantActivity extends BaseActivity {
         if (harness != null) {
             body.addView(Ui.heading(this, harness.optString("label", getString(R.string.assistant_local_harness))));
             body.addView(Ui.small(this, getString(harness.optBoolean("available", true)
-                    ? R.string.assistant_ready : R.string.assistant_offline)));
+                    ? R.string.setp_status_ok : R.string.pulse_dev_offline)));
             body.addView(Ui.body(this, harness.optString("note", getString(R.string.assistant_local_note))));
             if (!harness.optString("command").isEmpty()) body.addView(Ui.body(this, harness.optString("command")));
         }
@@ -784,7 +784,7 @@ public final class AssistantActivity extends BaseActivity {
         if (thread.config != null && thread.config.optBoolean("personal_config_required")) {
             body.addView(Ui.body(this, getString(R.string.assistant_personal_config_required_hint)));
         }
-        button(body, R.string.assistant_settings, () -> {
+        button(body, R.string.web_settings, () -> {
             sheet.dismiss();
             startActivity(WorkspaceSettingsActivity.intent(this, "#/settings/assistant"));
         });

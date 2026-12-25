@@ -211,11 +211,22 @@ func keepOwnChat(ctx context.Context, path, user string) error {
 	}{
 		{"DELETE FROM chat_messages WHERE user<>? OR user=''", []any{user}},
 		{"DELETE FROM meta WHERE key LIKE 'chat_cleared:%' AND substr(key,1,13)='chat_cleared:' AND key<>?", []any{"chat_cleared:" + user}},
-		{"VACUUM", nil},
 	} {
 		if _, err := db.ExecContext(ctx, stmt.sql, stmt.args...); err != nil {
 			return err
 		}
+	}
+	// Never leak sealed webhook secrets or delivery logs in exported project archives (T-0762).
+	for _, tbl := range []string{"webhook_rules", "webhook_deliveries"} {
+		var name string
+		if err := db.QueryRowContext(ctx, "SELECT name FROM sqlite_master WHERE type='table' AND name=?", tbl).Scan(&name); err == nil && name == tbl {
+			if _, err := db.ExecContext(ctx, "DELETE FROM "+tbl); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := db.ExecContext(ctx, "VACUUM"); err != nil {
+		return err
 	}
 	return db.Close()
 }

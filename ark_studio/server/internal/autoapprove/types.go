@@ -195,6 +195,7 @@ type Candidate struct {
 	Actor              string   `json:"actor,omitempty"`
 	HasFailedClaims    bool     `json:"has_failed_claims,omitempty"`
 	HasUnresolvedHuman bool     `json:"has_unresolved_human,omitempty"`
+	IsRoadmapProposal  bool     `json:"is_roadmap_proposal,omitempty"`
 	ConsecutiveAuto    int      `json:"consecutive_auto,omitempty"`
 	MaxConsecutiveAuto int      `json:"max_consecutive_auto,omitempty"`
 }

@@ -32,7 +32,7 @@ final class WorkspaceImport {
         path = Ui.input(a,a.getString(R.string.wi_source),android.text.InputType.TYPE_CLASS_TEXT);
         results = Ui.column(a);
         apply = Ui.button(a,a.getString(R.string.wi_import),true,false);
-        preview = Ui.button(a,a.getString(R.string.wi_preview),false,false);
+        preview = Ui.button(a,a.getString(R.string.ni_preview),false,false);
     }
 
     private void open() {

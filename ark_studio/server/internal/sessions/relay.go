@@ -415,6 +415,7 @@ func (m *Manager) reattach(s *Session, c *relayClient, info relayInfo, r relayRe
 	m.saveLocked(s)
 	m.mu.Unlock()
 	m.startReaders(s, p)
+	m.restoreContextAfterReattach(s)
 	if stream || codex {
 		m.startStreamReaper() // and the Codex stall watchdog (codex_stall.go)
 	}

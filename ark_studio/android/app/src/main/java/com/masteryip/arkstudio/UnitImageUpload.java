@@ -12,6 +12,7 @@ import android.provider.OpenableColumns;
 import android.util.Base64;
 
 import com.masteryip.arkstudio.api.ApiException;
+import com.masteryip.arkstudio.api.ArkClient;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -22,10 +23,14 @@ final class UnitImageUpload {
     private static final long MAX_IMAGE = 12L * 1024 * 1024;
 
     static JSONObject upload(BaseActivity activity, String unit, Uri image, String mime) throws Exception {
-        return upload(activity, unit, image, mime, "");
+        return upload(activity, activity.api, unit, image, mime, "");
     }
 
     static JSONObject upload(BaseActivity activity, String unit, Uri image, String mime, String caption) throws Exception {
+        return upload(activity, activity.api, unit, image, mime, caption);
+    }
+
+    static JSONObject upload(BaseActivity activity, ArkClient client, String unit, Uri image, String mime, String caption) throws Exception {
         byte[] bytes;
         try (InputStream in = activity.getContentResolver().openInputStream(image)) {
             if (in == null) throw new ApiException(-1, "CLIENT", activity.getString(R.string.share_image_unreadable));
@@ -46,7 +51,8 @@ final class UnitImageUpload {
                 .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
                 .put("caption", caption);
         if(unit!=null)upload.put("unit",unit);
-        return activity.api.post(unit==null ? "/api/media/project/upload" : "/api/media/upload", upload);
+        ArkClient target = client == null ? activity.api : client;
+        return target.post(unit==null ? "/api/media/project/upload" : "/api/media/upload", upload);
     }
 
     /** Display name with an extension the server accepts. */

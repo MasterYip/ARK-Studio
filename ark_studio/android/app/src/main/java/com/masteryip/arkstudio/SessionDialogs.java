@@ -74,7 +74,7 @@ final class SessionDialogs {
      */
     void subagents(List<SubagentRow> rawRows) {
         if (rawRows == null || rawRows.isEmpty()) {
-            message(a.getString(R.string.session_agent), a.getString(R.string.session_empty));
+            message(a.getString(R.string.run_subagents), a.getString(R.string.session_empty));
             return;
         }
         final List<SubagentRow> sorted = SessionActivityModel.sortByStatus(rawRows, r -> r.status);
@@ -244,7 +244,7 @@ final class SessionDialogs {
             boolean showHeaders = !activeList.isEmpty() && !historyList.isEmpty();
             if (showHeaders) {
                 shown.add(new DisplayItem(
-                        a.getString(R.string.subagent_section_running) + " (" + activeList.size() + ")",
+                        a.getString(R.string.run_running) + " (" + activeList.size() + ")",
                         Ui.semRunning(a)));
             }
             for (SubagentRow r : activeList) shown.add(new DisplayItem(r));
@@ -281,7 +281,7 @@ final class SessionDialogs {
         updateFilterChips.run();
         rebuild.run();
 
-        WorkspaceSheet drawer = new WorkspaceSheet(a, R.string.session_agent);
+        WorkspaceSheet drawer = new WorkspaceSheet(a, R.string.run_subagents);
         drawer.body.addView(layout);
         list.setOnItemClickListener((parent, view, position, itemId) -> {
             DisplayItem chosen = adapter.getItem(position);
@@ -545,6 +545,20 @@ final class SessionDialogs {
                             () -> provider(provider -> continueContext(path, "seed", provider))));
         }
         if (!a.session.isReadOnly() && s.optBoolean("can_manage")) {
+            items.add(
+                    choice(
+                            R.string.session_rename,
+                            () ->
+                                    prompt(
+                                            R.string.session_rename,
+                                            title(s),
+                                            name ->
+                                                    a.call(
+                                                            com.masteryip.arkstudio.ui.Async.patchKv(a.api, path, "title", name),
+                                                            ok -> {
+                                                                SimpleFeedCache.invalidate();
+                                                                history();
+                                                            }))));
             boolean shared = s.optBoolean("shared");
             int label = shared ? R.string.session_private : R.string.session_share;
             items.add(

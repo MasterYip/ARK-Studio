@@ -15,7 +15,7 @@ import { openModal, toast, confirmDialog } from "../components.js";
 import { foldSection } from "../fold-section.js";
 import {
   validPrefix, suggestionRows, applyBatches, scheduleLabel, taskFromForm, formFor, runStatus, runSuggestionState, browserOffset, SCHEDULE_KINDS,
-  projectKeyState, enableToggle, taskBlocked,
+  TARGET_KINDS, needsProjectKey, projectKeyState, enableToggle, taskBlocked,
 } from "../schedules-model.js";
 import { lineLabel, validLinePath, branchTopicEntries } from "../needs-model.js";
 import { canCap } from "../capabilities.js";
@@ -167,9 +167,9 @@ function paintSchedules(ctx, host, data, reload) {
     host.appendChild(h("div", { class: "row tight schedule-new" },
       h("span", { class: "muted" }, t("schedule.new_from")),
       ...templates.map((tpl) => h("button", { class: "btn sm", type: "button", dataset: { template: tpl.id },
-        onclick: () => editTask(ctx, { ...tpl, name: getLang() === "zh" ? tpl.name : tpl.name_en }, post, data.project_key, data.limits) },
+        onclick: () => editTask(ctx, { ...tpl, name: getLang() === "zh" ? tpl.name : tpl.name_en }, post, data.project_key, { limits: data.limits, sessions: data.sessions || [] }) },
       icon("plus", "sm"), tpl.optional ? `${t("schedule.optional")} · ` : "", getLang() === "zh" ? tpl.name : tpl.name_en)),
-      h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, {}, post, data.project_key, data.limits) }, icon("plus", "sm"), t("schedule.blank"))));
+      h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, {}, post, data.project_key, { limits: data.limits, sessions: data.sessions || [] }) }, icon("plus", "sm"), t("schedule.blank"))));
   } else {
     host.appendChild(h("p", { class: "muted small" }, t("schedule.admin_only")));
   }
@@ -179,8 +179,9 @@ function paintSchedules(ctx, host, data, reload) {
   // Built-in tasks every project has, off until switched on (saved from the template).
   for (const tpl of builtin) {
     const name = getLang() === "zh" ? tpl.name : tpl.name_en;
+    const canEnable = !needsProjectKey(tpl.target_kind) || key.ready;
     const enable = async () => {
-      const { task } = taskFromForm({ ...formFor({ ...tpl, name }, browserOffset()), enabled: true });
+      const { task } = taskFromForm({ ...formFor({ ...tpl, name }, browserOffset()), enabled: true }, data.limits);
       if (await post({ action: "save", task })) toast(t("schedule.enabled_toast", { name }), "ok");
     };
     host.appendChild(h("article", { class: "schedule-row off", dataset: { scheduleBuiltin: tpl.id } },
@@ -192,18 +193,27 @@ function paintSchedules(ctx, host, data, reload) {
         h("div", { class: "muted small" }, scheduleLabel(tpl.schedule, t))),
       h("div", { class: "schedule-actions" },
         h("button", { class: "btn sm primary", type: "button", "data-schedule-enable": tpl.id,
-          disabled: key.ready ? undefined : true, title: key.ready ? undefined : t(key.hint, { env: key.env }), onclick: enable },
+          disabled: canEnable ? undefined : true, title: canEnable ? undefined : t(key.hint, { env: key.env }), onclick: enable },
         t("schedule.enable")),
-        h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, { ...tpl, name }, post, data.project_key, data.limits) }, t("action.edit")))));
+        h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, { ...tpl, name }, post, data.project_key, { limits: data.limits, sessions: data.sessions || [] }) }, t("action.edit")))));
   }
   for (const task of tasks) {
     const status = runStatus(task.state);
     const blocked = taskBlocked(task);
-    host.appendChild(h("article", { class: `schedule-row ${task.enabled && !blocked ? "" : "off"}`.trim(), dataset: { schedule: task.id } },
+    const targetKind = task.target_kind === "session" ? "session" : "assistant";
+    const canRunTask = !needsProjectKey(targetKind) || key.ready;
+    const guardParts = [];
+    if (targetKind === "session" && task.session_id) guardParts.push(task.session_id);
+    if (targetKind === "session" && task.task_ref) guardParts.push(task.task_ref);
+    if (task.skip_when_idle) guardParts.push(t("schedule.guard.skip_idle"));
+    if (task.max_daily_runs) guardParts.push(t("schedule.guard.daily_runs", { used: task.state?.daily_runs || 0, max: task.max_daily_runs }));
+    if (task.max_daily_usd) guardParts.push(t("schedule.guard.daily_usd", { used: Number(task.state?.daily_usd || 0).toFixed(2), max: Number(task.max_daily_usd).toFixed(2) }));
+    host.appendChild(h("article", { class: `schedule-row ${task.enabled && !blocked ? "" : "off"}`.trim(), dataset: { schedule: task.id, targetKind } },
       h("div", { class: "schedule-main" },
         h("div", { class: "schedule-line" },
           h("b", null, task.name),
-          h("span", { class: `schedule-mode mode-${task.mode}` }, t(`schedule.mode.${task.mode}`)),
+          h("span", { class: `schedule-target-pill target-${targetKind}` }, t(`schedule.target.${targetKind}`)),
+          targetKind === "session" ? null : h("span", { class: `schedule-mode mode-${task.mode}` }, t(`schedule.mode.${task.mode}`)),
           task.enabled ? null : h("span", { class: "muted" }, t("schedule.disabled")),
           blocked ? h("span", { class: "schedule-status status-blocked", "data-schedule-blocked": "" }, t("schedule.status.blocked")) : statusPill(status)),
         h("div", { class: "muted small" },
@@ -211,17 +221,26 @@ function paintSchedules(ctx, host, data, reload) {
           task.enabled && !blocked ? t("schedule.next", { at: fmtDateTime(task.next_at) }) : "",
           task.state?.last_run_at ? ` · ${t("schedule.last", { age: relativeTime(task.state.last_run_at) })}` : "",
           task.owner ? ` · ${t("schedule.saved_by", { owner: task.owner })}` : ""),
+        guardParts.length ? h("div", { class: "muted small" }, guardParts.join(" · ")) : null,
         blocked ? h("div", { class: "schedule-error" }, t(key.hint, { env: key.env })) : null,
         status === "failed" ? h("div", { class: "schedule-error" }, task.state.last_error || "") : null),
       edit ? h("div", { class: "schedule-actions" },
-        h("button", { class: "btn sm", type: "button", disabled: status === "running" || !key.ready ? true : undefined,
-          title: key.ready ? undefined : t(key.hint, { env: key.env }),
+        h("button", { class: "btn sm", type: "button", disabled: status === "running" || !canRunTask ? true : undefined,
+          title: canRunTask ? undefined : t(key.hint, { env: key.env }),
           onclick: async () => { if (await post({ action: "run", id: task.id })) toast(t("schedule.started", { name: task.name }), "ok"); setTimeout(reload, 4000); } },
         icon("play", "sm"), t("schedule.run_now")),
-        h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, task, post, data.project_key, data.limits) }, t("action.edit")),
+        h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, task, post, data.project_key, { limits: data.limits, sessions: data.sessions || [] }) }, t("action.edit")),
         h("button", { class: "btn sm ghost", type: "button",
           onclick: async () => { if (await confirmDialog(t("schedule.delete_confirm", { name: task.name }), { danger: true })) post({ action: "delete", id: task.id }); } },
         icon("trash", "sm"))) : null));
+  }
+  const pendingWakes = data.heartbeat_queue?.pending || [];
+  if (pendingWakes.length) {
+    host.appendChild(h("div", { class: "schedule-heartbeat-queue", "data-heartbeat-queue": "" },
+      h("strong", null, t("schedule.queue.title", { n: pendingWakes.length })),
+      ...pendingWakes.map((w) => h("div", { class: "schedule-wake-row", dataset: { wakeId: w.id } },
+        h("span", { class: "mono" }, `${w.session_id || w.schedule_id || w.id}${w.unit_uid ? ` · ${w.unit_uid}` : ""} (${t("schedule.queue.coalesced", { n: w.coalesced_count || 1 })})`),
+        edit ? h("button", { type: "button", class: "btn sm ghost", onclick: () => post({ action: "cancel_wake", id: w.id }) }, t("action.cancel")) : null))));
   }
   const runs = data.runs || [];
   if (runs.length) {
@@ -290,9 +309,10 @@ export function projectKeyNotice(ctx, key, onOpen = null) {
       onclick: () => { onOpen?.(); ctx.openSettingsAt?.(PROJECT_ASSISTANT_SECTION); } }, t("schedule.open_project_assistant")));
 }
 
-function editTask(ctx, source, post, projectKey, limits = null) {
+function editTask(ctx, source, post, projectKey, { limits = null, sessions = [] } = {}) {
   const form = formFor(source, browserOffset());
-  const toggle = enableToggle(projectKey, form.enabled);
+  let wantedEnabled = form.enabled;
+  const toggle = enableToggle(projectKey, form.enabled, form.target_kind);
   form.enabled = toggle.checked;
   let modal = null;
   const field = (label, control, hint = "") => h("label", { class: "schedule-field" }, h("span", null, label), control,
@@ -302,9 +322,9 @@ function editTask(ctx, source, post, projectKey, limits = null) {
     el.addEventListener("input", () => { form[key] = el.value; });
     return el;
   };
-  const select = (key, options) => {
-    const el = h("select", { class: "input" }, options.map(([value, label]) => h("option", { value, selected: String(form[key]) === String(value) ? true : undefined }, label)));
-    el.addEventListener("change", () => { form[key] = el.value; paintKind(); });
+  const select = (key, options, { onChange = null, attrs = {} } = {}) => {
+    const el = h("select", { class: "input", ...attrs }, options.map(([value, label]) => h("option", { value, selected: String(form[key]) === String(value) ? true : undefined }, label)));
+    el.addEventListener("change", () => { form[key] = el.value; onChange?.(el.value); });
     return el;
   };
   const prompt = h("textarea", { class: "input", rows: "10" }, form.prompt);
@@ -312,7 +332,7 @@ function editTask(ctx, source, post, projectKey, limits = null) {
   const kindRow = h("div", { class: "row tight" });
   const paintKind = () => {
     clear(kindRow);
-    kindRow.append(select("kind", SCHEDULE_KINDS.map((k) => [k, t(`schedule.kind.${k}`)])));
+    kindRow.append(select("kind", SCHEDULE_KINDS.map((k) => [k, t(`schedule.kind.${k}`)]), { onChange: paintKind }));
     if (form.kind === "hours") kindRow.append(input("every", { type: "number", min: "1", max: "168", style: { width: "80px" } }), h("span", null, t("schedule.hours")));
     else {
       if (form.kind === "weekly") kindRow.append(select("weekday", [0, 1, 2, 3, 4, 5, 6].map((d) => [d, t(`schedule.weekday.${d}`)])));
@@ -320,21 +340,76 @@ function editTask(ctx, source, post, projectKey, limits = null) {
     }
   };
   paintKind();
-  const enabled = h("input", { type: "checkbox", checked: toggle.checked ? true : undefined, disabled: toggle.disabled ? true : undefined,
-    "data-schedule-enabled": "" });
-  enabled.addEventListener("change", () => { form.enabled = enabled.checked; });
-  const body = h("div", { class: "schedule-form" },
-    field(t("schedule.name"), input("name", { maxlength: "80" })),
-    field(t("schedule.prompt"), prompt, t("schedule.prompt_hint")),
-    field(t("schedule.when"), kindRow, t("schedule.when_hint")),
+
+  const sessionOpts = [["", t("schedule.session_auto")]];
+  const seenSessions = new Set([""]);
+  for (const s of sessions || []) {
+    if (!s?.id || seenSessions.has(s.id)) continue;
+    seenSessions.add(s.id);
+    const meta = [s.platform, s.status].filter(Boolean).join(" · ");
+    sessionOpts.push([s.id, `${s.title || s.id}${meta ? ` (${meta})` : ""}`]);
+  }
+  if (form.session_id && !seenSessions.has(form.session_id)) {
+    sessionOpts.push([form.session_id, form.session_id]);
+  }
+  const platforms = ["claude", "codex", "gemini", "opencode", "cursor", "antigravity"]; // i18n-ignore: harness ids
+  if (form.platform && !platforms.includes(form.platform)) platforms.push(form.platform);
+
+  const sessionFields = h("div", { class: "schedule-session-fields", "data-schedule-session-fields": "" },
+    field(t("schedule.session_id"), select("session_id", sessionOpts, { attrs: { "data-schedule-session-id": "" } }), t("schedule.session_id_hint")),
+    h("div", { class: "row tight" },
+      field(t("schedule.platform"), select("platform", platforms.map((p) => [p, p]), { attrs: { "data-schedule-platform": "" } })),
+      field(t("schedule.task_ref"), input("task_ref", { maxlength: "32", placeholder: "T-0001", "data-schedule-task-ref": "", style: { width: "120px" } })), // i18n-ignore: example UID
+      field(t("schedule.coalesce_sec"), input("coalesce_window_sec", { type: "number", min: "0", max: "300", placeholder: "15", "data-schedule-coalesce": "", style: { width: "96px" } }))));
+
+  const assistantFields = h("div", { class: "schedule-assistant-fields", "data-schedule-assistant-fields": "" },
     field(t("schedule.mode_label"), select("mode", [["suggest", t("schedule.mode.suggest")], ["apply", t("schedule.mode.apply")]]), t("schedule.mode_hint")),
     h("div", { class: "row tight" },
       field(t("schedule.max_steps"), input("max_steps", { type: "number", min: "1", max: String(limits?.max_steps || 200), placeholder: t("schedule.unlimited"), style: { width: "100px" } })),
       field(t("schedule.max_writes"), input("max_writes", { type: "number", min: "1", max: String(limits?.max_writes || 500), placeholder: t("schedule.unlimited"), style: { width: "100px" } })),
-      field(t("schedule.max_tokens"), input("max_tokens", { type: "text", inputmode: "decimal", placeholder: t("schedule.unlimited"), style: { width: "110px" } }))),
+      field(t("schedule.max_tokens"), input("max_tokens", { type: "text", inputmode: "decimal", placeholder: t("schedule.unlimited"), style: { width: "110px" } }))));
+
+  const skipIdle = h("input", { type: "checkbox", checked: form.skip_when_idle ? true : undefined, "data-schedule-skip-idle": "" });
+  skipIdle.addEventListener("change", () => { form.skip_when_idle = skipIdle.checked; });
+  const guardFields = h("div", { class: "schedule-guard-fields", "data-schedule-guard-fields": "" },
+    h("label", { class: "row tight" }, skipIdle, t("schedule.skip_when_idle")),
+    h("div", { class: "row tight" },
+      field(t("schedule.max_daily_runs"), input("max_daily_runs", { type: "number", min: "0", max: "200", placeholder: t("schedule.unlimited"), "data-schedule-max-daily-runs": "", style: { width: "110px" } })),
+      field(t("schedule.max_daily_usd"), input("max_daily_usd", { type: "number", step: "0.01", min: "0", placeholder: t("schedule.unlimited"), "data-schedule-max-daily-usd": "", style: { width: "110px" } }))));
+
+  const enabled = h("input", { type: "checkbox", checked: toggle.checked ? true : undefined, disabled: toggle.disabled ? true : undefined,
+    "data-schedule-enabled": "" });
+  enabled.addEventListener("change", () => { wantedEnabled = enabled.checked; form.enabled = enabled.checked; });
+  const keyNoticeHost = h("div", { class: "schedule-key-notice-host" });
+  const ownerHint = h("p", { class: "muted small" });
+  const syncTarget = () => {
+    const isSession = form.target_kind === "session";
+    sessionFields.hidden = !isSession;
+    assistantFields.hidden = isSession;
+    const next = enableToggle(projectKey, wantedEnabled, form.target_kind);
+    enabled.disabled = next.disabled;
+    enabled.checked = next.checked;
+    form.enabled = next.checked;
+    clear(keyNoticeHost);
+    if (next.disabled) keyNoticeHost.appendChild(projectKeyNotice(ctx, projectKeyState(projectKey), () => modal?.close(false)));
+    ownerHint.textContent = isSession ? t("schedule.session_owner_hint") : t("schedule.owner_hint");
+  };
+  syncTarget();
+
+  const body = h("div", { class: "schedule-form" },
+    field(t("schedule.name"), input("name", { maxlength: "80" })),
+    field(t("schedule.target_label"), select("target_kind", TARGET_KINDS.map((k) => [k, t(`schedule.target.${k}`)]), {
+      onChange: syncTarget,
+      attrs: { "data-schedule-target-kind": "" },
+    }), t("schedule.target_hint")),
+    sessionFields,
+    field(t("schedule.prompt"), prompt, t("schedule.prompt_hint")),
+    field(t("schedule.when"), kindRow, t("schedule.when_hint")),
+    assistantFields,
+    guardFields,
     h("label", { class: "row tight" }, enabled, t("schedule.enabled")),
-    toggle.disabled ? projectKeyNotice(ctx, projectKeyState(projectKey), () => modal?.close(false)) : null,
-    h("p", { class: "muted small" }, t("schedule.owner_hint")));
+    keyNoticeHost,
+    ownerHint);
   modal = openModal({
     title: form.id ? t("schedule.edit_title") : t("schedule.new_title"), body, wide: true,
     actions: [

@@ -9,10 +9,11 @@ import { fileURLToPath } from "node:url";
 
 import { builtinPresetLayout, parseWorkbench } from "../../ark_studio/web/js/workbench-model.js";
 import { loadSimpleFeedLayout } from "../../ark_studio/web/js/feed/feed-storage.js";
+import { DEFAULT_HOME_LAYOUT } from "../../ark_studio/web/js/home-layout-model.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-test("T-0487: fresh install defaults to reading feed with both left and right sidebars collapsed", () => {
+test("T-0487 / T-0865: fresh install keeps reading feed elsewhere and Full Home defaults to lines with cost hidden", () => {
   const fresh = parseWorkbench(null, {});
   const def = builtinPresetLayout("default");
   assert.deepEqual(fresh, def);
@@ -22,11 +23,15 @@ test("T-0487: fresh install defaults to reading feed with both left and right si
 
   const emptyStorage = { getItem: () => null };
   assert.equal(loadSimpleFeedLayout(emptyStorage), "reading");
+  assert.equal(DEFAULT_HOME_LAYOUT.feed.full, "lines");
+  assert.equal(DEFAULT_HOME_LAYOUT.feed.simple, "reading");
+  assert.deepEqual(DEFAULT_HOME_LAYOUT.hidden, ["cost_budget"]);
 
   const overviewSrc = fs.readFileSync(path.join(ROOT, "ark_studio/web/js/views/overview.js"), "utf8");
   const myboardSrc = fs.readFileSync(path.join(ROOT, "ark_studio/web/js/views/myboard.js"), "utf8");
-  assert.match(overviewSrc, /defaultLayout:\s*"reading"/);
-  assert.match(myboardSrc, /defaultLayout:\s*"reading"/);
+  assert.match(overviewSrc, /defaultLayout:\s*layoutFeed\(layout,\s*"full"\)/);
+  assert.match(myboardSrc, /defaultLayout:\s*layoutFeed\(layout,\s*"simple"\)/);
+  assert.match(myboardSrc, /defaultLayout:\s*defaultLayout\s*\?\?\s*layoutFeed\(homeLayoutFor\(\),\s*"full"\)/);
 });
 
 test("T-0488 / D-0292: startPanel uses streamlined header in both Simple and Full modes (Full keeps only Preview button)", () => {
@@ -59,7 +64,8 @@ test("T-0512: Home defaults to collapsed left/right sidebars (immersive) and kee
   const appSrc = fs.readFileSync(path.join(ROOT, "ark_studio/web/js/app.js"), "utf8");
   const overviewSrc = fs.readFileSync(path.join(ROOT, "ark_studio/web/js/views/overview.js"), "utf8");
   assert.match(appSrc, /setImmersiveMode\(S\.tab === "myboard" \|\| S\.tab === "home" \|\| onboardingLocked\)/);
-  assert.match(overviewSrc, /starter,\s*checklistPanel\(ctx,\s*ov\)/);
+  assert.match(overviewSrc, /visible\("starter"\)\s*\?\s*startPanel\(ctx,/);
+  assert.match(overviewSrc, /visible\("checklist"\)\s*\?\s*checklistPanel\(ctx,\s*ov\)/);
   assert.match(overviewSrc, /data-checklist-toggle/);
   assert.match(overviewSrc, /ov-checklist-close/);
 });

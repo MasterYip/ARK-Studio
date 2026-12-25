@@ -1,7 +1,6 @@
 <resources>
     <string name="prefs_profile">个人资料</string>
     <string name="prefs_display">外观与语言</string>
-    <string name="prefs_project">项目</string>
     <string name="prefs_lines">研究线</string>
     <string name="prefs_schedules">计划任务</string>
     <string name="prefs_data">项目数据</string>
@@ -17,7 +16,6 @@
     <string name="prefs_email">电子邮箱</string>
     <string name="prefs_avatar">首字头像颜色</string>
     <string name="prefs_theme">主题</string>
-    <string name="prefs_system">跟随系统</string>
     <string name="prefs_light">浅色</string>
     <string name="prefs_dark">深色</string>
     <string name="prefs_done">已完成会话</string>
@@ -54,7 +52,6 @@
     <string name="prefs_default_markers">项目使用默认的星标、旗标、优先级、进度与符号组。</string>
     <string name="prefs_base_url">服务地址</string>
     <string name="prefs_model">模型</string>
-    <string name="prefs_effort">推理强度</string>
     <string name="prefs_env_name">凭据环境变量名称</string>
     <string name="prefs_inherit">沿用服务器默认值</string>
     <string name="prefs_server">服务器账户</string>

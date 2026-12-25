@@ -74,50 +74,39 @@ func writeSessionMCPConfig(sessionFolder, bin string) (string, error) {
 	return cfgPath, nil
 }
 
-// attachSessionMCP wires `ark-server mcp` into Claude, Codex, and ACP sessions
-// when enabled and returns the updated argv plus whether MCP was attached.
-func attachSessionMCP(s *Session, presetID string, argv []string, env []string, codexApp, isACP bool) ([]string, bool) {
+// attachSessionMCPWithEnv delegates `ark-server mcp` wiring to the unified
+// HarnessContextDriver (T-0941: Claude, Codex, ACP, Gemini, DSH, OpenCode, Cursor).
+func attachSessionMCPWithEnv(s *Session, presetID string, argv []string, env []string, codexApp, isACP bool) ([]string, []string, bool) {
 	if s == nil || !autoMCPEnabled(env) {
-		return argv, false
+		return argv, env, false
 	}
 	bin := resolveArkServerBin()
 	if bin == "" {
-		return argv, false
+		return argv, env, false
 	}
 	cfgPath, err := writeSessionMCPConfig(s.Folder, bin)
 	if err != nil {
-		return argv, false
+		return argv, env, false
 	}
-	if isACP {
-		// ACP sessions pass mcpServers in session/new (antigravity_acp.go:acpMCPServers).
-		return argv, true
+	workspace := ""
+	if s.Folder != "" {
+		workspace = filepath.Join(s.Folder, "workspace")
 	}
-	switch presetID {
-	case "claude":
-		if len(argv) > 0 && !contains(argv, "--mcp-config") {
-			out := make([]string, 0, len(argv)+2)
-			out = append(out, argv[0], "--mcp-config", cfgPath)
-			out = append(out, argv[1:]...)
-			return out, true
-		}
-	case "codex":
-		if len(argv) > 0 {
-			cmdFlag := "mcp_servers.ark.command=" + strconvQuote(bin)
-			argsFlag := `mcp_servers.ark.args=["mcp"]`
-			insertAt := 1
-			if !codexApp {
-				if idx := indexOf(argv, "exec"); idx >= 0 {
-					insertAt = idx + 1
-				}
-			}
-			out := make([]string, 0, len(argv)+4)
-			out = append(out, argv[:insertAt]...)
-			out = append(out, "-c", cmdFlag, "-c", argsFlag)
-			out = append(out, argv[insertAt:]...)
-			return out, true
-		}
-	}
-	return argv, false
+	patch := DriverForMode(presetID, isACP).AttachMCP(MCPConfig{
+		SessionDir: s.Folder,
+		Workspace:  workspace,
+		BinaryPath: bin,
+		ConfigPath: cfgPath,
+		CodexApp:   codexApp,
+		IsACP:      isACP,
+	}, argv, env)
+	return patch.Argv, patch.Env, patch.Attached
+}
+
+// attachSessionMCP preserves the 2-return signature for callers/tests that only inspect argv.
+func attachSessionMCP(s *Session, presetID string, argv []string, env []string, codexApp, isACP bool) ([]string, bool) {
+	outArgv, _, ok := attachSessionMCPWithEnv(s, presetID, argv, env, codexApp, isACP)
+	return outArgv, ok
 }
 
 // acpMCPServers builds the ACP session/new `mcpServers` array for Antigravity

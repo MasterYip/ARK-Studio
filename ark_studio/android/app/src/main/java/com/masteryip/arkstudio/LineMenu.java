@@ -137,7 +137,7 @@ public final class LineMenu {
                 case ID_OPEN:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_route)
-                                    .withLabel(a.getString(R.string.cm_open_line))
+                                    .withLabel(a.getString(R.string.detail_line_choose))
                                     .withAction(
                                             () -> {
                                                 if (onOpen != null) onOpen.run();
@@ -152,7 +152,7 @@ public final class LineMenu {
                                     .withLabel(a.getString(R.string.cm_copy_line_name))
                                     .withSubtitle(name)
                                     .withAction(
-                                            ActionSheet.copyAction(a, "Line", name, a.getString(R.string.cm_copied, name))));
+                                            ActionSheet.copyAction(a, "Line", name, a.getString(R.string.media_copied_ref, name))));
                     break;
                 case ID_COPY_TAG:
                     hydrated.add(
@@ -160,7 +160,7 @@ public final class LineMenu {
                                     .withLabel(a.getString(R.string.cm_copy_branch_tag))
                                     .withSubtitle(fullTag)
                                     .withAction(
-                                            ActionSheet.copyAction(a, "Tag", fullTag, a.getString(R.string.cm_copied, fullTag))));
+                                            ActionSheet.copyAction(a, "Tag", fullTag, a.getString(R.string.media_copied_ref, fullTag))));
                     break;
                 case ID_RENAME:
                     hydrated.add(

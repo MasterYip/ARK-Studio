@@ -12,6 +12,7 @@ import (
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
+	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/secretredact"
 )
 
@@ -449,7 +450,7 @@ func (m *Manager) Busy(s *Session) Busy {
 		waiting := turnState == "waiting"
 		idleAge := time.Duration(0)
 		if waiting && hasLastActivity {
-			idleAge = time.Now().Sub(lastActivity)
+			idleAge = clock.Stamp().Sub(lastActivity)
 		}
 		staleBgIdle := waiting && hasLastActivity && idleAge > busyStaleGrace
 		staleSubIdle := waiting && hasLastActivity && idleAge > busySubagentStaleGrace

@@ -22,6 +22,7 @@ const modules = walk(root).filter((file) => file.endsWith(".js"));
 
 test("every web ES module is syntactically valid", () => {
   assert.ok(modules.length > 20, `expected the web module tree, found ${modules.length}`);
+  assert.ok(modules.some((file) => file.endsWith("/home-widget-board.js")), "T-0873 widget board module is in the tree");
   const failures = [];
   for (const file of modules) {
     try {

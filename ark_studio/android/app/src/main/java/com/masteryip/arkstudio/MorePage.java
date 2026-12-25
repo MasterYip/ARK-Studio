@@ -167,7 +167,7 @@ final class MorePage extends ShellActivity.Page {
         int mode = ThemeGuard.savedNightMode(a);
         if (mode == AppCompatDelegate.MODE_NIGHT_NO) return a.getString(R.string.prefs_light);
         if (mode == AppCompatDelegate.MODE_NIGHT_YES) return a.getString(R.string.prefs_dark);
-        return a.getString(R.string.prefs_system);
+        return a.getString(R.string.language_follow_system);
     }
 
     private void confirmSignOut() {

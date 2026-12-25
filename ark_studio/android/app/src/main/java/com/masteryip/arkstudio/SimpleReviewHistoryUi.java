@@ -29,7 +29,7 @@ final class SimpleReviewHistoryUi {
 
     static TextView buildKindPill(Context ctx, String kind, boolean isReviewGroup) {
         if (isReviewGroup) {
-            return pill(ctx, ctx.getString(R.string.simple_history_kind_review_group),
+            return pill(ctx, ctx.getString(R.string.review_group),
                     ZhihuReviewCardView.zhihuBlue(ctx),
                     ZhihuReviewCardView.zhihuBlueSoft(ctx));
         }
@@ -39,12 +39,12 @@ final class SimpleReviewHistoryUi {
         int bg;
         switch (kind == null ? "review" : kind) {
             case "decision":
-                label = ctx.getString(R.string.simple_history_kind_decision);
+                label = ctx.getString(R.string.label_decision);
                 fg = dark ? 0xFFA78BFA : 0xFF7C3AED;
                 bg = ColorUtils.setAlphaComponent(fg, dark ? 44 : 22);
                 break;
             case "assigned":
-                label = ctx.getString(R.string.simple_history_kind_assigned);
+                label = ctx.getString(R.string.setp_palette_assigned);
                 fg = dark ? 0xFF38BDF8 : 0xFF0284C7;
                 bg = ColorUtils.setAlphaComponent(fg, dark ? 44 : 22);
                 break;
@@ -54,12 +54,12 @@ final class SimpleReviewHistoryUi {
                 bg = ColorUtils.setAlphaComponent(fg, dark ? 44 : 22);
                 break;
             case "reply":
-                label = ctx.getString(R.string.simple_history_kind_reply);
+                label = ctx.getString(R.string.notify_tag_reply);
                 fg = dark ? 0xFF34D399 : 0xFF059669;
                 bg = ColorUtils.setAlphaComponent(fg, dark ? 44 : 22);
                 break;
             default:
-                label = ctx.getString(R.string.simple_history_kind_review);
+                label = ctx.getString(R.string.notify_tag_review);
                 fg = ZhihuReviewCardView.zhihuBlue(ctx);
                 bg = ZhihuReviewCardView.zhihuBlueSoft(ctx);
                 break;
@@ -75,13 +75,13 @@ final class SimpleReviewHistoryUi {
             case "accepted":
                 boolean isApproval = "approval".equals(reviewKind);
                 label = ctx.getString(isApproval
-                        ? R.string.simple_history_outcome_approved
-                        : R.string.simple_history_outcome_accepted);
+                        ? R.string.needs_approved
+                        : R.string.needs_outcome_accepted);
                 fg = Ui.ok(ctx);
                 bg = Ui.okSoft(ctx);
                 break;
             case "sent-back":
-                label = ctx.getString(R.string.simple_history_outcome_sent_back);
+                label = ctx.getString(R.string.needs_outcome_sent_back);
                 fg = Ui.warn(ctx);
                 bg = Ui.warnSoft(ctx);
                 break;
@@ -91,32 +91,32 @@ final class SimpleReviewHistoryUi {
                 bg = Ui.warnSoft(ctx);
                 break;
             case "decided":
-                label = ctx.getString(R.string.simple_history_outcome_decided);
+                label = ctx.getString(R.string.needs_outcome_decided);
                 fg = ZhihuReviewCardView.zhihuBlue(ctx);
                 bg = ZhihuReviewCardView.zhihuBlueSoft(ctx);
                 break;
             case "dismissed":
-                label = ctx.getString(R.string.simple_history_outcome_dismissed);
+                label = ctx.getString(R.string.needs_outcome_dismissed);
                 fg = ZhihuReviewCardView.zhihuMuted(ctx);
                 bg = ZhihuReviewCardView.zhihuPillBg(ctx);
                 break;
             case "answered":
-                label = ctx.getString(R.string.simple_history_outcome_answered);
+                label = ctx.getString(R.string.ext_replied);
                 fg = ZhihuReviewCardView.zhihuBlue(ctx);
                 bg = ZhihuReviewCardView.zhihuBlueSoft(ctx);
                 break;
             case "resolved":
-                label = ctx.getString(R.string.simple_history_outcome_resolved);
+                label = ctx.getString(R.string.simple_comment_resolved_badge);
                 fg = Ui.ok(ctx);
                 bg = Ui.okSoft(ctx);
                 break;
             case "done":
-                label = ctx.getString(R.string.simple_history_outcome_done);
+                label = ctx.getString(R.string.status_done);
                 fg = Ui.ok(ctx);
                 bg = Ui.okSoft(ctx);
                 break;
             case "read":
-                label = ctx.getString(R.string.simple_history_outcome_read);
+                label = ctx.getString(R.string.simple_msg_badge_read);
                 fg = ZhihuReviewCardView.zhihuMuted(ctx);
                 bg = ZhihuReviewCardView.zhihuPillBg(ctx);
                 break;

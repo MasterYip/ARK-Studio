@@ -53,6 +53,32 @@ var gpuAdminGoOnly = []PortedRoute{
 	{"goonly:exact:/api/gpu/servers/toggle", "POST"},
 	{"goonly:regex:^/api/gpu/jobs/([^/]+)/retry$", "POST"},
 	{"goonly:regex:^/api/agent/v1/gpu/jobs/([^/]+)/retry$", "POST"},
+	{"goonly:exact:/api/gpu/jobs/watch", "POST"},
+	{"goonly:exact:/api/agent/v1/gpu/jobs/watch", "POST"},
+	// Unified Queue canonical routes (T-0936 / D-0784)
+	{"goonly:exact:/api/queue/status", "GET,HEAD"},
+	{"goonly:exact:/api/queue/dashboard", "GET,HEAD"},
+	{"goonly:exact:/api/queue/jobs", "GET,HEAD,POST"},
+	{"goonly:exact:/api/queue/jobs/watch", "POST"},
+	{"goonly:exact:/api/queue/workflows", "POST"},
+	{"goonly:regex:^/api/queue/jobs/([^/]+)$", "GET,HEAD"},
+	{"goonly:regex:^/api/queue/jobs/([^/]+)/logs$", "GET,HEAD"},
+	{"goonly:regex:^/api/queue/jobs/([^/]+)/cancel$", "POST"},
+	{"goonly:regex:^/api/queue/jobs/([^/]+)/retry$", "POST"},
+	{"goonly:exact:/api/agent/v1/queue/jobs", "GET,HEAD,POST"},
+	{"goonly:exact:/api/agent/v1/queue/jobs/watch", "POST"},
+	{"goonly:exact:/api/agent/v1/queue/workflows", "POST"},
+	{"goonly:regex:^/api/agent/v1/queue/jobs/([^/]+)(/logs)?$", "GET,HEAD"},
+	{"goonly:regex:^/api/agent/v1/queue/jobs/([^/]+)/cancel$", "POST"},
+	{"goonly:regex:^/api/agent/v1/queue/jobs/([^/]+)/retry$", "POST"},
+	{"goonly:exact:/api/task-agent/v1/queue/jobs", "GET,HEAD,POST"},
+	{"goonly:exact:/api/task-agent/v1/queue/jobs/watch", "POST"},
+	{"goonly:exact:/api/task-agent/v1/queue/workflows", "POST"},
+	{"goonly:regex:^/api/task-agent/v1/queue/jobs/([^/]+)$", "GET,HEAD"},
+	{"goonly:regex:^/api/task-agent/v1/queue/jobs/([^/]+)/logs$", "GET,HEAD"},
+	{"goonly:regex:^/api/task-agent/v1/queue/jobs/([^/]+)/cancel$", "POST"},
+	{"goonly:regex:^/api/callbacks/queue/((?:gpu|job)_[A-Za-z0-9_-]{1,64})$", "POST"},
+	{"goonly:regex:^/api/callbacks/gpu/((?:gpu|job)_[A-Za-z0-9_-]{1,64})$", "POST"},
 }
 
 func init() { GoOnlyRoutes = append(GoOnlyRoutes, gpuAdminGoOnly...) }
@@ -90,6 +116,7 @@ func (a *App) gpu() *gpu.Service {
 		Replay:             os.Getenv("ARK_REPLAY_CLOCK") == "1",
 		AllowedFor:         a.gpuQueueScope,
 		OnFinished:         a.gpuJobFinished,
+		OnEvent:            a.gpuJobEvent,
 		WorkerBridge:       &workerHubBridge{app: a},
 		AdapterEnv:         a.gpuAdapterEnv,
 	})
@@ -382,7 +409,7 @@ func (a *App) replayGPUTick() {
 	}
 }
 
-// gpuHandlers is the GPU handler package bound to this server.
+// gpuHandlers is the GPU/Queue handler package bound to this server.
 func (c *reqCtx) gpuHandlers() gpuapi.Handlers {
 	return gpuapi.Handlers{
 		Svc:            c.app.gpu,
@@ -392,5 +419,28 @@ func (c *reqCtx) gpuHandlers() gpuapi.Handlers {
 		IsProjectAdmin: c.gpuProjectAdmin,
 		AuthRequired:   func() bool { return c.app.Auth() != nil },
 		Wake:           func(_ api.Ctx, projectID, session string) gpu.Wake { return c.gpuWake(projectID, session) },
+		PublicBaseURL:  c.publicOriginBaseURL,
 	}
+}
+
+func (c *reqCtx) publicOriginBaseURL() string {
+	if c == nil || c.r == nil {
+		return ""
+	}
+	host := strings.TrimSpace(c.header("X-Forwarded-Host"))
+	if host == "" {
+		host = strings.TrimSpace(c.r.Host)
+	}
+	if host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(strings.TrimSpace(c.header("X-Forwarded-Proto")))
+	if scheme != "http" && scheme != "https" {
+		if c.r.TLS != nil {
+			scheme = "https"
+		} else {
+			scheme = "http"
+		}
+	}
+	return scheme + "://" + host
 }

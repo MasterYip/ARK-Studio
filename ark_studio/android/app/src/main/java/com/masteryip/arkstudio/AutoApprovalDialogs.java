@@ -79,7 +79,7 @@ final class AutoApprovalDialogs {
                 showReduceSimilarDialog(a, spec, onChanged);
             } else if (op == 1 && spec != null) {
                 ActionSheet.copyToClipboard(a, "UID", TextUtils.join(", ", spec.memberUids));
-                a.toast(a.getString(R.string.cm_copied_plain));
+                a.toast(a.getString(R.string.setp_copied));
             } else if (op == 2) {
                 a.reload();
             }

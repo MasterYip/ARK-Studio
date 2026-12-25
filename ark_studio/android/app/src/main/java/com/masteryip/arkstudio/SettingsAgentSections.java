@@ -341,7 +341,7 @@ final class SettingsAgentSections {
                     a,
                     card,
                     a.getString(R.string.setp_agents_rules_required, required.size()),
-                    a.getString(R.string.setp_read_only),
+                    a.getString(R.string.perm_read_only),
                     true,
                     () -> {
                         StringBuilder sb = new StringBuilder();
@@ -536,7 +536,7 @@ final class SettingsAgentSections {
                 SettingsUi.actionButton(
                         a,
                         cActions,
-                        a.getString(R.string.setp_remove),
+                        a.getString(R.string.ni_remove),
                         false,
                         true,
                         () -> {
@@ -643,7 +643,7 @@ final class SettingsAgentSections {
         int[] labels = {
             R.string.prefs_base_url,
             R.string.prefs_model,
-            R.string.prefs_effort,
+            R.string.sw_effort,
             R.string.prefs_env_name
         };
         for (int i = 0; i < keys.length; i++) {
@@ -698,7 +698,7 @@ final class SettingsAgentSections {
         EditText model = a.field(card, R.string.prefs_model, st.model.ownValue, 256);
         model.setHint(assistantInheritHint(st.model));
         model.setEnabled(editable);
-        EditText effort = a.field(card, R.string.prefs_effort, st.reasoningEffort.ownValue, 32);
+        EditText effort = a.field(card, R.string.sw_effort, st.reasoningEffort.ownValue, 32);
         effort.setHint(assistantInheritHint(st.reasoningEffort));
         effort.setEnabled(editable);
         EditText apiKey = a.field(card, R.string.setp_agents_api_key, "", 512);

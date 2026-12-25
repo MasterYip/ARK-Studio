@@ -37,8 +37,8 @@ final class SessionProperties {
     private LinearLayout tabs, body;
     private ScrollView scroll;
     private int generation;
-    private static final int[] TABS = { R.string.run_overview, R.string.run_subagents,
-            R.string.run_background, R.string.run_session_media, R.string.run_documents, R.string.run_outputs };
+    private static final int[] TABS = { R.string.pulse_var_dev_grid, R.string.run_subagents,
+            R.string.run_background, R.string.media, R.string.run_documents, R.string.run_outputs };
 
     SessionProperties(RunActivity activity, JSONObject session, JSONObject thread, SessionControls controls) {
         this.controls=controls;
@@ -83,7 +83,7 @@ final class SessionProperties {
         }
         body.removeAllViews();
         scroll.scrollTo(0,0);
-        if (section == R.string.run_overview) overview();
+        if (section == R.string.pulse_var_dev_grid) overview();
         else if (section == R.string.run_subagents) subagents();
         else if (section == R.string.run_background) background();
         else if (section == R.string.run_outputs) artifacts();
@@ -178,7 +178,7 @@ final class SessionProperties {
         heading(R.string.sp_provider);
         field(R.string.run_session_id,valueOrDash(run,"id"));
         field(R.string.sp_provider,valueOrDash(run,"platform_label","platform"));
-        fact(R.string.sw_model_name,run,"model"); fact(R.string.run_effort,run,"effort");
+        fact(R.string.prefs_model,run,"model"); fact(R.string.sw_effort,run,"effort");
         String mode=SessionJobs.text(run,"permission_mode","access_mode");
         field(R.string.sw_access,Labels.of(a,mode.isEmpty()?"read_only":mode));
         field(R.string.sp_turn,"#"+Math.max(1,run.optInt("turn")));
@@ -194,8 +194,8 @@ final class SessionProperties {
         if(!side.isEmpty()) action(a.getString(R.string.run_parent)+" · "+side,Async.start(a, RunActivity.intent(a,side,side)),false);
         JSONObject worktree = run.optJSONObject("worktree");
         if(worktree!=null) {
-            heading(R.string.run_worktree);
-            field(R.string.run_branch,valueOrDash(worktree,"branch"));field(R.string.run_directory,valueOrDash(worktree,"path"));
+            heading(R.string.sl_tree);
+            field(R.string.run_branch,valueOrDash(worktree,"branch"));field(R.string.sl_cwd,valueOrDash(worktree,"path"));
             fact(R.string.sp_base,worktree,"base");fact(R.string.sp_head,worktree,"head");
             int dirty=worktree.optInt("dirty");
             String state=worktree.optInt("active_count")>1?a.getString(R.string.sp_shared)
@@ -414,7 +414,7 @@ final class SessionProperties {
     }
 
     private void files(int section) {
-        boolean media = section == R.string.run_session_media;
+        boolean media = section == R.string.media;
         action(a.getString(R.string.run_rescan), () -> select(section), false);
         request(path + "/media", data -> {
             List<JSONObject> files = SessionThread.objects(data.optJSONArray(media ? "media" : "documents"));
@@ -460,7 +460,7 @@ final class SessionProperties {
                     .putExtra("preview",true));
         }));
         choices.add(dialogs.choice(R.string.run_save_copy, () -> a.saveSessionFile(download,name)));
-        dialogs.choices(media ? R.string.run_session_media : R.string.run_documents,choices,false);
+        dialogs.choices(media ? R.string.media : R.string.run_documents,choices,false);
     }
 
     private void artifacts() {

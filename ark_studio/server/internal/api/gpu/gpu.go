@@ -43,6 +43,9 @@ type Handlers struct {
 	IsProjectAdmin func(p *project.Project) (bool, error)
 	// AuthRequired reports whether multi-user auth mode is enabled.
 	AuthRequired func() bool
+	// PublicBaseURL optionally returns the externally reachable base URL
+	// (e.g. "https://ark.example.com:8443") for constructing callback_url.
+	PublicBaseURL func() string
 }
 
 func (h Handlers) authRequired() bool {
@@ -173,22 +176,27 @@ func (h Handlers) scope(c api.Ctx, level string) (*project.Project, gpudom.Scope
 }
 
 var (
-	reJob         = api.PyRe(`^/api/gpu/jobs/([^/]+)$`, false)
-	reLogs        = api.PyRe(`^/api/gpu/jobs/([^/]+)/logs$`, false)
-	reCancel      = api.PyRe(`^/api/gpu/jobs/([^/]+)/cancel$`, false)
-	reRetry       = api.PyRe(`^/api/gpu/jobs/([^/]+)/retry$`, false)
-	reTaskLogs    = api.PyRe(`^/api/task-agent/v1/gpu/jobs/([^/]+)/logs$`, false)
-	reTaskJob     = api.PyRe(`^/api/task-agent/v1/gpu/jobs/([^/]+)$`, false)
-	reTaskCancel  = api.PyRe(`^/api/task-agent/v1/gpu/jobs/([^/]+)/cancel$`, false)
-	reTaskRetry   = api.PyRe(`^/api/task-agent/v1/gpu/jobs/([^/]+)/retry$`, false)
-	reAgentJob    = api.PyRe(`^/api/agent/v1/gpu/jobs/([^/]+)(/logs)?$`, false)
-	reAgentCancel = api.PyRe(`^/api/agent/v1/gpu/jobs/([^/]+)/cancel$`, false)
-	reAgentRetry  = api.PyRe(`^/api/agent/v1/gpu/jobs/([^/]+)/retry$`, false)
+	reJob         = api.PyRe(`^/api/(?:gpu|queue)/jobs/([^/]+)$`, false)
+	reLogs        = api.PyRe(`^/api/(?:gpu|queue)/jobs/([^/]+)/logs$`, false)
+	reCancel      = api.PyRe(`^/api/(?:gpu|queue)/jobs/([^/]+)/cancel$`, false)
+	reRetry       = api.PyRe(`^/api/(?:gpu|queue)/jobs/([^/]+)/retry$`, false)
+	reTaskLogs    = api.PyRe(`^/api/task-agent/v1/(?:gpu|queue)/jobs/([^/]+)/logs$`, false)
+	reTaskJob     = api.PyRe(`^/api/task-agent/v1/(?:gpu|queue)/jobs/([^/]+)$`, false)
+	reTaskCancel  = api.PyRe(`^/api/task-agent/v1/(?:gpu|queue)/jobs/([^/]+)/cancel$`, false)
+	reTaskRetry   = api.PyRe(`^/api/task-agent/v1/(?:gpu|queue)/jobs/([^/]+)/retry$`, false)
+	reAgentJob    = api.PyRe(`^/api/agent/v1/(?:gpu|queue)/jobs/([^/]+)(/logs)?$`, false)
+	reAgentCancel = api.PyRe(`^/api/agent/v1/(?:gpu|queue)/jobs/([^/]+)/cancel$`, false)
+	reAgentRetry  = api.PyRe(`^/api/agent/v1/(?:gpu|queue)/jobs/([^/]+)/retry$`, false)
 	reDigits      = regexp.MustCompile(`\A[0-9]+\z`)
 )
 
-// IsAgentJobPath reports a GET /api/agent/v1/gpu/jobs/<id>[/logs] path.
-func IsAgentJobPath(path string) bool { return reAgentJob.MatchString(path) }
+// IsAgentJobPath reports a GET /api/agent/v1/(gpu|queue)/jobs/<id>[/logs] path.
+func IsAgentJobPath(path string) bool {
+	if path == "/api/agent/v1/gpu/jobs/watch" || path == "/api/agent/v1/queue/jobs/watch" {
+		return false
+	}
+	return reAgentJob.MatchString(path)
+}
 
 // gpuErr maps the GPU package errors like do_GET / do_POST.
 func Err(err error) error {
@@ -266,7 +274,7 @@ func listQuery(c api.Ctx) (gpudom.ListFilters, error) {
 		return f, err
 	}
 	f.Limit, f.Offset = limit, offset
-	for _, key := range []string{"name", "name_prefix", "since", "server", "group_id"} {
+	for _, key := range []string{"name", "name_prefix", "since", "server", "group_id", "execution_mode", "provider"} {
 		values, ok := c.Query()[key]
 		if !ok {
 			continue
@@ -285,6 +293,10 @@ func listQuery(c api.Ctx) (gpudom.ListFilters, error) {
 			f.Server = values[0]
 		case "group_id":
 			f.GroupID = values[0]
+		case "execution_mode":
+			f.ExecutionMode = values[0]
+		case "provider":
+			f.Provider = values[0]
 		}
 	}
 	if _, ok := c.Query()["status"]; ok {
@@ -327,7 +339,8 @@ func (h Handlers) Get(c api.Ctx, path string) (bool, error) {
 			return true, err
 		}
 		return true, reply(c)(svc.AdminServersFor(h.authRequired()))
-	case "/api/gpu/status", "/api/gpu/servers", "/api/gpu/queue", "/api/gpu/dashboard":
+	case "/api/gpu/status", "/api/gpu/servers", "/api/gpu/queue", "/api/gpu/dashboard",
+		"/api/queue/status", "/api/queue/dashboard":
 		p, sc, err := h.scope(c, "read")
 		if err != nil {
 			return true, err
@@ -337,7 +350,7 @@ func (h Handlers) Get(c api.Ctx, path string) (bool, error) {
 			return true, reply(c)(svc.StatusFor(sc))
 		case "/api/gpu/servers":
 			return true, reply(c)(svc.ServersFor(sc, p.ID()))
-		case "/api/gpu/queue":
+		case "/api/gpu/queue", "/api/queue/status":
 			return true, reply(c)(svc.QueueStatusFor(sc))
 		}
 		out, err := svc.DashboardFor(sc, p.ID())
@@ -350,7 +363,7 @@ func (h Handlers) Get(c api.Ctx, path string) (bool, error) {
 		}
 		c.OK(out)
 		return true, nil
-	case "/api/gpu/jobs":
+	case "/api/gpu/jobs", "/api/queue/jobs":
 		p, err := c.Require("read")
 		if err != nil {
 			return true, err
@@ -450,7 +463,9 @@ func (h Handlers) submitProjectJob(c api.Ctx, body *pyjson.Object) error {
 	if err != nil {
 		return err
 	}
-	if !sc.MaySubmit() {
+	isExtWatchNoServer := gpudom.IsExternalWatchBody(body) &&
+		(body == nil || strings.TrimSpace(api.StrOr(body.Value("server"))) == "")
+	if !isExtWatchNoServer && !sc.MaySubmit() {
 		return api.Err(403, "GPU job submission is not permitted for your account.", gpudom.CodeForbidden)
 	}
 	task := api.StrOr(body.Value("task"))
@@ -469,8 +484,29 @@ func (h Handlers) submitProjectJob(c api.Ctx, body *pyjson.Object) error {
 	if pyjson.Truthy(job.Value("idempotent_replay")) {
 		resp.Set("idempotent_replay", true)
 	}
+	if cbTok := api.StrOr(job.Value("callback_token")); cbTok != "" {
+		cbPath := api.StrOr(job.Value("callback_path"))
+		resp.Set("callback_token", cbTok)
+		resp.Set("callback_path", cbPath)
+		if h.PublicBaseURL != nil {
+			if base := strings.TrimRight(strings.TrimSpace(h.PublicBaseURL()), "/"); base != "" {
+				cbURL := base + cbPath
+				job.Set("callback_url", cbURL)
+				resp.Set("callback_url", cbURL)
+			}
+		}
+	}
 	c.OK(resp)
 	return nil
+}
+
+func (h Handlers) submitExternalWatchJob(c api.Ctx, body *pyjson.Object) error {
+	patched := pyjson.NewObject()
+	if body != nil {
+		patched = body.Copy()
+	}
+	patched.Set("execution_mode", gpudom.ExecutionModeExternalWatch)
+	return h.submitProjectJob(c, patched)
 }
 
 // submitProjectWorkflow submits a multi-step DAG workflow for the current project.
@@ -499,7 +535,7 @@ func (h Handlers) submitProjectWorkflow(c api.Ctx, body *pyjson.Object) error {
 	return nil
 }
 
-func (h Handlers) cancelProjectJob(c api.Ctx, id string) error {
+func (h Handlers) cancelProjectJob(c api.Ctx, id string, body *pyjson.Object) error {
 	p, job, err := h.projectJobWithProject(c, id, "write")
 	if err != nil {
 		return err
@@ -507,7 +543,8 @@ func (h Handlers) cancelProjectJob(c api.Ctx, id string) error {
 	if err := h.requireJobOwnerOrAdmin(c, p, job, "cancel another member's GPU job"); err != nil {
 		return err
 	}
-	canceled, err := h.Svc().QueueCancel(id)
+	unwatchOnly := body != nil && pyjson.Truthy(body.Value("unwatch_only"))
+	canceled, err := h.Svc().QueueCancelWithOptions(id, unwatchOnly)
 	if err != nil {
 		return Err(err)
 	}
@@ -555,9 +592,11 @@ func (h Handlers) Post(c api.Ctx, path string, body *pyjson.Object) (bool, error
 			return true, err
 		}
 		return true, reply(c)(h.Svc().ToggleServer(body))
-	case "/api/gpu/jobs":
+	case "/api/gpu/jobs", "/api/queue/jobs":
 		return true, h.submitProjectJob(c, body)
-	case "/api/gpu/workflows":
+	case "/api/gpu/jobs/watch", "/api/queue/jobs/watch":
+		return true, h.submitExternalWatchJob(c, body)
+	case "/api/gpu/workflows", "/api/queue/workflows":
 		return true, h.submitProjectWorkflow(c, body)
 	case "/api/gpu/probe", "/api/gpu/dispatch/prepare":
 		p, sc, err := h.scope(c, "read")
@@ -570,7 +609,7 @@ func (h Handlers) Post(c api.Ctx, path string, body *pyjson.Object) (bool, error
 		return true, reply(c)(h.Svc().PrepareDispatchFor(sc, body))
 	}
 	if m := reCancel.FindStringSubmatch(path); m != nil {
-		return true, h.cancelProjectJob(c, m[1])
+		return true, h.cancelProjectJob(c, m[1], body)
 	}
 	if m := reRetry.FindStringSubmatch(path); m != nil {
 		return true, h.retryProjectJob(c, m[1])
@@ -578,9 +617,9 @@ func (h Handlers) Post(c api.Ctx, path string, body *pyjson.Object) (bool, error
 	return false, nil
 }
 
-// agentGPUGet answers GET /api/agent/v1/gpu/jobs[/<id>[/logs]].
+// agentGPUGet answers GET /api/agent/v1/(gpu|queue)/jobs[/<id>[/logs]].
 func (h Handlers) AgentGet(c api.Ctx, path string, projectID string) error {
-	if path == "/api/agent/v1/gpu/jobs" {
+	if path == "/api/agent/v1/gpu/jobs" || path == "/api/agent/v1/queue/jobs" {
 		p, err := c.Require("read")
 		if err != nil {
 			return err
@@ -624,16 +663,19 @@ func (h Handlers) AgentGet(c api.Ctx, path string, projectID string) error {
 	return reply(c)(h.Svc().QueueLogs(pyjson.Str(job.Value("id")), tail))
 }
 
-// agentGPUPost answers POST /api/agent/v1/gpu/jobs, /workflows, .../cancel and .../retry.
+// agentGPUPost answers POST /api/agent/v1/(gpu|queue)/jobs, /jobs/watch, /workflows, .../cancel and .../retry.
 func (h Handlers) AgentPost(c api.Ctx, path string, body *pyjson.Object) (bool, error) {
-	if path == "/api/agent/v1/gpu/jobs" {
+	if path == "/api/agent/v1/gpu/jobs" || path == "/api/agent/v1/queue/jobs" {
 		return true, h.submitProjectJob(c, body)
 	}
-	if path == "/api/agent/v1/gpu/workflows" {
+	if path == "/api/agent/v1/gpu/jobs/watch" || path == "/api/agent/v1/queue/jobs/watch" {
+		return true, h.submitExternalWatchJob(c, body)
+	}
+	if path == "/api/agent/v1/gpu/workflows" || path == "/api/agent/v1/queue/workflows" {
 		return true, h.submitProjectWorkflow(c, body)
 	}
 	if m := reAgentCancel.FindStringSubmatch(path); m != nil {
-		return true, h.cancelProjectJob(c, m[1])
+		return true, h.cancelProjectJob(c, m[1], body)
 	}
 	if m := reAgentRetry.FindStringSubmatch(path); m != nil {
 		return true, h.retryProjectJob(c, m[1])
@@ -661,9 +703,9 @@ func (h Handlers) taskJob(s *sessions.Session, id string) (*pyjson.Object, error
 	return job, nil
 }
 
-// taskGPUGet answers GET /api/task-agent/v1/gpu/... (false: unknown path).
+// taskGPUGet answers GET /api/task-agent/v1/(gpu|queue)/... (false: unknown path).
 func (h Handlers) TaskGet(c api.Ctx, path string, s *sessions.Session) (bool, error) {
-	if path == "/api/task-agent/v1/gpu/jobs" {
+	if path == "/api/task-agent/v1/gpu/jobs" || path == "/api/task-agent/v1/queue/jobs" {
 		f, err := listQuery(c)
 		if err != nil {
 			return true, err
@@ -692,12 +734,14 @@ func (h Handlers) TaskGet(c api.Ctx, path string, s *sessions.Session) (bool, er
 	return false, nil
 }
 
-// taskGPUPost is do_POST's task-agent GPU block (before the same-origin
+// taskGPUPost is do_POST's task-agent GPU/queue block (before the same-origin
 // check); handled false for other paths.
 func (h Handlers) TaskPost(c api.Ctx, path string) (bool, error) {
 	cancel := reTaskCancel.FindStringSubmatch(path)
 	retry := reTaskRetry.FindStringSubmatch(path)
-	if path != "/api/task-agent/v1/gpu/jobs" && path != "/api/task-agent/v1/gpu/workflows" && cancel == nil && retry == nil {
+	if path != "/api/task-agent/v1/gpu/jobs" && path != "/api/task-agent/v1/gpu/workflows" &&
+		path != "/api/task-agent/v1/queue/jobs" && path != "/api/task-agent/v1/queue/jobs/watch" &&
+		path != "/api/task-agent/v1/queue/workflows" && cancel == nil && retry == nil {
 		return false, nil
 	}
 	if _, err := c.RequireTaskAgent(); err != nil {

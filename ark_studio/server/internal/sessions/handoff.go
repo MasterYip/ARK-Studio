@@ -167,6 +167,9 @@ func (m *Manager) handoffAt(source *Session, dest string, point *forkPoint) (str
 	}
 
 	m.mu.Lock()
+	if source.Folder == dest {
+		armContextAnchorLocked(source, "switch")
+	}
 	prompt := strOr(source.Meta.Value("prompt"))
 	platform := strOr(source.Meta.Value("platform"))
 	extra := []string{strOr(source.Meta.Value("read_token")), source.agentSecret}
@@ -178,6 +181,9 @@ func (m *Manager) handoffAt(source *Session, dest string, point *forkPoint) (str
 	defer closeStreams()
 	w := bufio.NewWriter(tmp)
 	clean := func(text string) string {
+		// Strip large inline base64 payloads so image/media blobs do not bloat
+		// handoff snapshots and drown out ARK rules on cross-harness switch.
+		text = StripHandoffBase64(text)
 		// Output streams already mask ARK tokens at capture. Also remove
 		// credentials supplied in user text and model tool results.
 		for _, token := range extra {

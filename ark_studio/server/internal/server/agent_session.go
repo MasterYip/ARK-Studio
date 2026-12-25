@@ -15,9 +15,7 @@ package server
 
 import (
 	"strings"
-	"time"
 
-	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/sessions"
@@ -96,8 +94,8 @@ func (c *reqCtx) agentSelf() store.Writer {
 }
 
 // sessionWakeable reports whether ARK can still wake an ARK session: it
-// exists, nobody closed it, and it runs or finished recently and can be
-// resumed (as the session nudger sees it).
+// exists, nobody closed it, and it is active or stopped/errored and natively
+// resumable (no time-window cap, D-0759 / T-0894; matches NudgeDeps().Sessions).
 func (a *App) sessionWakeable(id string) bool {
 	if a.Sessions == nil {
 		return false
@@ -109,6 +107,27 @@ func (a *App) sessionWakeable(id string) bool {
 	if a.Sessions.IsActive(s) {
 		return true
 	}
-	last, err := time.Parse(time.RFC3339, pyjson.Str(a.Sessions.MetaValue(s, "last_activity_at")))
-	return err == nil && time.Since(last) < nudgeResumeWindow && a.Sessions.Resumable(s)
+	_, status := a.Sessions.MetaSnapshot(s)
+	switch status {
+	case "stopped", "errored":
+		return a.Sessions.Resumable(s)
+	default:
+		return false
+	}
+}
+
+// sessionCheckoutAlive reports whether a server-managed ARK session is still
+// actively running and eligible to retain an exclusive unit checkout lease.
+// Unlike sessionWakeable (which remains true for hours while a finished session
+// is resumable), a stopped, exited, closed, or deleted session returns false
+// immediately so forgotten locks can be reclaimed without waiting for TTL.
+func (a *App) sessionCheckoutAlive(id string) bool {
+	if a.Sessions == nil {
+		return false
+	}
+	s, err := a.Sessions.Get(id)
+	if err != nil || a.Sessions.NudgeExcluded(s) {
+		return false
+	}
+	return a.Sessions.IsActive(s)
 }

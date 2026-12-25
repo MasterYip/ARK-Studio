@@ -8,13 +8,11 @@
 // everything toward the background.  three.js (vendor/three, MIT) is loaded
 // on first use only.
 //
-// The GraphView stays the owner of the data, the relation filter and the
-// selection: it calls sync() wherever it would redraw, and a click here
-// selects through it, so the inspector, filters and search behave as in 2D.
+// The GraphView owns data, relation filter, and selection; clicks route through it.
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
-import { typeColor, drawForceNode, forceSettleStep } from "./graph-core.js";
+import { typeColor, drawForceNode, forceSettleStep, syncGraphDegrees } from "./graph-core.js";
 import { pointsOnScreen, viewportAction } from "./graph-viewport-model.js";
 import { createSim3D, setSimLinks, stepForce3D, simBounds, nodeRadius3D } from "./graph3d-force.js";
 import { loadForcePositions, saveForcePositions, clearForcePositions, nodePositionKey } from "./graph-layout-cache.js";
@@ -245,22 +243,22 @@ export class Graph3DView {
   /** Called by the GraphView wherever it would redraw. */
   sync(force = false) {
     if (!this.ready || this.destroyed) return;
-    const g = this.graph;
-    const relations = g.visibleRelations;
-    const relSig = [...relations].sort().join(",");
-    const physicsSig = JSON.stringify(g.physics);
+    const g = this.graph, relSig = [...g.visibleRelations].sort().join(","), physicsSig = JSON.stringify(g.physics);
+    const ms = getMindSettings(), sizeSig = `${ms.nodeSizeMetric}|${ms.nodeSizeScale}|${ms.nodeSizeMin}|${ms.nodeSizeMax}|${ms.nodeSizeContrast}`;
     const dataChanged = force || g.nodes !== this._nodesRef || g.edges !== this._edgesRef
       || g.nodes.length !== this._nodeCount || g.edges.length !== this._edgeCount;
-    if (dataChanged) this._setData();
-    else if (relSig !== this._relSig) { setSimLinks(this.sim, g.edges, relations); this._buildEdges(); this._reheat(0.3); }
+    if (dataChanged) this._setData(ms, sizeSig);
+    else if (relSig !== this._relSig) { setSimLinks(this.sim, g.edges, g.visibleRelations); this._buildEdges(); this._reheat(0.3); }
     else if (physicsSig !== this._physicsSig) this._reheat(0.5);
-    this._relSig = relSig;
-    this._physicsSig = physicsSig;
+    if (!dataChanged && sizeSig !== this._sizeSig && this.sim) {
+      this._sizeSig = sizeSig; this._sizesDirty = true; this._reheat(0.35);
+      for (let i = 0; i < this.sim.n; i++) this.sim.r[i] = nodeRadius3D(this.nodes[i], 1, { ...ms, sizeStats: this._sizeStats });
+    }
+    this._relSig = relSig; this._physicsSig = physicsSig;
     const palette = g._palette();
     if (palette.key !== this._paletteKey) { this._paletteKey = palette.key; this._applyPalette(palette); }
     else if (this._atlasKeys && this.nodes.some((node) => !this._atlasKeys.has(this._cellKey(node)))) this._buildAtlas();
-    this._statesDirty = true;
-    this._kick();
+    this._statesDirty = true; this._kick();
   }
 
   _cellKey(node) { return `${node.type || ""}|${node.status || ""}|${node.for_me ? 1 : 0}`; }
@@ -288,7 +286,7 @@ export class Graph3DView {
     if (scope) clearForcePositions("3d", scope);
   }
 
-  _setData() {
+  _setData(ms = getMindSettings(), sizeSig = "") {
     const g = this.graph;
     this._nodesRef = g.nodes; this._edgesRef = g.edges;
     this._nodeCount = g.nodes.length; this._edgeCount = g.edges.length;
@@ -343,7 +341,9 @@ export class Graph3DView {
         }
       }
     }
-    for (let i = 0; i < this.sim.n; i++) this.sim.r[i] = nodeRadius3D(this.nodes[i]);
+    this._sizeStats = syncGraphDegrees(this.nodes, g.edges); this._sizesDirty = true;
+    this._sizeSig = sizeSig || `${ms.nodeSizeMetric}|${ms.nodeSizeScale}|${ms.nodeSizeMin}|${ms.nodeSizeMax}|${ms.nodeSizeContrast}`;
+    for (let i = 0; i < this.sim.n; i++) this.sim.r[i] = nodeRadius3D(this.nodes[i], 1, { ...ms, sizeStats: this._sizeStats });
     setSimLinks(this.sim, g.edges, g.visibleRelations);
     this._buildNodes();
     this._buildEdges();
@@ -373,7 +373,7 @@ export class Graph3DView {
     } else if (!this._viewSet) this.resetView(false);
   }
 
-  _physics() { return { ...this.graph.physics }; }
+  _physics() { return { ...this.graph.physics, nodeScale: this.settings.nodeSize }; }
 
   _buildNodes() {
     const THREE = this.THREE, n = this.sim.n;
@@ -1040,7 +1040,7 @@ export class Graph3DView {
     const before = this.settings;
     this.settings = normalizeGraph3DSettings({ ...this.settings, ...patch });
     this.onSettings?.(this.settings);
-    if (before.nodeSize !== this.settings.nodeSize) this._sizesDirty = true;
+    if (before.nodeSize !== this.settings.nodeSize) { this._sizesDirty = true; this._reheat(0.3); }
     if (before.lowPower !== this.settings.lowPower) this._resize(true);
     this._camDirty = true;
     this._syncHud();

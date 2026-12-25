@@ -1020,7 +1020,33 @@ For documents the user owns (replies, paper text, reports):
   agent's personal token starts a top-level session within its owner's
   rights; a read-scope token cannot start sessions.
 
-## 7. Ask before
+## 7. External tunnel devices (SSH-equivalent device list)
+
+External hosts connected via `ark-server tunnel` (or `ark-server worker`) appear
+in a unified device list accessible to every authorized agent session — you do
+**not** need an explicit device attached to your session to access them. When
+the user sets preferred devices on a session (`ARK_PREFERRED_DEVICES` /
+`preferred: true`), treat that as an affinity hint that the task is closely
+related to those device(s), while other authorized devices remain available.
+
+- **Discover devices**: `GET /api/agent/v1/devices` (also listed in
+  `/api/agent/v1/context` when connected, in your session preamble, and via MCP
+  `ark_device_list` or `ark-server device list`).
+- **Run short synchronous commands** (full-access write sessions only):
+  `POST /api/agent/v1/devices/<id>/exec` (`{"cmd":"...","cwd":"","timeout_sec":60}`),
+  MCP `ark_device_exec`, or `ark-server device exec <id> -- <cmd>`.
+- **Run detached background jobs** (survive tunnel disconnects):
+  `POST /api/agent/v1/devices/<id>/jobs`, `GET .../jobs/<job_id>`,
+  `GET .../jobs/<job_id>/logs`, `POST .../jobs/<job_id>/cancel` (or MCP
+  `ark_device_job` / `ark-server device job ...`).
+- **On-demand sandboxed file operations** (no folder mirroring needed):
+  `GET /api/agent/v1/devices/<id>/fs?op=stat|list|read&path=...` and
+  `POST /api/agent/v1/devices/<id>/fs` (`op=write`), MCP `ark_device_fs`, or
+  `ark-server device ls|cat|cp`.
+- **Read-only sessions** (`read` token scope) may list devices and perform
+  read-only file inspection, but command execution and writes return HTTP 403.
+
+## 8. Ask before
 
 Ask the user before deploying or restarting services, actuating hardware,
 editing user-owned documents, deleting or overwriting data, administrative

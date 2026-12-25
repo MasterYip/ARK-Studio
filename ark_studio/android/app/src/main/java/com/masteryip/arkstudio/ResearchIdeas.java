@@ -66,7 +66,7 @@ final class ResearchIdeas {
     }
 
     static void extract(ResearchActivity a) {
-        EditText draft = Ui.multiline(a, a.getString(R.string.field_body));
+        EditText draft = Ui.multiline(a, a.getString(R.string.body));
         AlertDialog d =
                 new ArkDialogs.Platform(a)
                         .setTitle(R.string.ri_extract)
@@ -158,7 +158,7 @@ final class ResearchIdeas {
         EditText path = Ui.input(a, a.getString(R.string.ri_path), 1);
         form.addView(path);
         form.addView(query);
-        Button search = Ui.button(a, a.getString(R.string.node_search_go), false, false);
+        Button search = Ui.button(a, a.getString(R.string.simple_search_btn), false, false);
         form.addView(search);
         LinearLayout results = Ui.column(a);
         form.addView(results);

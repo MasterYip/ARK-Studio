@@ -95,6 +95,7 @@ export const S = {
   lang: getLang(),
   ganttGroup: "type",
   ganttZoom: 1,
+  mapScope: "",
   lastRoute: "",
 };
 
@@ -199,7 +200,7 @@ export const VIEW_BY_TAB = {
   "plan/experiment": "list",
   "plan/topic": "canvas",
   review: "list",
-  map: "graph",
+  map: "roadmap",
   tasks: "sessions",
   production: "list",
   distribution: "gantt",

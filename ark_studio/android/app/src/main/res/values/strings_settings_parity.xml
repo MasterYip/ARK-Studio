@@ -29,25 +29,21 @@
     <string name="setp_tab_about_hint">Version, links, license and affiliations.</string>
 
     <!-- Shared actions & labels -->
-    <string name="setp_reset">Reset</string>
     <string name="setp_reset_defaults">Restore defaults</string>
     <string name="setp_personal_override">Personal value</string>
     <string name="setp_project_default">Inherited / default</string>
     <string name="setp_desktop_only_title">Managed on desktop</string>
     <string name="setp_copied">Copied to clipboard</string>
     <string name="setp_saved">Saved</string>
-    <string name="setp_read_only">Read-only</string>
     <string name="setp_enabled">Enabled</string>
     <string name="setp_add">Add</string>
     <string name="setp_edit">Edit</string>
-    <string name="setp_remove">Remove</string>
     <string name="setp_copy">Copy</string>
     <string name="setp_open_web">Open in Web mode</string>
     <string name="setp_status_ok">Ready</string>
     <string name="setp_status_warn">Attention</string>
 
     <!-- Profile, Account & Environment -->
-    <string name="setp_account_title">Account</string>
     <string name="setp_account_org">Organization</string>
     <string name="setp_account_project_perm">Project access</string>
     <string name="setp_account_server">Server</string>
@@ -102,10 +98,8 @@
     <string name="setp_sem_preview_label">Semantic preview</string>
     <string name="setp_sem_preview_unread">Unread 3</string>
     <string name="setp_sem_preview_seen">Seen 5</string>
-    <string name="setp_sem_preview_running">Running</string>
     <string name="setp_sem_preview_ok">Done</string>
     <string name="setp_sem_preview_warn">Warn</string>
-    <string name="setp_sem_preview_error">Error</string>
     <string name="setp_palette_invalid_hex">Enter a 6-digit hex colour such as #2563eb.</string>
     <string name="setp_home_filter_lead">Control which nodes load on the Home graph by default.</string>
 
@@ -121,9 +115,7 @@
     <string name="setp_graphs_cluster_attract">Same-group attraction: %1$s</string>
     <string name="setp_graphs_cluster_repel">Cross-group repulsion: %1$s</string>
     <string name="setp_graphs_cluster_by">Group by</string>
-    <string name="setp_cluster_by_type">Node type</string>
     <string name="setp_cluster_by_line">Line of work</string>
-    <string name="setp_cluster_by_status">Status</string>
     <string name="setp_cluster_by_importance">Importance</string>
     <string name="setp_arrows_title">Line ends &amp; arrows</string>
     <string name="setp_arrows_lead">Default arrowhead style, placement, size and per-relation overrides.</string>
@@ -158,6 +150,31 @@
     <string name="setp_gd_marker_scale">Marker scale: %1$s</string>
     <string name="setp_gd_marker_gap">Marker gap: %1$s</string>
     <string name="setp_gd_marker_arc">Marker arc spacing: %1$s</string>
+    <string name="setp_gd_ns_presets">Node size presets</string>
+    <string name="setp_gd_ns_presets_hint">Quick visual hierarchy presets; fine-tune below.</string>
+    <string name="setp_gd_ns_metric">Node size metric</string>
+    <string name="setp_gd_ns_scale">Node size mapping curve</string>
+    <string name="setp_gd_ns_min">Minimum node radius: %1$s</string>
+    <string name="setp_gd_ns_max">Maximum node radius: %1$s</string>
+    <string name="setp_gd_ns_contrast">Mapping contrast: %1$s</string>
+    <string-array name="setp_gd_ns_presets_items">
+        <item>Balanced</item>
+        <item>High-contrast hubs</item>
+        <item>Uniform compact</item>
+    </string-array>
+    <string-array name="setp_gd_ns_metric_items">
+        <item>Total links (in + out degree)</item>
+        <item>Incoming links (in-degree)</item>
+        <item>Outgoing links (out-degree)</item>
+        <item>Node importance (P0–P3)</item>
+        <item>Fixed uniform size</item>
+    </string-array>
+    <string-array name="setp_gd_ns_scale_items">
+        <item>Square root (balanced area)</item>
+        <item>Linear (strong hub contrast)</item>
+        <item>Logarithmic (smooth outliers)</item>
+        <item>Power law (exponent γ)</item>
+    </string-array>
     <string name="setp_gd_mind_align">Branch alignment</string>
     <string name="setp_gd_align_left">Left</string>
     <string name="setp_gd_align_center">Center</string>
@@ -194,9 +211,7 @@
 
     <!-- Projects list -->
     <string name="setp_projects_open_now">Open now</string>
-    <string name="setp_projects_archived">Archived</string>
     <string name="setp_projects_members_count">%1$d members</string>
-    <string name="setp_projects_export">Export</string>
 
     <!-- Agent Access / Tokens -->
     <string name="setp_tokens_agent_title">Personal agent tokens</string>
@@ -211,7 +226,6 @@
     <string name="setp_tokens_label">Token label</string>
     <string name="setp_tokens_revoke">Revoke</string>
     <string name="setp_tokens_empty">No tokens created yet.</string>
-    <string name="setp_tokens_created_once">Copy this token now — it will not be shown again.</string>
 
     <!-- Mobile / Phone -->
     <string name="setp_mobile_session_title">This phone\'s session</string>
@@ -250,9 +264,6 @@
     <string name="setp_ma_bind_server">Bind server account</string>
     <string name="setp_ma_unlink">Unlink</string>
     <string name="setp_ma_no_default">No project default</string>
-    <string name="setp_ma_pool_server">Server</string>
-    <string name="setp_ma_pool_project">Project</string>
-    <string name="setp_ma_pool_personal">Personal</string>
     <string name="setp_ma_active">%1$s (%2$s)</string>
     <string name="setp_ma_overrides">%1$s (%2$s) overrides %3$s (%4$s)</string>
     <string name="setp_agents_env_vars">Credential env variables</string>
@@ -333,7 +344,6 @@
     <string name="setp_storage_free">Free space</string>
     <string name="setp_storage_fallback">Configured folder unavailable; using built-in folder.</string>
     <string name="setp_storage_folders">Project folders</string>
-    <string name="setp_storage_projects_count">%1$d projects</string>
     <string name="setp_storage_all_projects">All projects on this server</string>
     <string name="setp_health_live">Live server health</string>
     <string name="setp_health_checks_title">Dependency &amp; tool checks</string>
@@ -384,4 +394,5 @@
     <string name="prefs_auto_approval">Assistant auto-approval</string>
     <string name="prefs_project_auto_approval_policy">Project auto-approval policy</string>
     <string name="aa_reduce_similar">Reduce similar pushes (auto-approve)</string>
+    <string name="setp_tokens_created_once">Copy this token now — it will not be shown again.</string>
 </resources>

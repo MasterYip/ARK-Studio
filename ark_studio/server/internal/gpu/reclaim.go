@@ -532,11 +532,21 @@ func reapActiveParallel(q *Queue, cfg *pyjson.Object) error {
 		cancelErr error
 	}
 	items := make([]reapItem, 0, len(rows))
+	nowTime := clock.Now()
 	for _, row := range rows {
 		job := public(row)
 		server := findServer(cfg, job.Value("server"))
 		if server == nil {
 			continue
+		}
+		if row.Str("execution_mode") == ExecutionModeExternalWatch {
+			if pollSec := row.Int("poll_interval_s"); pollSec > 0 {
+				if lastStr := strings.TrimSpace(row.Str("last_poll_at")); lastStr != "" {
+					if lastAt, ok := parseISO(lastStr); ok && nowTime.Sub(lastAt).Seconds() < float64(pollSec) {
+						continue
+					}
+				}
+			}
 		}
 		extID := pyjson.Str(orEmpty(job.Value("external_id")))
 		_, hasPID := pidOf(job)
@@ -627,20 +637,39 @@ func reapActiveParallel(q *Queue, cfg *pyjson.Object) error {
 					cancelReq = now
 				}
 				if err := q.exec(`UPDATE gpu_jobs SET status='errored', exit_code=-1, poll_failures=0, updated_at=?, ended_at=?,
-					external_state=?, error=?, cancel_requested_at=COALESCE(?, cancel_requested_at)
+					external_state=?, error=?, cancel_requested_at=COALESCE(?, cancel_requested_at),
+					callback_token_hash='', last_poll_at=?
 					WHERE id=? AND status IN ('queued','starting','running')`,
-					now, now, res.ExternalState, "remote process exited with code -1", cancelReq, job.Value("id")); err != nil {
+					now, now, res.ExternalState, "remote process exited with code -1", cancelReq, now, job.Value("id")); err != nil {
 					return err
 				}
 				continue
 			}
 			prevExtState := pyjson.Str(orEmpty(job.Value("external_state")))
+			prevDetail := pyjson.Str(orEmpty(job.Value("status_detail")))
+			nextDetail := prevDetail
+			if res.StatusDetail != "" {
+				nextDetail = res.StatusDetail
+			}
 			needStartedAt := res.Status == "running" && !pyjson.Truthy(job.Value("started_at"))
 			gpuJSON := ""
 			if len(res.GPUIndices) > 0 && !sameIntSlices(res.GPUIndices, parseGPUIndices(job.Value("gpu_indices"))) {
 				gpuJSON = gpuIndicesJSON(res.GPUIndices)
 			}
-			if res.Status != prevStatus || res.ExternalState != prevExtState || needStartedAt || gpuJSON != "" || (res.LogPath != "" && res.LogPath != pyjson.Str(orEmpty(job.Value("log_path")))) {
+			rules := parseNotifyRules(it.row.Str("notify_on_json"))
+			sent := parseNotifiedEvents(it.row.Str("notified_events_json"))
+			var elapsedS int64
+			if createdAt, ok := parseISO(it.row.Str("created_at")); ok {
+				if d := int64(clock.Now().Sub(createdAt).Seconds()); d > 0 {
+					elapsedS = d
+				}
+			}
+			events := collectTransitionEvents(rules, sent, prevStatus, res.Status, prevExtState, res.ExternalState, nextDetail, elapsedS)
+			nextNotifiedEvents := it.row.Str("notified_events_json")
+			if len(events) > 0 {
+				nextNotifiedEvents = encodeNotifiedEvents(sent)
+			}
+			if res.Status != prevStatus || res.ExternalState != prevExtState || nextDetail != prevDetail || needStartedAt || gpuJSON != "" || (res.LogPath != "" && res.LogPath != pyjson.Str(orEmpty(job.Value("log_path")))) || len(events) > 0 || res.LogTail != "" {
 				var startedAt any
 				if needStartedAt {
 					startedAt = now
@@ -649,17 +678,31 @@ func reapActiveParallel(q *Queue, cfg *pyjson.Object) error {
 				if logPath == "" {
 					logPath = pyjson.Str(orEmpty(job.Value("log_path")))
 				}
-				if err := q.exec(`UPDATE gpu_jobs SET status=?, external_state=?, log_path=?,
+				if err := q.exec(`UPDATE gpu_jobs SET status=?, external_state=?, status_detail=?, log_path=?,
+					log=CASE WHEN ? != '' THEN ? ELSE log END,
 					gpu_indices=CASE WHEN ? != '' THEN ? ELSE gpu_indices END,
-					started_at=COALESCE(?, started_at), last_heartbeat_at=?, poll_failures=0, updated_at=?
+					started_at=COALESCE(?, started_at), last_heartbeat_at=?, last_poll_at=?,
+					notified_events_json=?, poll_failures=0, updated_at=?
 					WHERE id=? AND status IN ('queued','starting','running')`,
-					res.Status, res.ExternalState, logPath, gpuJSON, gpuJSON, startedAt, now, now, job.Value("id")); err != nil {
+					res.Status, res.ExternalState, nextDetail, logPath,
+					res.LogTail, res.LogTail,
+					gpuJSON, gpuJSON, startedAt, now, now, nextNotifiedEvents, now, job.Value("id")); err != nil {
 					return err
 				}
-			} else if res.Status == "running" {
-				if err := q.exec(`UPDATE gpu_jobs SET poll_failures=0, last_heartbeat_at=?
-					WHERE id=? AND status='running'`,
-					now, job.Value("id")); err != nil {
+				if len(events) > 0 {
+					updatedJob := job.Copy()
+					updatedJob.Set("status", res.Status)
+					updatedJob.Set("external_state", res.ExternalState)
+					updatedJob.Set("status_detail", nextDetail)
+					if res.LogTail != "" {
+						updatedJob.Set("log_tail", res.LogTail)
+					}
+					q.dispatchJobEvents(updatedJob, decodeWake(it.row.Str("wake")), events)
+				}
+			} else if res.Status == "running" || it.row.Str("execution_mode") == ExecutionModeExternalWatch {
+				if err := q.exec(`UPDATE gpu_jobs SET poll_failures=0, last_heartbeat_at=?, last_poll_at=?
+					WHERE id=? AND status IN ('queued','starting','running')`,
+					now, now, job.Value("id")); err != nil {
 					return err
 				}
 			}
@@ -685,12 +728,17 @@ func reapActiveParallel(q *Queue, cfg *pyjson.Object) error {
 		if logPath == "" {
 			logPath = pyjson.Str(orEmpty(job.Value("log_path")))
 		}
+		termDetail := pyjson.Str(orEmpty(job.Value("status_detail")))
+		if res.StatusDetail != "" {
+			termDetail = res.StatusDetail
+		}
 		termGPUJSON := gpuIndicesJSON(res.GPUIndices)
-		if err := q.exec(`UPDATE gpu_jobs SET status=?, exit_code=?, external_state=?,
+		if err := q.exec(`UPDATE gpu_jobs SET status=?, exit_code=?, external_state=?, status_detail=?,
 			gpu_indices=CASE WHEN ? != '' THEN ? ELSE gpu_indices END,
-			poll_failures=0, updated_at=?, ended_at=?, error=?, log=?, log_path=?
+			poll_failures=0, updated_at=?, ended_at=?, last_poll_at=?, callback_token_hash='',
+			error=?, log=?, log_path=?
 			WHERE id=? AND status IN ('queued','starting','running')`,
-			res.Status, code, res.ExternalState, termGPUJSON, termGPUJSON, now, now, pytext.Prefix(errText, 500), res.LogTail, logPath, job.Value("id")); err != nil {
+			res.Status, code, res.ExternalState, termDetail, termGPUJSON, termGPUJSON, now, now, now, pytext.Prefix(errText, 500), res.LogTail, logPath, job.Value("id")); err != nil {
 			return err
 		}
 	}

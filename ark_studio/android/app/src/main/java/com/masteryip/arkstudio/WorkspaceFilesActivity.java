@@ -61,6 +61,25 @@ public class WorkspaceFilesActivity extends BaseActivity {
         path = in.getStringExtra("path");
         if (path == null) path = "";
         preview = in.getBooleanExtra("preview", false);
+        if (preview && !path.isEmpty()) {
+            int route = com.masteryip.arkstudio.model.PdfRouting.classifyWorkspacePreview(path);
+            if (route == com.masteryip.arkstudio.model.PdfRouting.ROUTE_PDF) {
+                String label = path.substring(path.lastIndexOf('/') + 1);
+                startActivity(AttachmentActivity.intent(
+                        this, endpoint("raw", "/download", path), label, session.projectId, label, "pdf"));
+                finish();
+                return;
+            }
+            if (route == com.masteryip.arkstudio.model.PdfRouting.ROUTE_IMAGE
+                    || route == com.masteryip.arkstudio.model.PdfRouting.ROUTE_VIDEO) {
+                String url = api.url(endpoint("raw", "/download", path));
+                startActivity(MediaActivity.intent(
+                        this, url, path,
+                        route == com.masteryip.arkstudio.model.PdfRouting.ROUTE_IMAGE ? "image" : "video"));
+                finish();
+                return;
+            }
+        }
         buildFrame(path.isEmpty() ? getString(runId == null ? R.string.web_files : R.string.run_artifacts)
                 : path.substring(path.lastIndexOf('/') + 1), true);
         setSubtitle(path.isEmpty() ? (runId == null ? session.projectName : runId) : path);
@@ -88,6 +107,13 @@ public class WorkspaceFilesActivity extends BaseActivity {
             doneRefreshing();
             content.removeAllViews();
             if (preview) {
+                if (result.optBoolean("_route_pdf", false)) {
+                    String label = path.substring(path.lastIndexOf('/') + 1);
+                    startActivity(AttachmentActivity.intent(
+                            this, endpoint("raw", "/download", path), label, session.projectId, label, "pdf"));
+                    finish();
+                    return;
+                }
                 if (refresher != null) refresher.setVisibility(View.GONE);
                 if (previewZoom == null) {
                     previewZoom = new PinchZoomView(this);
@@ -124,7 +150,13 @@ public class WorkspaceFilesActivity extends BaseActivity {
             if (preview && (error.getStatus() == 413 || error.getStatus() == 415)) {
                 doneRefreshing();
                 content.removeAllViews();
-                content.addView(Ui.body(this, getString(R.string.run_download_instead)));
+                content.addView(Ui.body(this, getString(R.string.run_download_instead)),
+                        Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 12));
+                String label = path.substring(path.lastIndexOf('/') + 1);
+                String rawUrl = api.url(endpoint("raw", "/download", path));
+                android.widget.Button openWith = Ui.button(this, getString(R.string.media_action_open_with), true, false);
+                openWith.setOnClickListener(v -> MediaDownload.openWith(this, rawUrl, label, "file"));
+                content.addView(openWith, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
             } else {
                 showError(error);
             }
@@ -162,6 +194,11 @@ public class WorkspaceFilesActivity extends BaseActivity {
         } catch (ApiException e) {
             if (e.getStatus() != 415) throw e;
             RawText raw = readRawText();
+            if (MediaFormat.detectByMagic(raw.bytes) == MediaFormat.Kind.PDF) {
+                JSONObject out = new JSONObject();
+                out.put("_route_pdf", true);
+                return out;
+            }
             TextPreview.Decoded decoded = TextPreview.decode(raw.bytes, raw.truncated);
             if (decoded == null) throw e;
             JSONObject out = new JSONObject();
@@ -231,7 +268,7 @@ public class WorkspaceFilesActivity extends BaseActivity {
                                 R.drawable.ic_web_folder, 1, () -> open(target, true)))
                         .add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
                                 R.drawable.ic_web_copy, 2,
-                                ActionSheet.copyAction(this, "Path", target, getString(R.string.cm_copied, target))))
+                                ActionSheet.copyAction(this, "Path", target, getString(R.string.media_copied_ref, target))))
                         .show());
             } else {
                 String rawUrl = api.url(endpoint("raw", "/download", target));
@@ -259,7 +296,7 @@ public class WorkspaceFilesActivity extends BaseActivity {
                                 () -> MediaDownload.share(this, rawUrl, name, "file")));
                         sheet.add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
                                 R.drawable.ic_web_copy, 3,
-                                ActionSheet.copyAction(this, "Path", target, getString(R.string.cm_copied, target))));
+                                ActionSheet.copyAction(this, "Path", target, getString(R.string.media_copied_ref, target))));
                         sheet.show();
                     });
                 }
@@ -324,7 +361,8 @@ public class WorkspaceFilesActivity extends BaseActivity {
         }
         if (fmt == MediaFormat.Kind.PDF) {
             String label = target.substring(target.lastIndexOf('/') + 1);
-            startActivity(AttachmentActivity.intent(this, endpoint("raw", "/download", target), label));
+            startActivity(AttachmentActivity.intent(
+                    this, endpoint("raw", "/download", target), label, session.projectId, label, "pdf"));
             return;
         }
         Intent next = new Intent(getIntent()).putExtra("path", target).putExtra("preview", !dir);

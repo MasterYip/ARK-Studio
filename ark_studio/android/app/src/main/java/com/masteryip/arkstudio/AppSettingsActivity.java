@@ -218,7 +218,7 @@ public class AppSettingsActivity extends AppCompatActivity {
         int mode = ThemeGuard.savedNightMode(this);
         if (mode == AppCompatDelegate.MODE_NIGHT_NO) return getString(R.string.prefs_light);
         if (mode == AppCompatDelegate.MODE_NIGHT_YES) return getString(R.string.prefs_dark);
-        return getString(R.string.prefs_system);
+        return getString(R.string.language_follow_system);
     }
 
     private void showThemePicker() {
@@ -237,7 +237,7 @@ public class AppSettingsActivity extends AppCompatActivity {
                 .title(activity.getString(R.string.simple_me_appearance))
                 .add(ActionSheet.Item.of(
                                 "system",
-                                activity.getString(R.string.prefs_system),
+                                activity.getString(R.string.language_follow_system),
                                 R.drawable.ic_web_smartphone,
                                 0,
                                 () -> applyLocalNightMode(activity, AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM, beforeRecreate))

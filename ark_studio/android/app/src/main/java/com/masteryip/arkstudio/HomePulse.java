@@ -28,17 +28,17 @@ import java.time.format.DateTimeParseException;
 /** Web Home's six pulse metrics and the 14-day trend, including their Map filters. */
 final class HomePulse {
     enum Metric {
-        ACTIVE("active", R.string.home_pulse_active, R.drawable.ic_web_play),
-        BLOCKED("blocked", R.string.home_pulse_blocked, R.drawable.ic_pulse_alert),
+        ACTIVE("active", R.string.status_active, R.drawable.ic_web_play),
+        BLOCKED("blocked", R.string.status_blocked, R.drawable.ic_pulse_alert),
         OVERDUE("overdue", R.string.home_pulse_overdue, R.drawable.ic_pulse_clock),
         REVIEW("review", R.string.home_pulse_review, R.drawable.ic_pulse_check),
         OPEN("open", R.string.home_pulse_open, R.drawable.ic_pulse_tasks),
-        NODES("nodes", R.string.home_pulse_nodes, R.drawable.ic_pulse_node),
+        NODES("nodes", R.string.simple_search_tab_nodes, R.drawable.ic_pulse_node),
         TASKS("tasks", R.string.count_open_tasks, R.drawable.ic_pulse_tasks),
         IDEAS("ideas", R.string.count_ideas, R.drawable.ic_web_bulb),
         LATE_TASKS("late_tasks", R.string.home_overdue_tasks, R.drawable.ic_pulse_clock),
         LINKS("links", R.string.count_links, R.drawable.ic_web_map),
-        MEDIA("media", R.string.count_media, R.drawable.ic_web_overview);
+        MEDIA("media", R.string.media, R.drawable.ic_web_overview);
 
         final String key;
         final int label, icon;
@@ -130,7 +130,7 @@ final class HomePulse {
         CharSequence sub = "";
         if (metric == Metric.OPEN) sub = a.getString(R.string.home_open_hint);
         else if (metric == Metric.NODES && stats != null && stats.has("links"))
-            sub = a.getString(R.string.home_node_links, stats.optInt("links"));
+            sub = a.getString(R.string.wi_links_found, stats.optInt("links"));
         else if (data != null && !data.isNull("delta")) {
             int delta = data.optInt("delta");
             String sign = delta == 0 ? "±0" : (delta > 0 ? "+" : "−") + Math.abs(delta);
@@ -196,7 +196,7 @@ final class HomePulse {
                     a.getResources().getConfiguration().getLocales().get(0)));
         } catch (DateTimeParseException ignored) { /* Show the server's date. */ }
         axis.addView(Ui.label(a, date, 10, Ui.muted(a), false), Ui.lp(0, Ui.WRAP, 1));
-        axis.addView(Ui.label(a, a.getString(R.string.home_today), 10, Ui.muted(a), false));
+        axis.addView(Ui.label(a, a.getString(R.string.sw_today), 10, Ui.muted(a), false));
         card.addView(axis);
         Ui.clickable(card, com.masteryip.arkstudio.ui.Async.startClick(a, NodeBrowserActivity.filteredMap(a, "trend", a.getString(R.string.home_trend))));
         return card;

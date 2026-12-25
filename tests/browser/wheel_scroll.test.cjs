@@ -39,7 +39,7 @@ const PAGE = `<!doctype html><html lang="en" data-theme="light"><head>
 <aside class="drawer" id="drawer" style="position:fixed;right:0;top:var(--topbar);bottom:0;width:360px;display:flex;flex-direction:column">
   <div class="drawer-body" id="inspector">${filler(200)}</div>
   <div style="height:200px;display:flex;flex-direction:column"><div class="ssb-thread" id="thread">${filler(80)}</div></div></aside>
-<script src="/js/boot.js"></script>
+<script src="/js/boot.js"></script><script>window.ARKBoot?.finish?.();</script>
 <script type="module">
   const { GraphView } = await import('/js/graph.js');
   const nodes = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, uid: 'T-' + (i + 1), type: 'task', status: 'open', title: 'Node ' + (i + 1) }));

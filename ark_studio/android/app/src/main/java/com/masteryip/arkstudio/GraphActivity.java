@@ -45,7 +45,7 @@ import java.util.TreeSet;
 public class GraphActivity extends BaseActivity implements GraphCanvas.Listener {
     private GraphModel graph;
     private GraphModel.Scene scene;
-    private GraphModel.Mode mode = GraphModel.Mode.FORCE;
+    private GraphModel.Mode mode = GraphModel.Mode.ROADMAP;
     private GraphModel.Direction direction = GraphModel.Direction.ALL;
     private String ref = "",
             selected = "",
@@ -208,19 +208,15 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
         String focus = getIntent().getStringExtra("focus");
         String initialType = getIntent().getStringExtra("type");
         prefs = openPrefs(focus, initialType);
-        String modeName =
-                state == null ? prefs.getString("mode", "FORCE") : state.getString("mode", "FORCE");
-        try {
-            mode = GraphModel.Mode.valueOf(modeName);
-        } catch (IllegalArgumentException ignored) {
-        }
-        if (mode == GraphModel.Mode.ROADMAP && !roadmapAllowed) mode = GraphModel.Mode.FORCE;
+        String locate = getIntent().getStringExtra("locate");
+        String defMode = com.masteryip.arkstudio.model.MapViewPrefs.defaultModeName(roadmapAllowed, locate != null);
+        String modeName = state == null ? prefs.getString("mode", defMode) : state.getString("mode", defMode);
+        mode = GraphModel.Mode.valueOf(com.masteryip.arkstudio.model.MapViewPrefs.parseStoredMode(modeName, roadmapAllowed, state == null && locate != null));
         if (state == null && roadmapAllowed && proposalRun != null && !proposalRun.trim().isEmpty()) mode = GraphModel.Mode.ROADMAP;
         selected =
                 state == null
                         ? prefs.getString("selected", focus == null ? "" : focus)
                         : state.getString("selected", "");
-        String locate = getIntent().getStringExtra("locate");
         query = read(state, "query");
         type = read(state, "type");
         status = read(state, "status");
@@ -248,7 +244,7 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
                 savedCamera.putFloat(k, prefs.getFloat(k, 1));
         }
         if (ref.isEmpty() && focus == null)
-            buildWorkspaceFrame(getString(R.string.shell_map), MobileWorkspaceBar.Workspace.MAP);
+            buildWorkspaceFrame(getString(R.string.simple_nav_map), MobileWorkspaceBar.Workspace.MAP);
         else buildFrame(ref.isEmpty() ? focus : ref, true);
         if (ref.isEmpty() && focus == null) {
             FrameLayout wrap = new FrameLayout(this);
@@ -279,7 +275,7 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
         }
         if (!ref.isEmpty() || focus != null)
             addIconAction(
-                    R.drawable.ic_web_refresh, getString(R.string.graph_refresh), new GraphOp(this, 2, null));
+                    R.drawable.ic_web_refresh, getString(R.string.refresh), new GraphOp(this, 2, null));
         stage.removeAllViews();
         LinearLayout body = Ui.column(this);
         stage.addView(body);
@@ -400,13 +396,9 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
             case "locateInMap":
                 if (!uid.isEmpty()) startActivity(WorkspaceMapActivity.open(this).putExtra("locate", uid));
                 return;
-            case "media": {
-                String url = event.optString("url", "");
-                if (url.startsWith("/api/media/") || url.startsWith("http://") || url.startsWith("https://")) {
-                    startActivity(MediaActivity.intent(this, url, event.optString("caption", ""), event.optString("kind", "")));
-                }
+            case "media":
+                FeedReadStateResolver.openMediaEvent(this, event);
                 return;
-            }
             case "select":
                 select(node);
                 if (node != null) open(node);
@@ -896,13 +888,13 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
         for (GraphModel.Edge e : graph.edges) if (!e.kind.isEmpty()) relations.add(e.kind);
         List<String> ts = options(types), ss = options(statuses), rs = options(relations);
         Spinner t = chooser(ctx, form, R.string.graph_type, ts, type),
-                st = chooser(ctx, form, R.string.graph_status, ss, status),
-                r = chooser(ctx, form, R.string.graph_relation, rs, relation);
+                st = chooser(ctx, form, R.string.run_status, ss, status),
+                r = chooser(ctx, form, R.string.run_kind, rs, relation);
         android.widget.ScrollView wrap = new android.widget.ScrollView(ctx);
         wrap.addView(form);
         new ArkDialogs.Platform(ctx).setTitle(R.string.graph_filter_title).setView(wrap)
                 .setNegativeButton(R.string.cancel, null)
-                .setNeutralButton(R.string.graph_reset, (d, i) -> cb.apply("", "", "", "", true))
+                .setNeutralButton(R.string.simple_scope_reset, (d, i) -> cb.apply("", "", "", "", true))
                 .setPositiveButton(R.string.graph_apply, (d, i) -> cb.apply(
                         search.getText().toString().trim(),
                         ts.get(t.getSelectedItemPosition()),

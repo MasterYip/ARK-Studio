@@ -38,12 +38,13 @@ const (
 	KindDecision       = "decision"         // a person created a decision node
 	KindSetupConfirmed = "setup_confirmed"  // a setup layer was confirmed
 	KindMessage        = "message"          // a message to this agent (experimental)
-	KindGPUJobDone     = "gpu_job_done"     // a GPU queue job this agent queued ended
+	KindGPUJobDone     = "gpu_job_done"     // a unified queue job (GPU/CPU/external) this agent queued ended
+	KindQueueJobEvent  = "queue_job_event"  // a non-terminal queue job lifecycle event (started, status_change, queue_stall)
 )
 
 // Kinds lists every item kind.
 var Kinds = []string{KindComment, KindReply, KindMention, KindSentBack, KindAccepted, KindDecided, KindReopened,
-	KindStatus, KindAssignee, KindImportance, KindArchived, KindMoved, KindAssigned, KindDecision, KindSetupConfirmed, KindMessage, KindGPUJobDone}
+	KindStatus, KindAssignee, KindImportance, KindArchived, KindMoved, KindAssigned, KindDecision, KindSetupConfirmed, KindMessage, KindGPUJobDone, KindQueueJobEvent}
 
 // Viewer is who asks: the agent and the account it acts for.
 type Viewer struct {
@@ -94,6 +95,13 @@ func ParseKinds(raw string) (map[string]bool, error) {
 		k = strings.TrimSpace(k)
 		if k == "" {
 			continue
+		}
+		// Unified queue kind aliases (D-0784): accept queue_job_done and gpu_job_event cleanly.
+		switch k {
+		case "queue_job_done":
+			k = KindGPUJobDone
+		case "gpu_job_event":
+			k = KindQueueJobEvent
 		}
 		if !contains(Kinds, k) {
 			return nil, fmt.Errorf("unknown kind %q (kinds: %s)", k, strings.Join(Kinds, ", "))
@@ -412,6 +420,9 @@ func (v Viewer) classify(r store.UpdateRow, messages map[int64]*pyjson.Object, a
 	if r.Action == store.GPUJobDoneAction {
 		return v.gpuJobItems(r)
 	}
+	if r.Action == store.GPUJobEventAction {
+		return v.gpuJobEventItems(r)
+	}
 	if !IsHuman(r.Actor) {
 		return nil
 	}
@@ -504,66 +515,8 @@ func (v Viewer) classify(r store.UpdateRow, messages map[int64]*pyjson.Object, a
 	return nil
 }
 
-// GPUJobFor reports whether a finished GPU job (the detail of a
-// gpu.job.done row) is for this viewer.  A job queued by an ARK session goes
-// to that session only (or to its own token's watcher); a job queued by
-// another agent goes to the token that queued it, or with the shared server
-// token to the owner's agents; never to an ARK session that did not queue it.
-func (v Viewer) GPUJobFor(d *pyjson.Object) bool {
-	session, token := detailStr(d, "session"), detailStr(d, "token")
-	switch {
-	case session != "":
-		return (v.Session != "" && v.Session == session) || (v.Session == "" && token != "" && v.TokenID == token)
-	case v.Session != "":
-		return false
-	case token != "":
-		return v.TokenID == token
-	}
-	owner := detailStr(d, "owner")
-	return owner == "" || v.User == "" || v.isUser(owner)
-}
-
-func (v Viewer) gpuJobItems(r store.UpdateRow) []*pyjson.Object {
-	if !v.GPUJobFor(r.Detail) {
-		return nil
-	}
-	id := detailStr(r.Detail, "job")
-	it := v.item(r, KindGPUJobDone, GPUJobSummary(r.Detail))
-	job := pyjson.NewObject()
-	for _, k := range []string{"job", "name", "server", "status", "exit_code", "duration_s", "error", "log_path"} {
-		if val, ok := r.Detail.Get(k); ok {
-			job.Set(k, val)
-		}
-	}
-	it.Set("job", job)
-	it.Set("link", "/api/agent/v1/gpu/jobs/"+id+"/logs")
-	return []*pyjson.Object{it}
-}
-
-// GPUJobSummary is one line about a finished job: id, name, state, server,
-// exit code, duration and the error line.
-func GPUJobSummary(d *pyjson.Object) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "GPU job %s", detailStr(d, "job"))
-	if name := detailStr(d, "name"); name != "" {
-		fmt.Fprintf(&b, " %q", name)
-	}
-	status := detailStr(d, "status")
-	fmt.Fprintf(&b, " %s", status)
-	if server := detailStr(d, "server"); server != "" {
-		fmt.Fprintf(&b, " on %s", server)
-	}
-	if code, ok := d.Value("exit_code").(int64); ok {
-		fmt.Fprintf(&b, " (exit %d)", code)
-	}
-	if secs, ok := d.Value("duration_s").(int64); ok && secs > 0 {
-		fmt.Fprintf(&b, " after %s", Duration(secs))
-	}
-	if e := detailStr(d, "error"); e != "" && status != "completed" {
-		fmt.Fprintf(&b, ": %s", pytext.Excerpt(e, 200))
-	}
-	return b.String()
-}
+// GPUJobFor, gpuJobItems, gpuJobEventItems, QueueJobEventSummary and GPUJobSummary
+// live in queue_jobs.go.
 
 // detailStr is a string field of a detail ("" when missing or not a string).
 func detailStr(d *pyjson.Object, key string) string {

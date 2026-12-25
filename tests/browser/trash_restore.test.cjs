@@ -67,6 +67,8 @@ test('recycle bin: delete, restore with links, delete permanently, empty', { ski
       await context.addInitScript((lang) => {
         localStorage.setItem('ark.prefsV2', '1');
         localStorage.setItem('ark.lang', lang);
+        localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+        localStorage.setItem('ark.uiMode.v1:local', 'full');
       }, lang);
       const page = await context.newPage();
       const errors = [];

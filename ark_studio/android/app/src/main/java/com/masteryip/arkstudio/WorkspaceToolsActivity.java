@@ -241,7 +241,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                     if (query.isEmpty()) return;
                     int[] labels = {
                         R.string.shell_research,
-                        R.string.shell_map,
+                        R.string.simple_nav_map,
                         R.string.shell_execute,
                         R.string.web_output,
                         R.string.web_settings,
@@ -286,7 +286,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                                                     getString(
                                                                     files
                                                                             ? R.string.web_files
-                                                                            : R.string.search_nodes)
+                                                                            : R.string.simple_search_tab_nodes)
                                                             + " ("
                                                             + (items == null ? 0 : items.length())
                                                             + ")"));
@@ -343,7 +343,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                                                                         "#/editor?path=" + Uri.encode(filePath)))))
                                                         .add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
                                                                 R.drawable.ic_web_copy, 2,
-                                                                ActionSheet.copyAction(this, "Path", filePath, getString(R.string.cm_copied, filePath))))
+                                                                ActionSheet.copyAction(this, "Path", filePath, getString(R.string.media_copied_ref, filePath))))
                                                         .show());
                                             }
                                         } else {
@@ -572,7 +572,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
         LinearLayout inventory = Ui.column(this);
         scroll.addView(inventory);
         JSONArray hosts = data.optJSONArray("hosts");
-        inventory.addView(Ui.heading(this, getString(R.string.resource_devices)));
+        inventory.addView(Ui.heading(this, getString(R.string.pulse_tab_devices)));
         for (int i = 0; hosts != null && i < hosts.length(); i++) {
             JSONObject h = hosts.optJSONObject(i);
             if (h == null) continue;

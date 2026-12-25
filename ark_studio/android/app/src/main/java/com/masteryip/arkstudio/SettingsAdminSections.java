@@ -233,7 +233,7 @@ final class SettingsAdminSections {
                                         a,
                                         storageCard,
                                         fPath,
-                                        a.getString(R.string.setp_storage_projects_count, count));
+                                        a.getString(R.string.myboard_projects_count, count));
                             }
                         }
                     } else {
@@ -348,7 +348,7 @@ final class SettingsAdminSections {
                                             null);
                             SettingsUi.factRow(a, astCard, a.getString(R.string.prefs_base_url), ast.optString("base_url"));
                             SettingsUi.factRow(a, astCard, a.getString(R.string.prefs_model), ast.optString("model"));
-                            SettingsUi.factRow(a, astCard, a.getString(R.string.prefs_effort), ast.optString("reasoning_effort"));
+                            SettingsUi.factRow(a, astCard, a.getString(R.string.sw_effort), ast.optString("reasoning_effort"));
                             SettingsUi.factRow(
                                     a,
                                     astCard,

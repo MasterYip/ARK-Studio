@@ -3,11 +3,12 @@
 // Shared zoom/pan image viewer, used embedded (Editor image tab, inspector
 // preview) and as a floating lightbox (node gallery, sessions, reports).
 //
-//   pinch / Ctrl+wheel  zoom centred on the cursor (trackpad pinch arrives as
-//                   Ctrl/Cmd + wheel). Embedded without focus lets the page
-//                   scroll unless Ctrl/Cmd is held.
-//   two-finger scroll  pan the image (when it overflows the stage); mouse
-//                   wheel does the same
+//   mouse wheel     zoom centred on the cursor (lightbox: always; embedded:
+//                   when focused). Classic line/page wheels and >=50px notches
+//                   zoom directly without holding Ctrl.
+//   pinch / Ctrl+wheel  zoom centred on the cursor while moving fingers/cursor
+//                   or horizontal deltas also pan in one coupled gesture.
+//   two-finger scroll  pan the image (with gesture lock against mid-fling zoom)
 //   left-drag       pan (grab / grabbing cursor); touch: one-finger pan,
 //                   two-finger pinch (pointer events)
 //   double-click    toggle fit <-> 100% at the cursor
@@ -25,9 +26,12 @@ import { contextMenuOpen, openContextMenu } from "./context-menu.js";
 import { attachImageContextMenu, copyImageLink, openImageInNewTab } from "./image-copy.js";
 import { nameFromUrl, saveDownload, saveDownloadAs } from "./download-link.js";
 import { fileExtensionInfo } from "./media-ext.js";
+import { isSameOriginRawMediaUrl, probePdfHead, renderPdfLightboxStage } from "./pdf-preview.js";
 import {
-  clampPan, distance, fitScale, fitView, formatZoom, mediaDocKind, midpoint, panBy, pinchView, pinchWheelFactor, stepScale, wheelPanDelta, zoomAt,
+  PINCH_COMPOUND_MS, applyPinchWheelStep, clampPan, distance, fitScale, fitView, formatZoom,
+  imageWheelIntent, mediaDocKind, mediaLightboxKind, midpoint, panBy, pinchView, stepScale, wheelFactor, wheelPanDelta, zoomAt,
 } from "./image-viewer-model.js";
+export { mediaLightboxKind };
 
 const PAN_STEP = 48;
 const FIT_PADDING = 12;
@@ -118,7 +122,8 @@ export function createImageViewer({
   }
   function step(direction) { zoomTo(stepScale(view.scale, direction), null, true); }
 
-  img.addEventListener("load", () => {
+  const onImgLoad = () => {
+    if (loaded) return;
     nat = { w: img.naturalWidth || img.width || 300, h: img.naturalHeight || img.height || 150 };
     img.style.width = `${nat.w}px`;
     img.style.height = `${nat.h}px`;
@@ -126,46 +131,56 @@ export function createImageViewer({
     root.classList.add("iv-ready");
     fit();
     onLoad?.(img);
-  });
+  };
+  img.addEventListener("load", onImgLoad);
   img.addEventListener("error", () => onError?.());
+  if (img.complete && img.naturalWidth > 0) onImgLoad();
 
   // Wheel / trackpad -------------------------------------------------------
-  // Ctrl/Cmd + wheel is a trackpad pinch (or Ctrl+wheel): zoom around the
-  // cursor, and follow the horizontal wheel component / moving cursor so one
-  // pinch gesture can also pan. A plain two-finger scroll / wheel pans the
-  // image when it is larger than the stage; an unfocused embedded viewer
-  // still lets the page scroll.
+  // Smart intent (imageWheelIntent): desktop mouse wheel zooms directly around
+  // the cursor; trackpad two-finger scroll pans (with gesture lock); trackpad
+  // pinch / Ctrl+wheel zooms and pans together in one coupled gesture.
   let zoomPointer = null;
+  const wheelState = { lastPanAt: -Infinity, lastPinchAt: -Infinity };
   root.addEventListener("wheel", (event) => {
-    if (!loaded) return;
-    if (safariGesture) { event.preventDefault(); return; } // handled by gesturechange
-    const zoomGesture = event.ctrlKey || event.metaKey;
-    const focused = root.contains(document.activeElement);
-    if (!lightbox && !focused && !zoomGesture) return; // let the page scroll
-    event.preventDefault();
-    if (zoomGesture) {
-      const factor = pinchWheelFactor(event.deltaY, event.deltaMode, root.clientHeight);
-      const pan = wheelPanDelta(event.deltaX, 0, event.deltaMode, root.clientHeight);
-      const p = point(event);
-      const nowMs = Date.now();
-      const moved = zoomPointer && nowMs - zoomPointer.t < 250 ? p : null;
-      if (factor === 1 && !pan.x && !moved) return;
-      root.classList.remove("iv-animate");
-      let next = view;
-      if (factor !== 1) next = zoomAt(next, next.scale * factor, p.x, p.y);
-      const dx = -pan.x + (moved ? p.x - moved.x : 0);
-      const dy = moved ? p.y - moved.y : 0;
-      if (dx || dy) next = panBy(next, dx, dy);
-      apply(next);
-      zoomPointer = { x: p.x, y: p.y, t: nowMs };
+    if (!loaded) {
+      if (lightbox && (event.ctrlKey || event.metaKey)) event.preventDefault();
       return;
     }
-    zoomPointer = null;
+    if (safariGesture) { event.preventDefault(); return; } // handled by gesturechange
+    const nowMs = Date.now();
+    const intent = imageWheelIntent(event, wheelState, nowMs);
+    if (intent === "none") return;
+    const focused = root.contains(document.activeElement);
+    if (!lightbox && !focused && intent !== "pinch") return; // let the page scroll
+    event.preventDefault();
+    if (intent === "pinch") {
+      const p = point(event);
+      const prev = zoomPointer && nowMs - zoomPointer.t < PINCH_COMPOUND_MS ? zoomPointer : null;
+      const next = applyPinchWheelStep(view, event, p, prev, root.clientHeight);
+      wheelState.lastPinchAt = nowMs;
+      zoomPointer = { x: p.x, y: p.y, t: nowMs };
+      if (!next) return;
+      root.classList.remove("iv-animate");
+      apply(next);
+      return;
+    }
+    if (intent === "zoom") {
+      zoomPointer = null;
+      const factor = wheelFactor(event.deltaY, event.deltaMode, root.clientHeight);
+      if (factor === 1) return;
+      root.classList.remove("iv-animate");
+      zoomTo(view.scale * factor, point(event));
+      return;
+    }
     const pan = wheelPanDelta(event.deltaX, event.deltaY, event.deltaMode, root.clientHeight);
     if (!pan.x && !pan.y) return;
+    const coupled = nowMs - wheelState.lastPinchAt < PINCH_COMPOUND_MS;
+    wheelState.lastPanAt = nowMs;
+    if (!coupled) zoomPointer = null;
     const stage = stageSize();
-    const dx = nat.w * view.scale > stage.w + 1 ? -pan.x : 0;
-    const dy = nat.h * view.scale > stage.h + 1 ? -pan.y : 0;
+    const dx = coupled || nat.w * view.scale > stage.w + 1 ? -pan.x : 0;
+    const dy = coupled || nat.h * view.scale > stage.h + 1 ? -pan.y : 0;
     if (!dx && !dy) return;
     root.classList.remove("iv-animate");
     apply(panBy(view, dx, dy));
@@ -219,7 +234,7 @@ export function createImageViewer({
     if (event.target.closest?.(".iv-toolbar")) return;
     event.preventDefault();
     root.focus({ preventScroll: true });
-    root.setPointerCapture?.(event.pointerId);
+    try { root.setPointerCapture?.(event.pointerId); } catch { /* ignore */ }
     pointers.set(event.pointerId, point(event));
     root.classList.add("iv-grabbing");
     root.classList.remove("iv-animate");
@@ -337,25 +352,15 @@ export function openImageLightbox({ src, alt = "", title = "", meta = "", action
   const overlay = h("div", { class: `iv-overlay ${className}`.trim(), onclick: (event) => {
     if (event.target === overlay) close();
   } }, dialog);
+  overlay.addEventListener("wheel", (event) => {
+    if (event.defaultPrevented) return;
+    if (event.ctrlKey || event.metaKey || event.target === overlay || event.target?.closest?.(".iv-head")) event.preventDefault();
+  }, { passive: false });
   overlay.__ivClose = close;
   (document.getElementById("overlay-root") || document.body).appendChild(overlay);
   document.addEventListener("keydown", onKey, true);
   viewer.focus();
   return { close, viewer, el: overlay };
-}
-
-/** What the media lightbox shows for an attachment. */
-export function mediaLightboxKind(item = {}) {
-  const pathHint = String(item.sourceUrl || item.filename || item.url || item.raw_url || "").split(/[?#]/)[0].toLowerCase();
-  const ext = (/\.([a-z0-9]+)$/.exec(pathHint) || [])[1] || "";
-  const kind = String(item.kind || "").toLowerCase();
-  if (kind === "video" || ["mp4", "webm", "mov", "m4v", "ogv"].includes(ext)) return "video";
-  if (kind === "audio" || ["mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "opus"].includes(ext)) return "audio";
-  if (kind === "pdf" || ext === "pdf") return "pdf";
-  if (kind === "file" || item.is_image === false) return "file";
-  if (item.is_image || kind === "image" || /^data:image\//i.test(item.url || "")
-    || ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"].includes(ext)) return "image";
-  return "file";
 }
 
 /**
@@ -368,6 +373,12 @@ export function mediaLightboxKind(item = {}) {
  * of the `onOpen(item)` browser-link fallback.
  * @param {object} opts { items, index, title, srcOf(item) -> url, onOpen(item), onEdit(item) }
  */
+// Isolated HTML sandbox for lightbox rendering (matches editor.js HTML_SANDBOX, T-0900):
+// opaque origin — never allow-same-origin or allow-top-navigation.
+const HTML_DOC_SANDBOX = "allow-scripts allow-popups allow-forms allow-modals allow-pointer-lock allow-downloads";
+const HTML_DOC_MAX_BYTES = 10 * 1024 * 1024;
+const HTML_MIME_RE = /^(?:text\/html|application\/xhtml\+xml)\b/;
+
 function releaseMedia(root) {
   if (!root?.querySelectorAll) return;
   for (const el of root.querySelectorAll("video, audio")) {
@@ -375,6 +386,45 @@ function releaseMedia(root) {
     try { el.removeAttribute?.("src"); } catch { /* noop */ }
     try { el.load?.(); } catch { /* noop */ }
   }
+  for (const frame of root.querySelectorAll("iframe.iv-doc-html-frame, iframe.iv-pdf")) {
+    try { frame.removeAttribute?.("srcdoc"); } catch { /* noop */ }
+    try { frame.removeAttribute?.("src"); } catch { /* noop */ }
+  }
+}
+
+function buildHtmlDocPreview(text, label) {
+  const frame = h("iframe", {
+    class: "iv-doc-html-frame",
+    title: label,
+    sandbox: HTML_DOC_SANDBOX,
+    referrerpolicy: "no-referrer",
+    allow: "fullscreen",
+    srcdoc: text,
+  });
+  const sourceWrap = h("div", { class: "iv-doc-html-source", hidden: true }, h("pre", { class: "iv-doc-pre" }, text));
+  let mode = "preview";
+  const previewBtn = h("button", {
+    class: "iv-doc-mode-btn is-active", type: "button", dataset: { ivHtmlMode: "preview" }, "aria-pressed": "true",
+    onclick: () => setMode("preview"),
+  }, t("editor.preview"));
+  const sourceBtn = h("button", {
+    class: "iv-doc-mode-btn", type: "button", dataset: { ivHtmlMode: "source" }, "aria-pressed": "false",
+    onclick: () => setMode("source"),
+  }, t("editor.source"));
+  const setMode = (next) => {
+    mode = next === "source" ? "source" : "preview";
+    const isSource = mode === "source";
+    frame.hidden = isSource;
+    sourceWrap.hidden = !isSource;
+    previewBtn.classList.toggle("is-active", !isSource);
+    sourceBtn.classList.toggle("is-active", isSource);
+    previewBtn.setAttribute("aria-pressed", String(!isSource));
+    sourceBtn.setAttribute("aria-pressed", String(isSource));
+  };
+  const bar = h("div", { class: "iv-doc-html-bar" },
+    h("span", { class: "iv-doc-sandbox-badge", title: t("viz.sandbox_hint") }, icon("shield", "sm"), t("viz.sandboxed")),
+    h("div", { class: "iv-doc-mode-seg", role: "group" }, previewBtn, sourceBtn));
+  return h("div", { class: "iv-doc-preview iv-doc-html" }, bar, frame, sourceWrap);
 }
 
 const DOC_BINARY_MIME_RE = /^(?:image|video|audio)\/|^application\/(?:pdf|zip|gzip|x-gzip|x-tar|rar|7z)$/;
@@ -599,7 +649,10 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
     metaEl.textContent = items.length > 1 ? `${current + 1} / ${items.length}` : "";
     dlBtn.hidden = !src;
     saveAsBtn.hidden = !src;
-    const kind = mediaLightboxKind(item);
+    const kind = mediaLightboxKind(item, filename);
+    const showToken = docSeq;
+    const isStale = () => closed || showToken !== docSeq;
+    const setAbort = (ctrl) => { docAbort = ctrl; };
     stage.dataset.kind = kind;
     const renderFileCard = () => {
       const extInfo = fileExtensionInfo(item);
@@ -614,6 +667,10 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
             (onEdit || onOpen) ? h("button", { class: "btn sm ghost iv-file-open", type: "button", title: openTitle, "aria-label": openTitle, onclick: () => openCurrent(item) }, icon(openIcon, "sm"), t("action.open")) : null)),
       );
     };
+    const renderPdfPreview = (prefetchedHead = null) => renderPdfLightboxStage({
+      stage, src, label, filename, isStale, setAbort,
+      onOpenTab: onOpen ? () => onOpen(item) : null, prefetchedHead,
+    });
     const renderDocPreview = (docKind) => {
       stage.dataset.kind = "doc";
       stage.replaceChildren(h("div", { class: "iv-doc-loading", role: "status" }, h("span", { class: "spinner" }), t("action.loading")));
@@ -633,9 +690,13 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
           docAbort = null;
           if (!text || !text.trim() || looksBinaryText(text)) { renderFileCard(); return; }
           try {
+            const isHtml = docKind === "html" || (docKind !== "markdown" && HTML_MIME_RE.test(ctype));
+            if (isHtml && text.length > HTML_DOC_MAX_BYTES) { renderFileCard(); return; }
             const body = docKind === "markdown"
               ? h("div", { class: "iv-doc-preview iv-doc-markdown" }, richText(text, item.projectId ? { project: item.projectId } : {}))
-              : h("div", { class: "iv-doc-preview iv-doc-text" }, h("pre", { class: "iv-doc-pre" }, text));
+              : isHtml
+                ? buildHtmlDocPreview(text, label)
+                : h("div", { class: "iv-doc-preview iv-doc-text" }, h("pre", { class: "iv-doc-pre" }, text));
             stage.replaceChildren(body);
           } catch {
             renderFileCard();
@@ -654,8 +715,13 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
         mode: "lightbox",
         onClose: close,
         onError: () => {
+          if (isStale()) return;
           viewer?.destroy();
           viewer = null;
+          if (item.inferred && src) {
+            probePdfHead({ src, isStale, setAbort, onPdf: renderPdfPreview, onNotPdf: renderFileCard });
+            return;
+          }
           renderFileCard();
         },
       });
@@ -687,9 +753,12 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
       if (src) attachMediaElementContextMenu(audio, { src, filename, isVideo: false, onOpenItem: onOpen ? () => onOpen(item) : null });
       stage.appendChild(audio);
     } else if (kind === "pdf") {
-      stage.appendChild(h("iframe", { class: "iv-pdf", src, title: label }));
+      renderPdfPreview();
     } else if (docKind) {
       renderDocPreview(docKind);
+    } else if (isSameOriginRawMediaUrl(src) && !fileExtensionInfo(item).ext) {
+      stage.replaceChildren(h("div", { class: "iv-doc-loading", role: "status" }, h("span", { class: "spinner" }), t("action.loading")));
+      probePdfHead({ src, isStale, setAbort, onPdf: renderPdfPreview, onNotPdf: renderFileCard });
     } else {
       renderFileCard();
     }
@@ -710,6 +779,10 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
       h("button", { class: "icon-btn iv-close", type: "button", title: t("action.close"), "aria-label": t("action.close"), onclick: close }, icon("x", "sm"))),
     stage);
   const overlay = h("div", { class: "iv-overlay iv-media-overlay", onclick: (event) => { if (event.target === overlay) close(); } }, dialog);
+  overlay.addEventListener("wheel", (event) => {
+    if (event.defaultPrevented) return;
+    if (event.ctrlKey || event.metaKey || event.target === overlay || event.target?.closest?.(".iv-head")) event.preventDefault();
+  }, { passive: false });
   overlay.__ivClose = close;
   (document.getElementById("overlay-root") || document.body).appendChild(overlay);
   document.addEventListener("keydown", onKey, true);

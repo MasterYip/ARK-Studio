@@ -103,7 +103,7 @@ public final class SimpleSearchAiCard {
             case AiSearchHelper.PHASE_WORKING:
                 return c.getString(R.string.simple_search_ai_phase_working);
             case AiSearchHelper.PHASE_THINKING:
-                return c.getString(R.string.simple_search_ai_phase_thinking);
+                return c.getString(R.string.simple_search_ai_thinking);
             default: {
                 String trimmed = rawPhase == null ? "" : rawPhase.trim();
                 return trimmed.isEmpty() ? c.getString(R.string.simple_search_ai_thinking) : trimmed;
@@ -157,7 +157,7 @@ public final class SimpleSearchAiCard {
             elapsedTv.setVisibility(View.GONE);
             top.addView(elapsedTv, Ui.margins(c, Ui.WRAP, Ui.WRAP, 6, 0, 6, 0));
 
-            actionBtn = Ui.mediumLabel(c, c.getString(R.string.simple_search_ai_retry),
+            actionBtn = Ui.mediumLabel(c, c.getString(R.string.retry),
                     11.5f, ZhihuReviewCardView.zhihuBlue(c));
             actionBtn.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(c), Ui.border(c), c, 999));
             actionBtn.setPadding(Ui.dp(c, 10), Ui.dp(c, 3), Ui.dp(c, 10), Ui.dp(c, 3));
@@ -257,8 +257,8 @@ public final class SimpleSearchAiCard {
             } else {
                 actionBtn.setVisibility(View.VISIBLE);
                 actionBtn.setText(c.getString(st.streaming
-                        ? R.string.simple_search_ai_stop
-                        : R.string.simple_search_ai_retry));
+                        ? R.string.stop
+                        : R.string.retry));
                 actionBtn.setTextColor(st.streaming ? Ui.danger(c) : ZhihuReviewCardView.zhihuBlue(c));
             }
 
@@ -314,7 +314,7 @@ public final class SimpleSearchAiCard {
                 expandRow.setVisibility(showExpand ? View.VISIBLE : View.GONE);
                 if (showExpand) {
                     expandPill.setText(st.answerExpanded
-                            ? ("⌃ " + c.getString(R.string.simple_search_ai_collapse))
+                            ? ("⌃ " + c.getString(R.string.review_collapse))
                             : ("⌄ " + c.getString(R.string.simple_search_ai_expand)));
                 }
             } else {

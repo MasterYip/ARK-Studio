@@ -198,6 +198,7 @@ final class ReviewUi {
                 return;
             }
             String url = mediaUrl(a, media);
+            if (anchor.start < 0 && FeedReadStateResolver.openMediaItemIfNonMedia(a, media, url)) return;
             String kind = str(media, "preview_kind");
             if (kind.isEmpty()) kind = anchor.start >= 0 || MediaActivity.isVideo(str(media, "kind"), url) ? "video" : "image";
             a.startActivity(MediaActivity.intent(a, url, str(media, "caption"), kind)
@@ -937,7 +938,7 @@ final class ReviewUi {
         meta.addView(whoIcon, Ui.margins(a, Ui.dp(a, 13), Ui.dp(a, 13), 0, 0, 4, 0));
         String rawAuthor = com.masteryip.arkstudio.model.CommentThreads.authorName(c);
         final String author = rawAuthor.isEmpty()
-                ? a.getString(isAgent ? R.string.ni_comment_agent : R.string.oe_unassigned) : rawAuthor;
+                ? a.getString(isAgent ? R.string.label_agent : R.string.oe_unassigned) : rawAuthor;
         TextView authorView = Ui.oneLine(Ui.label(a, author, 12,
                 resolved ? Ui.muted(a) : isAgent ? Ui.color(a, R.color.ark_link) : Ui.text(a), true));
         meta.addView(authorView, Ui.lp(0, Ui.WRAP, 1));
@@ -949,7 +950,7 @@ final class ReviewUi {
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
         }
         if (resolved) {
-            meta.addView(Ui.chip(a, "✓ " + a.getString(R.string.ni_comment_resolved), Ui.ok(a), Ui.okSoft(a)),
+            meta.addView(Ui.chip(a, "✓ " + a.getString(R.string.simple_comment_resolved_badge), Ui.ok(a), Ui.okSoft(a)),
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
         }
         meta.addView(Ui.label(a, Fmt.ago(a, str(c, "created_at")), 10.5f, Ui.faint(a), false),
@@ -957,14 +958,14 @@ final class ReviewUi {
 
         if (!a.session.isReadOnly() && commentId > 0) {
             ImageView replyBtn = commentActionIcon(a, R.drawable.ic_web_reply, Ui.muted(a),
-                    a.getString(R.string.ni_comment_reply),
+                    a.getString(R.string.notify_tag_reply),
                     v -> replyToComment(a, uid, commentId, author, done));
             meta.addView(replyBtn, Ui.lp(Ui.dp(a, 30), Ui.dp(a, 30)));
             if (!isAgent) {
                 ImageView resolveBtn = commentActionIcon(a,
                         resolved ? R.drawable.ic_web_refresh : R.drawable.ic_pulse_check,
                         resolved ? Ui.muted(a) : Ui.ok(a),
-                        a.getString(resolved ? R.string.ni_comment_reopen : R.string.ni_comment_resolve),
+                        a.getString(resolved ? R.string.simple_comment_mark_reopen : R.string.ni_comment_resolve),
                         v -> toggleResolveComment(a, uid, commentId, !resolved, done));
                 meta.addView(resolveBtn, Ui.lp(Ui.dp(a, 30), Ui.dp(a, 30)));
             }
@@ -1017,7 +1018,7 @@ final class ReviewUi {
     private static void replyToComment(BaseActivity a, String uid, long parentId, String author, Done done) {
         noteDialog(a, a.getString(R.string.ni_comment_reply_to, author),
                 a.getString(R.string.needs_comment_label), false, "",
-                a.getString(R.string.ni_comment_reply), text -> {
+                a.getString(R.string.notify_tag_reply), text -> {
                     JSONObject payload = com.masteryip.arkstudio.model.CommentThreads.replyPayload(parentId, text);
                     if (payload == null) return;
                     a.call(com.masteryip.arkstudio.ui.Async.post(a.api, "/api/units/" + ArkClient.enc(uid) + "/comments", payload), ok -> {

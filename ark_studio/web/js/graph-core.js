@@ -174,7 +174,141 @@ export function applyClusterForces(nodes, cfg, ramp = 1, tuning = CLUSTER_TUNING
   return groups;
 }
 
-export function stepForce(nodes, edges, byId, cfg, visibleRelations, dragged = null, repel = applyExactRepulsion, clusterRamp = 1) {
+export const FORCE_COLLISION_DEFAULTS = Object.freeze({
+  pad: 5,
+  linkPad: 4,
+  strength: 0.85,
+  iterations: 4,
+  exactThreshold: 400,
+});
+
+const MAX_FORCE_COORD = 1e5;
+const COLLISION_EPS = 1e-4;
+
+/**
+ * Resolve one overlapping pair of 2D discs `(a, b)` in place with inverse-area
+ * mass weighting (large hubs stay stable while small neighbors glide outward),
+ * deterministic separation for exact `d === 0`, and inelastic normal-velocity
+ * cancellation (zero bounce / zero jitter).  Returns max shift applied (0 when clear).
+ */
+export function resolveCollisionPair(a, b, i, j, rSum, invA, invB, relax = FORCE_COLLISION_DEFAULTS.strength, maxCoord = MAX_FORCE_COORD) {
+  const invSum = invA + invB;
+  if (!(invSum > 0) || !(rSum > 0)) return 0;
+  let dx = b.x - a.x, dy = b.y - a.y;
+  let d2 = dx * dx + dy * dy;
+  if (d2 >= rSum * rSum) return 0;
+  let d, nx, ny;
+  if (d2 < 1e-12) {
+    const lo = i < j ? i : j, hi = i < j ? j : i;
+    const angle = (lo * 31 + hi) * 2.399963;
+    const sign = i < j ? 1 : -1;
+    nx = Math.cos(angle) * sign; ny = Math.sin(angle) * sign; d = 0;
+  } else {
+    d = Math.sqrt(d2); nx = dx / d; ny = dy / d;
+  }
+  const push = (rSum - d + (relax >= 1 ? COLLISION_EPS : 0)) * relax;
+  const wA = invA / invSum, wB = invB / invSum;
+  const shiftA = push * wA, shiftB = push * wB;
+  if (wA > 0) {
+    a.x = Math.max(-maxCoord, Math.min(maxCoord, a.x - nx * shiftA));
+    a.y = Math.max(-maxCoord, Math.min(maxCoord, a.y - ny * shiftA));
+  }
+  if (wB > 0) {
+    b.x = Math.max(-maxCoord, Math.min(maxCoord, b.x + nx * shiftB));
+    b.y = Math.max(-maxCoord, Math.min(maxCoord, b.y + ny * shiftB));
+  }
+  const avx = Number.isFinite(a.vx) ? a.vx : 0, avy = Number.isFinite(a.vy) ? a.vy : 0;
+  const bvx = Number.isFinite(b.vx) ? b.vx : 0, bvy = Number.isFinite(b.vy) ? b.vy : 0;
+  const vn = (bvx - avx) * nx + (bvy - avy) * ny;
+  if (vn < 0) {
+    if (wA > 0) { a.vx = avx + nx * vn * wA; a.vy = avy + ny * vn * wA; }
+    if (wB > 0) { b.vx = bvx - nx * vn * wB; b.vy = bvy - ny * vn * wB; }
+  }
+  return Math.max(shiftA, shiftB);
+}
+
+/** Prepare collision radii, fixed mask, and inverse-area mass arrays for `nodes`. */
+export function prepareCollisionState(nodes, { radii = null, fixed = null, sizeOpts = null, pad = FORCE_COLLISION_DEFAULTS.pad, dragged = null, held = null } = {}) {
+  const n = nodes.length;
+  const rArr = radii && radii.length === n ? radii : new Float64Array(n);
+  if (rArr !== radii) for (let i = 0; i < n; i++) rArr[i] = nodeCollisionRadius(nodes[i], sizeOpts, pad);
+  const fArr = fixed && fixed.length === n ? fixed : new Uint8Array(n);
+  if (fArr !== fixed) {
+    for (let i = 0; i < n; i++) {
+      const node = nodes[i];
+      fArr[i] = (node === dragged || node.fixed || (held && (held.has(node.id) || held.has(node)))) ? 1 : 0;
+    }
+  }
+  const invMass = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = Math.max(1, rArr[i]);
+    invMass[i] = fArr[i] ? 0 : 1 / r;
+  }
+  return { radii: rArr, fixed: fArr, invMass };
+}
+
+/**
+ * Exact O(n^2) deterministic 2D disc collision separation (used for n <= 400).
+ * Symmetric Gauss-Seidel passes with early exit resolve multi-ring hub contacts
+ * cleanly with zero overlap and zero jitter.
+ */
+export function applyExactCollision(nodes, opts = {}) {
+  const n = nodes.length;
+  if (n < 2) return { overlaps: 0, maxShift: 0 };
+  for (let i = 0; i < n; i++) {
+    const node = nodes[i];
+    if (!Number.isFinite(node.x)) node.x = Math.cos(i * 2.399963) * (10 + Math.sqrt(i + 1) * 4);
+    if (!Number.isFinite(node.y)) node.y = Math.sin(i * 2.399963) * (10 + Math.sqrt(i + 1) * 4);
+    if (!Number.isFinite(node.vx)) node.vx = 0;
+    if (!Number.isFinite(node.vy)) node.vy = 0;
+  }
+  const { radii, invMass } = prepareCollisionState(nodes, opts);
+  const baseStrength = Number.isFinite(opts.strength) ? Math.max(0.05, Math.min(1, opts.strength)) : FORCE_COLLISION_DEFAULTS.strength;
+  const iterations = Math.max(1, Math.min(12, Math.round(opts.iterations ?? FORCE_COLLISION_DEFAULTS.iterations)));
+  const finalizeExact = opts.strength === undefined && iterations > 1;
+  let totalOverlaps = 0, maxShift = 0;
+  for (let iter = 0; iter < iterations; iter++) {
+    const relax = finalizeExact && iter >= iterations - 2 ? 1 : baseStrength;
+    let iterOverlaps = 0;
+    const rev = (iter & 1) === 1;
+    for (let step = 0; step < n; step++) {
+      const i = rev ? n - 1 - step : step;
+      const a = nodes[i], ra = radii[i], invA = invMass[i];
+      for (let j = i + 1; j < n; j++) {
+        const invB = invMass[j];
+        if (!(invA + invB > 0)) continue;
+        const shift = resolveCollisionPair(a, nodes[j], i, j, ra + radii[j], invA, invB, relax);
+        if (shift > 0) { iterOverlaps++; if (shift > maxShift) maxShift = shift; }
+      }
+    }
+    totalOverlaps += iterOverlaps;
+    if (!iterOverlaps) break;
+  }
+  return { overlaps: totalOverlaps, maxShift };
+}
+
+export function stepForce(nodes, edges, byId, cfg, visibleRelations, dragged = null, repel = applyExactRepulsion, clusterRamp = 1, opts = null) {
+  const n = nodes.length;
+  if (!n) return { mean: 0, max: 0 };
+  const collideOpt = opts?.collide;
+  const collideEnabled = collideOpt !== false && cfg?.collide !== false && cfg?.collide !== 0;
+  const sizeOpts = opts?.sizeOpts || cfg?.sizeOpts || null;
+  const pad = Number.isFinite(opts?.pad) ? opts.pad : (Number.isFinite(cfg?.collisionPad) ? cfg.collisionPad : FORCE_COLLISION_DEFAULTS.pad);
+  const linkPad = Number.isFinite(opts?.linkPad) ? opts.linkPad : FORCE_COLLISION_DEFAULTS.linkPad;
+  const held = opts?.held || null;
+  const prevX = new Float64Array(n), prevY = new Float64Array(n);
+  const fixed = new Uint8Array(n);
+  const radii = collideEnabled ? new Float64Array(n) : null;
+  const nodeIndex = collideEnabled ? new Map() : null;
+  for (let i = 0; i < n; i++) {
+    const node = nodes[i];
+    prevX[i] = node.x; prevY[i] = node.y;
+    fixed[i] = (node === dragged || node.fixed || (held && (held.has(node.id) || held.has(node)))) ? 1 : 0;
+    if (collideEnabled) {
+      radii[i] = nodeCollisionRadius(node, sizeOpts, pad);
+      nodeIndex.set(node, i);
+    }
+  }
   repel(nodes, cfg.repulsion);
   for (const a of nodes) { a.vx -= a.x * cfg.gravity; a.vy -= a.y * cfg.gravity; }
   // Link strength per group pair (only with clustering on).
@@ -185,15 +319,24 @@ export function stepForce(nodes, edges, byId, cfg, visibleRelations, dragged = n
       same = 1 + CLUSTER_TUNING.linkSame * unit01(cfg.cluster_attract, 0.5) * clusterRamp;
       cross = 1 - CLUSTER_TUNING.linkCross * unit01(cfg.cluster_repel, 0.5) * clusterRamp;
       grouped = true;
-      for (let i = 0; i < nodes.length; i++) nodes[i]._cluster = groups.gid[i];
+      for (let i = 0; i < n; i++) nodes[i]._cluster = groups.gid[i];
     }
   }
+  const baseDist = Number(cfg.distance) || 0;
   for (const edge of edges) {
     if (visibleRelations && !visibleRelations.has(edge.relation)) continue;
     const a = byId.get(edge.source), b = byId.get(edge.target);
     if (!a || !b) continue;
     const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
-    let f = (d - cfg.distance) * 0.02;
+    let rest = baseDist;
+    if (collideEnabled) {
+      const ia = nodeIndex.get(a), ib = nodeIndex.get(b);
+      const ra = ia !== undefined ? radii[ia] : nodeCollisionRadius(a, sizeOpts, pad);
+      const rb = ib !== undefined ? radii[ib] : nodeCollisionRadius(b, sizeOpts, pad);
+      const surfaceRest = ra + rb + linkPad;
+      if (surfaceRest > rest) rest = surfaceRest;
+    }
+    let f = (d - rest) * 0.02;
     if (grouped) {
       const ga = a._cluster, gb = b._cluster;
       if (ga >= 0 && gb >= 0) f *= ga === gb ? same : cross;
@@ -201,19 +344,41 @@ export function stepForce(nodes, edges, byId, cfg, visibleRelations, dragged = n
     a.vx += dx / d * f; a.vy += dy / d * f;
     b.vx -= dx / d * f; b.vy -= dy / d * f;
   }
-  for (let i = 0; i < nodes.length; i++) {
+  const damp = Number.isFinite(cfg.damping) ? 1 - cfg.damping : 0.7;
+  const cool = Number.isFinite(opts?.cool) ? Math.max(0, Math.min(1, opts.cool)) : 1;
+  for (let i = 0; i < n; i++) {
     const node = nodes[i];
-    if (node === dragged) { node.vx = node.vy = 0; continue; }
+    if (fixed[i]) { node.vx = node.vy = 0; continue; }
     const vx = Number.isFinite(node.vx) ? node.vx : 0;
     const vy = Number.isFinite(node.vy) ? node.vy : 0;
-    const damp = Number.isFinite(cfg.damping) ? 1 - cfg.damping : 0.7;
-    node.vx = Math.max(-30, Math.min(30, vx * damp));
-    node.vy = Math.max(-30, Math.min(30, vy * damp));
+    node.vx = Math.max(-30, Math.min(30, vx * damp)) * cool;
+    node.vy = Math.max(-30, Math.min(30, vy * damp)) * cool;
     const nx = node.x + node.vx;
     const ny = node.y + node.vy;
-    node.x = Number.isFinite(nx) ? Math.max(-1e5, Math.min(1e5, nx)) : Math.cos(i * 2.399963) * 10;
-    node.y = Number.isFinite(ny) ? Math.max(-1e5, Math.min(1e5, ny)) : Math.sin(i * 2.399963) * 10;
+    node.x = Number.isFinite(nx) ? Math.max(-MAX_FORCE_COORD, Math.min(MAX_FORCE_COORD, nx)) : Math.cos(i * 2.399963) * 10;
+    node.y = Number.isFinite(ny) ? Math.max(-MAX_FORCE_COORD, Math.min(MAX_FORCE_COORD, ny)) : Math.sin(i * 2.399963) * 10;
   }
+  if (collideEnabled && n >= 2) {
+    const collideFn = typeof collideOpt === "function" ? collideOpt
+      : typeof repel?.collide === "function" ? repel.collide
+      : applyExactCollision;
+    collideFn(nodes, {
+      radii, fixed, sizeOpts, pad,
+      strength: opts?.collisionStrength ?? cfg?.collideStrength,
+      iterations: opts?.collisionIterations ?? cfg?.collideIterations,
+      exactThreshold: opts?.exactThreshold,
+    });
+  }
+  let sum = 0, max = 0;
+  for (let i = 0; i < n; i++) {
+    const node = nodes[i];
+    if (fixed[i]) continue;
+    const dx = node.x - prevX[i], dy = node.y - prevY[i];
+    const moved = Number.isFinite(dx) && Number.isFinite(dy) ? Math.hypot(dx, dy) : Math.hypot(node.vx || 0, node.vy || 0);
+    sum += moved;
+    if (moved > max) max = moved;
+  }
+  return { mean: sum / n, max };
 }
 
 // When the Force simulation stops: once the nodes have settled, i.e. the
@@ -296,9 +461,175 @@ export function backdropSample(nodes = [], edges = [], limit = BACKDROP_NODE_LIM
   return { nodes: keep, edges: edges.filter((edge) => ids.has(end(edge.source)) && ids.has(end(edge.target))) };
 }
 
-export function forceNodeRadius(node, zoom = 1, compact = false) {
-  const base = node.radius || (compact ? 5.5 : 7) + Math.sqrt(node.degree || 0) * 2.1;
-  return Math.max(3.5, Math.min(28, base * Math.min(zoom, 1.4)));
+const IMPORTANCE_WEIGHT = { p0: 16, p1: 9, p2: 4, p3: 1 };
+
+/**
+ * Recompute total, incoming and outgoing degrees on `nodes` from `edges`
+ * and return the peak value per node-size metric for smooth radius scaling.
+ */
+export function syncGraphDegrees(nodes, edges) {
+  const total = new Map(), inDeg = new Map(), outDeg = new Map();
+  const end = (value) => (value && typeof value === "object" ? value.id : value);
+  for (const edge of edges || []) {
+    const s = end(edge.source), t = end(edge.target);
+    if (s !== undefined) { total.set(s, (total.get(s) || 0) + 1); outDeg.set(s, (outDeg.get(s) || 0) + 1); }
+    if (t !== undefined) { total.set(t, (total.get(t) || 0) + 1); inDeg.set(t, (inDeg.get(t) || 0) + 1); }
+  }
+  let maxDegree = 0, maxIn = 0, maxOut = 0;
+  for (const node of nodes || []) {
+    node.degree = total.get(node.id) || 0;
+    node.inDegree = inDeg.get(node.id) || 0;
+    node.outDegree = outDeg.get(node.id) || 0;
+    if (node.degree > maxDegree) maxDegree = node.degree;
+    if (node.inDegree > maxIn) maxIn = node.inDegree;
+    if (node.outDegree > maxOut) maxOut = node.outDegree;
+  }
+  return { degree: maxDegree, in_degree: maxIn, out_degree: maxOut, importance: 16, uniform: 1 };
+}
+
+export function nodeSizeMetricValue(node, metric = "degree") {
+  if (metric === "uniform") return 0;
+  if (metric === "in_degree") return Math.max(0, Number(node?.inDegree ?? node?.in_degree ?? 0) || 0);
+  if (metric === "out_degree") return Math.max(0, Number(node?.outDegree ?? node?.out_degree ?? 0) || 0);
+  if (metric === "importance") return IMPORTANCE_WEIGHT[String(node?.importance || "p2").toLowerCase()] ?? 4;
+  return Math.max(0, Number(node?.degree ?? 0) || 0);
+}
+
+/**
+ * World-space base radius of a Force/3D node under configurable metric and
+ * mapping function (T-0926).  Default settings preserve the original formula.
+ */
+export function forceNodeBaseRadius(node, opts = null) {
+  if (node?.radius) return node.radius;
+  const compact = Boolean(opts?.compact);
+  const metric = opts?.nodeSizeMetric || opts?.metric || "degree";
+  const scale = opts?.nodeSizeScale || opts?.scale || "sqrt";
+  const minR = Number.isFinite(opts?.nodeSizeMin) ? opts.nodeSizeMin : (Number.isFinite(opts?.min) ? opts.min : 7);
+  const maxR = Math.max(minR, Number.isFinite(opts?.nodeSizeMax) ? opts.nodeSizeMax : (Number.isFinite(opts?.max) ? opts.max : 28));
+  const contrast = Math.max(0.5, Math.min(2.5, Number.isFinite(opts?.nodeSizeContrast) ? opts.nodeSizeContrast : (Number.isFinite(opts?.contrast) ? opts.contrast : 1)));
+  const lo = compact ? Math.max(3, minR * 0.785) : minR;
+  const hi = compact ? Math.max(lo, maxR * 0.8) : maxR;
+  if (metric === "uniform") return lo;
+  const raw = nodeSizeMetricValue(node, metric);
+  const isDefault = metric === "degree" && scale === "sqrt" && minR === 7 && maxR === 28 && contrast === 1;
+  if (isDefault) return Math.min(hi, (compact ? 5.5 : 7) + Math.sqrt(raw) * 2.1);
+  const stats = opts?.sizeStats || null;
+  const refFloor = metric === "importance" ? 16 : 20;
+  const refMax = Math.max(Number(stats?.[metric] || opts?.maxMetric || 0), refFloor);
+  const norm = Math.max(0, Math.min(1, raw / refMax));
+  let mapped = 0;
+  if (scale === "linear") mapped = Math.min(1, norm * contrast);
+  else if (scale === "log") mapped = Math.log1p(raw * contrast) / Math.log1p(refMax * contrast);
+  else if (scale === "power") mapped = Math.pow(norm, contrast);
+  else mapped = Math.min(1, Math.sqrt(norm) * contrast);
+  return Math.max(lo, Math.min(hi, lo + (hi - lo) * mapped));
+}
+
+export function forceNodeRadius(node, zoom = 1, compact = false, opts = null) {
+  if (!opts) {
+    const base = node.radius || (compact ? 5.5 : 7) + Math.sqrt(node.degree || 0) * 2.1;
+    return Math.max(3.5, Math.min(28, base * Math.min(zoom, 1.4)));
+  }
+  const base = forceNodeBaseRadius(node, { ...opts, compact });
+  const hi = Math.max(28, (Number.isFinite(opts.nodeSizeMax) ? opts.nodeSizeMax : 28) * 1.4);
+  return Math.max(3, Math.min(hi, base * Math.min(zoom, 1.4)));
+}
+
+/** Compact signature of the T-0926 Force node-size settings for change detection. */
+export function nodeSizeSignature(ms) {
+  return `${ms?.nodeSizeMetric || ""}|${ms?.nodeSizeScale || ""}|${ms?.nodeSizeMin ?? ""}|${ms?.nodeSizeMax ?? ""}|${ms?.nodeSizeContrast ?? ""}`;
+}
+
+/**
+ * World-space effective collision radius of a Force node: T-0926 base radius
+ * plus visual padding (`pad`, default 5 px) for outer rings & status markers.
+ */
+export function nodeCollisionRadius(node, sizeOpts = null, pad = undefined) {
+  const base = forceNodeBaseRadius(node, sizeOpts);
+  const rawPad = pad !== undefined ? pad : sizeOpts?.collisionPad;
+  const extra = Number.isFinite(rawPad) ? Math.max(0, rawPad) : FORCE_COLLISION_DEFAULTS.pad;
+  return Math.max(1, Number.isFinite(base) ? base : 7) + extra;
+}
+
+function forceLayerTier(node, selectedIds, selectedId, hoverId) {
+  if (hoverId !== null && hoverId !== undefined && node.id === hoverId) return 3;
+  if (selectedId !== null && selectedId !== undefined && node.id === selectedId) return 2;
+  if (selectedIds?.has(node.id)) return 1;
+  return 0;
+}
+
+function resolveLayerRadiusFn(opts) {
+  if (typeof opts?.radiusOf === "function") return opts.radiusOf;
+  const sizeOpts = opts?.sizeOpts || null;
+  if (opts?.zoom !== undefined || opts?.compact !== undefined) {
+    const zoom = opts?.zoom ?? 1;
+    const compact = Boolean(opts?.compact);
+    return (node) => forceNodeRadius(node, zoom, compact, sizeOpts);
+  }
+  return (node) => forceNodeBaseRadius(node, sizeOpts);
+}
+
+/**
+ * Order 2D Force nodes for anti-occlusion rendering (bottom to top):
+ * normal < selected < primary selected < hovered; within each tier, largest
+ * radius first so small nodes always paint on top of large hubs.
+ */
+export function orderForceNodesForDraw(nodes, opts = {}) {
+  const n = nodes?.length || 0;
+  if (!n) return [];
+  if (n === 1) return [nodes[0]];
+  const radiusOf = resolveLayerRadiusFn(opts);
+  const { selectedIds = null, selectedId = null, hoverId = null } = opts;
+  const radii = new Float64Array(n);
+  const tiers = new Uint8Array(n);
+  const order = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    const node = nodes[i];
+    order[i] = i;
+    const r = radiusOf(node);
+    radii[i] = Number.isFinite(r) ? r : 0;
+    tiers[i] = forceLayerTier(node, selectedIds, selectedId, hoverId);
+  }
+  order.sort((a, b) => (tiers[a] - tiers[b]) || (radii[b] - radii[a]) || (a - b));
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) out[i] = nodes[order[i]];
+  return out;
+}
+
+/**
+ * 2D Force pointer hit-test in exact reverse draw order (hovered > selected >
+ * smallest radius > largest radius, ties favor later array index).  Single O(n)
+ * zero-allocation scan matching `orderForceNodesForDraw` in reverse.
+ */
+export function hitTestForceNodes(nodes, px, py, tr = { x: 0, y: 0, z: 1 }, opts = {}) {
+  const n = nodes?.length || 0;
+  if (!n) return null;
+  const z = tr?.z ?? 1, ox = tr?.x ?? 0, oy = tr?.y ?? 0;
+  const radiusOf = typeof opts?.radiusOf === "function"
+    ? opts.radiusOf
+    : resolveLayerRadiusFn({ ...opts, zoom: opts?.zoom ?? z });
+  const { selectedIds = null, selectedId = null, hoverId = null } = opts;
+  const hitPad = Number.isFinite(opts?.hitPad) ? opts.hitPad : 8;
+  const minRadius = Number.isFinite(opts?.minRadius) ? opts.minRadius : 4;
+  let best = null, bestTier = -1, bestR = Infinity, bestIdx = -1;
+  for (let i = 0; i < n; i++) {
+    const node = nodes[i];
+    const sx = node.x * z + ox, sy = node.y * z + oy;
+    if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue;
+    const rawR = radiusOf(node);
+    const r = Number.isFinite(rawR) ? rawR : 0;
+    const hitR = Math.max(minRadius, r) + hitPad;
+    const dx = px - sx, dy = py - sy;
+    if (dx * dx + dy * dy > hitR * hitR) continue;
+    const tier = forceLayerTier(node, selectedIds, selectedId, hoverId);
+    if (tier > bestTier || (tier === bestTier && (r < bestR || (r === bestR && i > bestIdx)))) {
+      best = node;
+      bestTier = tier;
+      bestR = r;
+      bestIdx = i;
+    }
+  }
+  return best;
 }
 
 export function drawForceNode(ctx, node, x, y, radius, color, background) {

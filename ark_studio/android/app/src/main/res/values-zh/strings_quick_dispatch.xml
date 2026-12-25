@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- D-0769 -->
+    <string name="map_dense_banner_body">全图共 %1$d 个节点，直接看偏密，建议看路线图或选研究线子图。</string>
+    <string name="map_dense_pick_scope">选研究线</string>
+    <string name="map_dense_dismiss">不再提示</string>
+    <string name="roadmap_empty_generate">一键让 Agent 生成路线图</string>
+    <string name="roadmap_empty_chips_label">或进入研究线 / 专题子图</string>
+    <string name="roadmap_generate_prompt">请阅读项目「%1$s」%2$s的记录与节点，用 ARK 工具生成或更新路线图。</string>
+
+    <!-- D-0770 / D-0786 -->
+    <string name="dispatch_menu_item">派发给 Agent</string>
+    <string name="dispatch_reassign">转派给其他 Agent</string>
+    <string name="dispatch_target_label">派发到</string>
+    <string name="dispatch_body_hint">给 Agent 的说明（可选）</string>
+    <string name="dispatch_match_task">当前任务</string>
+    <string name="dispatch_match_line">同研究线</string>
+    <string name="dispatch_match_query">标题匹配</string>
+    <string name="dispatch_resumable_hint">休眠 · 唤醒</string>
+    <string name="dispatch_new_custom">自定义新开…</string>
+    <string name="dispatch_save_only">仅保存</string>
+    <string name="dispatch_mode_queue">排队（默认）</string>
+    <string name="dispatch_mode_now">立即插话</string>
+    <string name="dispatch_mode_hint_queue">当前回合结束后开始</string>
+    <string name="dispatch_mode_hint_now">立即插话到当前回合</string>
+    <string name="dispatch_mode_hint_wake">将唤醒并开始新一轮</string>
+    <string name="dispatch_no_sessions_hint">无打开会话，将新建会话</string>
+    <string name="dispatch_legacy_hint">当前服务端暂不支持会话匹配</string>
+    <string name="dispatch_btn_create_start">创建并启动</string>
+    <string name="dispatch_btn_send">派发给会话</string>
+    <string name="dispatch_toast_done">已交给会话 %1$s</string>
+    <string name="dispatch_toast_queued">已排入会话 %1$s</string>
+</resources>

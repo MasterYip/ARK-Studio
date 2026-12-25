@@ -106,8 +106,8 @@ func TestEffectiveReviewKindAndKindAllowed(t *testing.T) {
 
 func TestDecisionOptionsAndRedlines(t *testing.T) {
 	t.Parallel()
-	if len(RedlineCatalog()) != 6 {
-		t.Fatalf("RedlineCatalog length = %d, want 6", len(RedlineCatalog()))
+	if len(RedlineCatalog()) != 7 {
+		t.Fatalf("RedlineCatalog length = %d, want 7", len(RedlineCatalog()))
 	}
 
 	body := "Intro text\r\n## Options\r\n- Option A: keep current pipeline\r\n- Option B (Recommended): switch to incremental cache\r\n## Notes\r\n- Not an option\r\n"
@@ -552,5 +552,30 @@ func TestPersonalStateAndProjectStore(t *testing.T) {
 	finalState, err := store.Load(dir)
 	if err != nil || len(finalState.Records) < 10 {
 		t.Fatalf("after concurrent writes: len=%d err=%v", len(finalState.Records), err)
+	}
+}
+func TestRoadmapProposalRedlineAndCatalog(t *testing.T) {
+	t.Parallel()
+	found := false
+	for _, spec := range RedlineCatalog() {
+		if spec.Code == RedlineRoadmapProposal {
+			found = true
+			if spec.LabelEN == "" || spec.LabelZH == "" {
+				t.Fatalf("roadmap redline labels missing: %+v", spec)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("RedlineCatalog missing %s", RedlineRoadmapProposal)
+	}
+	clean := Candidate{TargetKind: "unit", UnitType: "artifact", Title: "Roadmap proposal", ReviewKind: "acceptance",
+		Importance: "p3", Actor: "agent:bot"}
+	if hits := CheckRedlines(clean); len(hits) != 0 {
+		t.Fatalf("clean candidate redlines: %v", hits)
+	}
+	clean.IsRoadmapProposal = true
+	hits := CheckRedlines(clean)
+	if len(hits) != 1 || hits[0] != RedlineRoadmapProposal {
+		t.Fatalf("roadmap proposal redlines = %v, want [%s]", hits, RedlineRoadmapProposal)
 	}
 }

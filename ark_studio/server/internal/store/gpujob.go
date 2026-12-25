@@ -14,17 +14,31 @@ import (
 	"arkstudio/go/internal/compat/pyjson"
 )
 
-// GPUJobDoneAction is the activity action of a finished GPU job.
+// GPUJobDoneAction is the activity action of a finished queue job.
 const GPUJobDoneAction = "gpu.job.done"
+
+// GPUJobEventAction is the activity action of a non-terminal queue job event
+// (started, status_change, queue_stall) for external_watch / unified queue jobs.
+const GPUJobEventAction = "gpu.job.event"
 
 // GPUJobActor is the actor of those rows.
 const GPUJobActor = "system:gpu-queue"
 
-// LogGPUJobDone records a finished GPU job (detail: job, name, server,
-// status, exit_code, duration_s, error, log_path, owner, session, token).
+// LogGPUJobDone records a finished queue job (detail: job, name, server,
+// provider, execution_mode, status, exit_code, duration_s, error, log_path,
+// owner, session, token).
 func (s *Store) LogGPUJobDone(ctx context.Context, detail *pyjson.Object) error {
 	return s.write(ctx, func(w *wtx) error {
 		w.noTouch = true
 		return w.log(GPUJobActor, GPUJobDoneAction, nil, detail)
+	})
+}
+
+// LogGPUJobEvent records a non-terminal queue lifecycle event (started,
+// status_change, queue_stall) so the target agent/session wakes promptly.
+func (s *Store) LogGPUJobEvent(ctx context.Context, detail *pyjson.Object) error {
+	return s.write(ctx, func(w *wtx) error {
+		w.noTouch = true
+		return w.log(GPUJobActor, GPUJobEventAction, nil, detail)
 	})
 }

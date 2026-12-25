@@ -52,12 +52,13 @@ type TurnInspectInput struct {
 // TurnInspectResult is the semantic verdict returned by Manager.TurnInspector.
 // Outcome is normalized to "done", "waiting", or "error".
 type TurnInspectResult struct {
-	Outcome     string   // "done" | "waiting" | "error"
-	Detail      string   // optional semantic detail, e.g. "blocked"
-	Reason      string   // short one-line explanation
-	Questions   []string // up to waitMaxItems concise questions for the person
-	Decisions   []string // any D-xxxx decision uids named
-	InspectedBy string   // "assistant" (defaults to "assistant" when empty)
+	Outcome       string   // "done" | "waiting" | "error"
+	Detail        string   // optional semantic detail, e.g. "blocked"
+	ViolationKind string   // optional: "unpushed_question" | "unpushed_review" | "announcement_only" | "legitimate_blocker"
+	Reason        string   // short one-line explanation
+	Questions     []string // up to waitMaxItems concise questions for the person
+	Decisions     []string // any D-xxxx decision uids named
+	InspectedBy   string   // "assistant" (defaults to "assistant" when empty)
 }
 
 func isMainSessionMeta(meta *pyjson.Object) bool {
@@ -232,6 +233,9 @@ func (m *Manager) runTurnInspect(s *Session, in TurnInspectInput, turnAt string,
 	if changed {
 		m.notify(s, EventTurnEnded)
 	}
+	if outcome == "waiting" && by == "assistant" {
+		m.maybeAutoCorrectCompliance(s, in, turnAt, res)
+	}
 }
 
 func applyTurnInspectLocked(te *pyjson.Object, outcome string, res *TurnInspectResult, lastText, by, hash string) {
@@ -244,6 +248,11 @@ func applyTurnInspectLocked(te *pyjson.Object, outcome string, res *TurnInspectR
 		te.Set("detail", limit(res.Detail, 40))
 	} else {
 		te.Delete("detail")
+	}
+	if vk := normalizeViolationKind(res.ViolationKind); vk != "" {
+		te.Set("violation_kind", vk)
+	} else {
+		te.Delete("violation_kind")
 	}
 	switch outcome {
 	case "waiting":

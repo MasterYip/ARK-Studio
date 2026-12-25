@@ -157,7 +157,8 @@ func (c *reqCtx) revisionETag(p *project.Project) (string, error) {
 		return "", err
 	}
 	capsKey := string(pyjson.Dumps(c.projectCapsFor(p.ID()).Object()))
-	key := strings.Join([]string{pyjson.Str(clientCacheSchema), p.ID(), c.actor(), perm, capsKey, latin1(c.target), revision}, "|")
+	coTag := c.checkoutCacheTag(p)
+	key := strings.Join([]string{pyjson.Str(clientCacheSchema), p.ID(), c.actor(), perm, capsKey, latin1(c.target), revision, coTag}, "|")
 	return `W/"r` + hex.EncodeToString(blake2b.Sum([]byte(key), 12)) + `"`, nil
 }
 

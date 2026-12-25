@@ -30,7 +30,7 @@ export const SETTINGS_TABS = [
   { id: "personalAgents", scope: "personal", sections: ["personalAgents", "sessionDefaults", "assistant", "autoApproval", "personalAgentRules"] },
   // Appearance and graphs are yours (N-0004 second round): a project's old
   // palette and graph values only fill in what you have not set.
-  { id: "display", scope: "personal", sections: ["display", "uiTheme", "homeFilter"] },
+  { id: "display", scope: "personal", sections: ["display", "homeLayout", "uiTheme", "homeFilter"] },
   { id: "graphs", scope: "personal", sections: ["graph"] },
   { id: "notifications", scope: "personal", sections: ["notifications", "othersReviews"] },
   { id: "input", scope: "personal", sections: ["shortcuts", "guidance", "experimental"] },
@@ -41,6 +41,9 @@ export const SETTINGS_TABS = [
   { id: "projectInfo", scope: "project", sections: ["projectInfo", "archiveProject", "deleteProject"] },
   { id: "lines", scope: "project", sections: ["lines", "markers"] },
   { id: "schedules", scope: "project", sections: ["schedules"] },
+  { id: "budgets", scope: "project", sections: ["budgets"] },
+  { id: "webhooks", scope: "project", sections: ["webhooks"] },
+  { id: "sharing", scope: "project", sections: ["publicShares", "templates"] },
   { id: "agents", scope: "project", sections: ["projectAgents", "projectModelAccounts", "projectAssistant", "projectAutoApprovalPolicy", "agentRules", "skills", "worktrees"] },
   { id: "data", scope: "project", sections: ["data", "sessionUploads", "blackbox"] },
   { id: "trash", scope: "project", sections: ["trash"] },
@@ -132,14 +135,14 @@ const LEGACY_SCOPES = { org: "admin", server: "admin", overview: "personal" };
 // listed can be used by everyone who can open the project.  "mine" sections
 // never need a project permission.
 export const SECTION_PERMISSION = {
-  projectInfo: "admin", markers: "admin", lines: "write", schedules: "admin",
+  projectInfo: "admin", markers: "admin", lines: "write", schedules: "admin", budgets: "admin", webhooks: "admin", publicShares: "admin", templates: "admin",
   projectAgents: "admin", projectModelAccounts: "admin", agentRules: "admin", projectAssistant: "admin", projectAutoApprovalPolicy: "admin", worktrees: "admin",
   sessionUploads: "admin", blackbox: "admin", archiveProject: "admin", deleteProject: "admin",
   trash: "write", members: "admin",
 };
 
 const SECTION_CAPABILITY = {
-  projectInfo: "manage_project", markers: "manage_project", schedules: "manage_project",
+  projectInfo: "manage_project", markers: "manage_project", schedules: "manage_project", budgets: "manage_project", webhooks: "manage_project", publicShares: "manage_project", templates: "manage_project",
   projectAgents: "manage_project", projectModelAccounts: "manage_project", agentRules: "manage_project",
   projectAssistant: "manage_project", projectAutoApprovalPolicy: "manage_project", worktrees: "manage_project", sessionUploads: "manage_project",
   blackbox: "manage_project",

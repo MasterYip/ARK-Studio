@@ -29,6 +29,19 @@ type jobSpec struct {
 	idempotencyKey, payloadHash                                      string
 	explicitJobID, dedupeActiveName                                  bool
 	maxRetries                                                       int64
+	// T-0936 external_watch fields
+	provider          string
+	externalID        string
+	externalState     string
+	externalRef       *pyjson.Object
+	statusDetail      string
+	initialStatus     string
+	notifyOn          []any
+	enableCallback    bool
+	callbackToken     string
+	callbackTokenHash string
+	callbackExpiresAt string
+	pollIntervalS     int64
 }
 
 func strField(body *pyjson.Object, keys ...string) string {
@@ -118,32 +131,52 @@ func (q *Queue) validate(body *pyjson.Object, cfg *pyjson.Object) (*jobSpec, err
 
 func (q *Queue) validateStep(body *pyjson.Object, cfg *pyjson.Object, symbolicSteps map[string]string, preID string) (*jobSpec, error) {
 	queue := cfg.Value("queue").(*pyjson.Object)
-	if !pyjson.Truthy(queue.Value("enabled")) {
+	execMode := pytext.Lower(pytext.Strip(orStr(body.Value("execution_mode"), "managed")))
+	if execMode != "managed" && execMode != "direct" && execMode != ExecutionModeExternalWatch {
+		return nil, qerr("execution_mode must be 'managed', 'direct' or 'external_watch'")
+	}
+	isExternalWatch := execMode == ExecutionModeExternalWatch
+	if !isExternalWatch && !pyjson.Truthy(queue.Value("enabled")) {
 		return nil, &QueueError{"GPU queue is disabled; set queue.enabled: true in the server list", 403}
 	}
-	command, err := DispatchCommand(body.Value("command"))
-	if err != nil {
-		return nil, qerr(err.Error())
+	var (
+		command string
+		workDir string
+		env     *pyjson.Object
+		err     error
+	)
+	if isExternalWatch {
+		if pyjson.Truthy(body.Value("command")) {
+			command = pytext.Prefix(strings.TrimSpace(pyjson.Str(body.Value("command"))), 2000)
+		}
+		if pyjson.Truthy(body.Value("work_dir")) {
+			workDir = pytext.Prefix(strings.TrimSpace(pyjson.Str(body.Value("work_dir"))), 512)
+		}
+		env, err = DispatchEnv(body.Value("env"))
+		if err != nil {
+			return nil, qerr(err.Error())
+		}
+	} else {
+		command, err = DispatchCommand(body.Value("command"))
+		if err != nil {
+			return nil, qerr(err.Error())
+		}
+		workDir, err = DispatchWorkDir(body.Value("work_dir"))
+		if err != nil {
+			return nil, qerr(err.Error())
+		}
+		env, err = DispatchEnv(body.Value("env"))
+		if err != nil {
+			return nil, qerr(err.Error())
+		}
 	}
-	workDir, err := DispatchWorkDir(body.Value("work_dir"))
-	if err != nil {
-		return nil, qerr(err.Error())
-	}
-	env, err := DispatchEnv(body.Value("env"))
-	if err != nil {
-		return nil, qerr(err.Error())
-	}
-	job := pytext.Strip(orStr(body.Value("job"), orStr(body.Value("step_id"), "ark-job")))
+	job := pytext.Strip(orStr(body.Value("job"), orStr(body.Value("step_id"), orStr(body.Value("external_id"), "ark-job"))))
 	project := pytext.Strip(orStr(body.Value("project"), "ark"))
 	if !jobLabel(job, false) {
 		return nil, qerr("job must be a short label using letters, digits, dot, dash or underscore")
 	}
 	if !jobLabel(project, false) {
 		return nil, qerr("project must be a short label using letters, digits, dot, dash or underscore")
-	}
-	execMode := pytext.Lower(pytext.Strip(orStr(body.Value("execution_mode"), "managed")))
-	if execMode != "managed" && execMode != "direct" {
-		return nil, qerr("execution_mode must be 'managed' or 'direct'")
 	}
 	dependPolicy := pytext.Lower(pytext.Strip(orStr(body.Value("depend_policy"), "all_ok")))
 	if dependPolicy != "all_ok" && dependPolicy != "all_done" {
@@ -157,6 +190,7 @@ func (q *Queue) validateStep(body *pyjson.Object, cfg *pyjson.Object, symbolicSt
 		job: job, project: project, command: command, workDir: workDir, env: env,
 		executionMode: execMode, dependPolicy: dependPolicy, groupID: groupID,
 		backend: "ssh_gpu", telemetryLevel: "rich",
+		externalRef: pyjson.NewObject(), initialStatus: "queued", notifyOn: []any{"terminal"},
 	}
 	spec.server = pytext.Strip(strField(body, "server"))
 	var pinnedServer *pyjson.Object
@@ -165,49 +199,63 @@ func (q *Queue) validateStep(body *pyjson.Object, cfg *pyjson.Object, symbolicSt
 		if pinnedServer == nil {
 			return nil, qerr("unknown server " + pyjson.Repr(spec.server))
 		}
-		if ServerNoDispatch(pinnedServer) {
+		if !isExternalWatch && ServerNoDispatch(pinnedServer) {
 			return nil, &QueueError{
 				Msg:    "server " + pyjson.Repr(spec.server) + " is marked no_dispatch and does not accept queued jobs",
 				Status: 409,
 			}
 		}
+		if isExternalWatch && ServerBackend(pinnedServer) != "external_script" {
+			return nil, qerr("external_watch server must use backend 'external_script'")
+		}
 		spec.backend = ServerBackend(pinnedServer)
 		spec.telemetryLevel = q.backendFor(pinnedServer).TelemetryLevel(pinnedServer)
 	}
-	if execMode == "direct" && spec.telemetryLevel == "rich" {
-		spec.telemetryLevel = "process"
-	}
-	defaultGPUs := int64(1)
-	if execMode == "direct" || (pinnedServer != nil && !ServerHasGPU(pinnedServer)) {
-		defaultGPUs = 0
-	}
-	rawGPUs := getDefault(body, "gpu_count", body.Value("gpus"))
-	if spec.gpuCount, err = queueInt(rawGPUs, "gpu_count", 0, 8, defaultGPUs); err != nil {
-		return nil, err
-	}
-	if spec.cpuCores, err = queueInt(body.Value("cpu_cores"), "cpu_cores", 0, 1024, 0); err != nil {
-		return nil, err
-	}
-	if spec.minFreeRAM, err = queueInt(body.Value("min_free_ram_mb"), "min_free_ram_mb", 0, 4194304, 0); err != nil {
-		return nil, err
-	}
-	if spec.maxCPUPct, err = queueInt(body.Value("max_cpu_pct"), "max_cpu_pct", 1, 100, 100); err != nil {
-		return nil, err
-	}
-	claim := body.Value("min_free_memory_mb")
-	if claim == nil {
-		claim = getDefault(body, "gpu_memory_mb", body.Value("memory_mb"))
-	}
-	if spec.minFree, err = queueInt(claim, "min_free_memory_mb", 0, 1_000_000, intOr(queue.Value("min_free_memory_mb"), 1024)); err != nil {
-		return nil, err
-	}
-	if spec.maxUtil, err = queueInt(body.Value("max_utilization_pct"), "max_utilization_pct", 0, 100,
-		intOr(queue.Value("max_utilization_pct"), 10)); err != nil {
-		return nil, err
-	}
-	if spec.timeout, err = queueInt(body.Value("timeout_minutes"), "timeout_minutes", 1, 1440,
-		intOr(queue.Value("default_timeout_minutes"), 240)); err != nil {
-		return nil, err
+	if isExternalWatch {
+		if err := populateExternalWatchSpec(spec, body, pinnedServer); err != nil {
+			return nil, err
+		}
+	} else {
+		if execMode == "direct" && spec.telemetryLevel == "rich" {
+			spec.telemetryLevel = "process"
+		}
+		defaultGPUs := int64(1)
+		if execMode == "direct" || (pinnedServer != nil && !ServerHasGPU(pinnedServer)) {
+			defaultGPUs = 0
+		}
+		rawGPUs := getDefault(body, "gpu_count", body.Value("gpus"))
+		if spec.gpuCount, err = queueInt(rawGPUs, "gpu_count", 0, 8, defaultGPUs); err != nil {
+			return nil, err
+		}
+		if spec.cpuCores, err = queueInt(body.Value("cpu_cores"), "cpu_cores", 0, 1024, 0); err != nil {
+			return nil, err
+		}
+		if spec.minFreeRAM, err = queueInt(body.Value("min_free_ram_mb"), "min_free_ram_mb", 0, 4194304, 0); err != nil {
+			return nil, err
+		}
+		if spec.maxCPUPct, err = queueInt(body.Value("max_cpu_pct"), "max_cpu_pct", 1, 100, 100); err != nil {
+			return nil, err
+		}
+		claim := body.Value("min_free_memory_mb")
+		if claim == nil {
+			claim = getDefault(body, "gpu_memory_mb", body.Value("memory_mb"))
+		}
+		if spec.minFree, err = queueInt(claim, "min_free_memory_mb", 0, 1_000_000, intOr(queue.Value("min_free_memory_mb"), 1024)); err != nil {
+			return nil, err
+		}
+		if spec.maxUtil, err = queueInt(body.Value("max_utilization_pct"), "max_utilization_pct", 0, 100,
+			intOr(queue.Value("max_utilization_pct"), 10)); err != nil {
+			return nil, err
+		}
+		if spec.timeout, err = queueInt(body.Value("timeout_minutes"), "timeout_minutes", 1, 1440,
+			intOr(queue.Value("default_timeout_minutes"), 240)); err != nil {
+			return nil, err
+		}
+		if body.Has("notify_on") {
+			if spec.notifyOn, err = validateNotifyOn(body.Value("notify_on")); err != nil {
+				return nil, err
+			}
+		}
 	}
 	resSpec, err := validateResourceSpec(body.Value("resource_spec"))
 	if err != nil {
@@ -328,30 +376,60 @@ func (q *Queue) SubmitChecked(body *pyjson.Object, start bool, check func(cfg *p
 }
 
 const insertJobSQL = `INSERT INTO gpu_jobs
-                (id,status,created_at,updated_at,server,gpu_indices,job,project,owner,
+                (id,status,created_at,updated_at,started_at,server,gpu_indices,job,project,owner,
                  session,task,command,work_dir,env_json,timeout_minutes,gpu_count,
                  min_free_memory_mb,max_utilization_pct,tags_json,error,log,log_path,wake,notified,
                  cpu_cores,min_free_ram_mb,max_cpu_pct,execution_mode,group_id,
                  depends_on_json,depend_policy,backend,external_id,external_state,
-                 telemetry_level,resource_spec_json,idempotency_key,payload_hash,max_retries)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+                 telemetry_level,resource_spec_json,idempotency_key,payload_hash,max_retries,
+                 provider,external_ref_json,status_detail,notify_on_json,notified_events_json,
+                 callback_token_hash,callback_expires_at,poll_interval_s)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
 func insertJobArgs(job *jobSpec, now string, wake Wake) []any {
+	status := "queued"
+	var startedAt any
+	if job.executionMode == ExecutionModeExternalWatch && job.initialStatus == "running" {
+		status = "running"
+		startedAt = now
+	}
+	notifyJSON := `["terminal"]`
+	if len(job.notifyOn) > 0 {
+		notifyJSON = string(pyjson.DumpsASCII(job.notifyOn))
+	}
+	extRefJSON := "{}"
+	if job.externalRef != nil {
+		extRefJSON = string(pyjson.Dumps(job.externalRef))
+	}
+	var cbExp any
+	if job.callbackExpiresAt != "" {
+		cbExp = job.callbackExpiresAt
+	}
 	return []any{
-		job.id, "queued", now, now, job.server, "[]", job.job, job.project, job.owner, job.session, job.task,
+		job.id, status, now, now, startedAt, job.server, "[]", job.job, job.project, job.owner, job.session, job.task,
 		job.command, job.workDir, string(pyjson.Dumps(job.env)), job.timeout, job.gpuCount, job.minFree,
 		job.maxUtil, string(pyjson.DumpsASCII(job.tags)), "", "", "", wake.encode(), boolInt(wake.IsZero()),
 		job.cpuCores, job.minFreeRAM, job.maxCPUPct, job.executionMode, job.groupID,
-		string(pyjson.DumpsASCII(job.dependsOn)), job.dependPolicy, job.backend, "", "",
+		string(pyjson.DumpsASCII(job.dependsOn)), job.dependPolicy, job.backend, job.externalID, job.externalState,
 		job.telemetryLevel, string(pyjson.Dumps(job.resourceSpec)),
 		job.idempotencyKey, job.payloadHash, job.maxRetries,
+		job.provider, extRefJSON, job.statusDetail, notifyJSON, "{}",
+		job.callbackTokenHash, cbExp, job.pollIntervalS,
 	}
 }
 
 // SubmitWake is SubmitChecked that records whom to wake when the job ends
 // (wake.go).  The body cannot set it.
 func (q *Queue) SubmitWake(body *pyjson.Object, start bool, check func(cfg *pyjson.Object) error, wake Wake) (*pyjson.Object, error) {
-	cfg, err := q.loadConfig()
+	var (
+		cfg *pyjson.Object
+		err error
+	)
+	if IsExternalWatchBody(body) {
+		cfg, err = q.loadConfigOptional()
+	} else {
+		cfg, err = q.loadConfig()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -365,9 +443,13 @@ func (q *Queue) SubmitWake(body *pyjson.Object, start bool, check func(cfg *pyjs
 		}
 	}
 	now := clock.UTCNow()
-	out, _, err := q.insertJobIdempotent(job, now, wake)
+	out, replayed, err := q.insertJobIdempotent(job, now, wake)
 	if err != nil {
 		return nil, err
+	}
+	if !replayed && job.callbackToken != "" && out != nil {
+		out.Set("callback_token", job.callbackToken)
+		out.Set("callback_path", "/api/callbacks/queue/"+job.id)
 	}
 	if start {
 		q.Start()
@@ -566,6 +648,7 @@ func (q *Queue) Get(id string) (*pyjson.Object, error) {
 // ListFilters are the keyword arguments of GpuQueue.list.
 type ListFilters struct {
 	Owner, Project, Session, Status, NamePrefix, Since, Server, Name, GroupID string
+	ExecutionMode, Provider                                                   string
 	Limit, Offset                                                             any
 	IDs                                                                       []any
 	HasIDs                                                                    bool
@@ -590,7 +673,8 @@ func (q *Queue) List(f ListFilters) (*pyjson.Object, error) {
 	var clauses []string
 	var values []any
 	for _, kv := range [][2]string{{"owner", f.Owner}, {"project", f.Project}, {"session", f.Session},
-		{"server", f.Server}, {"job", f.Name}, {"group_id", f.GroupID}} {
+		{"server", f.Server}, {"job", f.Name}, {"group_id", f.GroupID},
+		{"execution_mode", f.ExecutionMode}, {"provider", f.Provider}} {
 		if kv[1] == "" {
 			continue
 		}
@@ -679,7 +763,7 @@ func (q *Queue) List(f ListFilters) (*pyjson.Object, error) {
 	if hasMore {
 		next = offset + int64(len(rows))
 	}
-	cfg, err := q.loadConfig()
+	cfg, err := q.loadConfigOptional()
 	if err != nil {
 		return nil, err
 	}
@@ -688,63 +772,10 @@ func (q *Queue) List(f ListFilters) (*pyjson.Object, error) {
 		"queue_enabled", pyjson.Truthy(cfg.Value("queue").(*pyjson.Object).Value("enabled"))), nil
 }
 
-func validJobID(s string) bool {
-	if !strings.HasPrefix(s, "gpu_") {
-		return false
-	}
-	rest := s[4:]
-	if len(rest) < 1 || len(rest) > 64 {
-		return false
-	}
-	for i := 0; i < len(rest); i++ {
-		c := rest[i]
-		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
-			return false
-		}
-	}
-	return true
-}
-
-func killCommand(pid int64) string {
-	return killShellCommand(pid, "", "", killGraceDecisec)
-}
-
-func pidOf(job *pyjson.Object) (int64, bool) {
-	pid, ok := job.Value("pid").(int64)
-	return pid, ok && pid != 0
-}
-
 // Cancel is GpuQueue.cancel.
-func (q *Queue) Cancel(id string) (*pyjson.Object, error) {
-	return q.cancelJob(id)
-}
+func (q *Queue) Cancel(id string) (*pyjson.Object, error) { return q.cancelJob(id, false) }
 
-// Logs is GpuQueue.logs.
-func (q *Queue) Logs(id string, limit any) (*pyjson.Object, error) {
-	n, err := queueInt(limit, "tail", 1, 500, 200)
-	if err != nil {
-		return nil, err
-	}
-	job, err := q.Get(id)
-	if err != nil {
-		return nil, err
-	}
-	logPath := pyjson.Str(orEmpty(job.Value("log_path")))
-	cached := pyjson.NewObject("log", logTail(pyjson.Str(orDefault(job, "log", "")), int(n)), "path", logPath,
-		"cached", true)
-	if !pyjson.Truthy(job.Value("server")) {
-		return cached, nil
-	}
-	cfg, err := q.loadConfig()
-	if err != nil {
-		return nil, err
-	}
-	server := findServer(cfg, job.Value("server"))
-	if server == nil {
-		return cached, nil
-	}
-	if out, err := q.backendFor(server).Logs(context.Background(), server, job, cfg, int(n)); err == nil && out != nil {
-		return out, nil
-	}
-	return cached, nil
+// CancelWithOptions cancels or unwatches a job.
+func (q *Queue) CancelWithOptions(id string, unwatchOnly bool) (*pyjson.Object, error) {
+	return q.cancelJob(id, unwatchOnly)
 }

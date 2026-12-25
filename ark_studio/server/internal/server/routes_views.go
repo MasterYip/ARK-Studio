@@ -566,7 +566,7 @@ func (c *reqCtx) agentGet() (bool, error) {
 	switch path {
 	case "/api/agent/v1/export":
 		return true, c.export()
-	case "/api/agent/v1/gpu/jobs":
+	case "/api/agent/v1/gpu/jobs", "/api/agent/v1/queue/jobs":
 		return true, c.gpuHandlers().AgentGet(c, path, p.ID())
 	case "/api/agent/v1/interface":
 		c.okEncoded(agentInterfaceEncoded())

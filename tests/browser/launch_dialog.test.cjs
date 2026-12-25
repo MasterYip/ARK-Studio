@@ -42,7 +42,7 @@ test('launch dialog: effort, defaults, advanced, remembered choice', { skip: !ch
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^ARK_TASK_/i.test(k)));
   const server = spawn(SERVER, ['serve', '--root', path.join(dir, 'projects'), '--host', '127.0.0.1', '--port', String(port),
     '--no-demo', '--sessions-root', path.join(dir, 'sessions'), '--web-root', path.resolve(__dirname, '../../ark_studio/web')],
-  { stdio: 'ignore', env: { ...env, ARK_TASK_CLAUDE_COMMAND: `"${claude}" -p "{prompt}"` } });
+  { stdio: 'ignore', env: { ...env, ANTHROPIC_API_KEY: 'test-key', ARK_TASK_CLAUDE_COMMAND: `"${claude}" -p "{prompt}"` } });
   let browser;
   const started = [];
   try {
@@ -55,6 +55,7 @@ test('launch dialog: effort, defaults, advanced, remembered choice', { skip: !ch
         localStorage.setItem('ark.prefsV2', '1');
         localStorage.setItem('ark.lang', l);
         localStorage.setItem('ark.welcome.v1:local', '1');
+        localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
       }, lang);
       const page = await context.newPage();
       const errors = [];
@@ -65,7 +66,7 @@ test('launch dialog: effort, defaults, advanced, remembered choice', { skip: !ch
         await page.evaluate(async () => {
           const { api } = await import('/js/api.js');
           await fetch('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Launch dialog' }) });
-          await api.updateSettings({ agents: { providers: { claude: { env_names: [], enabled: true } } } });
+          await api.updateSettings({ agents: { providers: { claude: { env_names: ['ANTHROPIC_API_KEY'], enabled: true } } } });
         });
         await page.reload();
       }
@@ -87,20 +88,22 @@ test('launch dialog: effort, defaults, advanced, remembered choice', { skip: !ch
       const modal = page.locator('.modal').last();
       const platform = modal.locator('[data-launch-field="platform"] select');
       assert.equal(await platform.inputValue(), zh ? 'claude' : 'claude', 'a real agent comes first');
-      // Reasoning levels from the provider catalog, default named.
+      // Simple Mode (default) folds effort & access inside Advanced until opened (T-0978).
+      assert.equal(await modal.locator('[data-launch-advanced]').getAttribute('open'), null);
       const effort = modal.locator('[data-launch-field="effort"] select');
-      assert.ok(await effort.isVisible(), 'effort shown for Claude Code');
+      assert.equal(await effort.isVisible(), false, 'effort folded inside Advanced in Simple Mode');
+      assert.equal(await modal.locator('[data-launch-field="access"]').isVisible(), false, 'access folded inside Advanced in Simple Mode');
+      assert.equal(await modal.locator('[data-launch-field="prompt"] textarea').inputValue(), '');
+      // Expanding Advanced reveals effort & access with expected catalog/defaults.
+      await modal.locator('[data-launch-advanced] > summary').click();
+      assert.ok(await effort.isVisible(), 'effort shown for Claude Code after expanding Advanced');
       const levels = await effort.locator('option').evaluateAll((os) => os.map((o) => o.value));
       assert.deepEqual(levels, ['', 'low', 'medium', 'high', 'xhigh', 'max']);
       assert.ok(await effort.isEnabled());
-      // Two access choices, read only first and checked.
+      // Two access choices, full access checked by default (launch-dialog-model.js).
       assert.deepEqual(await modal.locator('[data-launch-field="access"] input').evaluateAll((os) => os.map((o) => o.value)), ['read_only', 'full_access']);
-      assert.equal(await modal.locator('[data-launch-field="access"] input:checked').getAttribute('value'), 'read_only');
-      // Advanced is collapsed; no free-text agent field.
-      assert.equal(await modal.locator('[data-launch-advanced]').getAttribute('open'), null);
-      assert.equal(await modal.locator('[data-launch-field="worktree"]').isVisible(), false);
+      assert.equal(await modal.locator('[data-launch-field="access"] input:checked').getAttribute('value'), 'full_access');
       assert.equal(await modal.locator('[data-launch-field="agent"]').isVisible(), false);
-      assert.equal(await modal.locator('[data-launch-field="prompt"] textarea').inputValue(), '');
       await page.screenshot({ path: path.join(shots, `launch-dialog-${lang}.png`) });
       if (zh) {
         // Start with an empty first message, high effort, full access.
@@ -108,18 +111,28 @@ test('launch dialog: effort, defaults, advanced, remembered choice', { skip: !ch
         await modal.locator('[data-launch-field="access"] input[value="full_access"]').check();
         await page.locator('.modal-foot .btn.primary').click();
         await page.locator('.modal .launch-form').first().waitFor({ state: 'detached', timeout: 20000 });
-        const list = await page.evaluate(async () => (await (await fetch('/api/agent-sessions')).json()).sessions);
+        const list = await page.evaluate(async () => {
+          const pid = window.__ARK__?.S?.project?.id || '';
+          const headers = pid ? { 'X-ARK-Project': pid } : {};
+          return (await (await fetch('/api/agent-sessions', { headers })).json()).sessions;
+        });
         assert.equal(list.length, 1);
         started.push(list[0].id);
         assert.equal(list[0].effort, 'high');
         assert.equal(list[0].access_mode, 'full_access');
-        // The next dialog starts with the same choice.
+        // Switching to Full Mode surfaces effort & access at top level with remembered choices.
+        await page.evaluate(() => localStorage.setItem('ark.uiMode.v1:local', 'full'));
         await open();
         const again = page.locator('.modal').last();
+        assert.equal(await again.locator('[data-launch-advanced]').getAttribute('open'), null);
+        assert.ok(await again.locator('[data-launch-field="effort"] select').isVisible(), 'effort visible at top level in Full Mode');
         assert.equal(await again.locator('[data-launch-field="effort"] select').inputValue(), 'high');
         assert.equal(await again.locator('[data-launch-field="access"] input:checked').getAttribute('value'), 'full_access');
         await page.keyboard.press('Escape');
-        await page.evaluate(() => localStorage.removeItem('ark.launchDefaults.v1'));
+        await page.evaluate(() => {
+          localStorage.removeItem('ark.launchDefaults.v1');
+          localStorage.removeItem('ark.uiMode.v1:local');
+        });
       }
       assert.deepEqual(errors, [], lang);
       await context.close();

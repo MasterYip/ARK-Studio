@@ -80,7 +80,7 @@
             android:ellipsize="end"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:text="@string/widget_kpi_agents"
+            android:text="@string/pulse_kind_agent"
             android:textColor="@color/widget_ink_secondary"
             android:textSize="8.5sp" />
     </LinearLayout>

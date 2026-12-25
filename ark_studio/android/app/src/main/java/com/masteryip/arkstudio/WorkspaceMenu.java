@@ -30,7 +30,7 @@ final class WorkspaceMenu {
         int[] labels = {
             R.string.nav_home,
             R.string.shell_research,
-            R.string.shell_map,
+            R.string.simple_nav_map,
             R.string.shell_execute,
             R.string.web_assistant,
             R.string.web_settings,
@@ -122,7 +122,7 @@ final class WorkspaceMenu {
                     R.drawable.ic_web_plus, a.getString(R.string.workspace_menu_create),
                     d,
                     () -> WorkspaceForms.create(a, "", Links.reloadRun(a)));
-        action(a, primary, R.drawable.ic_web_folder, a.getString(R.string.picker_project), d, () -> {
+        action(a, primary, R.drawable.ic_web_folder, a.getString(R.string.sp_project), d, () -> {
             if (a instanceof ShellActivity) ((ShellActivity)a).manageProjects();
             else a.openProjects(true);
         });
@@ -133,7 +133,7 @@ final class WorkspaceMenu {
                 a,
                 other,
                 (a.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-                        ? R.drawable.ic_web_sun : R.drawable.ic_web_moon, a.getString(R.string.menu_theme_short),
+                        ? R.drawable.ic_web_sun : R.drawable.ic_web_moon, a.getString(R.string.prefs_theme),
                 d,
                 () -> toggleTheme(a));
         action(

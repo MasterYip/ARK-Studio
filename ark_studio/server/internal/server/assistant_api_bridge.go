@@ -10,7 +10,7 @@ package server
 //   - authoritative default-deny routeSafetyTier(method, path)
 //   - live T-0571 capabilities, org roles, mobile read_only, Desktop Link, and
 //     archived-project guards
-//   - secret redaction (secretredact.Text) and response size caps (~20 KB)
+//   - secret redaction (secretredact.Text) and paginated response caps (~64 KB)
 //   - Tier 2 confirmation staging in App.Proposals + single-use owner-bound
 //     live re-dispatch on POST /api/chat/proposals/{id}/confirm
 
@@ -39,8 +39,10 @@ import (
 
 const (
 	// maxAssistantAPIResponseBytes caps text/JSON payloads returned to the LLM
-	// so large graphs or logs never blow up the model context window.
-	maxAssistantAPIResponseBytes = 20 * 1024
+	// per call (T-0956: raised from 20 KB to 64 KB with structured pagination
+	// for larger responses) so large graphs or logs never blow up the model
+	// context window.
+	maxAssistantAPIResponseBytes = 64 * 1024
 	// maxAssistantRecorderBytes caps in-memory capture from a single in-process
 	// HTTP response before truncation.
 	maxAssistantRecorderBytes = 2 * 1024 * 1024
@@ -350,6 +352,22 @@ func (b *assistantAPIBridge) CallAPI(ctx context.Context, req chat.APICallReq) (
 		), false, nil
 	}
 
+	if req.PageOffset < 0 {
+		return pyjson.NewObject(
+			"ok", false,
+			"code", "INVALID_PAGE_OFFSET",
+			"error", "page_offset must be a non-negative integer.",
+		), false, nil
+	}
+	isReadOnly := tier == Tier0Read && (method == http.MethodGet || method == http.MethodHead)
+	if !isReadOnly && (req.PageOffset > 0 || strings.TrimSpace(req.ContentFingerprint) != "") {
+		return pyjson.NewObject(
+			"ok", false,
+			"code", "PAGINATION_READ_ONLY",
+			"error", "Pagination continuation (page_offset / content_fingerprint) is only permitted for read-only requests; write operations are never re-executed to paginate.",
+		), false, nil
+	}
+
 	pid, pname, _, err := b.resolveProject(rc, req.Project)
 	if err != nil {
 		return nil, false, err
@@ -360,6 +378,14 @@ func (b *assistantAPIBridge) CallAPI(ctx context.Context, req chat.APICallReq) (
 			query = map[string]string{}
 		}
 		query["project"] = pid
+	}
+	if method == http.MethodGet && (normPath == "/api/reviews" || normPath == "/api/agent/v1/reviews") {
+		if query == nil {
+			query = map[string]string{}
+		}
+		if strings.TrimSpace(query["slim"]) == "" && strings.TrimSpace(query["compact"]) == "" {
+			query["slim"] = "1"
+		}
 	}
 
 	// Tier 2: in read_write mode stage a confirmation proposal and NEVER execute silently;
@@ -423,7 +449,12 @@ func (b *assistantAPIBridge) CallAPI(ctx context.Context, req chat.APICallReq) (
 	if u := rc.actor(); u != "" {
 		actorLabel = "assistant:" + u
 	}
-	statusCode, resObj, _, _ := rc.dispatchAssistantInProcess(ctx, method, normPath, pid, query, req.Body, actorLabel, b.origHost, b.trustedLocal)
+	pageReq := assistantPaginationReq{
+		Offset:              req.PageOffset,
+		ExpectedFingerprint: strings.TrimSpace(req.ContentFingerprint),
+		Continuable:         isReadOnly,
+	}
+	statusCode, resObj, _, _ := rc.dispatchAssistantInProcessWithPagination(ctx, method, normPath, pid, query, req.Body, actorLabel, b.origHost, b.trustedLocal, pageReq)
 	didWrite := (tier == Tier1Write || tier == Tier2Confirm) && statusCode >= 200 && statusCode < 300
 	return resObj, didWrite, nil
 }
@@ -541,6 +572,21 @@ func (c *reqCtx) dispatchAssistantInProcess(
 	actorLabel, origHost string,
 	trustedLocal bool,
 ) (statusCode int, result *pyjson.Object, errMsg string, errCode string) {
+	isRead := strings.EqualFold(method, http.MethodGet) || strings.EqualFold(method, http.MethodHead)
+	return c.dispatchAssistantInProcessWithPagination(ctx, method, normPath, projectID, query, body, actorLabel, origHost, trustedLocal, assistantPaginationReq{
+		Continuable: isRead,
+	})
+}
+
+func (c *reqCtx) dispatchAssistantInProcessWithPagination(
+	ctx context.Context,
+	method, normPath, projectID string,
+	query map[string]string,
+	body *pyjson.Object,
+	actorLabel, origHost string,
+	trustedLocal bool,
+	pageReq assistantPaginationReq,
+) (statusCode int, result *pyjson.Object, errMsg string, errCode string) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -617,7 +663,7 @@ func (c *reqCtx) dispatchAssistantInProcess(
 	rec := newAssistantResponseRecorder()
 	c.app.ServeHTTP(rec, req)
 
-	return formatAssistantAPIResponse(rec, c.app.assistantExtraSecrets())
+	return formatAssistantAPIResponseWithPagination(rec, c.app.assistantExtraSecrets(), pageReq)
 }
 
 func isTextLikeContentType(ct string) bool {
@@ -636,81 +682,5 @@ func isTextLikeContentType(ct string) bool {
 }
 
 func formatAssistantAPIResponse(rec *assistantResponseRecorder, extraSecrets []string) (int, *pyjson.Object, string, string) {
-	code := rec.code
-	ok := code >= 200 && code < 300
-	ct := rec.header.Get("Content-Type")
-	rawBytes := rec.body.Bytes()
-
-	if !isTextLikeContentType(ct) {
-		out := pyjson.NewObject(
-			"ok", ok,
-			"status", int64(code),
-			"binary", true,
-			"content_type", ct,
-			"bytes", int64(len(rawBytes)),
-		)
-		if !ok {
-			out.Set("error", fmt.Sprintf("HTTP %d binary response", code))
-			return code, out, fmt.Sprintf("HTTP %d binary response", code), ""
-		}
-		return code, out, "", ""
-	}
-
-	redacted, redactedN := secretredact.Text(string(rawBytes), extraSecrets)
-
-	if !ok {
-		errMsg := fmt.Sprintf("HTTP %d", code)
-		errCode := ""
-		if parsed, err := pyjson.Loads(redacted); err == nil {
-			if obj, isObj := parsed.(*pyjson.Object); isObj {
-				if eObj, isEObj := obj.Value("error").(*pyjson.Object); isEObj && eObj != nil {
-					if m := strings.TrimSpace(pyjson.Str(eObj.Value("message"))); m != "" {
-						errMsg = m
-					}
-					errCode = strings.TrimSpace(pyjson.Str(eObj.Value("code")))
-				} else if m := strings.TrimSpace(pyjson.Str(obj.Value("message"))); m != "" {
-					errMsg = m
-				}
-			}
-		} else if trimmed := strings.TrimSpace(redacted); trimmed != "" {
-			errMsg = truncateRunes(trimmed, 400)
-		}
-		out := pyjson.NewObject("ok", false, "status", int64(code), "error", errMsg)
-		if errCode != "" {
-			out.Set("code", errCode)
-		}
-		if redactedN > 0 {
-			out.Set("redacted_secrets", int64(redactedN))
-		}
-		return code, out, errMsg, errCode
-	}
-
-	if rec.overflow || len(redacted) > maxAssistantAPIResponseBytes {
-		preview := truncateUTF8Bytes(redacted, maxAssistantAPIResponseBytes)
-		out := pyjson.NewObject(
-			"ok", true,
-			"status", int64(code),
-			"truncated", true,
-			"total_bytes", int64(len(redacted)),
-			"returned_bytes", int64(len(preview)),
-			"body_preview", preview,
-		)
-		if redactedN > 0 {
-			out.Set("redacted_secrets", int64(redactedN))
-		}
-		return code, out, "", ""
-	}
-
-	if parsed, err := pyjson.Loads(redacted); err == nil {
-		out := pyjson.NewObject("ok", true, "status", int64(code), "data", parsed)
-		if redactedN > 0 {
-			out.Set("redacted_secrets", int64(redactedN))
-		}
-		return code, out, "", ""
-	}
-	out := pyjson.NewObject("ok", true, "status", int64(code), "text", redacted)
-	if redactedN > 0 {
-		out.Set("redacted_secrets", int64(redactedN))
-	}
-	return code, out, "", ""
+	return formatAssistantAPIResponseWithPagination(rec, extraSecrets, assistantPaginationReq{Continuable: true})
 }

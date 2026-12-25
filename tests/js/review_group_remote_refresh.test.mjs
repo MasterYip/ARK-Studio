@@ -59,7 +59,7 @@ test("Web Home and MyBoard forward background remote updates to simple-home noti
   const app = read("js/app.js");
   assert.match(app, /notifyMountedSimpleFeedsRemote\(\)/);
   const board = read("js/board-ui.js");
-  assert.match(board, /simpleFeedEl\.notifyRemoteUpdate\?\.\(\{ boardData: next \}\)/);
+  assert.match(board, /(?:simpleFeedEl|liveFeed)\.notifyRemoteUpdate\?\.\(\{ boardData: next \}\)/);
   const simple = read("js/views/simple-home.js");
   assert.match(simple, /export function notifyMountedSimpleFeedsRemote\(/);
   assert.match(simple, /page\.notifyRemoteUpdate = notifyRemoteUpdate;/);

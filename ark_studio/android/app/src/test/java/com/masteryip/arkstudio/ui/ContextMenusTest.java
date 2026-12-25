@@ -120,12 +120,25 @@ public class ContextMenusTest {
         assertTrue(roIds.contains(NodeMenu.ID_EXPORT_BUNDLE));
         assertTrue(roIds.contains(NodeMenu.ID_COPY_UID));
 
-        // Writable non-task still omits dispatch
+        // Writable note still omits dispatch, whereas idea/question/claim include dispatch (D-0770)
         List<ActionSheet.Item> rw = NodeMenu.buildItems(note, true, false, true, null);
         List<String> rwIds = idsOf(rw);
         assertFalse(rwIds.contains(NodeMenu.ID_DISPATCH));
         assertTrue(rwIds.contains(NodeMenu.ID_MARK_UNREAD));
         assertTrue(rwIds.contains(NodeMenu.ID_STATUS));
+
+        for (String kind : new String[]{"idea", "question", "claim"}) {
+            JSONObject u = new JSONObject().put("uid", "U-1").put("type", kind).put("status", "open");
+            assertTrue("Expected dispatch for " + kind,
+                    idsOf(NodeMenu.buildItems(u, true, false, false, null)).contains(NodeMenu.ID_DISPATCH));
+        }
+        JSONObject archivedTask = new JSONObject().put("uid", "T-9").put("type", "task").put("status", "archived");
+        assertFalse(idsOf(NodeMenu.buildItems(archivedTask, true, false, false, null)).contains(NodeMenu.ID_DISPATCH));
+        JSONObject doneTask = new JSONObject().put("uid", "T-10").put("type", "task").put("status", "done");
+        assertFalse(idsOf(NodeMenu.buildItems(doneTask, true, false, false, null)).contains(NodeMenu.ID_DISPATCH));
+        JSONObject activeTask = new JSONObject().put("uid", "T-11").put("type", "task").put("status", "active");
+        List<ActionSheet.Item> activeItems = NodeMenu.buildItems(activeTask, true, false, false, null);
+        assertEquals("Reassign to another agent", find(activeItems, NodeMenu.ID_DISPATCH).label);
     }
 
     @Test
@@ -237,6 +250,95 @@ public class ContextMenusTest {
                         SessionMenu.ID_HISTORY,
                         SessionMenu.ID_COPY_ID),
                 idsOf(roItems));
+    }
+
+    @Test
+    public void sessionMenuCrossProjectIncludesRenameAndHidesWhenReadOnly() throws Exception {
+        JSONObject run = new JSONObject()
+                .put("id", "s_other_1")
+                .put("title", "Cross Project Session")
+                .put("status", "running")
+                .put("task_ref", "T-0907");
+
+        // Different project, writable: includes open, open_task, rename, copy_id (no mark_read)
+        List<ActionSheet.Item> crossRw =
+                SessionMenu.buildCrossProjectItems(run, "prj_other", "prj_cur", false);
+        assertEquals(
+                Arrays.asList(
+                        SessionMenu.ID_OPEN,
+                        SessionMenu.ID_OPEN_TASK,
+                        SessionMenu.ID_RENAME,
+                        SessionMenu.ID_COPY_ID),
+                idsOf(crossRw));
+
+        // Same project, writable: also includes mark_read
+        List<ActionSheet.Item> sameRw =
+                SessionMenu.buildCrossProjectItems(run, "prj_cur", "prj_cur", false);
+        assertEquals(
+                Arrays.asList(
+                        SessionMenu.ID_OPEN,
+                        SessionMenu.ID_OPEN_TASK,
+                        SessionMenu.ID_MARK_READ,
+                        SessionMenu.ID_RENAME,
+                        SessionMenu.ID_COPY_ID),
+                idsOf(sameRw));
+
+        // Read-only account: omits rename and mark_read
+        List<ActionSheet.Item> crossRo =
+                SessionMenu.buildCrossProjectItems(run, "prj_other", "prj_cur", true);
+        assertEquals(
+                Arrays.asList(
+                        SessionMenu.ID_OPEN,
+                        SessionMenu.ID_OPEN_TASK,
+                        SessionMenu.ID_COPY_ID),
+                idsOf(crossRo));
+    }
+
+    @Test
+    public void sessionMenuHistoryRenameAndDeleteRespectManageAndReadOnly() throws Exception {
+        JSONObject inactiveManaged = new JSONObject()
+                .put("id", "ctx_1")
+                .put("title", "Saved Context")
+                .put("task_ref", "T-0907")
+                .put("can_manage", true)
+                .put("active", false);
+        List<ActionSheet.Item> managedItems = SessionMenu.buildHistoryItems(inactiveManaged, false);
+        assertEquals(
+                Arrays.asList(
+                        SessionMenu.ID_HISTORY,
+                        SessionMenu.ID_OPEN_TASK,
+                        SessionMenu.ID_RENAME,
+                        SessionMenu.ID_COPY_ID,
+                        SessionMenu.ID_DELETE),
+                idsOf(managedItems));
+        assertTrue(find(managedItems, SessionMenu.ID_DELETE).danger);
+
+        JSONObject activeManaged = new JSONObject()
+                .put("id", "ctx_2")
+                .put("can_manage", true)
+                .put("active", true);
+        assertEquals(
+                Arrays.asList(
+                        SessionMenu.ID_HISTORY,
+                        SessionMenu.ID_RENAME,
+                        SessionMenu.ID_COPY_ID),
+                idsOf(SessionMenu.buildHistoryItems(activeManaged, false)));
+
+        JSONObject unmanaged = new JSONObject()
+                .put("id", "ctx_3")
+                .put("can_manage", false)
+                .put("active", false);
+        assertEquals(
+                Arrays.asList(SessionMenu.ID_HISTORY, SessionMenu.ID_COPY_ID),
+                idsOf(SessionMenu.buildHistoryItems(unmanaged, false)));
+
+        // Read-only omits both rename and delete even when can_manage is true
+        assertEquals(
+                Arrays.asList(
+                        SessionMenu.ID_HISTORY,
+                        SessionMenu.ID_OPEN_TASK,
+                        SessionMenu.ID_COPY_ID),
+                idsOf(SessionMenu.buildHistoryItems(inactiveManaged, true)));
     }
 
     // ---------------------------------------------------------------- LineMenu

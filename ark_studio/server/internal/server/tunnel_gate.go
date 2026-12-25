@@ -120,6 +120,9 @@ func (a *App) tunnelAllowed(r *http.Request) bool {
 	path := r.URL.Path
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
 	if !strings.HasPrefix(path, "/api/") && path != "/login" && path != "/logout" {
+		if r.Method == http.MethodOptions && (path == oauthProtectedResourcePath || path == oauthAuthServerMetaPath) {
+			return true
+		}
 		return read // the web shell, its assets and the app download
 	}
 	if tunnelPublic(path, r.Method, a.Auth() != nil) {
@@ -127,6 +130,13 @@ func (a *App) tunnelAllowed(r *http.Request) bool {
 	}
 	// The Inbox push API checks its own token and limits (routes_inbox.go).
 	if strings.HasPrefix(path, inboxPushPrefix) {
+		return true
+	}
+	// Anonymous read-only public shares (T-0765) and OAuth/MCP bearer endpoints (T-0764) enforce their own tokens & limits.
+	if read && (strings.HasPrefix(path, publicShareAPIPrefix) || path == oauthAuthorizePath) {
+		return true
+	}
+	if path == mcpEndpointPath || path == oauthRegisterPath || path == oauthTokenPath || path == oauthRevokePath {
 		return true
 	}
 	token := strings.TrimSpace(r.Header.Get("X-ARK-Mobile-Token"))

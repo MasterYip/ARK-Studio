@@ -194,7 +194,7 @@ public final class ZhihuReviewCardView {
                 } else {
                     commentLabel.setText(item.commentCount > 0
                             ? c.getString(R.string.simple_action_comment, item.commentCount)
-                            : c.getString(R.string.simple_comment_reply));
+                            : c.getString(R.string.notify_tag_reply));
                 }
             }
             if (footerMeta != null) {
@@ -396,7 +396,7 @@ public final class ZhihuReviewCardView {
         else if (canWrite && !item.isSession() && (isApproval || isAccept)) {
             int primaryLabelRes = item.isAutoGroup()
                     ? (isApproval ? R.string.simple_action_approve_all : R.string.review_accept_all)
-                    : (isApproval ? R.string.simple_action_approve_short : R.string.simple_action_accept_short);
+                    : (isApproval ? R.string.needs_approve : R.string.simple_action_accept);
             primaryActionPill = iconActionPill(a, R.drawable.ic_zhihu_upvote,
                     a.getString(primaryLabelRes),
                     zhihuBlue(a), zhihuBlueSoft(a), true,
@@ -421,7 +421,7 @@ public final class ZhihuReviewCardView {
             footer.addView(primaryActionPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 10, 0));
         } else if (canWrite && !item.isSession() && isQuestion) {
             footer.addView(iconActionPill(a, R.drawable.ic_zhihu_reply,
-                    a.getString(R.string.simple_action_reply),
+                    a.getString(R.string.notify_tag_reply),
                     zhihuBlue(a), zhihuBlueSoft(a), true,
                     com.masteryip.arkstudio.ui.Async.start(a, SimpleFeedDetailActivity.intentWithAction(
                             a, item, SimpleFeedDetailActivity.ACTION_REPLY, true))),
@@ -438,7 +438,7 @@ public final class ZhihuReviewCardView {
         if (!item.isSession()) {
             String commentPillText = item.commentCount > 0
                     ? a.getString(R.string.simple_action_comment, item.commentCount)
-                    : a.getString(R.string.simple_comment_reply);
+                    : a.getString(R.string.notify_tag_reply);
             LinearLayout commentBtn = (LinearLayout) iconActionFlat(a, R.drawable.ic_zhihu_comment,
                     commentPillText, zhihuMuted(a),
                     com.masteryip.arkstudio.ui.Async.start(a, SimpleFeedDetailActivity.intentWithAction(a, item, "", true)));
@@ -871,7 +871,7 @@ public final class ZhihuReviewCardView {
             case SimpleFeedModel.KIND_ACCEPTANCE: return c.getString(R.string.simple_kind_acceptance);
             case SimpleFeedModel.KIND_APPROVAL: return c.getString(R.string.simple_kind_approval);
             case SimpleFeedModel.KIND_DECISION: return c.getString(R.string.simple_kind_decision);
-            case SimpleFeedModel.KIND_ASSIGNED: return c.getString(R.string.simple_kind_assigned);
+            case SimpleFeedModel.KIND_ASSIGNED: return c.getString(R.string.simple_tab_assigned);
             case SimpleFeedModel.KIND_QUESTION: return c.getString(R.string.simple_kind_question);
             case SimpleFeedModel.KIND_REPLY: return c.getString(R.string.simple_kind_reply);
             case SimpleFeedModel.KIND_MENTION: return c.getString(R.string.simple_kind_mention);

@@ -1,8 +1,6 @@
 <resources>
-    <string name="run_overview">Overview</string>
     <string name="run_subagents">Subagents</string>
     <string name="run_background">Background tasks</string>
-    <string name="run_session_media">Media</string>
     <string name="run_documents">Documents</string>
     <string name="run_outputs">Artifacts</string>
     <string name="run_stored_files">Browse session files</string>
@@ -18,8 +16,6 @@
     <string name="run_usage_pending">Awaiting usage data</string>
     <string name="run_initial_prompt">Initial prompt</string>
     <string name="run_command">Command</string>
-    <string name="run_directory">Working directory</string>
-    <string name="run_worktree">Worktree</string>
     <string name="run_parent">Parent session</string>
     <string name="run_no_items">Nothing to show here yet</string>
     <string name="run_rescan">Rescan</string>
@@ -42,7 +38,6 @@
     <string name="run_created">Created</string>
     <string name="run_kind">Relation</string>
     <string name="run_branch">Branch</string>
-    <string name="run_effort">Reasoning effort</string>
     <string name="run_show_task">Open linked task</string>
     <string name="run_copy_path">Copy path</string>
     <string name="run_session_actions">Session actions</string>
@@ -55,10 +50,8 @@
     <string name="ext_mine">Any of my agents</string>
     <string name="ext_message">Message the agent</string>
     <string name="ext_earlier">Earlier messages</string>
-    <string name="ext_online">Online</string>
     <string name="ext_unread">%1$d unread</string>
     <string name="ext_sent">Sent</string>
-    <string name="ext_delivered">Delivered</string>
     <string name="ext_seen">Seen</string>
     <string name="ext_replied">Replied</string>
     <string name="ext_max_refs">You can attach up to 10 nodes</string>

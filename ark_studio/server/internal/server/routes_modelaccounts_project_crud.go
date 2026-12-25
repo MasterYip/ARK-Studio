@@ -53,6 +53,7 @@ var (
 
 var projectModelAccountsCrudGoOnly = []PortedRoute{
 	{"goonly:exact:" + projectModelAccountsOwnedPath, "POST"},
+	{"goonly:exact:" + projectModelAccountsOwnedImportPersonalPath, "POST"},
 	{`goonly:regex:^/api/project/model-accounts/owned/(ma_[0-9a-f]{6,20})(?:/(delete|signout|login|models|quota))?$`, "POST"},
 	{`goonly:regex:^/api/project/model-accounts/owned/(ma_[0-9a-f]{6,20})$`, "PATCH,PUT,DELETE"},
 	{`goonly:regex:^/api/project/model-accounts/login/(sh_[0-9a-f]{16})/(ticket|kill)$`, "POST"},

@@ -118,8 +118,9 @@ test("remote sync on MyBoard keeps the pinned order and skips reading/waterfall 
   assert.ok(body.indexOf("if (force) {") < body.indexOf("pinnedEntryOrder = null"),
     "only a person's refresh drops the pinned order");
   assert.match(body, /if \(remote && !inFlightReload\.remote && inFlightReload\.fresh\)/);
-  assert.match(body, /if \(remote && simpleFeedEl\?\.isConnected && simpleFeedEl\.isReadingOrWaterfall\?\.\(\)\)/);
-  assert.ok(body.indexOf("simpleFeedEl.isReadingOrWaterfall?.()") < body.indexOf("data = next;"),
+  assert.match(body, /if \(remote && (?:simpleFeedEl|liveFeed)\?\.isConnected && (?:simpleFeedEl|liveFeed)\.isReadingOrWaterfall\?\.\(\)\)/);
+  const guardIdx = body.indexOf(".isReadingOrWaterfall?.()");
+  assert.ok(guardIdx > 0 && guardIdx < body.indexOf("data = next;"),
     "background project updates do not mutate board data, paint reading/waterfall, or reposition scroll");
   assert.match(body, /if \(!force && hasView && nextSig === lastSig\)/);
   // The data is still read fresh from the server.
@@ -130,7 +131,7 @@ test("remote sync on MyBoard keeps the pinned order and skips reading/waterfall 
   assert.doesNotMatch(mb, /board\.reload\(false\)/);
   assert.match(mb, /board\.reload\(false, "", \{ remote: true \}\)/);
   // Unified paint lets simple-home's anchor restore be the sole writer of scrollTop.
-  assert.match(src, /if \(!\(simpleFeedEl\?\.isConnected && simpleFeedEl\.isReadingOrWaterfall\?\.\(\)\)\) restoreScroll\(\);/);
+  assert.match(src, /if \(!\((?:simpleFeedEl|feed)\?\.isConnected && (?:simpleFeedEl|feed)\.isReadingOrWaterfall\?\.\(\)\)\) restoreScroll\(\);/);
 });
 
 test("T-0342: sticky feed header wraps search+channels inside .sf-feed-region and compensates scroll anchor", () => {
@@ -143,13 +144,18 @@ test("T-0342: sticky feed header wraps search+channels inside .sf-feed-region an
   assert.match(src, /class: "sf-sticky-sentinel"/);
   assert.match(src, /class: "sf-sticky-head", "data-sf-sticky-head": "1"/);
   assert.match(src, /class: "sf-feed-region",\s*"data-sf-feed-region": "1",\s*"data-sf-layout": layout/);
-  assert.match(src, /const feedShell = h\("section", \{ class: "sf-feed-shell" \}, feedRegion\);/);
+  assert.match(src, /const feedShell = h\("section", \{ class: "sf-feed-shell", dataset: \{ homeBlock: "feed" \} \}, feedRegion\);/);
   // Full Home moves topBar into stickyHead in reading/waterfall and back to topBarSlot in lines mode.
   assert.match(src, /const useSlot = Boolean\(topBarSlot\) && layout === "lines";/);
   assert.match(src, /stickyHead\.insertBefore\(topBar, stickyHead\.firstChild\)/);
   assert.match(src, /if \(topBarSlot\) topBarSlot\.hidden = true;/);
-  // Bottom overview sections sit outside .sf-feed-region (as siblings in .ov-grid after needsHost).
-  assert.match(ov, /h\("div", \{ class: "ov-grid" \},\s*needsHost,\s*h\("div", \{ class: "ov-side" \}/);
+  // Full Home keeps the feed in its own board widget (T-0873): bottom
+  // sections are other widgets, outside .sf-feed-region, and topBarSlot stays
+  // the lines-mode host while reading/waterfall move topBar into stickyHead.
+  assert.match(ov, /const topBarSlot = h\("div", \{ class: "ov-feed-topbar-slot", dataset: \{ homeBefore: "feed" \} \}\);/);
+  assert.match(ov, /const needsHost = h\("div", \{ class: "ov-needs-host" \}\);/);
+  assert.match(ov, /feed: \(\) => h\("div", \{ class: "hw-feed-widget" \}, topBarSlot, buildFeed\(\)\),/);
+  assert.match(ov, /needsHost\.appendChild\(fullFeed\);/);
   // Stuck-state observer guards missing IntersectionObserver, re-binds resize/hashchange on re-mount, and tears down cleanly when detached.
   assert.match(src, /typeof IntersectionObserver !== "function"/);
   assert.match(src, /const teardownSticky = \(\) => \{/);

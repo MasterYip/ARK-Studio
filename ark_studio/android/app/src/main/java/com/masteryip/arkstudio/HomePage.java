@@ -234,8 +234,8 @@ final class HomePage extends ShellActivity.Page {
         content.addView(bootstrapCard);
         JSONObject stats = boot.optJSONObject("stats");
         if (stats != null && stats.has("total")) {
-            String counts = a.getString(R.string.home_pulse_nodes) + "  " + stats.optInt("total");
-            if (stats.has("links")) counts += "   ·   " + a.getString(R.string.home_node_links, stats.optInt("links"));
+            String counts = a.getString(R.string.simple_search_tab_nodes) + "  " + stats.optInt("total");
+            if (stats.has("links")) counts += "   ·   " + a.getString(R.string.wi_links_found, stats.optInt("links"));
             TextView label = Ui.small(a, counts);
             content.addView(label, Ui.margins(a, Ui.MATCH, Ui.WRAP, 8, 4, 8, 4));
         }

@@ -70,7 +70,7 @@ func (e *Env) streamTools() []any {
 		tools = append(tools, SessionToolSpecs(e.Scope != nil)...)
 	}
 	if e.API != nil {
-		tools = append(tools, APIToolSpecs(e.Scope != nil)...)
+		tools = append(tools, e.apiToolSpecs()...)
 	}
 	return tools
 }

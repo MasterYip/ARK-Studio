@@ -55,6 +55,7 @@ const PAGE = `<!doctype html><html><head><link rel="stylesheet" href="/css/app.c
   window.__long = [];
   new PerformanceObserver((list) => { for (const e of list.getEntries()) window.__long.push({ start: e.startTime, dur: e.duration }); })
     .observe({ type: 'longtask', buffered: true });
+  localStorage.setItem('ark.uiMode.v1:alice', 'full');
   const { renderOverview } = await import('/js/views/overview.js');
   const data = await (await fetch('/fixture.json')).json();
   const noop = () => {};

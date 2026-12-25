@@ -23,11 +23,13 @@ const (
 	maxBudgetTokens          = int64(1_000_000_000_000_000) // 1e15
 )
 
-// Budget is an optional local token cap configured on an account.
+// Budget is an optional local token and/or USD budget cap configured on an account.
 type Budget struct {
-	Period      string `json:"period,omitempty"`
-	LimitTokens int64  `json:"limit_tokens,omitempty"`
-	WarnPercent int    `json:"warn_percent,omitempty"`
+	Period       string  `json:"period,omitempty"`
+	LimitTokens  int64   `json:"limit_tokens,omitempty"`
+	WarnPercent  int     `json:"warn_percent,omitempty"`
+	USDWarn      float64 `json:"usd_warn,omitempty"`
+	USDHardLimit float64 `json:"usd_hard_limit,omitempty"`
 }
 
 // BudgetQuota is the live usage-vs-cap snapshot computed from Budget + usage.
@@ -37,20 +39,30 @@ type BudgetQuota struct {
 	LimitTokens      int64   `json:"limit_tokens"`
 	WarnPercent      int     `json:"warn_percent"`
 	RemainingPercent float64 `json:"remaining_percent"`
+	USDWarn          float64 `json:"usd_warn,omitempty"`
+	USDHardLimit     float64 `json:"usd_hard_limit,omitempty"`
+	UsedUSD          float64 `json:"used_usd,omitempty"`
 }
 
 // NormalizeBudget validates and normalizes an optional account budget.
-// A nil budget or zero limit_tokens disables the cap (returns nil, nil).
+// A nil budget or zero limit_tokens + zero USD caps disables the cap (returns nil, nil).
 func NormalizeBudget(b *Budget) (*Budget, error) {
 	if b == nil {
 		return nil, nil
 	}
 	period := strings.ToLower(strings.TrimSpace(b.Period))
-	if b.LimitTokens <= 0 && period == "" {
+	hasUSD := b.USDWarn > 0 || b.USDHardLimit > 0
+	if b.LimitTokens <= 0 && !hasUSD && period == "" {
 		return nil, nil
 	}
-	if b.LimitTokens <= 0 {
-		return nil, errf(400, "MODEL_ACCOUNT_BUDGET", "Budget token limit must be a positive number.")
+	if b.USDWarn < 0 || b.USDHardLimit < 0 || math.IsNaN(b.USDWarn) || math.IsNaN(b.USDHardLimit) {
+		return nil, errf(400, "MODEL_ACCOUNT_BUDGET", "Budget USD limits must be non-negative.")
+	}
+	if b.USDWarn > 0 && b.USDHardLimit > 0 && b.USDWarn > b.USDHardLimit {
+		return nil, errf(400, "MODEL_ACCOUNT_BUDGET", "Budget USD warning cannot exceed USD hard limit.")
+	}
+	if b.LimitTokens <= 0 && !hasUSD {
+		return nil, errf(400, "MODEL_ACCOUNT_BUDGET", "Budget token limit or USD limit must be a positive number.")
 	}
 	if b.LimitTokens > maxBudgetTokens {
 		return nil, errf(400, "MODEL_ACCOUNT_BUDGET", "Budget token limit is too large.")
@@ -72,15 +84,17 @@ func NormalizeBudget(b *Budget) (*Budget, error) {
 		warn = 90
 	}
 	return &Budget{
-		Period:      period,
-		LimitTokens: b.LimitTokens,
-		WarnPercent: warn,
+		Period:       period,
+		LimitTokens:  b.LimitTokens,
+		WarnPercent:  warn,
+		USDWarn:      math.Round(b.USDWarn*1_000_000) / 1_000_000,
+		USDHardLimit: math.Round(b.USDHardLimit*1_000_000) / 1_000_000,
 	}, nil
 }
 
 // Public returns the JSON object of a budget cap (nil when not configured).
 func (b *Budget) Public() any {
-	if b == nil || b.LimitTokens <= 0 {
+	if b == nil || (b.LimitTokens <= 0 && b.USDWarn <= 0 && b.USDHardLimit <= 0) {
 		return nil
 	}
 	warn := b.WarnPercent
@@ -91,21 +105,38 @@ func (b *Budget) Public() any {
 	if period == "" {
 		period = BudgetPeriodMonthly
 	}
-	return pyjson.NewObject("period", period, "limit_tokens", b.LimitTokens, "warn_percent", int64(warn))
+	o := pyjson.NewObject("period", period, "limit_tokens", b.LimitTokens, "warn_percent", int64(warn))
+	if b.USDWarn > 0 {
+		o.Set("usd_warn", b.USDWarn)
+	}
+	if b.USDHardLimit > 0 {
+		o.Set("usd_hard_limit", b.USDHardLimit)
+	}
+	return o
 }
 
 // Public returns the JSON object of a live budget snapshot.
 func (b *BudgetQuota) Public() any {
-	if b == nil || b.LimitTokens <= 0 {
+	if b == nil || (b.LimitTokens <= 0 && b.USDWarn <= 0 && b.USDHardLimit <= 0) {
 		return nil
 	}
-	return pyjson.NewObject(
+	o := pyjson.NewObject(
 		"period", b.Period,
 		"used_tokens", b.UsedTokens,
 		"limit_tokens", b.LimitTokens,
 		"warn_percent", int64(b.WarnPercent),
 		"remaining_percent", b.RemainingPercent,
 	)
+	if b.USDWarn > 0 {
+		o.Set("usd_warn", b.USDWarn)
+	}
+	if b.USDHardLimit > 0 {
+		o.Set("usd_hard_limit", b.USDHardLimit)
+	}
+	if b.UsedUSD > 0 {
+		o.Set("used_usd", b.UsedUSD)
+	}
+	return o
 }
 
 // ComputeBudgetQuota turns a configured Budget and local daily/monthly/total

@@ -321,6 +321,15 @@ func (b *externalScriptBackend) Poll(ctx context.Context, server, job, _ *pyjson
 		"external_id", extID,
 		"log_path", orEmpty(job.Value("log_path")),
 	)
+	if pyjson.Str(orEmpty(job.Value("execution_mode"))) == ExecutionModeExternalWatch {
+		req.Set("watch_only", true)
+		if prov := strings.TrimSpace(pyjson.Str(orEmpty(job.Value("provider")))); prov != "" {
+			req.Set("provider", prov)
+		}
+		if ref, ok := job.Value("external_ref").(*pyjson.Object); ok && ref != nil {
+			req.Set("external_ref", ref)
+		}
+	}
 	if adoptMode {
 		req.Set("adopt", true)
 	}
@@ -355,6 +364,10 @@ func (b *externalScriptBackend) Poll(ctx context.Context, server, job, _ *pyjson
 		}
 	}
 	extState := pytext.Prefix(strings.TrimSpace(pyjson.Str(orEmpty(obj.Value("external_state")))), 120)
+	if extState == "" {
+		extState = pytext.Prefix(strings.TrimSpace(pyjson.Str(orEmpty(obj.Value("external_status")))), 120)
+	}
+	statusDetail := pytext.Prefix(scrubScriptPath(strings.TrimSpace(pyjson.Str(orEmpty(obj.Value("status_detail")))), b.scriptPath(server)), 500)
 	errText := pytext.Prefix(scrubScriptPath(strings.TrimSpace(pyjson.Str(orEmpty(obj.Value("error")))), b.scriptPath(server)), 500)
 	tailText := logTail(scrubScriptPath(pyjson.Str(orEmpty(obj.Value("log_tail"))), b.scriptPath(server)), 20)
 	logPath := strings.TrimSpace(pyjson.Str(orEmpty(obj.Value("log_path"))))
@@ -374,6 +387,7 @@ func (b *externalScriptBackend) Poll(ctx context.Context, server, job, _ *pyjson
 		Status:        status,
 		ExternalID:    resolvedExtID,
 		ExternalState: extState,
+		StatusDetail:  statusDetail,
 		GPUIndices:    gpuIDs,
 		ExitCode:      exitCode,
 		Error:         errText,

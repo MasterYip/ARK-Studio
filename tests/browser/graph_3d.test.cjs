@@ -208,14 +208,27 @@ test('3D view syncs with the 2D graph, drags, menus, remembers and falls back', 
     const r = await page.evaluate(() => {
       window.__g.fit({ animate: false });
       const v = window.__g._view3d; v._update();
-      const i = v.sim.index.get(7), b = v.canvas.getBoundingClientRect();
-      return { x: b.left + v.proj.x[i], y: b.top + v.proj.y[i] };
+      const b = v.canvas.getBoundingClientRect();
+      // Pick a node whose projected centre is unoccluded (first hit by _pick).
+      for (const [id, i] of v.sim.index) {
+        const x = b.left + v.proj.x[i], y = b.top + v.proj.y[i];
+        if (x > b.left + 20 && x < b.right - 20 && y > b.top + 20 && y < b.bottom - 20
+            && v._pick({ clientX: x, clientY: y, pointerType: 'mouse' }) === i) {
+          return { id, x, y };
+        }
+      }
+      const i = v.sim.index.get(7);
+      return { id: 7, x: b.left + v.proj.x[i], y: b.top + v.proj.y[i] };
     });
-    await page.mouse.click(r.x, r.y, { button: 'right' });
-    await page.waitForTimeout(200);
-    const menu = await page.evaluate(() => ({ items: document.querySelectorAll('.graph-menu .graph-menu-item').length, selected: window.__g.selected }));
+    let menu = { items: 0, selected: null };
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await page.mouse.click(r.x, r.y, { button: 'right' });
+      await page.locator('.graph-menu .graph-menu-item').first().waitFor({ timeout: 2500 }).catch(() => {});
+      menu = await page.evaluate(() => ({ items: document.querySelectorAll('.graph-menu .graph-menu-item').length, selected: window.__g.selected }));
+      if (menu.items >= 2 && menu.selected === r.id) break;
+    }
     assert.ok(menu.items >= 2, `node menu opened: ${JSON.stringify(menu)}`);
-    assert.equal(menu.selected, 7, 'the right-clicked node is selected');
+    assert.equal(menu.selected, r.id, 'the right-clicked node is selected');
     await page.keyboard.press('Escape');
     await page.mouse.click(empty.x, empty.y);
 

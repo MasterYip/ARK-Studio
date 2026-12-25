@@ -326,9 +326,9 @@ final class SettingsModelAccountsSection {
     }
 
     private String poolLabel(String scope) {
-        if ("personal".equals(scope)) return a.getString(R.string.setp_ma_pool_personal);
-        if ("project".equals(scope)) return a.getString(R.string.setp_ma_pool_project);
-        return a.getString(R.string.setp_ma_pool_server);
+        if ("personal".equals(scope)) return a.getString(R.string.prefs_personal);
+        if ("project".equals(scope)) return a.getString(R.string.sp_project);
+        return a.getString(R.string.setp_account_server);
     }
 
     private String formatAccountDetail(JSONObject acc) {

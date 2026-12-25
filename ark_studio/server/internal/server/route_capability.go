@@ -16,6 +16,7 @@ import (
 // route is never open to an unrelated capability.  nil means no capability:
 // the coarse level and the handler's own check decide.
 func routeCapabilities(path string) []string {
+	agentSchedules := path == "/api/agent/v1/schedules"
 	if rest, ok := strings.CutPrefix(path, "/api/agent/v1/"); ok {
 		path = "/api/" + rest
 	}
@@ -42,12 +43,16 @@ func routeCapabilities(path string) []string {
 		return []string{org.CapRunAgents, org.CapEditGraph}
 	case path == "/api/project/branches/assign":
 		return []string{org.CapEditGraph}
-	case path == "/api/project/schedules":
-		// T-0822: accepting a roadmap suggestion only writes the roadmap (edit_graph);
-		// other schedule mutations still require manage_project in schedulesPost.
+	case path == "/api/project/schedules" || (agentSchedules && path == "/api/schedules"):
+		// T-0822 / T-0866: accepting a roadmap suggestion only writes the roadmap
+		// (edit_graph); other schedule mutations still require manage_project in
+		// schedulesPost, and /api/agent/v1/schedules rejects accept/apply outright.
 		return []string{org.CapManageProject, org.CapEditGraph}
-	case path == "/api/project" || path == autoApprovalProjectPolicyPath || under("/api/project/settings", "/api/schedules",
-		"/api/project/branches", "/api/project/model-accounts", "/api/blackbox", "/api/worktrees", "/api/agent-rules"):
+	case path == "/api/project" || path == autoApprovalProjectPolicyPath || isUnitPublicSharePath(path) || under("/api/project/settings", "/api/schedules",
+		"/api/project/branches", "/api/project/model-accounts", "/api/project/webhooks",
+		"/api/project/public-shares", "/api/project/template",
+		"/api/cost/budgets", "/api/cost/pricing", "/api/cost/events", "/api/cost/overrides",
+		"/api/blackbox", "/api/worktrees", "/api/agent-rules"):
 		return []string{org.CapManageProject}
 	}
 	return []string{org.CapEditGraph}
@@ -57,8 +62,8 @@ func routeCapabilities(path string) []string {
 // current write route accepts on projectID.
 func (c *reqCtx) holdsRouteCapability(projectID string) bool {
 	caps := c.projectCapsFor(projectID)
-	if c.path == autoApprovalProjectPolicyPath {
-		caps = c.autoApprovalConfigCapsFor(projectID)
+	if c.path == autoApprovalProjectPolicyPath || c.path == schedulesPath {
+		caps = c.mobileProjectManageCapsFor(projectID)
 	}
 	for _, name := range routeCapabilities(c.path) {
 		if caps.Has(name) {
@@ -78,9 +83,9 @@ func (c *reqCtx) requireRouteCapability() error {
 		return nil
 	}
 	caps := c.projectCaps()
-	if c.path == autoApprovalProjectPolicyPath {
+	if c.path == autoApprovalProjectPolicyPath || c.path == schedulesPath {
 		if p, err := c.currentProject(); err == nil && p != nil {
-			caps = c.autoApprovalConfigCapsFor(p.ID())
+			caps = c.mobileProjectManageCapsFor(p.ID())
 		} else {
 			caps = org.NoneCapabilities()
 		}

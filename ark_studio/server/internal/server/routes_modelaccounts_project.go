@@ -182,6 +182,46 @@ func (c *reqCtx) projectModelAccountsPayload() (*pyjson.Object, error) {
 		}
 	}
 
+	// Caller's own personal accounts eligible for quick-import into this project's
+	// project-owned pool (T-0984; strictly caller-only, never plaintext secrets).
+	importablePersonal := []any{}
+	if canEdit {
+		for _, a := range d.Accounts {
+			if a.EffectiveScope() == modelaccounts.ScopePersonal &&
+				modelaccounts.AllowedFor(a, ownerID, actor, "", false, local) {
+				login := personalAccountLogin(root, a)
+				firstModel := ""
+				modelsList := make([]any, 0, len(a.Models))
+				for _, m := range a.Models {
+					if firstModel == "" {
+						firstModel = m
+					}
+					modelsList = append(modelsList, m)
+				}
+				importablePersonal = append(importablePersonal, pyjson.NewObject(
+					"id", a.ID,
+					"label", a.Label,
+					"harness", a.Harness,
+					"method", a.Method,
+					"scope", modelaccounts.ScopePersonal,
+					"provider", login.Provider,
+					"base_url", a.BaseURL,
+					"model", firstModel,
+					"models", modelsList,
+					"key_kind", a.KeyKind,
+					"has_api_key", a.APIKeySealed != "",
+					"api_key_hint", a.APIKeyHint,
+					"key_hint", a.APIKeyHint,
+					"host", a.Host,
+					"login", login.Public(a),
+					"signed_in", login.Ready(a),
+					"who", accountWho(a, login),
+					"kind", modelaccounts.Kind(a, login),
+				))
+			}
+		}
+	}
+
 	// Defaults a project manager may choose from: bound server accounts (or all
 	// admin-allowed server accounts on a legacy unconfigured project) AND
 	// project-owned accounts for this project.
@@ -220,6 +260,7 @@ func (c *reqCtx) projectModelAccountsPayload() (*pyjson.Object, error) {
 		"project_owned_accounts", projectOwned,
 		"bound_server_accounts", boundServer,
 		"available_server_accounts", availableServer,
+		"importable_personal_accounts", importablePersonal,
 		"effective_resolution", c.effectiveResolutionPublic(d, actor, pid),
 		"can_edit", canEdit,
 		"isolated", isolated,

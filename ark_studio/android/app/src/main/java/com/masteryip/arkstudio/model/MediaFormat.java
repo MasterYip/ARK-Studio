@@ -14,6 +14,9 @@ import java.util.Locale;
  * SVG, animated GIF/WebP, modern raster formats (HEIF/AVIF/BMP/ICO), and PDF documents.
  */
 public final class MediaFormat {
+    /** Per ISO 32000-1 §7.5.2, the {@code %PDF-} header may appear anywhere in the first 1024 bytes. */
+    public static final int PDF_MAGIC_SCAN_LIMIT = 1024;
+
     public enum Kind {
         SVG,
         GIF,
@@ -85,7 +88,26 @@ public final class MediaFormat {
         if (looksLikeSvg(bytes)) {
             return Kind.SVG;
         }
+        // PDF header anywhere within leading 1024 bytes (e.g. BOM, whitespace, or wrapper preamble)
+        if (findPdfMagicOffset(bytes) >= 0) {
+            return Kind.PDF;
+        }
         return Kind.OTHER;
+    }
+
+    /** Returns the byte offset of {@code %PDF-} within the first {@link #PDF_MAGIC_SCAN_LIMIT} bytes, or {@code -1}. */
+    public static int findPdfMagicOffset(byte[] bytes) {
+        if (bytes == null || bytes.length < 5) return -1;
+        int limit = Math.min(bytes.length, PDF_MAGIC_SCAN_LIMIT) - 5;
+        for (int i = 0; i <= limit; i++) {
+            if (bytes[i] == '%' && bytes[i + 1] == 'P' && bytes[i + 2] == 'D'
+                    && bytes[i + 3] == 'F' && bytes[i + 4] == '-') {
+                if (i == 0 || i + 5 >= bytes.length) return i;
+                byte ver = bytes[i + 5];
+                if (ver >= '0' && ver <= '9') return i;
+            }
+        }
+        return -1;
     }
 
     private static boolean isAnimatedWebp(byte[] bytes) {
@@ -143,7 +165,18 @@ public final class MediaFormat {
     }
 
     public static Kind detectByName(String nameOrUrl) {
-        String clean = stripQueryAndFragment(nameOrUrl);
+        Kind byPath = detectByCleanName(stripQueryAndFragment(nameOrUrl));
+        if (byPath != Kind.OTHER) return byPath;
+        if (nameOrUrl != null && nameOrUrl.indexOf('?') >= 0) {
+            String qp = PdfRouting.extractFilenameQueryParam(nameOrUrl);
+            if (!qp.isEmpty()) {
+                return detectByCleanName(stripQueryAndFragment(qp));
+            }
+        }
+        return Kind.OTHER;
+    }
+
+    private static Kind detectByCleanName(String clean) {
         if (clean.isEmpty()) return Kind.OTHER;
         if (clean.endsWith(".pdf")) return Kind.PDF;
         if (clean.endsWith(".svg") || clean.endsWith(".svgz")) return Kind.SVG;

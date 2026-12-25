@@ -185,6 +185,9 @@ func streamUserLine(text string, images []any) string {
 // line (with image blocks) for a stream session, plain text otherwise.  The
 // turn is recorded as `display` (and its media) when record is set.
 func (m *Manager) sendUserMessage(s *Session, text string, entries []*pyjson.Object, display string, record bool) error {
+	if err := m.checkPreTurnBudget(s, "", "stream_turn"); err != nil {
+		return err
+	}
 	if m.isCodexApp(s) { // turn/start or turn/steer (codex_app.go)
 		_, err := m.codexAppSend(s, text, entries, display, nil)
 		return err
@@ -209,12 +212,22 @@ func (m *Manager) sendUserMessage(s *Session, text string, entries []*pyjson.Obj
 		return m.writeInput(s, payload, record, &display)
 	}
 	payload = m.takeAPIErrorNotice(s, payload) // once after an API error (steer_turn.go)
+	m.mu.Lock()
+	platformID := strOr(s.Meta.Value("platform"))
+	wantAnchor := needsEventAnchorLocked(s, platformID, false)
+	m.mu.Unlock()
+	var anchorText, anchorVer string
+	if wantAnchor {
+		anchorText, anchorVer = m.resolveCompactAnchor(s)
+	}
 	// Mark the turn running BEFORE writing stdin: a fast CLI (or a fake one in
 	// tests) can emit its result and return to waiting before writeInput
 	// returns, and setting the state afterwards would clobber that result
 	// (T-0827).  Snapshot the prior values so a failed write does not leave the
 	// session stuck as running.
 	m.mu.Lock()
+	resetComplianceNudgesLocked(s, text)
+	payload, _ = prepareTurnAnchorLocked(s, platformID, false, int(intOr(s.Meta.Value("turn"), 1)), 1, false, anchorText, "", anchorVer, payload)
 	prevState, hadState := s.Meta.Get("turn_state")
 	prevEnd, hadEnd := s.Meta.Get("turn_end")
 	prevPending, hadPending := s.Meta.Get("bg_pending")

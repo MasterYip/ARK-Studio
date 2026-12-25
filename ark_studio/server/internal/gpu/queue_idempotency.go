@@ -43,9 +43,17 @@ func QueueErrorCode(qe *QueueError, fallback string) string {
 	if qe == nil {
 		return fallback
 	}
+	if qe.Status == 403 && strings.Contains(strings.ToLower(qe.Msg), "callback") {
+		return CodeCallbackUnauthorized
+	}
+	if qe.Status == 429 && strings.Contains(strings.ToLower(qe.Msg), "callback") {
+		return CodeCallbackRateLimited
+	}
 	if qe.Status == 409 {
 		lower := strings.ToLower(qe.Msg)
 		switch {
+		case strings.Contains(lower, "terminal state"):
+			return CodeCallbackConflict
 		case strings.Contains(lower, "old instance") || strings.Contains(lower, "still alive"):
 			return CodeOldInstanceAlive
 		case strings.Contains(lower, "active job"):
@@ -71,10 +79,15 @@ func newDispatchToken() string {
 }
 
 func validClientJobID(s string) bool {
-	if !strings.HasPrefix(s, "gpu_") {
+	var rest string
+	switch {
+	case strings.HasPrefix(s, "gpu_"):
+		rest = s[4:]
+	case strings.HasPrefix(s, "job_"):
+		rest = s[4:]
+	default:
 		return false
 	}
-	rest := s[4:]
 	if len(rest) < 8 || len(rest) > 64 {
 		return false
 	}
@@ -113,7 +126,7 @@ func parseSubmitIdempotencyFields(body *pyjson.Object) (idemKey, clientJobID str
 	}
 	if rawID := pytext.Strip(strField(body, "job_id")); rawID != "" {
 		if !validClientJobID(rawID) {
-			err = qerr("job_id must match ^gpu_[A-Za-z0-9_-]{8,64}$")
+			err = qerr("job_id must match ^(gpu|job)_[A-Za-z0-9_-]{8,64}$")
 			return
 		}
 		clientJobID = rawID
@@ -157,7 +170,7 @@ func canonicalValue(v any) any {
 }
 
 func canonicalSpecObject(spec *jobSpec, dependsOn []any) *pyjson.Object {
-	return pyjson.NewObject(
+	obj := pyjson.NewObject(
 		"command", spec.command,
 		"cpu_cores", spec.cpuCores,
 		"depend_policy", spec.dependPolicy,
@@ -175,6 +188,16 @@ func canonicalSpecObject(spec *jobSpec, dependsOn []any) *pyjson.Object {
 		"timeout_minutes", spec.timeout,
 		"work_dir", spec.workDir,
 	)
+	if spec.executionMode == ExecutionModeExternalWatch {
+		obj.Set("enable_callback", spec.enableCallback)
+		obj.Set("external_id", spec.externalID)
+		obj.Set("external_ref", canonicalValue(spec.externalRef))
+		obj.Set("initial_status", spec.initialStatus)
+		obj.Set("notify_on", canonicalValue(spec.notifyOn))
+		obj.Set("poll_interval_s", spec.pollIntervalS)
+		obj.Set("provider", spec.provider)
+	}
+	return obj
 }
 
 func jobPayloadHash(spec *jobSpec) string {
@@ -415,8 +438,9 @@ func enrichWorkflowJobs(q *Queue, wf *pyjson.Object) {
 }
 
 // cancelJob implements Queue.Cancel with atomic status guards, cancel-vs-launch
-// race protection, and pending cancel tracking when a host/worker is unreachable.
-func (q *Queue) cancelJob(id string) (*pyjson.Object, error) {
+// race protection, external_watch unwatch semantics, immediate cbsec_* revocation,
+// and pending cancel tracking when a host/worker is unreachable.
+func (q *Queue) cancelJob(id string, unwatchOnly bool) (*pyjson.Object, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		job, err := q.Get(id)
 		if err != nil {
@@ -427,11 +451,40 @@ func (q *Queue) cancelJob(id string) (*pyjson.Object, error) {
 		case "completed", "errored", "canceled":
 			return job, nil
 		}
+		now := clock.UTCNow()
+
+		// 0. external_watch job: revoke callback token immediately; only invoke
+		// external adapter cancel when a server is bound and unwatchOnly is false.
+		if pyjson.Str(orEmpty(job.Value("execution_mode"))) == ExecutionModeExternalWatch {
+			var cancelReq any
+			msg := "unwatched by user"
+			srvName := strings.TrimSpace(pyjson.Str(orEmpty(job.Value("server"))))
+			if !unwatchOnly && srvName != "" {
+				msg = "canceled by user"
+				if cfg, cerr := q.loadConfigOptional(); cerr == nil {
+					if server := findServer(cfg, srvName); server != nil {
+						if cancelErr := q.backendFor(server).Cancel(context.Background(), server, job, cfg); cancelErr != nil {
+							cancelReq = now
+						}
+					}
+				}
+			}
+			_, err = q.execAffected(
+				`UPDATE gpu_jobs SET status='canceled', updated_at=?, ended_at=?, error=?,
+				 cancel_requested_at=?, callback_token_hash=''
+				 WHERE id=? AND status IN ('queued','starting','running')`,
+				now, now, msg, cancelReq, id)
+			if err != nil {
+				return nil, err
+			}
+			q.NotifyFinished()
+			return q.Get(id)
+		}
+
 		cfg, err := q.loadConfig()
 		if err != nil {
 			return nil, err
 		}
-		now := clock.UTCNow()
 
 		// 1. Locally queued job (not yet submitted to any backend/external scheduler):
 		// CAS directly to canceled so Tick() cannot dispatch it.

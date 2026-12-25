@@ -46,6 +46,8 @@ function makeDom() {
     }
     get className() { return this._className; }
     set className(v) { this._className = String(v || ""); this.classList._syncFrom(this._className); }
+    get placeholder() { return this.attrs.placeholder || ""; }
+    set placeholder(v) { this.attrs.placeholder = String(v ?? ""); }
     get firstChild() { return this.children[0] || null; }
     appendChild(child) {
       if (child == null) return child;
@@ -511,4 +513,92 @@ test("keyboard shortcuts: Enter in title creates only; Ctrl/Cmd+Enter in title o
   parts.body.dispatchEvent({ type: "keydown", key: "Enter", ctrlKey: true, isComposing: true, keyCode: 229 });
   await flush();
   assert.equal(env.apiCalls.length, 0);
+});
+
+test("T-0961: quick-create dialog renders segmented idea/task/question switcher synced with heading, placeholder, typeSel, and submission", async () => {
+  env.reset();
+  const { ctx } = makeCtx();
+  openCreateUnit(ctx, { type: "idea" });
+  const { modal, title, typeSel, createBtn, startBtn } = getDialogParts();
+  const heading = modal.querySelector(".modal-head h3");
+  const nodeText = (el) => el.textContent || el.children.map((c) => c.textContent).join("");
+  const quickForm = modal.querySelector('[data-create-quick="1"]');
+  const typeBar = modal.querySelector('[data-quick-type-bar="1"]');
+
+  assert.ok(typeBar, "segmented quick-type bar is rendered in quick mode");
+  assert.equal(quickForm.children[0], typeBar, "quick-type bar sits directly above title field");
+  const ideaBtn = typeBar.querySelector('[data-quick-type="idea"]');
+  const taskBtn = typeBar.querySelector('[data-quick-type="task"]');
+  const questionBtn = typeBar.querySelector('[data-quick-type="question"]');
+  assert.ok(ideaBtn && taskBtn && questionBtn);
+  assert.ok(ideaBtn.querySelector('[data-icon="bulb"]'));
+  assert.ok(taskBtn.querySelector('[data-icon="tasks"]'));
+  assert.ok(questionBtn.querySelector('[data-icon="markerQuestion"]'));
+  assert.equal(ideaBtn.classList.contains("is-active"), true);
+  assert.equal(ideaBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(taskBtn.getAttribute("aria-pressed"), "false");
+  assert.equal(title.placeholder, "create.quick_placeholder");
+  assert.equal(nodeText(heading), 'create.new_type:{"type":"idea"}');
+
+  // Switch to task via segmented pill
+  taskBtn.click();
+  assert.equal(typeSel.value, "task");
+  assert.equal(heading.textContent, 'create.new_type:{"type":"task"}');
+  assert.equal(title.placeholder, "create.quick_placeholder_task");
+  assert.equal(ideaBtn.classList.contains("is-active"), false);
+  assert.equal(taskBtn.classList.contains("is-active"), true);
+  assert.equal(taskBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(startBtn.hidden, false);
+  assert.equal(startBtn.classList.contains("primary"), true);
+
+  // Switch to question via segmented pill
+  questionBtn.click();
+  assert.equal(typeSel.value, "question");
+  assert.equal(heading.textContent, 'create.new_type:{"type":"question"}');
+  assert.equal(title.placeholder, "create.quick_placeholder_question");
+  assert.equal(questionBtn.classList.contains("is-active"), true);
+  assert.equal(questionBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(taskBtn.classList.contains("is-active"), false);
+  assert.equal(startBtn.hidden, false);
+
+  // Expand "More fields" and pick claim -> clears all quick pills, hides start-session, falls back placeholder
+  modal.querySelector('[data-create-more="1"]').click();
+  typeSel.value = "claim";
+  typeSel.dispatchEvent({ type: "change" });
+  assert.equal(heading.textContent, 'create.new_type:{"type":"claim"}');
+  assert.equal(title.placeholder, "common.title");
+  for (const btn of [ideaBtn, taskBtn, questionBtn]) {
+    assert.equal(btn.classList.contains("is-active"), false);
+    assert.equal(btn.getAttribute("aria-pressed"), "false");
+  }
+  assert.equal(startBtn.hidden, true);
+  assert.equal(createBtn.classList.contains("primary"), true);
+
+  // Pick task in typeSel -> highlights task pill again and restores start-session
+  typeSel.value = "task";
+  typeSel.dispatchEvent({ type: "change" });
+  assert.equal(taskBtn.classList.contains("is-active"), true);
+  assert.equal(taskBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(title.placeholder, "create.quick_placeholder_task");
+  assert.equal(startBtn.hidden, false);
+
+  // Submitting sends selected type ("task")
+  title.value = "Ship quick-create task";
+  createBtn.click();
+  await flush();
+  assert.equal(env.apiCalls.length, 1);
+  assert.equal(env.apiCalls[0].type, "task");
+
+  // Simple Mode (default) opens task creation in compact quick-create mode (T-0978)
+  env.reset();
+  openCreateUnit(makeCtx().ctx, { type: "task" });
+  const simpleTask = getDialogParts();
+  assert.ok(simpleTask.modal.querySelector('[data-quick-type-bar="1"]'));
+
+  // Explicit non-quick dialog omits segmented quick-type bar and uses common.title placeholder
+  env.reset();
+  openCreateUnit(makeCtx().ctx, { type: "task", quick: false });
+  const nonQuick = getDialogParts();
+  assert.equal(nonQuick.modal.querySelector('[data-quick-type-bar="1"]'), null);
+  assert.equal(nonQuick.title.placeholder, "common.title");
 });

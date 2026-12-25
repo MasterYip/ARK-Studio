@@ -132,6 +132,9 @@ func (m *Manager) SendSteerNow(h *Hooks, id, steerID, actor string) (*pyjson.Obj
 	}
 	if item.Value("status") == "delivered" && (item.Value("confirm") == confirmNot || item.Value("confirm") == confirmUnknown) { // Resend (steer_confirm.go; unknown = legacy T-0800)
 		m.mu.Unlock()
+		if err := m.checkPreTurnBudget(s, actor, "send_now"); err != nil {
+			return nil, err
+		}
 		return m.resendSteer(s, item)
 	}
 	if st := item.Value("status"); st != "queued" && st != "failed" { // failed: a retry
@@ -143,6 +146,9 @@ func (m *Manager) SendSteerNow(h *Hooks, id, steerID, actor string) (*pyjson.Obj
 	media := steerContextLocked(item)
 	followup := pyjson.Truthy(s.Meta.Value("followup"))
 	m.mu.Unlock()
+	if err := m.checkPreTurnBudget(s, actor, "send_now"); err != nil {
+		return nil, err
+	}
 	entries := m.steerEntries(s, media) // the images pasted with it
 	text, _ = m.ConsumePendingNotes(s, text)
 	display := text + contextMarker(entries)

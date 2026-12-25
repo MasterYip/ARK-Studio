@@ -130,7 +130,7 @@ final class SimpleDetailCommentsSection {
         }
         long rootId = SimpleCommentModel.findRootThreadId(grouped, targetCommentId);
                 String author = target.authorName.isEmpty()
-                        ? host.getString(target.isAgent ? R.string.ni_comment_agent : R.string.oe_unassigned)
+                        ? host.getString(target.isAgent ? R.string.label_agent : R.string.oe_unassigned)
                         : target.authorName;
                 host.openCommentComposer(false, target.id, rootId, author, target.body);
                 return;
@@ -251,7 +251,7 @@ final class SimpleDetailCommentsSection {
         LinearLayout box = Ui.row(host);
         box.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(host), 0, host, 999));
         box.setPadding(Ui.dp(host, 2.5f), Ui.dp(host, 2.5f), Ui.dp(host, 2.5f), Ui.dp(host, 2.5f));
-        box.addView(sortOption(host, R.string.simple_comment_sort_default,
+        box.addView(sortOption(host, R.string.ui_mode_default,
                 host.commentSortMode == SimpleCommentModel.SortMode.DEFAULT,
                 () -> host.applyGlobalSortMode(SimpleCommentModel.SortMode.DEFAULT)));
         box.addView(sortOption(host, R.string.simple_comment_sort_latest,
@@ -330,7 +330,7 @@ final class SimpleDetailCommentsSection {
         if (node.id > 0) row.setTag(COMMENT_ROW_TAG_PREFIX + node.id);
 
         String author = node.authorName.isEmpty()
-                ? host.getString(node.isAgent ? R.string.ni_comment_agent : R.string.oe_unassigned)
+                ? host.getString(node.isAgent ? R.string.label_agent : R.string.oe_unassigned)
                 : node.authorName;
         boolean canMutateUnit = ((host.targetKind == SimpleFeedModel.TargetKind.UNIT && !host.unitUid.isEmpty())
                 || (host.targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !host.reviewGroupId.isEmpty()))
@@ -407,7 +407,7 @@ final class SimpleDetailCommentsSection {
                 prepareMarkdownInteractions(md, openReply, openActionSheet);
                 col.addView(md, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 4, 0, 2));
                 if (node.isLong) {
-                    TextView collapse = Ui.mediumLabel(host, host.getString(R.string.simple_comment_collapse_body),
+                    TextView collapse = Ui.mediumLabel(host, host.getString(R.string.review_collapse),
                             12.5f, ZhihuReviewCardView.zhihuBlue(host));
                     collapse.setPadding(0, Ui.dp(host, 2), Ui.dp(host, 10), Ui.dp(host, 2));
                     Ui.clickable(collapse, v -> {
@@ -432,7 +432,7 @@ final class SimpleDetailCommentsSection {
                     Ui.margins(host, Ui.WRAP, Ui.WRAP, 0, 0, 14, 0));
         }
         if (canMutateUnit) {
-            TextView replyBtn = Ui.mediumLabel(host, host.getString(R.string.simple_comment_reply),
+            TextView replyBtn = Ui.mediumLabel(host, host.getString(R.string.notify_tag_reply),
                     12f, ZhihuReviewCardView.zhihuMuted(host));
             replyBtn.setPadding(Ui.dp(host, 2), Ui.dp(host, 3), Ui.dp(host, 12), Ui.dp(host, 3));
             Ui.clickable(replyBtn, com.masteryip.arkstudio.ui.Async.click(openReply));

@@ -474,7 +474,7 @@ The project's turning points, shown by the **Roadmap** view of the Map page and 
 | --- | --- |
 | `GET /api/agent/v1/roadmap` | `{scope, revision, roadmap, limits, warnings, own, scoped}`; `roadmap` is null and `revision` 0 when there is none; `scoped` (project only) lists the topics and lines with their own |
 | `GET /api/agent/v1/roadmap?scope=line:<line>` | A line's (with the lines below it) or `scope=topic:<uid>` a topic's. Without its own (`own` false) it is the part of the project's that comes from its units, with `revision` 0 and `project_revision` |
-| `POST /api/agent/v1/roadmap` | `{base_revision, roadmap, scope}`: replace the roadmap of `scope` (empty: the project's; write scope); 409 `ROADMAP_CHANGED` when `base_revision` is not that scope's current one; `warnings` when it is larger than `limits` or, in a topic or line, names sources outside it |
+| `POST /api/agent/v1/roadmap` | `{base_revision, roadmap, scope}`: validate and stage a human-confirmed roadmap proposal acceptance card for `scope` (empty: the project's; write scope), answering `{proposed: true, run, review_unit, scope, base_revision, warnings?}`; it never changes the live roadmap. 409 `ROADMAP_CHANGED` when `base_revision` is not that scope's current one; `warnings` when it is larger than `limits` or, in a topic or line, names sources outside it |
 
 ```json
 {"base_revision": 0, "roadmap": {
@@ -496,12 +496,24 @@ The project's turning points, shown by the **Roadmap** view of the Map page and 
   branches) is refused. In a topic or line, `limits` counts its own units.
 - `kind`: `start`, `ok`, `fail` (failed or stopped) or `turn` (changed
   direction). `branch`: 0 is the lane's main line, 1 and up side branches.
+- Every roadmap change is a proposal awaiting a person's confirmation:
+  scheduled tasks (including `mode: "apply"`), the interactive Assistant's
+  `propose_roadmap` tool and `POST /api/agent/v1/roadmap` all stage a review
+  card with `meta.roadmap_proposal` whose `run` is an `sr_...` id. The live
+  roadmap and its `revision` stay unchanged until a person previews the card
+  on **Map › Roadmap** and clicks accept (`POST /api/project/schedules`
+  `{"action": "accept_roadmap", "run": ..., "unit": ...}`). Agents and
+  Assistant API calls cannot accept roadmap proposals; a new proposal from
+  the same session and scope updates the pending card in place.
 - Scheduled tasks: the built-in **Maintain the roadmap** task (Project
   settings, Scheduled tasks; off until an admin switches it on) has the
   project Assistant read it with `get_roadmap` and propose a new one with
   `save_roadmap`; **Maintain line roadmaps** (also off) does the same for
   up to three active lines (`scope`), only where a line has turning points
-  the project's roadmap leaves out.
+  the project's roadmap leaves out. Both stage the acceptance card even if
+  saved in apply mode; pending proposals also appear as synthetic `runs[]`
+  entries in `GET /api/project/schedules` so Web and Android clients list
+  them without truncation.
 - `label`: at most 30 Chinese characters or about 53 letters, in plain words,
   without project-internal abbreviations. `owner`: the person decided or
   asked for it.

@@ -6,7 +6,6 @@
     <string name="assistant_unified_scope">Unified session</string>
     <string name="assistant_unified_scope_note">This conversation follows your account across projects; the current project is used as default tool context.</string>
     <string name="assistant_stop">Stop output</string>
-    <string name="assistant_stopping">Stopping…</string>
     <string name="assistant_stopped_badge">■ Output stopped</string>
     <string name="assistant_steer_badge">Steer</string>
     <string name="assistant_steer_send">Send steer</string>
@@ -22,7 +21,6 @@
     <string name="assistant_context_prefix">Context · #%1$s</string>
     <string name="assistant_error_title">Assistant API error</string>
     <string name="assistant_error_title_code">API error · %1$s</string>
-    <string name="assistant_error_retry">Retry</string>
     <string name="assistant_error_copy">Copy error</string>
     <string name="assistant_error_dismiss">Dismiss</string>
     <string name="assistant_error_copied">Error details copied</string>

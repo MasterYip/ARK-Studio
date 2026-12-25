@@ -357,6 +357,7 @@ func (m *Manager) handleLine(s *Session, name string, raw []byte) {
 			m.observeOutputLine(s, text)
 			m.observeCodexExecStall(s, text) // codex_stall.go
 			m.observeStreamRateLimits(s, text)
+			m.observeStreamUsage(s, text)
 		}()
 		func() {
 			defer func() { _ = recover() }()
@@ -444,6 +445,9 @@ func (m *Manager) appendEvent(s *Session, stream, line, kind string) {
 	counts := m.countsLocked(s)
 	counts.Set(stream, intOr(counts.Value(stream), 0)+1)
 	m.mu.Unlock()
+	if stream == "stdout" && kind == "" {
+		m.observeContextStreamLine(s, line)
+	}
 }
 
 func (m *Manager) countsLocked(s *Session) *pyjson.Object {

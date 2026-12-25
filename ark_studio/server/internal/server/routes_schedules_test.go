@@ -238,6 +238,7 @@ func TestScheduleRoadmapSuggestAndApplyProposal(t *testing.T) {
 	runs := gpuCall(t, app, "GET", schedulesPath, nil, owner).body["runs"].([]any)
 	run := runs[0].(map[string]any)
 	runID := run["id"].(string)
+	reviewUID, _ := run["review"].(string)
 	if run["can_apply_roadmap"] != true || !strings.Contains(run["proposal_summary"].(string), "核心能力") {
 		t.Fatalf("expected can_apply_roadmap + summary on run, got %v", run)
 	}
@@ -257,6 +258,11 @@ func TestScheduleRoadmapSuggestAndApplyProposal(t *testing.T) {
 	updatedRun := ap.body["runs"].([]any)[0].(map[string]any)
 	if updatedRun["applied_at"] == nil || updatedRun["applied_revision"] != float64(1) {
 		t.Fatalf("run not marked applied: %v", updatedRun)
+	}
+	if reviewUID != "" {
+		if u := gpuCall(t, app, "GET", "/api/units/"+reviewUID, nil, owner); u.code != 200 || u.body["unit"].(map[string]any)["status"] != "done" {
+			t.Fatalf("legacy apply_roadmap did not close review unit: %s", u.raw)
+		}
 	}
 	// Verify roadmap is now live in the project.
 	rm := gpuCall(t, app, "GET", "/api/project/roadmap", nil, owner)

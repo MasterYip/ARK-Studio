@@ -56,6 +56,11 @@ var graphDisplaySchema = []gdTab{
 		{key: "marker_scale", kind: gdNumber, min: 0.5, max: 2.5},
 		{key: "marker_gap", kind: gdNumber, min: 0, max: 2},
 		{key: "marker_arc", kind: gdNumber, min: 0.1, max: 1},
+		{key: "node_size_metric", kind: gdChoice, choices: []string{"degree", "in_degree", "out_degree", "importance", "uniform"}},
+		{key: "node_size_scale", kind: gdChoice, choices: []string{"sqrt", "linear", "log", "power"}},
+		{key: "node_size_min", kind: gdNumber, min: 3, max: 16},
+		{key: "node_size_max", kind: gdNumber, min: 14, max: 64},
+		{key: "node_size_contrast", kind: gdNumber, min: 0.5, max: 2.5},
 	}},
 	{"mind", []gdField{
 		{key: "align", kind: gdChoice, choices: []string{"left", "center"}},

@@ -25,11 +25,35 @@
 .roadmap-proposal-warning.is-applied,
 .roadmap-proposal-warning.is-retired { border-color: var(--line); background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .roadmap-proposal-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: var(--fs-sm); }
+.roadmap-proposal-highlight-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 1px 8px; border-radius: 99px; font-size: var(--fs-xs); font-weight: 600;
+  border: 1px solid transparent;
+}
+.roadmap-proposal-highlight-chip .rm-diff-dot {
+  width: 8px; height: 8px; border-radius: 2px; border: 1px solid currentColor; display: inline-block; flex: none;
+}
+.roadmap-proposal-highlight-chip.is-diff-added {
+  background: color-mix(in srgb, var(--sem-ok) 14%, transparent);
+  border-color: color-mix(in srgb, var(--sem-ok) 48%, transparent);
+  color: var(--sem-ok);
+}
+.roadmap-proposal-highlight-chip.is-diff-removed {
+  background: color-mix(in srgb, var(--sem-error) 14%, transparent);
+  border-color: color-mix(in srgb, var(--sem-error) 48%, transparent);
+  color: var(--sem-error);
+}
 .roadmap-proposal-error { color: var(--sem-error); font-size: var(--fs-sm); }
 .roadmap-proposal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .roadmap-proposal-actions .spacer { flex: 1; }
 .roadmap-proposal-others { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--fs-xs); }
 .needs-row.roadmap-proposal-card .needs-foot { margin-top: 6px; }
+.roadmap-run-btn { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.roadmap-run-btn[hidden] { display: none; }
+.roadmap-run-btn.is-running .icon { animation: spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .roadmap-run-btn.is-running .icon { animation: none; opacity: 0.72; }
+}
 @media (max-width: 640px) {
   .roadmap-proposal { padding: 10px; }
   .roadmap-proposal-head { flex-direction: column; }

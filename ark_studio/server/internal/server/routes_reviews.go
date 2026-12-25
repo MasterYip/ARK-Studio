@@ -19,6 +19,7 @@ package server
 
 import (
 	"strconv"
+	"strings"
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/org"
@@ -90,15 +91,72 @@ func (c *reqCtx) reviewsRead(p *project.Project, path string, unitRe, claimsRe, 
 			out = pyjson.NewObject("uid", m[1], "claim_checks", rep)
 		}
 	} else if m := listRe.FindStringSubmatch(path); m != nil {
-		status := firstOrEmpty(c.query["status"])
-		var groups []any
-		if groups, err = s.ReviewGroups(c.ctx, status); err == nil {
-			for _, raw := range groups {
-				if g, ok := raw.(*pyjson.Object); ok {
-					c.attachGroupClaimChecks(p, g)
+		status := strings.TrimSpace(firstOrEmpty(c.query["status"]))
+		unit := strings.TrimSpace(firstOrEmpty(c.query["unit"]))
+		q := strings.TrimSpace(firstOrEmpty(c.query["q"]))
+		slimRaw := strings.TrimSpace(firstOrEmpty(c.query["slim"]))
+		compactRaw := strings.TrimSpace(firstOrEmpty(c.query["compact"]))
+		limitRaw := strings.TrimSpace(firstOrEmpty(c.query["limit"]))
+		offsetRaw := strings.TrimSpace(firstOrEmpty(c.query["offset"]))
+
+		hasNewParams := unit != "" || q != "" || slimRaw != "" || compactRaw != "" || limitRaw != "" || offsetRaw != ""
+		if !hasNewParams {
+			var groups []any
+			if groups, err = s.ReviewGroups(c.ctx, status); err == nil {
+				for _, raw := range groups {
+					if g, ok := raw.(*pyjson.Object); ok {
+						c.attachGroupClaimChecks(p, g)
+					}
+				}
+				out = pyjson.NewObject("reviews", groups)
+			}
+		} else {
+			slim := false
+			if slimRaw != "" {
+				slim = parseReviewQueryBool(slimRaw)
+			} else if compactRaw != "" {
+				slim = parseReviewQueryBool(compactRaw)
+			}
+			limit := 0
+			if limitRaw != "" {
+				n, perr := strconv.Atoi(limitRaw)
+				if perr != nil || n < 0 {
+					return apiErr(400, "limit must be a non-negative integer", "")
+				}
+				limit = n
+			}
+			offset := 0
+			if offsetRaw != "" {
+				n, perr := strconv.Atoi(offsetRaw)
+				if perr != nil || n < 0 {
+					return apiErr(400, "offset must be a non-negative integer", "")
+				}
+				offset = n
+			}
+			var page store.ReviewGroupsPage
+			if page, err = s.ReviewGroupsQuery(c.ctx, store.ReviewGroupsOptions{
+				Status: status,
+				Unit:   unit,
+				Query:  q,
+				Slim:   slim,
+				Limit:  limit,
+				Offset: offset,
+			}); err == nil {
+				if !slim {
+					for _, raw := range page.Groups {
+						if g, ok := raw.(*pyjson.Object); ok {
+							c.attachGroupClaimChecks(p, g)
+						}
+					}
+				}
+				out = pyjson.NewObject("reviews", page.Groups)
+				if slim {
+					out.Set("slim", true)
+				}
+				if limitRaw != "" || offsetRaw != "" {
+					out.Set("total", int64(page.Total)).Set("offset", int64(page.Offset)).Set("has_more", page.HasMore)
 				}
 			}
-			out = pyjson.NewObject("reviews", groups)
 		}
 	} else if m := oneRe.FindStringSubmatch(path); m != nil {
 		var g *pyjson.Object
@@ -121,6 +179,15 @@ func firstOrEmpty(v []string) string {
 		return ""
 	}
 	return v[0]
+}
+
+func parseReviewQueryBool(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 func isReviewsPostPath(path string) bool {
@@ -151,8 +218,11 @@ func (c *reqCtx) reviewsPost(path string) error {
 		return c.reviewReply(g, err)
 	case reReviewDecide.MatchString(path):
 		g, err := s.DecideReviewGroup(c.ctx, reReviewDecide.FindStringSubmatch(path)[1], body, c.actor(), c.writer, c.who(p))
-		if err == nil && c.app.AutoApprove != nil {
-			c.app.resetUserConsecutiveAuto(c.ctx, c.actor())
+		if err == nil {
+			c.autoReleaseReviewGroup(p, g, c.actor(), false)
+			if c.app.AutoApprove != nil {
+				c.app.resetUserConsecutiveAuto(c.ctx, c.actor())
+			}
 		}
 		return c.reviewReply(g, err)
 	case reReviewComments.MatchString(path):
@@ -218,6 +288,7 @@ func (c *reqCtx) agentReviewsPost(p *project.Project, path string, body *pyjson.
 	case reAgentReviews.MatchString(path):
 		g, err := s.CreateReviewGroup(c.ctx, body, actor)
 		if err == nil {
+			c.autoReleaseReviewGroup(p, g, actor, true)
 			c.app.onReviewGroupSubmitted(p, g, c.actor())
 		}
 		return true, c.reviewReply(g, err)
@@ -232,6 +303,7 @@ func (c *reqCtx) agentReviewsPost(p *project.Project, path string, body *pyjson.
 		}
 		g, err := s.UpdateReviewGroup(c.ctx, reAgentReview.FindStringSubmatch(path)[1], body, actor)
 		if err == nil {
+			c.autoReleaseReviewGroup(p, g, actor, true)
 			c.app.onReviewGroupSubmitted(p, g, c.actor())
 		}
 		return true, c.reviewReply(g, err)

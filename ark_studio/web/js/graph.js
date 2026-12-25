@@ -20,8 +20,8 @@ import { applyRepulsion } from "./graph-force.js";
 import { loadForcePositions, saveForcePositions, clearForcePositions, nodePositionKey } from "./graph-layout-cache.js";
 import {
   displayColor, darkSoftActive,
-  stepForce, forceSettleStep, forceTicksForFrame, slowCanvas, thinLink, FORCE_SETTLE, forceNodeRadius, drawForceNode, focusNeighborhood, arrowSize, addArrowhead, arrowInset,
-  paintArrowheads, arrowResolver, normalizeArrowSettings, ARROW_HEADS, graphDeleteTarget, circlePositions,
+  stepForce, forceSettleStep, forceTicksForFrame, slowCanvas, thinLink, FORCE_SETTLE, forceNodeRadius, syncGraphDegrees, drawForceNode, focusNeighborhood, arrowSize, addArrowhead, arrowInset,
+  paintArrowheads, arrowResolver, normalizeArrowSettings, ARROW_HEADS, graphDeleteTarget, circlePositions, nodeSizeSignature, orderForceNodesForDraw, hitTestForceNodes,
 } from "./graph-core.js";
 import {
   layeredLayout, placeNewNodes, routeNodeEdges, cubicAt, timelineLayout, NODE_W, NODE_H,
@@ -2250,6 +2250,8 @@ export class GraphView {
       }
       const exportItem = exportBundleMenuItem(nodes, this.opts.onExportBundle);
       if (exportItem) items.push(exportItem);
+      const shareItem = nodes.length === 1 ? this.opts.shareMenuItem?.(node) : null;
+      if (shareItem) items.push(shareItem);
       items.push({
         label: t("unit_menu.copy_uid"), icon: "copy", onClick: () => copyText(nodes.map((item) => item.uid || item.id).join("\n")),
       });
@@ -2510,7 +2512,7 @@ export class GraphView {
       const fitted = { zoom: this.zoom, pan: { ...this.pan } };
       this.zoom = camera.zoom;
       this.pan = { ...camera.pan };
-      if (this._viewportAction() === "fit") {
+      if (this.host?.isConnected && this.width > 120 && this.height > 120 && this._viewportAction() === "fit") {
         this.zoom = fitted.zoom;
         this.pan = fitted.pan;
       } else {
@@ -3082,33 +3084,19 @@ export class GraphView {
   _physics() {
     const nodes = this.nodes;
     if (!nodes.length) return { mean: 0, max: 0 };
-    // Held nodes (a remote update settling only its new nodes) keep their place.
-    const held = this._held ? nodes.filter((node) => this._held.has(node.id)).map((node) => [node, node.x, node.y]) : null;
-    // Clustering by type fades in over ~40 ticks when turned on, so the
-    // groups drift together instead of jumping.
+    this._syncDegrees();
+    // Clustering by type fades in over ~40 ticks when turned on.
     this._clusterRamp = this.physics.cluster ? Math.min(1, (this._clusterRamp || 0) + 1 / 40) : 0;
-    stepForce(nodes, this.edges, this.byId, this.physics, this.visibleRelations, this.drag?.node, applyRepulsion, this._clusterRamp);
-    if (held) for (const [node, x, y] of held) { node.x = x; node.y = y; node.vx = 0; node.vy = 0; }
-    // Past the classic stopping point, cool the motion with alpha so the
-    // graph settles instead of drifting on.
     const cool = this.alpha < FORCE_SETTLE.coolFrom ? this.alpha / FORCE_SETTLE.coolFrom : 1;
-    let sum = 0, max = 0;
-    for (const node of nodes) {
-      if (cool < 1) {
-        node.x -= node.vx * (1 - cool); node.y -= node.vy * (1 - cool);
-        node.vx *= cool; node.vy *= cool;
-      }
-      const moved = Math.hypot(node.vx, node.vy);
-      sum += moved;
-      if (moved > max) max = moved;
-    }
+    const motion = stepForce(nodes, this.edges, this.byId, this.physics, this.visibleRelations,
+      this.drag?.node, applyRepulsion, this._clusterRamp, { held: this._held, cool, sizeOpts: this._sizeOpts() });
     if (rememberGraphPositionsEnabled()) {
       const cache = POS_CACHE.get(this.id);
       if (cache) for (const node of nodes) {
         if (isValidGraphCoord(node.x, node.y)) cache.set(node.id, { x: node.x, y: node.y });
       }
     }
-    return { mean: sum / nodes.length, max };
+    return motion;
   }
 
   _transform() {
@@ -3133,21 +3121,12 @@ export class GraphView {
     return { x: (px - tr.x) / tr.z, y: (py - tr.y) / tr.z };
   }
 
-  // Node size follows the number of links.  The server sends `degree` on
-  // load, but nodes and links created in the graph (new node, child, link
-  // drag, paste) only patched their own count, so a parent with many new
-  // children stayed the smallest.  Recount whenever the link list changes.
   _syncDegrees() {
     const edges = this.edges || [];
     const sig = `${edges.length}:${(this.nodes || []).length}:${edges.length ? edges[edges.length - 1].id : ""}:${edges.length ? edges[0].id : ""}`;
     if (sig === this._degreeSig) return;
     this._degreeSig = sig;
-    const count = new Map();
-    for (const edge of edges) {
-      count.set(edge.source, (count.get(edge.source) || 0) + 1);
-      count.set(edge.target, (count.get(edge.target) || 0) + 1);
-    }
-    for (const node of this.nodes || []) node.degree = count.get(node.id) || 0;
+    this._sizeStats = syncGraphDegrees(this.nodes, edges);
   }
 
   _draw() {
@@ -3155,6 +3134,11 @@ export class GraphView {
     this._syncDegrees();
     // The 3D view draws instead (the 2D canvas is hidden under it).
     if (this._view3d) { this._view3d.sync(); return; }
+    const sizeSig = nodeSizeSignature(getMindSettings());
+    if (this._lastSizeSig && this._lastSizeSig !== sizeSig && this.layout === "force" && !this.opts.backdrop) {
+      this.alpha = Math.max(this.alpha || 0, 0.45); this._start();
+    }
+    this._lastSizeSig = sizeSig;
     const ctx = this.ctx;
     if (!ctx || this.layout === "roadmap") return;
     if (this.layout === "mind") { this._drawMind(); return; }
@@ -3306,13 +3290,19 @@ export class GraphView {
     }
     ctx.globalAlpha = 1;
 
-    // Nodes.
+    // Nodes: largest first, smallest on top, selected & hovered drawn last.
     const spriteDpr = this._dpr();
     const snap = !this.opts.backdrop;
-    for (const node of this.nodes) {
+    const sizeOpts = this._sizeOpts();
+    const nodeZoom = this.opts.backdrop ? 1 : tr.z;
+    const drawNodes = orderForceNodesForDraw(this.nodes, {
+      radiusOf: (n) => forceNodeRadius(n, nodeZoom, sizeOpts.compact, sizeOpts),
+      selectedIds: this.selectedNodes, selectedId: this.selected, hoverId: this.hover?.id,
+    });
+    for (const node of drawNodes) {
       const sx = node.x * tr.z + tr.x, sy = node.y * tr.z + tr.y;
-      if (!this.opts.backdrop && (sx < -60 || sy < -60 || sx > this.width + 60 || sy > this.height + 60)) continue;
-      const r = this._nodeRadius(node, tr.z);
+      const r = forceNodeRadius(node, nodeZoom, sizeOpts.compact, sizeOpts);
+      if (!this.opts.backdrop && (sx < -r - 20 || sy < -r - 20 || sx > this.width + r + 20 || sy > this.height + r + 20)) continue;
       const dim = focused && !focused.has(node.id);
       const color = nodeColor(node);
       const appear = Number.isFinite(node._appear) ? node._appear : 1;
@@ -3423,7 +3413,7 @@ export class GraphView {
       // then the rest; within each, larger nodes (radius, then degree)
       // first.  A label that would overlap a higher-priority one is hidden.
       const rank = (item) => (item.hovered ? 0 : item.selected ? 1 : item.must ? 2 : 3);
-      const size = (node) => node.radius || 7 + Math.sqrt(node.degree || 0) * 2.1;
+      const size = (node) => this._nodeRadius(node, tr.z);
       labels.sort((a, b) => rank(a) - rank(b) || size(b.node) - size(a.node) || (b.node.degree || 0) - (a.node.degree || 0));
       const boxes = [];
       const budget = this.opts.labelBudget || this.nodes.length > 400 ? Math.max(4, Math.ceil(16 * tr.z ** 2)) : Infinity;
@@ -3438,7 +3428,7 @@ export class GraphView {
       for (const item of labels) {
         if (!item.must && (normalLabels >= budget || candidates++ >= candidateBudget)) continue;
         const { node, x, y } = item;
-        const r = clamp((node.radius || 7 + Math.sqrt(node.degree || 0) * 2.1) * Math.min(tr.z, 1.4), 3.5, 28);
+        const r = this._nodeRadius(node, tr.z);
         const font = "11px system-ui, 'Segoe UI', 'Microsoft YaHei'";
         ctx.font = font;
         // One wrap width in every state: hovering or selecting a node never
@@ -4854,25 +4844,21 @@ export class GraphView {
     const rect = this.canvas.getBoundingClientRect();
     const px = event.clientX - rect.left, py = event.clientY - rect.top;
     const tr = this._transform();
+    if (this.layout !== "mind" && !this._isNode()) {
+      const sizeOpts = this._sizeOpts();
+      const z = this.opts.backdrop ? 1 : tr.z;
+      return hitTestForceNodes(this.nodes, px, py, tr, {
+        radiusOf: (n) => forceNodeRadius(n, z, sizeOpts.compact, sizeOpts),
+        selectedIds: this.selectedNodes, selectedId: this.selected, hoverId: this.hover?.id,
+      });
+    }
     for (let i = this.nodes.length - 1; i >= 0; i--) {
       const node = this.nodes[i];
       if (this.layout === "mind" && this.hiddenIds?.has(node.id)) continue;
       const sx = node.x * tr.z + tr.x, sy = node.y * tr.z + tr.y;
-      if (this.layout === "mind") {
-        const nw = (node.w || 160) * tr.z / 2 + 4;
-        const nh = (node.h || 46) * tr.z / 2 + 4;
-        if (Math.abs(px - sx) <= nw && Math.abs(py - sy) <= nh) return node;
-        continue;
-      }
-      if (this._isNode()) {
-        const nw = (node.w || 200) * tr.z / 2 + 4;
-        const nh = (node.h || 64) * tr.z / 2 + 4;
-        if (Math.abs(px - sx) <= nw && Math.abs(py - sy) <= nh) return node;
-        continue;
-      }
-      const r = clamp((node.radius || 7 + Math.sqrt(node.degree || 0) * 2.1) * Math.min(tr.z, 1.4), 4, 28);
-      const d = Math.hypot(px - sx, py - sy);
-      if (d <= r + 8) return node;
+      const nw = (node.w || (this.layout === "mind" ? 160 : 200)) * tr.z / 2 + 4;
+      const nh = (node.h || (this.layout === "mind" ? 46 : 64)) * tr.z / 2 + 4;
+      if (Math.abs(px - sx) <= nw && Math.abs(py - sy) <= nh) return node;
     }
     return null;
   }
@@ -5914,10 +5900,13 @@ export class GraphView {
     this._cameraFrame = requestAnimationFrame(tick);
   }
 
+  _sizeOpts() {
+    return { ...getMindSettings(), compact: Boolean(this.opts.compact && !this.opts.backdrop), sizeStats: this._sizeStats };
+  }
+
   _nodeRadius(node, zoom = this.zoom) {
-    const compact = this.opts.compact && !this.opts.backdrop;
-    // The backdrop uses Map world sizes; its canvas transform applies zoom.
-    return forceNodeRadius(node, this.opts.backdrop ? 1 : zoom, compact);
+    const opts = this._sizeOpts();
+    return forceNodeRadius(node, this.opts.backdrop ? 1 : zoom, opts.compact, opts);
   }
 
   _fitBackdrop() {

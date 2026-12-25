@@ -31,6 +31,12 @@ public class RoadmapProposalTest {
         assertEquals("sr_4", RoadmapProposal.runOf(raw));
         assertEquals("", RoadmapProposal.runOf(new JSONObject().put("title", "normal")));
         assertEquals("", RoadmapProposal.runOf(null));
+        assertTrue(RoadmapProposal.isCard(direct));
+        assertTrue(RoadmapProposal.isCard(meta));
+        assertTrue(RoadmapProposal.isCard(unit));
+        assertTrue(RoadmapProposal.isCard(raw));
+        assertFalse(RoadmapProposal.isCard(new JSONObject().put("title", "normal")));
+        assertFalse(RoadmapProposal.isCard(null));
     }
 
     @Test
@@ -105,6 +111,70 @@ public class RoadmapProposalTest {
         JSONObject reply = RoadmapProposal.documentReply(new JSONObject().put("goal", "g"));
         assertTrue(reply.getBoolean("own"));
         assertEquals("g", reply.getJSONObject("roadmap").getString("goal"));
+    }
+
+    @Test
+    public void computesDiffAndViewHighlightsWithFallbackKeys() throws Exception {
+        JSONObject cur = new JSONObject()
+                .put("goal", "old")
+                .put("lanes", new JSONArray()
+                        .put(new JSONObject().put("id", "core"))
+                        .put(new JSONObject().put("id", "legacy")))
+                .put("points", new JSONArray()
+                        .put(new JSONObject().put("id", "P1").put("lane", "core").put("date", "2026-12-01").put("label", "Keep"))
+                        .put(new JSONObject().put("id", "P2").put("lane", "legacy").put("date", "2026-12-05").put("label", "Drop"))
+                        .put(new JSONObject().put("lane", "core").put("date", "2026-12-07").put("label", "NoIdRemoved")));
+        JSONObject prop = new JSONObject()
+                .put("goal", "new")
+                .put("lanes", new JSONArray()
+                        .put(new JSONObject().put("id", "core"))
+                        .put(new JSONObject().put("id", "next")))
+                .put("points", new JSONArray()
+                        .put(new JSONObject().put("id", "P1").put("lane", "core").put("date", "2026-12-01").put("label", "Keep"))
+                        .put(new JSONObject().put("id", "P3").put("lane", "next").put("date", "2026-12-10").put("label", "Add"))
+                        .put(new JSONObject().put("lane", "next").put("date", "2026-12-12").put("label", "NoIdAdded")));
+        JSONObject pv = new JSONObject()
+                .put("run", "sr_diff")
+                .put("review_status", "review")
+                .put("applied_at", JSONObject.NULL)
+                .put("current", new JSONObject().put("roadmap", cur))
+                .put("proposed", new JSONObject().put("roadmap", prop));
+
+        RoadmapProposal.Diff d = RoadmapProposal.diff(pv);
+        assertTrue(d.hasChanges);
+        assertTrue(d.addedLaneIds.contains("next"));
+        assertTrue(d.removedLaneIds.contains("legacy"));
+        assertTrue(d.addedPointIds.contains("P3"));
+        assertTrue(d.addedPointIds.contains("next|2026-12-12|NoIdAdded"));
+        assertTrue(d.removedPointIds.contains("P2"));
+        assertTrue(d.removedPointIds.contains("core|2026-12-07|NoIdRemoved"));
+
+        RoadmapModel.RoadmapDocument propDoc = RoadmapModel.parseReply(RoadmapProposal.documentReply(prop)).document;
+        RoadmapModel.RoadmapDocument curDoc = RoadmapModel.parseReply(RoadmapProposal.documentReply(cur)).document;
+
+        RoadmapProposal.Highlight propHl = RoadmapProposal.highlightForView(pv, true);
+        assertNotNull(propHl);
+        assertTrue(propHl.hasAdded());
+        assertFalse(propHl.hasRemoved());
+        assertEquals(RoadmapProposal.Highlight.ADDED, propHl.laneDiff("next"));
+        assertEquals(RoadmapProposal.Highlight.NONE, propHl.laneDiff("core"));
+        assertEquals(RoadmapProposal.Highlight.ADDED, propHl.pointDiff(propDoc.pointById.get("P3")));
+        assertEquals(RoadmapProposal.Highlight.NONE, propHl.pointDiff(propDoc.pointById.get("P1")));
+
+        RoadmapProposal.Highlight curHl = RoadmapProposal.highlightForView(pv, false);
+        assertNotNull(curHl);
+        assertFalse(curHl.hasAdded());
+        assertTrue(curHl.hasRemoved());
+        assertEquals(RoadmapProposal.Highlight.REMOVED, curHl.laneDiff("legacy"));
+        assertEquals(RoadmapProposal.Highlight.REMOVED, curHl.pointDiff(curDoc.pointById.get("P2")));
+        assertEquals(RoadmapProposal.Highlight.NONE, curHl.pointDiff(curDoc.pointById.get("P1")));
+
+        // Applied or retired proposals must not display or highlight
+        assertTrue(RoadmapProposal.shouldDisplay(pv));
+        pv.put("applied_at", "2026-12-24T04:00:00Z");
+        assertFalse(RoadmapProposal.shouldDisplay(pv));
+        assertNull(RoadmapProposal.highlightForView(pv, true));
+        assertNull(RoadmapProposal.highlightForView(pv, false));
     }
 
     private static JSONObject preview(String run, String appliedAt, boolean stale, String reviewStatus,

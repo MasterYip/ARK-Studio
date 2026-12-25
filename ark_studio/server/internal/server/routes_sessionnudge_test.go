@@ -500,3 +500,156 @@ func TestNudgeT0366CrossUserReviewGroupAndMentions(t *testing.T) {
 		t.Fatalf("shared owner session should be woken by ana's @s_: err=%v items=%d", err, len(bShared.Items))
 	}
 }
+
+// T-0894 / D-0759: no 24h auto-resume cap for stopped or errored resumable
+// sessions; legacy uncursored home sessions receive send-backs in multi-session
+// projects without being dropped as dead owners, while manually closed sessions
+// remain excluded.
+func TestNudgeWakesOldStoppedAndErroredSessionsWithoutWindowCap(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell mock script test runs on POSIX")
+	}
+	app, projID := authDesktopApp(t)
+	ctx := context.Background()
+	ownerWeb := asIn(app, "owner", projID)
+
+	// 1. Start a live sibling session so the project is MultiSession=true.
+	sSibling := startAuthFakeSession(t, app, projID, "owner", "Live sibling", false)
+
+	// Add a resumable opencode preset alongside claude that records resumed args.
+	recordDir := t.TempDir()
+	script := filepath.Join(t.TempDir(), "fake-opencode-old.sh")
+	scriptBody := `#!/bin/sh
+set -eu
+for a in "$@"; do
+  if [ "$a" = "--session" ]; then
+    printf '%s\n' "$@" > "` + recordDir + `/resumed.args"
+  fi
+done
+printf '{"type":"step_start","timestamp":1765620000100,"sessionID":"ses_old_45d","part":{"id":"p1","type":"step-start"}}\n'
+printf '{"type":"text","timestamp":1765620000200,"sessionID":"ses_old_45d","part":{"id":"p2","type":"text","text":"ok"}}\n'
+printf '{"type":"step_finish","timestamp":1765620000300,"sessionID":"ses_old_45d","part":{"id":"p3","type":"step-finish","reason":"stop"}}\n'
+`
+	if err := os.WriteFile(script, []byte(scriptBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	app.Sessions.Presets = append(app.Sessions.Presets, pyjson.NewObject(
+		"id", "opencode", "label", "OpenCode", "available", true,
+		"command", []any{script, "run", "--format", "json", "{prompt}"}, "prompt_mode", "arg", "followup", false,
+	))
+
+	// 2. Start the old session, let it finish cleanly, then backdate last_activity_at 45 days.
+	sOld, err := app.Sessions.Start(nil, pyjson.NewObject(
+		"platform", "opencode", "prompt", "initial work",
+		"project", pyjson.NewObject("id", projID, "name", "Main"),
+	), "http://127.0.0.1:1", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "sOld stopped", func() bool { return !app.Sessions.IsActive(sOld) })
+	app.Sessions.SetMeta(sOld, "project", pyjson.NewObject("id", projID, "name", "Main"))
+	app.Sessions.SetMeta(sOld, "native_session_id", "ses_old_45d")
+	app.Sessions.SetMeta(sOld, "last_activity_at", time.Now().UTC().Add(-45*24*time.Hour).Format(time.RFC3339))
+
+	// 3. Start an errored resumable session backdated 60 days.
+	sErr, err := app.Sessions.Start(nil, pyjson.NewObject(
+		"platform", "opencode", "prompt", "errored work",
+		"project", pyjson.NewObject("id", projID, "name", "Main"),
+	), "http://127.0.0.1:1", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "sErr stopped", func() bool { return !app.Sessions.IsActive(sErr) })
+	app.Sessions.SetMeta(sErr, "project", pyjson.NewObject("id", projID, "name", "Main"))
+	app.Sessions.SetMeta(sErr, "status", "errored")
+	app.Sessions.SetMeta(sErr, "native_session_id", "ses_err_60d")
+	app.Sessions.SetMeta(sErr, "last_activity_at", time.Now().UTC().Add(-60*24*time.Hour).Format(time.RFC3339))
+
+	// 4. Start a manually closed session — must stay excluded from wake-ups.
+	sClosed, err := app.Sessions.Start(nil, pyjson.NewObject(
+		"platform", "opencode", "prompt", "closed work",
+		"project", pyjson.NewObject("id", projID, "name", "Main"),
+	), "http://127.0.0.1:1", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "sClosed stopped", func() bool { return !app.Sessions.IsActive(sClosed) })
+	app.Sessions.SetMeta(sClosed, "project", pyjson.NewObject("id", projID, "name", "Main"))
+	app.Sessions.SetMeta(sClosed, "native_session_id", "ses_closed")
+	mustOK(t, gpuCall(t, app, "PATCH", "/api/agent-sessions/"+sClosed.ID, map[string]any{"closed": true}, ownerWeb), "close sClosed")
+
+	// Verify sessionWakeable and NudgeDeps().Sessions() agree with no 24h cap.
+	if !app.sessionWakeable(sOld.ID) {
+		t.Fatalf("45-day-old stopped resumable session %s should be wakeable", sOld.ID)
+	}
+	if !app.sessionWakeable(sErr.ID) {
+		t.Fatalf("60-day-old errored resumable session %s should be wakeable", sErr.ID)
+	}
+	if app.sessionWakeable(sClosed.ID) {
+		t.Fatalf("manually closed session %s must NOT be wakeable", sClosed.ID)
+	}
+	seen := map[string]bool{}
+	for _, ns := range app.NudgeDeps().Sessions() {
+		seen[ns.ID] = true
+	}
+	if !seen[sOld.ID] || !seen[sErr.ID] || seen[sClosed.ID] {
+		t.Fatalf("NudgeDeps().Sessions() mismatch: old=%v err=%v closed=%v", seen[sOld.ID], seen[sErr.ID], seen[sClosed.ID])
+	}
+
+	// sOld creates a review deliverable; simulate legacy session with NO saved nudge_cursor.
+	oldTok, _, err := app.Org.CreateSessionToken(ctx, "owner", sOld.ID, "write", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldHeaders := map[string]string{
+		"Authorization": "Bearer " + oldTok,
+		"X-ARK-Project": projID,
+		"X-ARK-Session": sOld.ID,
+	}
+	uid := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/units", map[string]any{
+		"type":        "artifact",
+		"title":       "Old session deliverable",
+		"body":        "## Results\nDelivered 45 days ago.",
+		"status":      "review",
+		"review_note": "Please review [Results](#results).",
+	}, oldHeaders), "create deliverable").body["unit"].(map[string]any)["uid"].(string)
+
+	// Clear sOld's nudge_cursor to verify legacy uncursored home backfill.
+	app.Sessions.SetMeta(sOld, nudgeCursorKey, nil)
+	n := &sessionnudge.Nudger{D: app.NudgeDeps()}
+
+	// Prime sibling's cursor only (do NOT prime sOld before the send-back).
+	epoch, top, err := app.NudgeDeps().Top(ctx, projID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.saveNudgeProjectCursor(sSibling.ID, projID, epoch, top)
+
+	// Human sends back the deliverable.
+	mustOK(t, gpuCall(t, app, "POST", "/api/units/"+uid+"/comments", map[string]any{
+		"kind": "sent_back",
+		"body": "Please fix figure 2",
+	}, ownerWeb), "send back comment")
+	mustOK(t, gpuCall(t, app, "PATCH", "/api/units/"+uid, map[string]any{
+		"status": "active",
+	}, ownerWeb), "send back status")
+
+	// Tick must wake sOld (and NOT hijack to sSibling!).
+	got := n.Tick(ctx)
+	wokeOld, wokeSibling := false, false
+	for _, id := range got {
+		if id == sOld.ID {
+			wokeOld = true
+		}
+		if id == sSibling.ID {
+			wokeSibling = true
+		}
+	}
+	if !wokeOld || wokeSibling {
+		t.Fatalf("expected send-back to wake 45d old session %s only, got=%v (sibling=%s)", sOld.ID, got, sSibling.ID)
+	}
+	waitUntil(t, "sOld resumed with send-back", func() bool {
+		raw, err := os.ReadFile(filepath.Join(recordDir, "resumed.args"))
+		return err == nil && strings.Contains(string(raw), "Please fix figure 2")
+	})
+}

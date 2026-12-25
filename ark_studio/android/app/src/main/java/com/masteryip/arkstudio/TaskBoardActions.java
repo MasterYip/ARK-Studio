@@ -41,8 +41,8 @@ final class TaskBoardActions {
         form.addView(body);
         ScrollView scroll = new ScrollView(a);
         scroll.addView(form);
-        AlertDialog dialog = new ArkDialogs.Platform(a).setTitle(R.string.board_new_task)
-                .setView(scroll).setPositiveButton(R.string.board_new_task, null)
+        AlertDialog dialog = new ArkDialogs.Platform(a).setTitle(R.string.simple_add_task)
+                .setView(scroll).setPositiveButton(R.string.simple_add_task, null)
                 .setNegativeButton(R.string.cancel, null).create();
         dialog.show();
         Button create = dialog.getButton(AlertDialog.BUTTON_POSITIVE);

@@ -8,7 +8,6 @@ package com.masteryip.arkstudio;
 import android.view.View;
 
 import com.masteryip.arkstudio.data.AccountSession;
-import com.masteryip.arkstudio.data.PairingLink;
 import com.masteryip.arkstudio.model.MediaFormat;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.TextPreview;
@@ -16,10 +15,8 @@ import com.masteryip.arkstudio.model.TextPreview;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.net.URI;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -196,26 +193,7 @@ final class FeedReadStateResolver {
 
     /** Extracts a same-origin relative path (e.g. {@code /api/media/12/raw}) for {@link AttachmentActivity}. */
     static String relativeServerPath(String serverUrl, String absOrRelUrl) {
-        if (absOrRelUrl == null) return "";
-        String trimmed = absOrRelUrl.trim();
-        if (trimmed.isEmpty()) return "";
-        if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
-        if (serverUrl == null || serverUrl.trim().isEmpty()) return "";
-        if (!PairingLink.sameOrigin(serverUrl, trimmed)) return "";
-        try {
-            URI uri = URI.create(trimmed);
-            String path = uri.getRawPath();
-            if (path == null || !path.startsWith("/") || path.startsWith("//")) return "";
-            String prefix = URI.create(serverUrl.trim()).getRawPath();
-            if (prefix != null && !prefix.equals("/")) {
-                prefix = prefix.replaceFirst("/+$", "");
-                if (path.startsWith(prefix + "/")) path = path.substring(prefix.length());
-            }
-            String query = uri.getRawQuery();
-            return query == null || query.isEmpty() ? path : (path + "?" + query);
-        } catch (IllegalArgumentException ignored) {
-            return "";
-        }
+        return com.masteryip.arkstudio.model.PdfRouting.relativeServerPath(serverUrl, absOrRelUrl);
     }
 
     /** Returns true when a file extension/name is previewable in-app by {@link AttachmentActivity}. */
@@ -230,6 +208,50 @@ final class FeedReadStateResolver {
         // Unknown / no extension: let AttachmentActivity sniff the content; binary payloads above
         // keep the external open/download route.
         return true;
+    }
+
+    /**
+     * Routes a JSON media item directly through {@link #openNonMediaAttachment} when it is not an
+     * image or video (e.g. PDF or document attachment in {@code ReviewUi} / {@code ResearchDetail}).
+     */
+    static boolean openMediaItemIfNonMedia(BaseActivity host, JSONObject media, String absUrl) {
+        if (host == null || media == null || absUrl == null || absUrl.trim().isEmpty()) return false;
+        String kind = media.optString("kind", "");
+        String previewKind = media.optString("preview_kind", "");
+        String mime = media.optString("mime", "");
+        if (mime.isEmpty()) mime = media.optString("mime_type", "");
+        if (mime.isEmpty()) mime = media.optString("content_type", "");
+        String caption = media.optString("caption", "");
+        if (caption.isEmpty()) caption = media.optString("title", "");
+        String filename = media.optString("filename", "");
+        if (filename.isEmpty()) filename = media.optString("name", "");
+        String nameHint = !filename.isEmpty() ? filename : caption;
+        if (!com.masteryip.arkstudio.model.PdfRouting.isNonMediaAttachment(
+                media.optBoolean("is_image", false), kind, previewKind, mime, absUrl, nameHint)) {
+            return false;
+        }
+        String displayTitle = !caption.isEmpty() ? caption : (!filename.isEmpty() ? filename : absUrl);
+        String downloadName = !filename.isEmpty() ? filename : displayTitle;
+        String ext = com.masteryip.arkstudio.model.PdfRouting.extractExtensionHint(filename, caption, absUrl, mime);
+        String resolvedKind = MediaFormat.isPdfHint(mime, downloadName, ext)
+                ? "pdf" : (kind.isEmpty() ? "file" : kind);
+        openNonMediaAttachment(host, absUrl, displayTitle, downloadName, resolvedKind, ext, host.activeMediaProjectId());
+        return true;
+    }
+
+    /** Routes a graph/map WebView {@code media} event to PDF attachment viewer or {@link MediaActivity}. */
+    static void openMediaEvent(BaseActivity host, JSONObject event) {
+        if (host == null || event == null) return;
+        String url = event.optString("url", "");
+        if (!(url.startsWith("/api/media/") || url.startsWith("http://") || url.startsWith("https://"))) return;
+        String cap = event.optString("caption", "");
+        String kind = event.optString("kind", "");
+        if (com.masteryip.arkstudio.model.PdfRouting.classifyMediaViewerMode(kind, url, cap)
+                == com.masteryip.arkstudio.model.PdfRouting.MODE_PDF) {
+            openNonMediaAttachment(host, Links.absolute(host, url), cap, cap, "pdf", "PDF", host.activeMediaProjectId());
+        } else {
+            host.startActivity(MediaActivity.intent(host, url, cap, kind));
+        }
     }
 
     /**

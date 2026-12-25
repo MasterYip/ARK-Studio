@@ -276,6 +276,7 @@ def main() -> int:
                 "--headless=new",
                 "--no-sandbox",
                 "--disable-gpu",
+                "--enable-unsafe-swiftshader",
                 f"--remote-debugging-port={cdp_port}",
                 f"--user-data-dir={profile}",
                 "about:blank",

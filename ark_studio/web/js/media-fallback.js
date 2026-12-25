@@ -18,6 +18,115 @@ export const LINUX_DECODERS_COMMAND = "sudo apt install gstreamer1.0-libav gstre
 const MEDIA_ERR_DECODE = 3;
 const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
 const NETWORK_NO_SOURCE = 3;
+const activeProbes = new WeakMap();
+
+/** True when `url` is an http(s) URL with the same origin as `win`. */
+export function isSameOriginUrl(url, win = globalThis.window) {
+  if (!url) return false;
+  const origin = win?.location?.origin;
+  if (!origin) return false;
+  try {
+    const parsed = new URL(url, win?.location?.href || undefined);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    return parsed.origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+function shouldProbeStatus(media) {
+  if (!media) return false;
+  const code = media.error?.code || 0;
+  return code === MEDIA_ERR_SRC_NOT_SUPPORTED || (!media.error && media.networkState === NETWORK_NO_SOURCE);
+}
+
+function resolveFetch(options) {
+  if (options?.fetch !== undefined) return typeof options.fetch === "function" ? options.fetch : null;
+  const win = options?.win;
+  if (typeof win?.fetch === "function") return (...args) => win.fetch(...args);
+  if (win && win === globalThis.window && typeof globalThis.fetch === "function") {
+    return (...args) => globalThis.fetch(...args);
+  }
+  return null;
+}
+
+function removeEl(el) {
+  if (!el) return;
+  if (typeof el.remove === "function") {
+    el.remove();
+  } else if (el.parentElement && typeof el.parentElement.removeChild === "function") {
+    el.parentElement.removeChild(el);
+  } else {
+    el.hidden = true;
+    if (el.style) el.style.display = "none";
+  }
+}
+
+function findByClass(root, cls) {
+  if (!root) return null;
+  if (typeof root.querySelector === "function") {
+    const found = root.querySelector(`.${cls}`);
+    if (found) return found;
+  }
+  if (typeof root.find === "function") return root.find(cls);
+  const stack = [...(root.children || [])];
+  while (stack.length) {
+    const node = stack.shift();
+    if (String(node?.className || "").split(/\s+/).includes(cls)) return node;
+    if (node?.children?.length) stack.push(...node.children);
+  }
+  return null;
+}
+
+/**
+ * Probes a failing same-origin media URL with a lightweight HEAD request to
+ * distinguish HTTP 403/404 server errors from genuine browser codec failures.
+ * Updates `panel` (or thumbnail `media.title`) cleanly when still attached
+ * and pointing at the same URL.
+ */
+export async function probeMediaError(media, panel, options = {}) {
+  const { win = globalThis.window, t } = options;
+  if (!media || !t || !shouldProbeStatus(media)) return null;
+  const base = win?.location?.href || "";
+  const url = mediaSource(media, base);
+  if (!isSameOriginUrl(url, win)) return null;
+  const fetchFn = resolveFetch(options);
+  if (!fetchFn) return null;
+  const probe = { url, panel };
+  activeProbes.set(media, probe);
+  let status = 0;
+  try {
+    const res = await fetchFn(url, { method: "HEAD", credentials: "same-origin" });
+    status = Number(res?.status || 0);
+  } catch {
+    return null;
+  }
+  if (activeProbes.get(media) !== probe) return null;
+  if (media.dataset?.mediaFailed !== "1") return null;
+  if (mediaSource(media, base) !== url) return null;
+  if ("isConnected" in media && !media.isConnected) return null;
+  if (panel) {
+    if ("isConnected" in panel ? !panel.isConnected : !panel.parentElement) return null;
+  } else if (!media.parentElement) {
+    return null;
+  }
+  const msg = status === 403
+    ? t("media.error_forbidden")
+    : status === 404
+      ? t("media.error_not_found")
+      : "";
+  if (!msg) return status;
+  if (panel) {
+    if (panel.dataset) panel.dataset.mediaErrorStatus = String(status);
+    const note = findByClass(panel, "media-fallback-msg");
+    if (note) note.textContent = msg;
+    removeEl(findByClass(panel, "media-fallback-open"));
+    removeEl(findByClass(panel, "media-fallback-hint"));
+  } else {
+    media.title = msg;
+  }
+  return status;
+}
 
 /** The <video>/<audio> an error event belongs to, or null. */
 export function mediaOf(target) {
@@ -123,6 +232,7 @@ export function handleMediaError(event, options) {
   // Thumbnails and previews without controls: mark only (CSS, tooltip).
   if (!media.controls && !media.hasAttribute?.("controls")) {
     media.title = t("media.video_unplayable");
+    void probeMediaError(media, null, options);
     return null;
   }
   const panel = fallbackPanel(media, options);
@@ -130,13 +240,14 @@ export function handleMediaError(event, options) {
   if (media.style) media.style.display = "none"; // player CSS may set display
   media.pause?.();
   media.after(panel);
+  void probeMediaError(media, panel, options);
   return panel;
 }
 
 /** Installs the listener once per document (app.js). */
-export function installMediaFallback({ doc = globalThis.document, win = globalThis.window, t, ua = globalThis.navigator?.userAgent || "" } = {}) {
+export function installMediaFallback({ doc = globalThis.document, win = globalThis.window, t, ua = globalThis.navigator?.userAgent || "", fetch } = {}) {
   if (!doc || doc.__arkMediaFallback) return false;
   doc.__arkMediaFallback = true;
-  doc.addEventListener("error", (event) => { handleMediaError(event, { doc, win, t, ua }); }, true);
+  doc.addEventListener("error", (event) => { handleMediaError(event, { doc, win, t, ua, fetch }); }, true);
   return true;
 }

@@ -153,7 +153,7 @@ public class NodeActivity extends BaseActivity {
         updateStickyBar();
         ActionSheet.bindLongPress(titleView, () -> { if (unit != null) NodeMenu.show(this, titleView, unit, false); });
         addIconAction(R.drawable.ic_web_edit, getString(R.string.web_editor), Async.startClick(this, EditorActivity.unit(this, uid)));
-        addIconAction(R.drawable.ic_web_more, getString(R.string.ni_actions),
+        addIconAction(R.drawable.ic_web_more, getString(R.string.graph_menu),
                 v -> { if (unit != null) NodeMenu.show(this, v, unit, false); });
         showLoading();
         reload();
@@ -287,7 +287,7 @@ public class NodeActivity extends BaseActivity {
         } else if (requestCode == PICK_IMAGE && data.getData() != null) {
             Uri image = data.getData();
             uploadingImage = true;
-            toast(getString(R.string.node_uploading));
+            toast(getString(R.string.ext_uploading));
             Async.run(this, () -> UnitImageUpload.upload(this, uid, image, getContentResolver().getType(image)), result -> {
                 uploadingImage = false;
                 int id = result.optInt("id");
@@ -303,7 +303,7 @@ public class NodeActivity extends BaseActivity {
     }
 
     boolean commentReady() {
-        if (uploadingImage) toast(getString(R.string.node_uploading));
+        if (uploadingImage) toast(getString(R.string.ext_uploading));
         return !uploadingImage;
     }
 
@@ -836,7 +836,7 @@ public class NodeActivity extends BaseActivity {
         LinearLayout box = Ui.row(this);
         box.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
         box.setPadding(Ui.dp(this, 2.5f), Ui.dp(this, 2.5f), Ui.dp(this, 2.5f), Ui.dp(this, 2.5f));
-        box.addView(drawerSortOption(R.string.simple_comment_sort_default,
+        box.addView(drawerSortOption(R.string.ui_mode_default,
                 commentSortMode == SimpleCommentModel.SortMode.DEFAULT,
                 () -> applyGlobalSortMode(SimpleCommentModel.SortMode.DEFAULT)));
         box.addView(drawerSortOption(R.string.simple_comment_sort_latest,
@@ -949,7 +949,7 @@ public class NodeActivity extends BaseActivity {
         }
 
         String author = node.authorName.isEmpty()
-                ? getString(node.isAgent ? R.string.ni_comment_agent : R.string.oe_unassigned)
+                ? getString(node.isAgent ? R.string.label_agent : R.string.oe_unassigned)
                 : node.authorName;
         boolean canMutate = session != null && !session.isReadOnly()
                 && uid != null && !uid.isEmpty() && node.id > 0;
@@ -1012,7 +1012,7 @@ public class NodeActivity extends BaseActivity {
                 prepareDrawerMarkdownInteractions(md, openReply, openActionSheet);
                 col.addView(md, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 2));
                 if (node.isLong) {
-                    TextView collapse = Ui.mediumLabel(this, getString(R.string.simple_comment_collapse_body),
+                    TextView collapse = Ui.mediumLabel(this, getString(R.string.review_collapse),
                             12.5f, ZhihuReviewCardView.zhihuBlue(this));
                     collapse.setPadding(0, Ui.dp(this, 2), Ui.dp(this, 10), Ui.dp(this, 2));
                     Ui.clickable(collapse, v -> {
@@ -1037,7 +1037,7 @@ public class NodeActivity extends BaseActivity {
                     Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 14, 0));
         }
         if (canMutate) {
-            TextView replyBtn = Ui.mediumLabel(this, getString(R.string.simple_comment_reply),
+            TextView replyBtn = Ui.mediumLabel(this, getString(R.string.notify_tag_reply),
                     12f, ZhihuReviewCardView.zhihuMuted(this));
             replyBtn.setPadding(Ui.dp(this, 2), Ui.dp(this, 3), Ui.dp(this, 12), Ui.dp(this, 3));
             Ui.clickable(replyBtn, Async.click(openReply));
@@ -2020,7 +2020,7 @@ public class NodeActivity extends BaseActivity {
         String type = Labels.of(a, unit.optString("type"));
         if (!type.isEmpty()) facts.add(new String[]{a.getString(R.string.ni_fact_type), type});
         String status = unit.optString("status", "");
-        if (!status.isEmpty()) facts.add(new String[]{a.getString(R.string.ni_fact_status), TasksPage.statusLabel(a, status)});
+        if (!status.isEmpty()) facts.add(new String[]{a.getString(R.string.run_status), TasksPage.statusLabel(a, status)});
         String importance = unit.optString("importance", "");
         if (!importance.isEmpty()) {
             facts.add(new String[]{a.getString(R.string.ni_fact_importance), importance.toUpperCase(Locale.ROOT)});
@@ -2072,7 +2072,7 @@ public class NodeActivity extends BaseActivity {
         String source = ResearchModel.text(unit, "source_title"), ref = ResearchModel.text(unit, "source_ref");
         if (!source.isEmpty() || !ref.isEmpty()) {
             LinearLayout card = Ui.card(a);
-            card.addView(HomePulse.caption(a, R.string.ni_source));
+            card.addView(HomePulse.caption(a, R.string.label_source));
             if (!source.isEmpty()) card.addView(Ui.label(a, source, 13.5f, Ui.text(a), true));
             if (!ref.isEmpty()) {
                 TextView p = Ui.label(a, ref, 11.5f, Ui.muted(a), false);
@@ -2262,7 +2262,8 @@ public class NodeActivity extends BaseActivity {
                 if (image || video) {
                     a.startActivity(MediaActivity.intent(a, url, displayTitle, image ? "image" : "video"));
                 } else {
-                    Links.open(a, url);
+                    FeedReadStateResolver.openNonMediaAttachment(a, url, displayTitle, displayTitle, resolvedKind,
+                            com.masteryip.arkstudio.model.PdfRouting.extractExtensionHint(rawUrl, caption, url, item.optString("mime", "")), a.activeMediaProjectId());
                 }
             };
             Runnable removeRunnable = (id > 0 && !a.session.isReadOnly())

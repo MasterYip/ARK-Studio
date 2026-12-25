@@ -291,6 +291,7 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 		"status", status, "raw_status", rawStatus, "cwd", or(meta.Value("cwd"), "."),
 		"linux_account", or(meta.Value("linux_account"), ""), "worktree", worktree,
 		"session_type", or(meta.Value("session_type"), "standard"), "remote_worker", remoteWorker,
+		"preferred_devices", strList(PreferredDeviceIDs(meta)),
 		"allow_shared_worktree", pyjson.Truthy(meta.Value("allow_shared_worktree")),
 		"created_at", meta.Value("created_at"), "started_at", meta.Value("started_at"),
 		"last_activity_at", meta.Value("last_activity_at"), "ended_at", meta.Value("ended_at"),

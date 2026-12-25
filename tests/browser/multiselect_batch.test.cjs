@@ -89,14 +89,17 @@ test('mind map multi-select: shared attributes, batch status edit + undo, Ctrl+E
         await context.addInitScript((lang) => {
           localStorage.setItem('ark.prefsV2', '1');
           localStorage.setItem('ark.lang', lang);
+          localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+          localStorage.setItem('ark.uiMode.v1:local', 'full');
           localStorage.setItem('ark.graphMode', 'edit');
+          localStorage.setItem('ark.readEditMode', 'edit');
           localStorage.setItem('ark.graphLayout', 'mind');
           localStorage.setItem('ark.inspectorPane', '1');
         }, lang);
         const page = await context.newPage();
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
-        await page.goto(`${base}/?lang=${lang}&graph=mind#/map`);
+        await page.goto(`${base}/?lang=${lang}&view=graph&graph=mind#/map`);
         await page.waitForFunction(() => (window.__ARK__?.graphs || []).some((g) => g.layout === 'mind' && g.byId?.size >= 5),
           null, { timeout: 30000 });
         // Screen point of a node card (GraphView: x * zoom + width / 2 + pan.x).
@@ -117,6 +120,8 @@ test('mind map multi-select: shared attributes, batch status edit + undo, Ctrl+E
         };
         // The first-run guide invitation sits over the panel footer.
         await page.locator('.guidance-invite .btn.ghost').click({ timeout: 4000 }).catch(() => {});
+        const rightToggle = page.locator('.wb-status-toggle[data-layout="right"]');
+        if (await rightToggle.count() && (await rightToggle.getAttribute('aria-pressed')) !== 'true') await rightToggle.click();
         await page.waitForTimeout(800);
         await selectThree();
 

@@ -17,6 +17,7 @@ import android.view.Gravity;
 import android.widget.*;
 
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.model.ResearchTreeLayout;
 import com.masteryip.arkstudio.ui.*;
 
 import org.json.*;
@@ -142,7 +143,7 @@ public final class ResearchActivity extends BaseActivity {
         setSubtitle(session.projectName);
         setWorkspaceTabs(
                 new int[] {
-                    R.string.shell_ideas,
+                    R.string.count_ideas,
                     R.string.shell_topics,
                     R.string.rs_lines,
                     R.string.review_title
@@ -390,50 +391,92 @@ public final class ResearchActivity extends BaseActivity {
         content.addView(title);
         search();
         List<Row> tree = lines ? lineTree(branches) : topicTree(topics);
+        int[] treeDepths = new int[tree.size()];
+        for (int i = 0; i < tree.size(); i++) treeDepths[i] = tree.get(i).depth;
+        int[] treeDesc = ResearchTreeLayout.computeDescendantCounts(treeDepths);
+        int[] treeDirect = ResearchTreeLayout.computeDirectChildCounts(treeDepths);
+        boolean searching = !query.isEmpty();
         List<Row> visible = new ArrayList<>();
+        List<ResearchTreeLayout.VisibleInput> visInputs = new ArrayList<>();
         int hiddenDepth = Integer.MAX_VALUE;
-        for (Row row : tree) {
+        for (int i = 0; i < tree.size(); i++) {
+            Row row = tree.get(i);
             if (row.depth <= hiddenDepth) hiddenDepth = Integer.MAX_VALUE;
-            if (!query.isEmpty()) {
+            if (searching) {
                 if (!(row.key + " " + row.label)
                         .toLowerCase(Locale.ROOT)
                         .contains(query.toLowerCase(Locale.ROOT))) continue;
             } else if (row.depth > hiddenDepth) continue;
+            boolean isFolded = row.children && folded.contains(row.key);
             visible.add(row);
-            if (folded.contains(row.key)) hiddenDepth = row.depth;
+            visInputs.add(new ResearchTreeLayout.VisibleInput(i, row.depth, row.children, isFolded));
+            if (isFolded) hiddenDepth = row.depth;
         }
+        List<ResearchTreeLayout.RowSpec> specs =
+                ResearchTreeLayout.buildVisibleSpecs(visInputs, treeDesc, treeDirect, searching);
         clamp(visible.size());
         for (int i = offset; i < Math.min(visible.size(), offset + PAGE); i++) {
             Row row = visible.get(i);
+            ResearchTreeLayout.RowSpec spec = specs.get(i);
+            if (spec.isGroupStart && i > offset) {
+                content.addView(Ui.divider(this), Ui.margins(this, Ui.MATCH, Ui.dp(this, 1), 0, 2, 0, 2));
+            }
+            boolean active = picked.contains(row.key) || row.key.equals(ref);
             LinearLayout item = Ui.row(this);
             item.setGravity(Gravity.CENTER_VERTICAL);
-            item.setPadding(Ui.dp(this, Math.min(row.depth, 6) * 12), 0, 0, 0);
-            if (row.children) {
-                Button disclosure =
-                        button(
-                                item,
-                                folded.contains(row.key) ? "▸" : "▾",
-                                () -> {
-                                    if (!folded.remove(row.key)) folded.add(row.key);
-                                    paint();
-                                });
-                disclosure.setContentDescription(getString(R.string.rs_toggle, row.label));
-            }
+            item.setMinimumHeight(Ui.dp(this, ResearchTreeLayout.minRowHeightDp(spec.visualDepth)));
+            Runnable onFold =
+                    spec.hasChildren
+                            ? () -> {
+                                if (!folded.remove(row.key)) folded.add(row.key);
+                                paint();
+                            }
+                            : null;
+            ResearchTreeGuideView guide =
+                    new ResearchTreeGuideView(
+                            this, spec, active, onFold, getString(R.string.rs_toggle, row.label));
+            item.addView(guide, Ui.lp(guide.railWidthPx(), Ui.MATCH));
             LinearLayout label = Ui.column(this);
-            label.setMinimumHeight(Ui.dp(this, 54));
             label.setGravity(Gravity.CENTER_VERTICAL);
-            label.addView(Ui.label(this, row.label, 15, Ui.text(this), true));
-            if (row.data != null) {
-                int count =
-                        lines
-                                ? row.data.optInt("subtree_units", row.data.optInt("units"))
-                                : row.data.optInt("member_count");
-                String meta = lines ? Labels.of(this, text(row.data, "status")) : row.key;
-                String ago = com.masteryip.arkstudio.ui.Fmt.updatedAgo(this, row.data);
-                label.addView(
-                        Ui.small(this, getString(R.string.rs_members_n, count)
-                                + "  ·  " + meta
-                                + (ago.isEmpty() ? "" : ("  ·  " + ago))));
+            int vPad = Ui.dp(this, ResearchTreeLayout.verticalPaddingDp(spec.visualDepth));
+            label.setPadding(Ui.dp(this, 4), vPad, Ui.dp(this, 4), vPad);
+            String displayLabel = searching && lines ? row.key.replaceFirst("^[^:]+:", "") : row.label;
+            int titleColor = ResearchTreeGuideView.titleColor(this, spec.visualDepth, active);
+            TextView titleTv =
+                    Ui.oneLine(
+                            Ui.label(
+                                    this,
+                                    displayLabel,
+                                    ResearchTreeLayout.titleSizeSp(spec.visualDepth),
+                                    titleColor,
+                                    active));
+            if (!active && ResearchTreeLayout.isTitleMediumWeight(spec.visualDepth)) {
+                titleTv.setTypeface(Ui.medium(this));
+            }
+            label.addView(titleTv);
+            if (lines || row.data != null || spec.descendantCount > 0) {
+                StringBuilder metaBuf = new StringBuilder();
+                if (lines && spec.descendantCount > 0) {
+                    metaBuf.append(getString(R.string.rs_sublines_n, spec.descendantCount));
+                }
+                if (lines) {
+                    int count = lineMemberCount(row, branches);
+                    String meta = Labels.of(this, lineStatus(row, branches));
+                    String ago = com.masteryip.arkstudio.ui.Fmt.ago(this, lineLastActivity(row, branches));
+                    if (metaBuf.length() > 0) metaBuf.append("  ·  ");
+                    metaBuf.append(getString(R.string.rs_members_n, count));
+                    if (!meta.isEmpty()) metaBuf.append("  ·  ").append(meta);
+                    if (!ago.isEmpty()) metaBuf.append("  ·  ").append(ago);
+                } else if (row.data != null) {
+                    int count = row.data.optInt("member_count");
+                    String meta = row.key;
+                    String ago = com.masteryip.arkstudio.ui.Fmt.updatedAgo(this, row.data);
+                    if (metaBuf.length() > 0) metaBuf.append("  ·  ");
+                    metaBuf.append(getString(R.string.rs_members_n, count));
+                    if (!meta.isEmpty()) metaBuf.append("  ·  ").append(meta);
+                    if (!ago.isEmpty()) metaBuf.append("  ·  ").append(ago);
+                }
+                label.addView(Ui.oneLine(Ui.small(this, metaBuf.toString())));
             }
             Ui.clickable(label, v -> openRef(row.key));
             if (lines) {
@@ -457,7 +500,6 @@ public final class ResearchActivity extends BaseActivity {
                 item.addView(pick);
             }
             content.addView(item);
-            content.addView(Ui.divider(this));
         }
         paging(visible.size(), false);
     }
@@ -480,7 +522,7 @@ public final class ResearchActivity extends BaseActivity {
                     return true;
                 });
         search.addView(box, Ui.lp(0, Ui.WRAP, 1));
-        button(search, R.string.node_search_go, go);
+        button(search, R.string.simple_search_btn, go);
         content.addView(search);
     }
 
@@ -502,7 +544,7 @@ public final class ResearchActivity extends BaseActivity {
             Button b =
                     button(
                             nav,
-                            step < 0 ? R.string.node_previous : R.string.node_next,
+                            step < 0 ? R.string.node_previous : R.string.pdf_next_page,
                             () -> {
                                 offset += step;
                                 restoreY = 0;
@@ -565,7 +607,7 @@ public final class ResearchActivity extends BaseActivity {
         LinearLayout tabs = Ui.row(this);
         content.addView(tabs, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 6));
         for (boolean list : new boolean[]{false, true}) {
-            Button tab = TopicWorkspace.control(this, getString(list ? R.string.graph_list : R.string.graph_map),
+            Button tab = TopicWorkspace.control(this, getString(list ? R.string.pulse_var_dev_list_short : R.string.graph_map),
                     ideaList == list, () -> {
                         if (list == ideaList) return;
                         ideaList = list;

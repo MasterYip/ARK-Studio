@@ -657,7 +657,7 @@ func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string
 	var unitID int64
 	err := func() error {
 		q := w.q
-		row, err := unitRowAny(ctx, q, ref)
+		row, err := roadmapUnitRowForUpdate(ctx, q, w, ref, patch)
 		if err != nil {
 			return err
 		}
@@ -804,15 +804,8 @@ func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string
 				}
 			}
 		}
-		// Go only: an agent hands off with a note (reviewnote_required.go).
-		if IsAgentActor(actor) && needs == "review" && (oldNeeds != "review" || reviewNote != nil) {
-			note := ""
-			if reviewNote != nil {
-				note = *reviewNote
-			}
-			if err := checkAgentUnitReviewNote(row.Str("uid"), note, body, oldNeeds == "sent-back"); err != nil {
-				return err
-			}
+		if err := checkAgentUnitReviewTransition(actor, row.Str("uid"), oldNeeds, needs, status, body, reviewNote); err != nil {
+			return err
 		}
 		meta := row.Get("meta_json")
 		if patch.Has("meta") {
@@ -907,7 +900,7 @@ func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string
 				return err
 			}
 		}
-		if err := w.log(actor, "unit.update", unitID, detail); err != nil {
+		if err := logUpdateAndAutoRelease(ctx, w, actor, unitID, row.Str("uid"), status, detail); err != nil {
 			return err
 		}
 		if needs != oldNeeds {
@@ -919,10 +912,10 @@ func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string
 }
 
 func sameSorted(a, b []string) bool {
-	x, y := sortedCopy(a), sortedCopy(b)
-	if len(x) != len(y) {
+	if len(a) != len(b) {
 		return false
 	}
+	x, y := sortedCopy(a), sortedCopy(b)
 	for i := range x {
 		if x[i] != y[i] {
 			return false
@@ -989,7 +982,7 @@ func (s *Store) ArchiveUnit(ctx context.Context, ref any, actor string) (*pyjson
 	var out *pyjson.Object
 	err := s.write(ctx, func(w *wtx) error {
 		w.full = true
-		row, err := unitRowAny(ctx, w.q, ref)
+		row, err := roadmapUnitRowForArchive(ctx, w, ref)
 		if err != nil {
 			return err
 		}
@@ -1009,10 +1002,7 @@ func (s *Store) ArchiveUnit(ctx context.Context, ref any, actor string) (*pyjson
 		if _, err := w.q.ExecContext(ctx, "DELETE FROM unit_links WHERE source_id=? OR target_id=?", row.Int("id"), row.Int("id")); err != nil {
 			return err
 		}
-		// The removed links go into the activity row so that a restore from
-		// the recycle bin can put the node back where it was (trash.go).
-		if err := w.log(actor, "unit.archive", row.Int("id"), pyjson.NewObject("uid", row.Get("uid"),
-			"title", row.Get("title"), "links_deleted", int64(len(links)), "links", trashLinks(links))); err != nil {
+		if err := clearCheckoutOnArchive(ctx, w, row, actor, links); err != nil {
 			return err
 		}
 		out = pyjson.NewObject("id", row.Get("id"), "uid", row.Get("uid"), "archived", true, "links_deleted", int64(len(links)))

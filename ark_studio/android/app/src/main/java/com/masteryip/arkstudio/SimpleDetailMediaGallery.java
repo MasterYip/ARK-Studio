@@ -63,7 +63,7 @@ final class SimpleDetailMediaGallery {
                 LinearLayout badgeRow = Ui.row(host);
                 badgeRow.setGravity(Gravity.CENTER_VERTICAL);
                 if (ref.isNew) {
-                    TextView newTag = Ui.label(host, host.getString(R.string.simple_media_new_badge),
+                    TextView newTag = Ui.label(host, host.getString(R.string.simple_badge_new),
                             10f, Color.WHITE, true);
                     newTag.setBackground(Ui.rounded(Ui.ok(host), 0, host, 5));
                     newTag.setPadding(Ui.dp(host, 7), Ui.dp(host, 2.5f), Ui.dp(host, 7), Ui.dp(host, 2.5f));
@@ -206,7 +206,7 @@ final class SimpleDetailMediaGallery {
                     inner.addView(miniPlay, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
                 }
                 if (ref.isNew) {
-                    TextView miniNew = Ui.label(host, host.getString(R.string.simple_media_new_badge),
+                    TextView miniNew = Ui.label(host, host.getString(R.string.simple_badge_new),
                             8.5f, Color.WHITE, true);
                     miniNew.setBackground(Ui.rounded(Ui.ok(host), 0, host, 3));
                     miniNew.setPadding(Ui.dp(host, 3.5f), Ui.dp(host, 0.5f),

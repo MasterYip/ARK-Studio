@@ -19,6 +19,7 @@
 // Pure parts: home-center-model.js.  Switch: home-flags.js.
 import { h, relativeTime, fmtDateTime } from "./dom.js";
 import { t } from "./i18n.js";
+import { simpleFeedOptions, simpleModeActive } from "./simple-mode-ui.js";
 import { icon } from "./icons.js";
 import { apiFor } from "./api.js";
 import { agentNameEl, toast, tWho } from "./components.js";
@@ -309,7 +310,7 @@ export function homeCenterPanel(ctx, opts = {}) {
     h("div", { class: "panel-head hc-head" },
       h("h3", { title: t("mb.hint") }, t("needs.title"), bubble(entries, filtered ? all.length : 0)),
       h("span", { class: "needs-head-actions" },
-        reviewable.length > 1 ? h("button", { class: "link needs-bulk", type: "button", onclick: () => bulkAcceptDialog(ctx, reviewable) }, t("needs.bulk_accept")) : null,
+        reviewable.length > 1 && simpleFeedOptions(simpleModeActive(ctx)).showBulkAccept ? h("button", { class: "link needs-bulk", type: "button", onclick: () => bulkAcceptDialog(ctx, reviewable) }, t("needs.bulk_accept")) : null,
         unreadNotices.length > 1 ? h("button", { class: "link needs-read-all", type: "button", title: t("needs.read_all_title"),
           onclick: () => markNoticesRead(ctx, unreadNotices) }, t("needs.read_all_n", { n: unreadNotices.length })) : null,
         opts.inReview ? null : h("button", { class: "link needs-view-all", type: "button", title: t("needs.view_all_title"),

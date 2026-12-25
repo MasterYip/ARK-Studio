@@ -9,6 +9,7 @@ import { api } from "../api.js";
 import { openModal, toast } from "../components.js";
 import {
   DEPLOY_MODES,
+  TUNNEL_SCOPES,
   INSTALL_SOURCES,
   DOCS_BASE_URL,
   DEFAULT_DEPLOY_OPTIONS,
@@ -18,6 +19,7 @@ import {
   loadDeployDraft,
   saveDeployDraft,
 } from "../deploy-command-model.js";
+import { tunnelDevicesListPanel } from "../tunnel-devices-panel.js";
 
 function defaultOrigin() {
   try {
@@ -243,7 +245,8 @@ export function deployCommandPanel(ctx, { modal = false } = {}) {
 
   const renderForm = () => {
     clear(formBody);
-    const showWorker = state.mode === "worker" || state.mode === "both";
+    const isTunnel = state.mode === "tunnel";
+    const showWorker = isTunnel || state.mode === "worker" || state.mode === "both";
     const showServer = state.mode === "server" || state.mode === "both";
 
     if (showWorker) {
@@ -345,16 +348,28 @@ export function deployCommandPanel(ctx, { modal = false } = {}) {
         }),
       );
 
+      const scopeSelect = isTunnel ? field(t("deploy_cmd.worker_scope"), h("select", {
+        class: "select",
+        "data-deploy-scope": "1",
+        onchange: (e) => {
+          state = { ...state, workerScope: e.target.value };
+          persist();
+          updatePreview();
+        },
+      }, ...TUNNEL_SCOPES.map((sc) => h("option", { value: sc, selected: state.workerScope === sc }, t(`deploy_cmd.scope.${sc}`))))) : null;
+
       formBody.appendChild(h("div", { class: "deploy-cmd-group" },
-        h("div", { class: "deploy-cmd-group-title" }, icon("monitor", "sm"), t("deploy_cmd.group_worker")),
+        h("div", { class: "deploy-cmd-group-title" }, icon("monitor", "sm"), t(isTunnel ? "deploy_cmd.group_tunnel" : "deploy_cmd.group_worker")),
         workerGrid,
+        scopeSelect,
         field(t("deploy_cmd.worker_token"), tokenRow,
           isLocalSession(ctx) ? t("deploy_cmd.token_local_hint") : t("deploy_cmd.token_hint")),
-        h("div", { class: "deploy-cmd-field" },
+        !isTunnel ? h("div", { class: "deploy-cmd-field" },
           h("span", { class: "deploy-cmd-label" }, t("deploy_cmd.worker_dirs")),
           dirsHost,
-          chipsHost),
+          chipsHost) : null,
         workerFlags));
+      if (isTunnel) formBody.appendChild(tunnelDevicesListPanel(ctx, { compact: true }));
     }
 
     if (showServer) {
@@ -478,7 +493,7 @@ export function deployCommandPanel(ctx, { modal = false } = {}) {
     },
   }, icon("copy", "sm"), t("deploy_cmd.copy_cmd"));
 
-  panel.append(
+  panel.append(...[
     modal
       ? h("div", { class: "deploy-cmd-modal-intro" },
         h("p", { class: "settings-lead" }, t("deploy_cmd.lead")),
@@ -499,7 +514,7 @@ export function deployCommandPanel(ctx, { modal = false } = {}) {
       previewPre,
       warnHost),
     verifyWrap,
-  );
+  ].filter(Boolean));
 
   panel.setSuggestedDirs = (paths) => {
     const uniq = [...new Set((paths || []).map((p) => String(p || "").trim()).filter((p) => p && (p.startsWith("/") || p.startsWith("~"))))].slice(0, 6);

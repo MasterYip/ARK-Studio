@@ -22,6 +22,7 @@ import {
 import { renderAgentsWidget } from "./widgets/widget-agents.js";
 import { renderDevicesWidget, renderGpuWidget } from "./widgets/widget-gpu-devices.js";
 import { renderQuotaHealthWidget } from "./widgets/widget-quota.js";
+import { renderCostBudgetWidget } from "./pm-wave2-ui.js";
 import {
   applyTokenSeriesToPulse, fetchTokenSeriesWindow, getCachedTokenSeries,
   resolveTokenSeriesScope, scheduleTokenSeriesPrefetch, seedTokenSeries,
@@ -40,6 +41,8 @@ export function runtimeCommandPanel(ctx, {
   projectId = "",
   compact = false,
   layout = "stacked",
+  hiddenWidgets = null,
+  widgetOrder = null,
   trendEl = null,
   mobileDeck = null,
   onOpenSession = null,
@@ -96,8 +99,21 @@ export function runtimeCommandPanel(ctx, {
 
   const showSummary = layout === "stacked" || layout === "summary";
   const showMonitors = layout === "stacked" || layout === "monitors";
-  const showDevices = !compact && showMonitors;
-  const allowedDeckTabs = showDevices ? ["agents", "gpu", "devices"] : ["agents", "gpu"];
+  const hiddenSet = hiddenWidgets instanceof Set ? hiddenWidgets : new Set(Array.isArray(hiddenWidgets) ? hiddenWidgets : []);
+  const monitorDefaults = ["agents", "gpu", "devices", "quota_health", "cost_budget"];
+  const globalOrder = Array.isArray(widgetOrder) ? widgetOrder : [];
+  const monitorRank = (id) => {
+    const index = globalOrder.indexOf(id);
+    return index === -1 ? 1e9 : index;
+  };
+  const orderedMonitors = showMonitors
+    ? monitorDefaults.filter((id) => !hiddenSet.has(id)).sort((a, b) =>
+      (monitorRank(a) - monitorRank(b)) || (monitorDefaults.indexOf(a) - monitorDefaults.indexOf(b)))
+    : [];
+  const gridIds = orderedMonitors.filter((id) => id !== "quota_health" && id !== "cost_budget" && !(compact && id === "devices"));
+  const stripIds = orderedMonitors.filter((id) => id === "quota_health" || id === "cost_budget");
+  const showDevices = gridIds.includes("devices");
+  const allowedDeckTabs = gridIds.length ? gridIds : ["agents"];
   const dKey = deckStorageKey(ctx, projectId, compact);
   let deckState = loadDeckState(storage, dKey, {
     defaultTab: defaultMobileDeckTab(pulse),
@@ -288,40 +304,45 @@ export function runtimeCommandPanel(ctx, {
     render();
   };
 
+  const renderAgentsCard = (extra = {}) => renderAgentsWidget(pulse, variants.agents, {
+    ctx, compact, touchCurve, curveGroup, curveWindow, windowLoading: Boolean(pendingWindow),
+    showGrid, smoothCurve,
+    onSelectWindow: selectCurveWindow,
+    onToggleGrid: toggleGrid,
+    onToggleSmooth: toggleSmooth,
+    onSwitchCurveGroup: switchCurveGroup,
+    onOpenSession, onOpenSessions, onOpenUnit, onLaunchSession,
+    onSwitchVariant: (v) => switchVariant("agents", v),
+    onRefresh: () => triggerRefresh(null, { fresh: true }),
+    ...extra,
+  });
+
+  const renderGpuCard = (extra = {}) => renderGpuWidget(pulse, variants.gpu, {
+    ctx, compact, gpuFilter,
+    onSelectGpuFilter: selectGpuFilter,
+    onOpenGpu, onOpenUnit,
+    onSwitchVariant: (v) => switchVariant("gpu", v),
+    onRefresh: () => triggerRefresh(null, { fresh: true }),
+    ...extra,
+  });
+
+  const renderDevicesCard = (extra = {}) => renderDevicesWidget(pulse, variants.devices, {
+    ctx, compact,
+    deviceAliases, hideOffline: hideOfflineDevices,
+    onToggleHideOffline: toggleHideOfflineDevices,
+    onRenameDevice: handleRenameDevice,
+    onRestoreDevice: handleRestoreDevice,
+    onOpenDevices, onOpenDeviceSettings,
+    onSwitchVariant: (v) => switchVariant("devices", v),
+    onRefresh: () => triggerRefresh(null, { fresh: true }),
+    ...extra,
+  });
+
   const renderActiveDeckWidget = () => {
     const deckRowLimit = compact ? 3 : 4;
-    if (deckState.tab === "gpu") {
-      return renderGpuWidget(pulse, variants.gpu, {
-        ctx, compact, rowLimit: deckRowLimit, mobileDeck: true, gpuFilter,
-        onSelectGpuFilter: selectGpuFilter,
-        onOpenGpu, onOpenUnit,
-        onSwitchVariant: (v) => switchVariant("gpu", v),
-        onRefresh: () => triggerRefresh(null, { fresh: true }),
-      });
-    }
-    if (deckState.tab === "devices" && showDevices) {
-      return renderDevicesWidget(pulse, variants.devices, {
-        ctx, compact, rowLimit: deckRowLimit, mobileDeck: true,
-        deviceAliases, hideOffline: hideOfflineDevices,
-        onToggleHideOffline: toggleHideOfflineDevices,
-        onRenameDevice: handleRenameDevice,
-        onRestoreDevice: handleRestoreDevice,
-        onOpenDevices, onOpenDeviceSettings,
-        onSwitchVariant: (v) => switchVariant("devices", v),
-        onRefresh: () => triggerRefresh(null, { fresh: true }),
-      });
-    }
-    return renderAgentsWidget(pulse, variants.agents, {
-      ctx, compact, rowLimit: deckRowLimit, mobileDeck: true, touchCurve, curveGroup,
-      curveWindow, windowLoading: Boolean(pendingWindow), showGrid, smoothCurve,
-      onSelectWindow: selectCurveWindow,
-      onToggleGrid: toggleGrid,
-      onToggleSmooth: toggleSmooth,
-      onSwitchCurveGroup: switchCurveGroup,
-      onOpenSession, onOpenSessions, onOpenUnit, onLaunchSession,
-      onSwitchVariant: (v) => switchVariant("agents", v),
-      onRefresh: () => triggerRefresh(),
-    });
+    if (deckState.tab === "gpu") return renderGpuCard({ rowLimit: deckRowLimit, mobileDeck: true });
+    if (deckState.tab === "devices" && showDevices) return renderDevicesCard({ rowLimit: deckRowLimit, mobileDeck: true });
+    return renderAgentsCard({ rowLimit: deckRowLimit, mobileDeck: true, onRefresh: () => triggerRefresh() });
   };
 
   const renderMobileDeck = () => {
@@ -407,10 +428,16 @@ export function runtimeCommandPanel(ctx, {
   };
 
   let quotaWidget = null;
+  let costWidget = null;
   const ensureQuotaWidget = () => {
-    if (!showMonitors) return null;
+    if (!showMonitors || hiddenSet.has("quota_health")) return null;
     if (!quotaWidget) quotaWidget = renderQuotaHealthWidget(ctx, { projectId, compact });
     return quotaWidget;
+  };
+  const ensureCostWidget = () => {
+    if (!showMonitors || hiddenSet.has("cost_budget")) return null;
+    if (!costWidget) costWidget = renderCostBudgetWidget(ctx, { projectId, compact });
+    return costWidget;
   };
 
   const render = () => {
@@ -424,38 +451,18 @@ export function runtimeCommandPanel(ctx, {
     }
     if (showMonitors) {
       if (isMobile) {
-        root.appendChild(renderMobileDeck());
-      } else {
-        root.appendChild(h("div", { class: `hw-runtime-grid ${showDevices ? "has-devices" : ""}`.trim() },
-          renderAgentsWidget(pulse, variants.agents, {
-            ctx, compact, touchCurve, curveGroup, curveWindow, windowLoading: Boolean(pendingWindow), showGrid, smoothCurve,
-            onSelectWindow: selectCurveWindow,
-            onToggleGrid: toggleGrid,
-            onToggleSmooth: toggleSmooth,
-            onSwitchCurveGroup: switchCurveGroup,
-            onOpenSession, onOpenSessions, onOpenUnit, onLaunchSession,
-            onSwitchVariant: (v) => switchVariant("agents", v),
-            onRefresh: () => triggerRefresh(null, { fresh: true }),
-          }),
-          renderGpuWidget(pulse, variants.gpu, {
-            ctx, compact, gpuFilter,
-            onSelectGpuFilter: selectGpuFilter,
-            onOpenGpu, onOpenUnit,
-            onSwitchVariant: (v) => switchVariant("gpu", v),
-            onRefresh: () => triggerRefresh(null, { fresh: true }),
-          }),
-          showDevices ? renderDevicesWidget(pulse, variants.devices, {
-            ctx, compact, deviceAliases, hideOffline: hideOfflineDevices,
-            onToggleHideOffline: toggleHideOfflineDevices,
-            onRenameDevice: handleRenameDevice,
-            onRestoreDevice: handleRestoreDevice,
-            onOpenDevices, onOpenDeviceSettings,
-            onSwitchVariant: (v) => switchVariant("devices", v),
-            onRefresh: () => triggerRefresh(null, { fresh: true }),
-          }) : null));
+        if (gridIds.length) root.appendChild(renderMobileDeck());
+      } else if (gridIds.length) {
+        const gridClass = ["hw-runtime-grid", showDevices && gridIds.length > 1 ? "has-devices" : "",
+          gridIds.length === 1 ? "is-single" : ""].filter(Boolean).join(" ");
+        root.appendChild(h("div", { class: gridClass },
+          ...gridIds.map((id) => (id === "agents" ? renderAgentsCard()
+            : id === "gpu" ? renderGpuCard() : renderDevicesCard()))));
       }
-      const qw = ensureQuotaWidget();
-      if (qw) root.appendChild(qw);
+      for (const id of stripIds) {
+        const widget = id === "quota_health" ? ensureQuotaWidget() : ensureCostWidget();
+        if (widget) root.appendChild(widget);
+      }
     }
 
     if (showSummary && !compact && ov) {

@@ -62,9 +62,42 @@ func (a *App) gpuJobFinished(job *pyjson.Object, wake gpu.Wake) error {
 		return nil
 	}
 	detail := pyjson.NewObject("job", job.Value("id"), "name", job.Value("name"), "server", job.Value("server"),
+		"provider", job.Value("provider"), "execution_mode", job.Value("execution_mode"),
+		"external_id", job.Value("external_id"), "external_state", job.Value("external_state"),
+		"status_detail", pytext.Prefix(strOrEmptyAny(job.Value("status_detail")), 300),
 		"status", job.Value("status"), "exit_code", job.Value("exit_code"),
 		"duration_s", int64(gpu.JobDuration(job).Seconds()), "error", pytext.Prefix(strOrEmptyAny(job.Value("error")), 300),
 		"log_path", job.Value("log_path"), "owner", job.Value("owner"), "session", wake.Session, "token", wake.Token)
 	a.onAutoResearchGPUJobDone(p, job)
 	return p.Store.LogGPUJobDone(context.Background(), detail)
+}
+
+// gpuJobEvent is Queue.OnEvent: a gpu.job.event row in the job's project for
+// non-terminal lifecycle transitions (started, status_change, queue_stall).
+func (a *App) gpuJobEvent(job *pyjson.Object, wake gpu.Wake, ev gpu.JobEvent) error {
+	p := a.nudgeProject(context.Background(), pyjson.Str(job.Value("project")))
+	if p == nil {
+		return nil
+	}
+	detail := pyjson.NewObject(
+		"job", job.Value("id"),
+		"name", job.Value("name"),
+		"server", job.Value("server"),
+		"provider", job.Value("provider"),
+		"execution_mode", job.Value("execution_mode"),
+		"external_id", job.Value("external_id"),
+		"event", ev.Event,
+		"rule", ev.Rule,
+		"prev_status", ev.PrevStatus,
+		"status", ev.Status,
+		"prev_external_state", ev.PrevExternalState,
+		"external_state", ev.ExternalState,
+		"status_detail", pytext.Prefix(ev.StatusDetail, 300),
+		"elapsed_s", ev.ElapsedS,
+		"log_path", job.Value("log_path"),
+		"owner", job.Value("owner"),
+		"session", wake.Session,
+		"token", wake.Token,
+	)
+	return p.Store.LogGPUJobEvent(context.Background(), detail)
 }

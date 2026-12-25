@@ -217,7 +217,7 @@ final class SettingsPersonalSections {
         LinearLayout card =
                 SettingsUi.sectionCard(
                         a,
-                        a.getString(R.string.setp_account_title),
+                        a.getString(R.string.account),
                         null,
                         role.isEmpty() ? null : role,
                         Ui.ok(a),
@@ -519,7 +519,7 @@ final class SettingsPersonalSections {
             String pill =
                     isOpen
                             ? a.getString(R.string.setp_projects_open_now)
-                            : archived ? a.getString(R.string.setp_projects_archived) : perm;
+                            : archived ? a.getString(R.string.run_archived) : perm;
             int pillColor = isOpen ? Ui.ok(a) : archived ? Ui.warn(a) : Ui.muted(a);
             int pillFill = isOpen ? Ui.okSoft(a) : archived ? Ui.warnSoft(a) : Ui.codeBg(a);
 
@@ -549,7 +549,7 @@ final class SettingsPersonalSections {
             SettingsUi.actionButton(
                     a,
                     actions,
-                    a.getString(isOpen ? R.string.prefs_project : R.string.open),
+                    a.getString(isOpen ? R.string.sp_project : R.string.open),
                     isOpen,
                     false,
                     () -> {
@@ -562,7 +562,7 @@ final class SettingsPersonalSections {
                 SettingsUi.actionButton(
                         a,
                         actions,
-                        a.getString(R.string.setp_projects_export),
+                        a.getString(R.string.menu_export_short),
                         false,
                         false,
                         SettingsUi.startActivityRun(a, WorkspaceToolsActivity.intent(a, "#/export")));

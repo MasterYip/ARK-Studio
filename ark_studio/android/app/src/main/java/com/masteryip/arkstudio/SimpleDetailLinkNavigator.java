@@ -106,24 +106,67 @@ final class SimpleDetailLinkNavigator {
             }
             return;
         }
-        if (value.startsWith("/api/") && value.contains("/media/")) {
-            String absUrl = Links.absolute(host, value);
-            String ref = MediaDownload.extractMediaRef(value);
-            if (ref.startsWith("media:")) {
-                try {
+        com.masteryip.arkstudio.model.PdfRouting.SimpleLinkAction apiAction =
+                com.masteryip.arkstudio.model.PdfRouting.resolveServerApiLink(
+                        host.session == null ? "" : host.session.serverUrl, value, projScope);
+        if (apiAction != null) {
+            String actionProj = apiAction.projectId.isEmpty() ? projScope : apiAction.projectId;
+            if (apiAction.type == com.masteryip.arkstudio.model.PdfRouting.LINK_MEDIA_RAW) {
+                if (apiAction.mediaId > 0) {
                     SimpleDetailAttachmentsSection.AttachmentInfo matched =
-                            SimpleDetailAttachmentsSection.findById(host, Long.parseLong(ref.substring(6)));
-                    if (matched != null && !matched.isImage && !matched.isVideo) {
-                        FeedReadStateResolver.openNonMediaAttachment(
-                                host, matched.absUrl, matched.displayTitle, matched.downloadCaption,
-                                matched.resolvedKind, matched.ext, projScope);
+                            SimpleDetailAttachmentsSection.findById(host, apiAction.mediaId);
+                    if (matched != null) {
+                        if (!matched.isImage && !matched.isVideo) {
+                            FeedReadStateResolver.openNonMediaAttachment(
+                                    host, matched.absUrl, matched.displayTitle, matched.downloadCaption,
+                                    matched.resolvedKind, matched.ext, actionProj);
+                        } else {
+                            host.startActivity(MediaActivity.intent(
+                                    host, matched.absUrl, matched.displayTitle,
+                                    matched.isVideo ? "video" : "image", actionProj));
+                        }
                         return;
                     }
-                } catch (NumberFormatException ignored) {}
+                }
+                if (SimpleFeedModel.isVideoUrl("", apiAction.relativePath)) {
+                    host.startActivity(MediaActivity.intent(
+                            host, host.api.url(apiAction.relativePath), apiAction.title, "video", actionProj));
+                } else if (SimpleFeedModel.isImageMedia("", "", "", apiAction.relativePath)) {
+                    host.startActivity(MediaActivity.intent(
+                            host, host.api.url(apiAction.relativePath), apiAction.title, "image", actionProj));
+                } else {
+                    host.startActivity(AttachmentActivity.intent(
+                            host, apiAction.relativePath, apiAction.title, actionProj,
+                            apiAction.filename, apiAction.ext));
+                }
+                return;
             }
-            String kind = SimpleFeedModel.isVideoUrl("", absUrl) ? "video" : "image";
-            host.startActivity(MediaActivity.intent(host, absUrl, host.initialTitle, kind, projScope));
-            return;
+            if (apiAction.type == com.masteryip.arkstudio.model.PdfRouting.LINK_ATTACHMENT) {
+                host.startActivity(AttachmentActivity.intent(
+                        host, apiAction.relativePath, apiAction.title, actionProj,
+                        apiAction.filename, apiAction.ext));
+                return;
+            }
+            if (apiAction.type == com.masteryip.arkstudio.model.PdfRouting.LINK_MEDIA_IMAGE
+                    || apiAction.type == com.masteryip.arkstudio.model.PdfRouting.LINK_MEDIA_VIDEO) {
+                host.startActivity(MediaActivity.intent(
+                        host, host.api.url(apiAction.relativePath), apiAction.title,
+                        apiAction.type == com.masteryip.arkstudio.model.PdfRouting.LINK_MEDIA_VIDEO
+                                ? "video" : "image",
+                        actionProj));
+                return;
+            }
+            if (apiAction.type == com.masteryip.arkstudio.model.PdfRouting.LINK_WORKSPACE_TREE
+                    || apiAction.type == com.masteryip.arkstudio.model.PdfRouting.LINK_WORKSPACE_PREVIEW) {
+                Intent ws = apiAction.runId.isEmpty()
+                        ? WorkspaceFilesActivity.intent(host)
+                        : WorkspaceFilesActivity.forRun(host, apiAction.runId);
+                ws.putExtra("path", apiAction.targetPath);
+                ws.putExtra("preview", apiAction.type
+                        == com.masteryip.arkstudio.model.PdfRouting.LINK_WORKSPACE_PREVIEW);
+                host.startActivity(ws);
+                return;
+            }
         }
         if (SimpleFeedModel.isImageMedia("", "", "", value) || SimpleFeedModel.isVideoMedia("", "", "", value)) {
             String absUrl = Links.absolute(host, value);

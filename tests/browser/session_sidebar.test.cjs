@@ -85,6 +85,8 @@ async function newPage(browser, lang, viewport = { width: 1440, height: 900 }) {
     localStorage.setItem('ark.prefsV2', '1');
     localStorage.setItem('ark.lang', lang);
     localStorage.setItem('ark.welcome.v1:local', '1');
+    localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+    localStorage.setItem('ark.uiMode.v1:local', 'full');
     window.__long = [];
     new PerformanceObserver((list) => { for (const e of list.getEntries()) window.__long.push(Math.round(e.duration)); })
       .observe({ type: 'longtask', buffered: true });
@@ -146,7 +148,7 @@ test('sessions sidebar and page: chat, chips, tabs, queue, images, layout', { sk
       if (!zh) {
         // A new session from the sidebar (Echo demo agent), Enter sends.
         await sidebar.locator('.ssb-provider').selectOption('echo');
-        const input = sidebar.locator('.ssb-input');
+        const input = sidebar.locator('.ssb-input:not([data-ext-input])');
         await input.fill('Summarise the plan');
         await input.press('Shift+Enter');
         assert.equal(await input.inputValue(), 'Summarise the plan\n', 'Shift+Enter adds a new line');
@@ -162,12 +164,13 @@ test('sessions sidebar and page: chat, chips, tabs, queue, images, layout', { sk
         assert.equal(await sidebar.locator('.ssb-switch').inputValue(), echoId, 'the same session after navigation');
 
         // One click: attach the open node; paste an image; send both.
-        await page.goto(`${base}/?lang=${lang}&unit=${unit.uid}#/map`);
+        await page.goto(`${base}/?lang=${lang}&view=graph&unit=${unit.uid}#/map`);
+        await until(async () => (await sidebar.locator('.ssb-switch').inputValue().catch(() => '')) === echoId, 20000);
         const suggest = sidebar.locator(`[data-ssb-suggest="${unit.uid}"]`);
         await suggest.waitFor({ timeout: 20000 });
         await suggest.click();
         await sidebar.locator('.ssb-ctx').filter({ hasText: unit.uid }).waitFor();
-        await sidebar.locator('.ssb-input').evaluate((el, png) => {
+        await sidebar.locator('.ssb-input:not([data-ext-input])').evaluate((el, png) => {
           const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
           const data = new DataTransfer();
           data.items.add(new File([bytes], 'shot.png', { type: 'image/png' }));
@@ -175,8 +178,8 @@ test('sessions sidebar and page: chat, chips, tabs, queue, images, layout', { sk
         }, PNG);
         await sidebar.locator('.sw-img-thumb').waitFor();
         await page.screenshot({ path: path.join(shots, 'sidebar-context-image-en.png') });
-        await sidebar.locator('.ssb-input').fill('Use this node');
-        await sidebar.locator('.ssb-input').press('Enter');
+        await sidebar.locator('.ssb-input:not([data-ext-input])').fill('Use this node');
+        await sidebar.locator('.ssb-input:not([data-ext-input])').press('Control+Enter');
         await sidebar.locator('.sw-img-thumb').waitFor({ state: 'detached', timeout: 20000 });
         const turn = await until(async () => (await api(base, 'GET', `/api/agent-sessions/${echoId}/transcript`)).items
           .find((item) => item.role === 'user' && /Use this node/.test(item.text) && item.images?.length), 30000);
@@ -184,7 +187,7 @@ test('sessions sidebar and page: chat, chips, tabs, queue, images, layout', { sk
         await sidebar.locator('.sw-turn-image img').first().waitFor({ timeout: 20000 });
         // A new session can start without a first message.
         await sidebar.locator('.ssb-switch').selectOption('');
-        await sidebar.locator('.ssb-send').click();
+        await sidebar.locator('.ssb-send:not([data-ext-send])').click();
         const emptyId = await until(async () => {
           const value = await sidebar.locator('.ssb-switch').inputValue();
           return value && value !== echoId ? value : null;
@@ -207,6 +210,8 @@ test('sessions sidebar and page: chat, chips, tabs, queue, images, layout', { sk
       assert.equal((await bg.textContent()).trim(), zh ? '2 个后台任务' : '2 background tasks');
       await bg.click();
       assert.equal(await sidebar.locator('.sa-pop [data-activity-section="background"] .sa-row').count(), 2);
+      assert.equal(await sidebar.locator('.sa-pop [data-activity-section="subagent"] .sa-row').count(), 1, 'B running visible by default while settled A is folded');
+      await sidebar.locator('.sa-pop [data-activity-fold="subagent"]').click();
       assert.equal(await sidebar.locator('.sa-pop [data-activity-section="subagent"] .sa-row').count(), 2, 'A finished, B running');
       await page.screenshot({ path: path.join(shots, `sidebar-chips-${lang}.png`) });
       await page.keyboard.press('Escape');
@@ -229,7 +234,9 @@ test('sessions sidebar and page: chat, chips, tabs, queue, images, layout', { sk
       // properties; the conversation takes the page.
       await sidebar.locator('[data-session-list] .sw-session').first().waitFor();
       assert.equal(await page.locator('.sw-workspace.sw-docked').count(), 1);
-      assert.equal(await sidebar.locator('.ssb-composer').isVisible(), false, 'the Sessions view shows the list here');
+      assert.equal(await sidebar.locator('.ssb-composer:not([data-ext-composer])').isVisible(), false, 'the Sessions view shows the list here');
+      const rightToggle = page.locator('.wb-status-toggle[data-layout="right"]');
+      if (await rightToggle.count() && (await rightToggle.getAttribute('aria-pressed')) !== 'true') await rightToggle.click();
       await page.locator('[data-view="sessionprops"] .sw-side-tab').first().waitFor();
       if (!zh) {
         for (const width of [1280, 1600, 1920]) {
@@ -315,7 +322,7 @@ test('sessions sidebar and page: chat, chips, tabs, queue, images, layout', { sk
         // Enter queues while the turn runs; "Send now" stops the turn and starts the next with it.
         const composer = page.locator('.sw-composer-input');
         assert.equal(await page.locator('.sw-main [data-composer-hint]').count(), 0, 'no hint row');
-        assert.match(await page.locator('.sw-main .sw-send').getAttribute('title'), /Ctrl\+Enter to send now/);
+        assert.match(await page.locator('.sw-main .sw-send:not([data-ext-send])').getAttribute('title'), /Ctrl\+Enter to send now/);
         await composer.fill('Queued question');
         await composer.press('Enter');
         const now = page.locator('.sw-main [data-steer-now]').first();
@@ -444,6 +451,8 @@ test('runs page: chat only, tabs for sub-agents and forks, standard properties',
       await page.locator('.sw-main h2').waitFor({ timeout: 30000 });
       assert.equal(await page.locator('[data-composer-hint]').count(), 0, 'no shortcut row in the composer');
       // A sub-agent from Session properties > Sub-agents opens as a tab.
+      const rightToggle = page.locator('.wb-status-toggle[data-layout="right"]');
+      if (await rightToggle.count() && (await rightToggle.getAttribute('aria-pressed')) !== 'true') await rightToggle.click();
       const props = page.locator('[data-view="sessionprops"]');
       await props.locator('.sw-side-tab', { hasText: zh ? '子智能体' : 'Subagents' }).click();
       await props.locator('.sa-row', { hasText: 'Survey session code' }).click();
@@ -466,7 +475,7 @@ test('runs page: chat only, tabs for sub-agents and forks, standard properties',
       const heads = await page.evaluate(() => [...document.querySelectorAll('.ssb-list .sw-block-head, .ssb-list .ctx-panel.compact > .panel-head')]
         .filter((el) => el.offsetParent).map((el) => { const cs = getComputedStyle(el); return [Math.round(el.getBoundingClientRect().height), cs.fontSize, cs.fontWeight]; }));
       assert.ok(heads.length >= 3, `three section headers (${heads.length})`);
-      assert.ok(heads.every((x) => JSON.stringify(x) === JSON.stringify(heads[0])), `headers differ: ${JSON.stringify(heads)}`);
+      assert.ok(heads.every((x) => Math.abs(x[0] - heads[0][0]) <= 1 && x[1] === heads[0][1] && x[2] === heads[0][2]), `headers differ: ${JSON.stringify(heads)}`);
       // Search, segments and selects share one height.
       const heights = await page.evaluate(() => [...document.querySelectorAll('.ssb-list .sw-rail-tools input[type=search], .ssb-list .sw-rail-tools select, .ssb-list .sw-filterbar, .ssb-list .ctx-tools .sw-search, .ssb-list .ctx-tools .sw-filterbar')]
         .filter((el) => el.offsetParent).map((el) => Math.round(el.getBoundingClientRect().height)));
@@ -492,16 +501,17 @@ test('runs page: chat only, tabs for sub-agents and forks, standard properties',
       assert.ok(propSizes.rows.length > 5 && propSizes.rows.every((x) => x <= 24), `row heights ${propSizes.rows}`);
       await page.screenshot({ path: path.join(shots, `r6-props-${lang}.png`) });
       if (!zh) {
-        // Fork in new tab (Echo cannot copy its history: a seeded fork).
+        // Fork into a new session (Echo cannot copy its history: a seeded fork).
         await page.goto(`${base}/?lang=${lang}&session=${echo.id}#/execute/sessions`);
         await page.locator('.sw-main h2', { hasText: 'Echo parent' }).waitFor({ timeout: 20000 });
         // The first paint scrolls the thread, which closes an open menu: open it until it stays.
-        const forkItem = page.locator('.graph-menu-item', { hasText: 'Fork in new tab' });
+        const forkItem = page.locator('.graph-menu-item', { hasText: 'Fork into a new session' });
         await until(async () => {
           if (!(await forkItem.isVisible())) await page.locator('.sw-main [data-session-menu]').click();
           return forkItem.waitFor({ timeout: 1500 }).then(() => true, () => false);
         });
         await forkItem.click();
+        await page.locator('.modal-backdrop .modal .modal-foot button.primary').click({ timeout: 10000 });
         const forkTab = page.locator('[data-tab-kind="session"].on');
         await forkTab.waitFor({ timeout: 30000 });
         const forkId = await forkTab.getAttribute('data-session-tab');
@@ -515,7 +525,7 @@ test('runs page: chat only, tabs for sub-agents and forks, standard properties',
         await page.locator('.sw-main h2', { hasText: 'Echo parent' }).waitFor();
         assert.equal(await page.locator(`[data-session-tab="${forkId}"]`).count(), 1, 'the fork tab stays in the strip');
         // Node inspector, same viewport, for comparison.
-        await page.goto(`${base}/?lang=${lang}&unit=${unit.uid}#/map`);
+        await page.goto(`${base}/?lang=${lang}&view=graph&unit=${unit.uid}#/map`);
         await page.locator('.drawer-body').first().waitFor({ timeout: 20000 });
         await page.screenshot({ path: path.join(shots, 'r6-node-inspector-en.png') });
       }

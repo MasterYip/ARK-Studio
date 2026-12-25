@@ -68,6 +68,7 @@ test('Settings does not repaint itself; drafts survive remote changes', { skip: 
     await until(() => fetch(base + '/api/health').then((r) => r.ok), 30000, 'server');
     const A = (await api(base, 'POST', '/api/projects', { name: 'Alpha' })).summary.id;
     await api(base, 'POST', '/api/units', { type: 'claim', title: 'Root' }, A);
+    await api(base, 'PATCH', '/api/project/settings', { agents: { providers: { claude: { env_names: ['INITIAL_ENV'], enabled: true } } } }, A);
     const revision = async () => (await api(base, 'GET', '/api/revision', null, A)).revision;
 
     browser = await chromium.launch({ headless: true, executablePath: process.env.ARK_TEST_BROWSER || undefined });
@@ -76,6 +77,8 @@ test('Settings does not repaint itself; drafts survive remote changes', { skip: 
       localStorage.setItem('ark.prefsV2', '1');
       localStorage.setItem('ark.lang', 'en');
       localStorage.setItem('ark.welcome.v1:local', '1');
+      localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+      localStorage.setItem('ark.uiMode.v1:local', 'full');
       localStorage.setItem('ark.advanced', '1');
       window.__settingsPaints = 0;
       document.addEventListener('DOMContentLoaded', () => {
@@ -102,7 +105,7 @@ test('Settings does not repaint itself; drafts survive remote changes', { skip: 
         location.hash = '#/settings';
         return false;
       }
-      return Boolean(document.querySelector('[data-settings-section="projectAgents"] input.input'));
+      return Boolean(document.querySelector('[data-settings-section="projectAgents"] [data-project-agents-legacy-env]'));
     }), 20000, 'Settings › Agents & AI');
     await sleep(1500);
     // Count paints from here: the page is up (routing to it may paint it twice).
@@ -116,8 +119,8 @@ test('Settings does not repaint itself; drafts survive remote changes', { skip: 
     assert.equal(await revision(), rev0, 'the page wrote nothing');
     assert.equal(pairs.length, 0, 'no pairing code outside the Mobile section');
 
-    // ---- 2. Access (Mobile): one code, no revision change
-    await page.locator('[data-settings-tab="access"]').click();
+    // ---- 2. Mobile pairing: one code, no revision change
+    await page.locator('[data-settings-tab="mobile"]').click();
     await until(async () => pairs.length >= 1, 10000, 'pairing code');
     await sleep(4000);
     assert.equal(pairs.length, 1, 'one pairing code');
@@ -126,6 +129,8 @@ test('Settings does not repaint itself; drafts survive remote changes', { skip: 
 
     // ---- 3. an unsaved draft survives writes from elsewhere
     await page.locator('[data-settings-tab="agents"]').click();
+    const legacyFold = page.locator('[data-settings-section="projectAgents"] [data-project-agents-legacy-env]');
+    if ((await legacyFold.getAttribute('open')) === null) await legacyFold.locator('> summary').click();
     const field = page.locator('[data-settings-section="projectAgents"] input.input').first();
     await field.fill('MY_TOKEN_ENV');
     await page.locator('h1, .page').first().click({ position: { x: 5, y: 5 } }).catch(() => {});

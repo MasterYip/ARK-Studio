@@ -89,14 +89,17 @@ test('node markers: toggle, one per group, undo, inspector chip, batch', { skip:
       await context.addInitScript((lang) => {
         localStorage.setItem('ark.prefsV2', '1');
         localStorage.setItem('ark.lang', lang);
+        localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+        localStorage.setItem('ark.uiMode.v1:local', 'full');
         localStorage.setItem('ark.graphMode', 'edit');
+        localStorage.setItem('ark.readEditMode', 'edit');
         localStorage.setItem('ark.graphLayout', 'mind');
         localStorage.setItem('ark.inspectorPane', '1');
       }, lang);
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
-      await page.goto(`${base}/?lang=${lang}&graph=mind#/map`);
+      await page.goto(`${base}/?lang=${lang}&view=graph&graph=mind#/map`);
       const findGraph = () => page.waitForFunction(() => (window.__ARK__?.graphs || []).some((g) => g.layout === 'mind' && g.byId?.size >= 3),
         null, { timeout: 30000 });
       await findGraph();
@@ -112,6 +115,8 @@ test('node markers: toggle, one per group, undo, inspector chip, batch', { skip:
         return (graph.nodes.find((n) => n.uid === uid).tags || []).filter((tag) => tag.startsWith('marker:'));
       }, uid);
       await page.locator('.guidance-invite .btn.ghost').click({ timeout: 4000 }).catch(() => {});
+      const rightToggle = page.locator('.wb-status-toggle[data-layout="right"]');
+      if (await rightToggle.count() && (await rightToggle.getAttribute('aria-pressed')) !== 'true') await rightToggle.click();
       await page.waitForTimeout(800);
 
       // Open the node menu › Markers and return the submenu item for `label`.
@@ -122,7 +127,7 @@ test('node markers: toggle, one per group, undo, inspector chip, batch', { skip:
         const menu = page.locator('.graph-menu').first();
         await menu.waitFor({ timeout: 5000 });
         await menu.locator(':scope > .graph-menu-item', { hasText: L.markers }).first().hover();
-        const item = page.locator('.graph-menu-sub .graph-menu-item', { hasText: label }).first();
+        const item = page.locator(`.bm-picker-sub .bm-marker-chip[aria-label="${label}"]`).first();
         await item.waitFor({ timeout: 5000 });
         return item;
       };
@@ -133,7 +138,7 @@ test('node markers: toggle, one per group, undo, inspector chip, batch', { skip:
       await until(async () => (await markersOf(a)).join() === 'marker:star-yellow', 'yellow star saved');
       // 2. The menu shows it checked; choosing it again removes it (no second star).
       let item = await markerItem(a, L.yellow);
-      assert.equal(await item.getAttribute('aria-checked'), 'true');
+      assert.equal(await item.getAttribute('aria-pressed'), 'true');
       await page.screenshot({ path: path.join(shots, `markers-menu-${lang}.png`) });
       await item.click();
       await until(async () => (await markersOf(a)).length === 0, 'yellow star removed');
@@ -147,6 +152,7 @@ test('node markers: toggle, one per group, undo, inspector chip, batch', { skip:
       await until(async () => (await markersOf(a)).sort().join() === 'marker:question,marker:star-red', 'red replaces yellow');
       assert.deepEqual((await drawnMarkers(a)).sort(), ['marker:question', 'marker:star-red']);
       // 4. Ctrl+Z puts the yellow star back.
+      await closeMenu();
       const pa = await at(a);
       await page.mouse.click(pa.x, pa.y);
       await page.keyboard.press('Control+z');
@@ -165,11 +171,11 @@ test('node markers: toggle, one per group, undo, inspector chip, batch', { skip:
       await page.keyboard.up('Control');
       await page.mouse.click(pb.x, pb.y, { button: 'right' });
       await page.locator('.graph-menu > .graph-menu-item', { hasText: L.markers }).first().hover();
-      await page.locator('.graph-menu-sub .graph-menu-item', { hasText: L.flag }).first().click();
+      await page.locator(`.bm-picker-sub .bm-marker-chip[aria-label="${L.flag}"]`).first().click();
       await until(async () => (await markersOf(a)).includes('marker:flag-red') && (await markersOf(b)).join() === 'marker:flag-red', 'batch flag');
       await page.mouse.click(pb.x, pb.y, { button: 'right' });
       await page.locator('.graph-menu > .graph-menu-item', { hasText: L.markers }).first().hover();
-      await page.locator('.graph-menu-sub .graph-menu-item', { hasText: L.clear }).first().click();
+      await page.locator('.bm-picker-sub .bm-picker-clear').first().click();
       await until(async () => !(await markersOf(a)).length && !(await markersOf(b)).length, 'cleared');
       await closeMenu();
 

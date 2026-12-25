@@ -292,7 +292,7 @@ public class ShellActivity extends BaseActivity {
         pendingProjectManager = savedInstanceState == null && getIntent().getBooleanExtra("manage_projects", false);
         pendingProjectSwitcher = savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_SWITCH_PROJECT, false);
         if (simpleMode) {
-            buildSimpleWorkspaceFrame(getString(R.string.simple_nav_feed), SIMPLE_TAB_FEED,
+            buildSimpleWorkspaceFrame(getString(R.string.nav_home), SIMPLE_TAB_FEED,
                     this::onSimpleTabSelected, this::onSimpleQuickAddTapped, this::openSimpleQuickMenu);
             updateSimpleFilterDot(UiModeStore.hasActiveFeedFilters(this, session));
             stage.removeAllViews();
@@ -439,9 +439,8 @@ public class ShellActivity extends BaseActivity {
             Async.main().postDelayed(startupUpdateCheckTask, STARTUP_UPDATE_DELAY_MS);
         }
         pages[current].show();
-        if (simpleMode) {
-            scheduleSimplePreload();
-        }
+        if (tabletSplit != null) tabletSplit.onResume();
+        if (simpleMode) scheduleSimplePreload();
         maybeRequestNotificationPermissionOnce();
         if (pendingProjectManager) {
             pendingProjectManager = false;
@@ -583,6 +582,7 @@ public class ShellActivity extends BaseActivity {
         Async.main().removeCallbacks(badgeSyncTicker);
         Async.main().removeCallbacks(startupUpdateCheckTask);
         if (current >= 0) pages[current].hide();
+        if (tabletSplit != null) tabletSplit.onPause();
     }
 
     @Override
@@ -804,41 +804,7 @@ public class ShellActivity extends BaseActivity {
     }
 
     private void showQuickCreateSheet() {
-        boolean writable = !session.isReadOnly();
-        com.masteryip.arkstudio.model.UnreadBadges.AssistantBadge asstBadge = BadgeStore.get().assistant();
-        int asstDotColor = asstBadge.isError() ? Ui.semErrorSolid(this)
-                : (asstBadge.isUnread() ? Ui.semUnreadSolid(this) : 0);
-        com.masteryip.arkstudio.ui.ActionSheet.Item assistantItem =
-                com.masteryip.arkstudio.ui.ActionSheet.Item.of(
-                        "assistant", getString(R.string.simple_add_assistant),
-                        R.drawable.ic_web_message, 1,
-                        Async.start(this, new Intent(this, AssistantActivity.class)))
-                        .withSubtitle(getString(R.string.simple_add_assistant_sub));
-        if (asstDotColor != 0) assistantItem = assistantItem.withDot(asstDotColor);
-
-        com.masteryip.arkstudio.ui.ActionSheet.with(this)
-                .title(getString(R.string.simple_add_title))
-                .subtitle(session.projectName)
-                .add(com.masteryip.arkstudio.ui.ActionSheet.Item.of(
-                        "idea", getString(R.string.simple_add_idea),
-                        R.drawable.ic_web_bulb, 1,
-                        () -> WorkspaceForms.create(this, "idea", Links.refreshRun(this)))
-                        .withSubtitle(getString(R.string.simple_add_idea_sub))
-                        .withEnabled(writable))
-                .add(assistantItem)
-                .add(com.masteryip.arkstudio.ui.ActionSheet.Item.of(
-                        "task", getString(R.string.simple_add_task),
-                        R.drawable.ic_pulse_tasks, 2,
-                        () -> WorkspaceForms.create(this, "task", Links.refreshRun(this)))
-                        .withSubtitle(getString(R.string.simple_add_task_sub))
-                        .withEnabled(writable))
-                .add(com.masteryip.arkstudio.ui.ActionSheet.Item.of(
-                        "session", getString(R.string.simple_add_session),
-                        R.drawable.ic_web_play, 2,
-                        () -> new SessionDialogs(this).launch())
-                        .withSubtitle(getString(R.string.simple_add_session_sub))
-                        .withEnabled(writable))
-                .show();
+        QuickDispatchSheet.show(this);
     }
 
     /** After a project switch every page must refetch. */
@@ -960,18 +926,25 @@ public class ShellActivity extends BaseActivity {
         if (current >= 0) pages[current].load(true);
     }
 
-    /**
-     * All root tabs (Home and every other tab): a first back press or edge-swipe shows a
-     * mode-aware hint; a second back within 2.5 s goes to the server list, still signed in.
-     */
     private void handleShellBack() {
         if (tabletSplit != null && tabletSplit.closeOnBack()) return;
         handleBackToServerList();
     }
-
-    /** Opens a detail/session activity in the tablet right pane; false on phones or non-split tabs. */
     boolean openRightPane(String key, Intent intent) {
-        if (tabletSplit == null || current != SIMPLE_TAB_FEED && current != SIMPLE_TAB_SESSIONS) return false;
-        return tabletSplit.open(key, intent);
+        return tabletSplit != null && (current == SIMPLE_TAB_FEED || current == SIMPLE_TAB_SESSIONS) && tabletSplit.open(key, intent);
+    }
+    @SuppressWarnings("deprecation") void startEmbeddedForResult(Intent i, int req, Bundle opts) { super.startActivityForResult(i, req, opts); }
+    @Override @SuppressWarnings("deprecation") public void startActivityFromChild(android.app.Activity c, Intent i, int req) { startActivityFromChild(c, i, req, null); }
+    @Override @SuppressWarnings("deprecation") public void startActivityFromChild(android.app.Activity c, Intent i, int req, Bundle opts) {
+        if (tabletSplit != null && tabletSplit.startFromChild(c, i, req, opts)) return;
+        super.startActivityFromChild(c, i, req, opts);
+    }
+    @Override @SuppressWarnings("deprecation") protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (tabletSplit != null) tabletSplit.dispatchActivityResult(req, res, data);
+    }
+    @Override @SuppressWarnings("deprecation") public void finishFromChild(android.app.Activity child) {
+        if (tabletSplit != null && tabletSplit.finishChild(child)) return;
+        super.finishFromChild(child);
     }
 }

@@ -192,8 +192,8 @@ export const ARK_CONFIG_PROMPT = {
   when: { en: "Once, when ARK is first installed", zh: "ARK 首次安装时配置一次" },
   whenServer: { en: "Once, when the main server is first installed", zh: "主服务器首次安装时配置一次" },
   desc: {
-    en: "The agent checks the agent CLIs, sign-ins, network, Assistant key and updates, and fixes what it can.",
-    zh: "智能体检查智能体 CLI、登录状态、网络、Assistant 密钥和更新，并修复可自行处理的问题。",
+    en: "The agent checks the agent CLIs, sign-ins, network, Global Assistant API and updates, and fixes what it can.",
+    zh: "智能体检查智能体 CLI、登录状态、网络、全局助手 API 和更新，并修复可自行处理的问题。",
   },
   head: [
     {
@@ -214,16 +214,16 @@ export const ARK_CONFIG_PROMPT = {
         zh: "任务：检查并修好这台机器的 ARK 配置。GET {{url}}/api/agent/v1/setup/status（使用相同的 Authorization 和 X-ARK-Project 请求头）返回 ARK 服务器所在机器的检查项 checks [{id, label, ok, level, state, detail, fix, fix_by}]、ready（所有必需项都通过）和 not_ready（仍未通过的 id）。如果你不在那台机器上运行，不要做任何修改：报告检查结果后停止。",
       },
       {
-        en: "1. Go through the failing checks in this order: agent_cli and cli.* (agent CLIs installed and signed in), tool.* (git, node, ssh, rg, ffmpeg), network (proxy), updates, assistant_key. Checks with ok: true need nothing. Checks with level: \"optional\" matter only if I use that feature; ask before you install anything for them.",
-        zh: "1. 按这个顺序处理未通过的检查项：agent_cli 和 cli.*（智能体 CLI 已安装并已登录）、tool.*（git、node、ssh、rg、ffmpeg）、network（代理）、updates、assistant_key。ok: true 的项不用管。level: \"optional\" 的项只在我用到相应功能时才重要；为它们安装任何东西之前先问我。",
+        en: "1. Go through the failing checks in this order: agent_cli and cli.* (agent CLIs installed and signed in), tool.* (git, node, ssh, rg, ffmpeg), network (proxy), updates, assistant_key (Global Assistant API). Checks with ok: true need nothing. Checks with level: \"optional\" matter only if I use that feature (except assistant_key, which powers ARK's built-in Assistant and scheduled tasks); ask before you install anything for them.",
+        zh: "1. 按这个顺序处理未通过的检查项：agent_cli 和 cli.*（智能体 CLI 已安装并已登录）、tool.*（git、node、ssh、rg、ffmpeg）、network（代理）、updates、assistant_key（全局助手 API）。ok: true 的项不用管。level: \"optional\" 的项只在我用到相应功能时才重要（assistant_key 除外，它负责驱动 ARK 内置助手与定时任务）；为它们安装任何东西之前先问我。",
       },
       {
         en: "2. Before you change anything, list the failing checks with fix_by: \"agent\" and the exact commands you plan to run (official installers or the system package manager), and wait for my go-ahead. Then run them one at a time.",
         zh: "2. 修改任何东西之前，列出 fix_by: \"agent\" 的未通过项以及你打算运行的确切命令（官方安装程序或系统包管理器），等我同意。然后逐条运行。",
       },
       {
-        en: "3. Checks with fix_by: \"person\" need me: CLI sign-ins (you start the CLI's login, I finish it in the browser), the proxy in the ARK app window (Settings › Proxy), an update, the Assistant key (Settings › Personal › My coding agents › My Assistant). For each, tell me in one line what to do and where, then wait. Never ask me to paste a key or password into this chat, and never write keys into files, units or prompts.",
-        zh: "3. fix_by: \"person\" 的项需要我来做：CLI 登录（你启动 CLI 的登录流程，我在浏览器里完成）、ARK 应用窗口里的代理（设置 › 代理）、更新、Assistant 密钥（设置 › 个人 › 我的编码智能体 › 我的助手）。每一项用一句话告诉我做什么、在哪里做，然后等待。绝不要让我把密钥或密码贴进这个对话，也绝不要把密钥写进文件、节点或提示词。",
+        en: "3. Checks with fix_by: \"person\" need me: CLI sign-ins (you start the CLI's login, I finish it in the browser), the proxy in the ARK app window (Settings › Proxy), an update, and the Global Assistant API (assistant_key). For assistant_key, check the current status via GET /api/agent/v1/setup/status (and on this host you may inspect GET /api/server/settings or $ARK_PRIVATE_DIR/assistant.json), then guide me to configure the Global Assistant API (provider base URL, model, and API key) in ARK (Settings › Server › Global Assistant, then Test and Save — or Settings › Personal › My coding agents › My Assistant for a personal override) or locally on this server host, and re-check with GET /api/agent/v1/setup/status?refresh=1 until assistant_key has ok: true. For each item, tell me in one line what to do and where, then wait. Never ask me to paste a key or password into this chat, and never write keys into files, units or prompts.",
+        zh: "3. fix_by: \"person\" 的项需要我来做：CLI 登录（你启动 CLI 的登录流程，我在浏览器里完成）、ARK 应用窗口里的代理（设置 › 代理）、更新，以及全局助手 API（assistant_key）。对于 assistant_key，先通过 GET /api/agent/v1/setup/status 查看当前状态（在本机也可以检查 GET /api/server/settings 或 $ARK_PRIVATE_DIR/assistant.json），再指导我配置全局助手 API（服务商接口地址、模型与 API 密钥）：在 ARK 界面（设置 › 服务端 › 全局助手，点击测试并保存；或个人覆盖在 设置 › 个人 › 我的编码智能体 › 我的助手）或在本服务器本地完成配置，之后用 GET /api/agent/v1/setup/status?refresh=1 重新检查直到 assistant_key 变为 ok: true。每一项用一句话告诉我做什么、在哪里做，然后等待。绝不要让我把密钥或密码贴进这个对话，也绝不要把密钥写进文件、节点或提示词。",
       },
       {
         en: "4. After each fix, GET /api/agent/v1/setup/status?refresh=1 (it probes the agent CLIs again) and confirm that the check now has ok: true. A CLI installed while ARK runs may appear only after ARK restarts, because ARK uses the PATH of its own process: say so instead of retrying. A check that still fails after two attempts goes into the summary with what you tried.",
@@ -391,6 +391,43 @@ export const STARTER_PROMPTS = [
 // Each is short; the shared intro, token, docs and core rules come first
 // as in the two starter prompts.  {{unit}} is a unit chosen at copy time.
 export const LIBRARY_PROMPTS = [
+  {
+    id: "quick-start",
+    icon: "sparkles",
+    title: { en: "Quick start (skip setup)", zh: "跳过配置，快速开始" },
+    desc: {
+      en: "Connect your agent right away and ask what to work on—no setup required first.",
+      zh: "立即连上智能体并询问要做什么，无需先完成环境配置。",
+    },
+    sections: {
+      main: [
+        {
+          en: "QUICK START: I skipped initial project setup to try ARK right away. Do NOT block or stall because setup is unconfirmed (readiness.ready may be false)—we can run project setup later whenever we need repo or task-space paths.",
+          zh: "快速开始：我跳过了初始项目配置，想直接开始体验 ARK。不要因为配置尚未确认（readiness.ready 可能为 false）而阻塞或停下——需要代码仓或任务目录路径时我们随时再补配。",
+        },
+        {
+          en: "1. Connect now: call GET {{url}}/api/agent/v1/whoami and GET {{url}}/api/agent/v1/context (with Authorization and X-ARK-Project: {{project_id}}) to verify the connection and see this project.",
+          zh: "1. 立即连接：调用 GET {{url}}/api/agent/v1/whoami 和 GET {{url}}/api/agent/v1/context（携带 Authorization 和 X-ARK-Project: {{project_id}}）确认连通并查看本项目。",
+        },
+        {
+          en: "2. Introduce yourself in 2–3 short lines: confirm you are connected to ARK project \"{{project_name}}\" and briefly explain that you can plan ideas, track tasks, record experiments and decisions in ARK, or help set up repos later.",
+          zh: "2. 用 2–3 句简短自我介绍：确认已连上 ARK 项目“{{project_name}}”，并简单说明你可以帮我规划想法、追踪任务、在 ARK 中记录实验和决定，或后续再配置代码仓。",
+        },
+        {
+          en: "3. Immediately ask me what I want to work on right now, and offer 3 light examples I can reply with:",
+          zh: "3. 立刻问我现在想做什么，并给出 3 个轻量示例供我直接回复：",
+        },
+        {
+          en: "- \"Plan an idea: <topic or problem>\" (break it into a question, claims and tasks in ARK).",
+          zh: "- “规划一个想法：<主题或问题>”（在 ARK 中拆成问题、论断与任务）。",
+        },
+        {
+          en: "- \"Create a task for <goal>\" or \"Help me connect my local folder <path> later\" (setup stays optional until needed).",
+          zh: "- “为 <目标> 新建一个任务”或“稍后帮我接入本地目录 <路径>”（环境配置可按需再做）。",
+        },
+      ],
+    },
+  },
   {
     id: "organize",
     icon: "layers",

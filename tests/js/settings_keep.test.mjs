@@ -4,7 +4,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createSettingsKeep } from "../../ark_studio/web/js/settings-keep.js";
+import {
+  createSettingsKeep, isHiddenOrAutofillEvent, isProfileDraftDirty,
+} from "../../ark_studio/web/js/settings-keep.js";
 
 const source = (name) => readFileSync(new URL(`../../ark_studio/web/js/${name}`, import.meta.url), "utf8");
 function setup({ answer = true } = {}) {
@@ -81,3 +83,101 @@ test("every repaint path of the Settings page goes through it", () => {
   }
   assert.match(settings, /if \(!hasAnyDirty\(\)\) ctx\.settingsKeep\?\.settled\(\)/);
 });
+
+test("T-0963: isHiddenOrAutofillEvent detects hidden panes, closed details, and unfocused autofill", () => {
+  const mkNode = ({ hidden = false, classes = [], tagName = "INPUT", open = false, parent = null, autofill = null, active = null } = {}) => {
+    const cls = new Set(classes);
+    const node = {
+      tagName,
+      hidden,
+      open,
+      parentElement: parent,
+      ownerDocument: { activeElement: active },
+      classList: { contains: (c) => cls.has(c) },
+      matches(sel) {
+        if (autofill instanceof Error && sel === ":-webkit-autofill") throw autofill;
+        if (sel === ":-webkit-autofill") return autofill === "webkit";
+        if (sel === ":autofill") return autofill === "std" || autofill instanceof Error;
+        return sel.split(",").map((s) => s.trim()).some((part) => {
+          if (part === ".settings-tab-pane.hidden") return cls.has("settings-tab-pane") && cls.has("hidden");
+          if (part === ".hidden") return cls.has("hidden");
+          if (part === ".view-hidden") return cls.has("view-hidden");
+          if (part === ".search-hidden") return cls.has("search-hidden");
+          if (part === "[hidden]") return Boolean(node.hidden);
+          if (part === "details") return node.tagName === "DETAILS";
+          return false;
+        });
+      },
+      closest(sel) {
+        for (let cur = node; cur; cur = cur.parentElement) {
+          if (cur.matches(sel)) return cur;
+        }
+        return null;
+      },
+    };
+    return node;
+  };
+
+  // Hidden tab pane (.settings-tab-pane.hidden)
+  const hiddenPane = mkNode({ tagName: "DIV", classes: ["settings-tab-pane", "hidden"] });
+  const hiddenInput = mkNode({ parent: hiddenPane });
+  assert.equal(isHiddenOrAutofillEvent({ target: hiddenInput }, hiddenPane), true);
+
+  // Closed <details> (and nested closed outer <details>)
+  const visiblePane = mkNode({ tagName: "DIV", classes: ["settings-tab-pane"] });
+  const closedDetails = mkNode({ tagName: "DETAILS", open: false, parent: visiblePane });
+  const closedInput = mkNode({ parent: closedDetails });
+  assert.equal(isHiddenOrAutofillEvent({ target: closedInput }, closedDetails), true);
+
+  const openInnerDetails = mkNode({ tagName: "DETAILS", open: true, parent: closedDetails });
+  const nestedInput = mkNode({ parent: openInnerDetails });
+  assert.equal(isHiddenOrAutofillEvent({ target: nestedInput }, openInnerDetails), true);
+
+  // Unfocused :autofill / :-webkit-autofill (including throwing vendor selector fallback)
+  const webkitAuto = mkNode({ parent: visiblePane, autofill: "webkit", active: null });
+  assert.equal(isHiddenOrAutofillEvent({ target: webkitAuto }, visiblePane), true);
+  const stdAuto = mkNode({ parent: visiblePane, autofill: "std", active: null });
+  assert.equal(isHiddenOrAutofillEvent({ target: stdAuto }, visiblePane), true);
+  const throwFallback = mkNode({ parent: visiblePane, autofill: new Error("syntax"), active: null });
+  assert.equal(isHiddenOrAutofillEvent({ target: throwFallback }, visiblePane), true);
+
+  // Focused autofill (user actively selected from dropdown) -> NOT ignored
+  const focusedAuto = mkNode({ parent: visiblePane, autofill: "webkit" });
+  focusedAuto.ownerDocument.activeElement = focusedAuto;
+  assert.equal(isHiddenOrAutofillEvent({ target: focusedAuto }, visiblePane), false);
+
+  // Genuine user input in visible active pane and open <details>
+  const openDetails = mkNode({ tagName: "DETAILS", open: true, parent: visiblePane });
+  const liveInput = mkNode({ parent: openDetails });
+  liveInput.ownerDocument.activeElement = liveInput;
+  assert.equal(isHiddenOrAutofillEvent({ target: liveInput }, openDetails), false);
+});
+
+test("T-0963: isProfileDraftDirty compares against loaded profile and stays false until loaded", () => {
+  const saved = {
+    username: "alice",
+    display_name: "Alice",
+    bio: "Researcher",
+    email: "alice@example.com",
+    prefs: { lang: "en" },
+    avatar: { kind: "initials", color: "#4f46e5" },
+  };
+  assert.equal(isProfileDraftDirty(null, { name: "Autofilled" }), false);
+  assert.equal(isProfileDraftDirty(saved, {
+    name: " Alice ", bio: "Researcher", email: "alice@example.com", lang: "en",
+    avatar: { kind: "initials", color: "#4f46e5" },
+  }), false);
+  assert.equal(isProfileDraftDirty(saved, {
+    name: "Alice 2", bio: "Researcher", email: "alice@example.com", lang: "en",
+    avatar: { kind: "initials", color: "#4f46e5" },
+  }), true);
+  assert.equal(isProfileDraftDirty(saved, {
+    name: "Alice", bio: "Researcher", email: "alice@example.com", lang: "en",
+    avatar: { kind: "initials", color: "#10b981" },
+  }), true);
+  assert.equal(isProfileDraftDirty(saved, {
+    name: "Alice", bio: "Researcher", email: "alice@example.com", lang: "en",
+    avatar: { kind: "image", blob: {} },
+  }), true);
+});
+

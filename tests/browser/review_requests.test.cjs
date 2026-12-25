@@ -90,13 +90,15 @@ test('review requests: delivery card, rounds, diff, anchors, review group', { sk
       await context.addInitScript((lang) => {
         localStorage.setItem('ark.prefsV2', '1');
         localStorage.setItem('ark.lang', lang);
+        localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+        localStorage.setItem('ark.uiMode.v1:local', 'full');
         localStorage.setItem('ark.needsExpanded:' + 'x', '1');
       }, lang);
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
       await page.goto(`${base}/?lang=${lang}#/research/review`);
-      const list = page.locator('.review-list');
+      const list = page.locator('.review-board');
       await list.waitFor({ timeout: 30000 });
       // One card for the three units of the delivery, with a member table.
       const delivery = list.locator(`.needs-group[data-group="group:${[...members].sort().join(',')}"]`);

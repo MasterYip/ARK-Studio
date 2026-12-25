@@ -89,6 +89,8 @@ type Service struct {
 	AllowedFor func(projectID, owner string) Scope
 	// OnFinished is Queue.OnFinished (wake.go); the server sets it.
 	OnFinished func(job *pyjson.Object, wake Wake) error
+	// OnEvent is Queue.OnEvent (external_watch.go); the server sets it.
+	OnEvent func(job *pyjson.Object, wake Wake, ev JobEvent) error
 
 	// probing holds the server probes in flight: a probe of the same server
 	// (same settings) that starts meanwhile, from the GPU tab's timer, its
@@ -890,6 +892,10 @@ func (s *Service) DashboardFor(sc Scope, project string) (*pyjson.Object, error)
 func (s *Service) DashboardForFresh(sc Scope, project string, fresh bool) (*pyjson.Object, error) {
 	probe, err := s.probeFor(sc, pyjson.NewObject(), project, fresh)
 	if err != nil {
+		if fb, ferr := s.dashboardFallbackForExternalJobs(project, err); ferr == nil && fb != nil {
+			fb.Set("checked_at", clock.UTCNow())
+			return fb, nil
+		}
 		return nil, err
 	}
 	jobs, err := s.QueueListWithActive(project, 200)
@@ -1021,7 +1027,7 @@ func (s *Service) StartConfiguredQueue() bool {
 		s.WarmupAsync()
 	}
 	q := queueConfig(st.config)
-	if !s.enabled(st.config) || q == nil || !pyjson.Truthy(q.Value("enabled")) {
+	if (!s.enabled(st.config) || q == nil || !pyjson.Truthy(q.Value("enabled"))) && !s.hasQueueDBOnDisk() {
 		return false
 	}
 	if _, err := s.queueService(); err != nil {
@@ -1046,6 +1052,7 @@ func (s *Service) queueService() (*Queue, error) {
 		}
 		q.allowed = s.AllowedFor
 		q.OnFinished = s.OnFinished
+		q.OnEvent = s.OnEvent
 		q.WorkerBridge = s.WorkerBridge
 		q.AdapterEnv = s.AdapterEnv
 		q.onProbe = func(results []*pyjson.Object) {
@@ -1129,8 +1136,11 @@ func (s *Service) QueueSubmitFor(sc Scope, body *pyjson.Object, owner, project, 
 // QueueSubmitWake is QueueSubmitFor that records whom the job's end wakes
 // (wake.go).
 func (s *Service) QueueSubmitWake(sc Scope, body *pyjson.Object, owner, project, session, task string, wake Wake) (*pyjson.Object, error) {
-	if err := sc.checkSubmitBody(body); err != nil {
-		return nil, err
+	skipScope := skipLocalServerScopeCheck(body)
+	if !skipScope {
+		if err := sc.checkSubmitBody(body); err != nil {
+			return nil, err
+		}
 	}
 	payload := pyjson.NewObject()
 	if body != nil {
@@ -1145,7 +1155,7 @@ func (s *Service) QueueSubmitWake(sc Scope, body *pyjson.Object, owner, project,
 		return nil, err
 	}
 	var check func(cfg *pyjson.Object) error
-	if !sc.All {
+	if !sc.All && !skipScope {
 		check = func(cfg *pyjson.Object) error {
 			servers, _ := cfg.Value("servers").([]any)
 			if len(sc.filter(servers)) == 0 {
@@ -1154,7 +1164,7 @@ func (s *Service) QueueSubmitWake(sc Scope, body *pyjson.Object, owner, project,
 			return nil
 		}
 		if name := pytext.Strip(strField(payload, "server")); name != "" {
-			if cfg, err := q.loadConfig(); err == nil {
+			if cfg, err := q.loadConfigOptional(); err == nil {
 				servers, _ := cfg.Value("servers").([]any)
 				payload.Set("server", sc.canonical(name, servers))
 			}
@@ -1245,16 +1255,6 @@ func (s *Service) QueueGet(id string) (*pyjson.Object, error) {
 		return nil, err
 	}
 	out, err := q.Get(id)
-	return out, asGpuError(err, "queue_not_found")
-}
-
-// QueueCancel is GpuService.queue_cancel.
-func (s *Service) QueueCancel(id string) (*pyjson.Object, error) {
-	q, err := s.queueService()
-	if err != nil {
-		return nil, err
-	}
-	out, err := q.Cancel(id)
 	return out, asGpuError(err, "queue_not_found")
 }
 

@@ -5,12 +5,14 @@
 
 package com.masteryip.arkstudio;
 
+import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -166,5 +168,65 @@ public class SimpleFeedCacheReadTest {
         List<String> keys = SimpleFeedCache.collectSeenKeys(item);
         assertEquals(1, keys.size());
         assertEquals("op:987", keys.get(0));
+    }
+
+    private static void seedFreshBoardCache(AccountSession session, JSONObject board) throws Exception {
+        long now = System.currentTimeMillis();
+        String uk = session.serverUrl + "\n" + session.user + "\n" + session.signedInAt;
+        setCacheField("userScopeKey", uk);
+        setCacheField("cachedBoard", board);
+        setCacheField("boardAtMs", now);
+        setCacheField("feedBoardAtMs", now);
+    }
+
+    private static void setCacheField(String name, Object value) throws Exception {
+        Field f = SimpleFeedCache.class.getDeclaredField(name);
+        f.setAccessible(true);
+        f.set(null, value);
+    }
+
+    @Test
+    public void roadmapMutationInvalidationMarksCacheStaleClearsReadTombstoneAndRemovesAcceptedCard() throws Exception {
+        SimpleFeedCache.invalidate();
+        AccountSession session = new AccountSession(
+                "https://ark.example", "arkm_test", "owner", "full",
+                "prj_ark", "ARK_Develop", AccountSession.SOURCE_QR, 1700000000L);
+        JSONObject board = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject()
+                        .put("id", "prj_ark")
+                        .put("name", "ARK_Develop")
+                        .put("review_new", 1)
+                        .put("groups", new JSONObject()
+                                .put("review", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("key", "u:F-77")
+                                                .put("uid", "F-77")
+                                                .put("title", "Roadmap proposal")
+                                                .put("new", true)
+                                                .put("since", "2026-12-25T10:00:00Z"))))));
+        seedFreshBoardCache(session, board);
+        assertTrue(SimpleFeedCache.isFresh(session));
+        assertTrue(SimpleFeedCache.isFreshForFeed(session));
+        SimpleFeedCache.recordOptimisticReadKey("u:F-77");
+        assertTrue(SimpleFeedCache.optimisticReadKeys.containsKey("u:F-77"));
+
+        long verBefore = SimpleFeedDetailActivity.mutationVersion;
+        RoadmapScheduleRunUi.invalidateHomeCaches(session, null, "F-77", false);
+        assertFalse(SimpleFeedCache.isFresh(session));
+        assertFalse(SimpleFeedCache.isFreshForFeed(session));
+        assertFalse(SimpleFeedCache.optimisticReadKeys.containsKey("u:F-77"));
+        assertEquals(verBefore + 1L, SimpleFeedDetailActivity.mutationVersion);
+
+        // Accepting the proposal removes F-77 from cached board immediately and bumps mutationVersion.
+        seedFreshBoardCache(session, board);
+        assertTrue(SimpleFeedCache.isFresh(session));
+        long verBeforeAccept = SimpleFeedDetailActivity.mutationVersion;
+        RoadmapScheduleRunUi.invalidateHomeCaches(session, null, "F-77", true);
+        assertFalse(SimpleFeedCache.isFresh(session));
+        assertEquals(verBeforeAccept + 1L, SimpleFeedDetailActivity.mutationVersion);
+        SimpleFeedCache.Snapshot snap = SimpleFeedCache.peekFast(session);
+        assertEquals(0, snap.board.getJSONArray("projects").getJSONObject(0)
+                .getJSONObject("groups").getJSONArray("review").length());
+        SimpleFeedCache.invalidate();
     }
 }

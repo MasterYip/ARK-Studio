@@ -89,12 +89,17 @@ test('topics view: ctrl+click two lines shows their combined graph', { skip: !ch
       localStorage.setItem('ark.prefsV2', '1');
       localStorage.setItem('ark.lang', 'zh');
       localStorage.setItem('ark.welcome.v1:local', '1');
+      localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+      localStorage.setItem('ark.uiMode.v1:local', 'full');
     });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(`${base}/?lang=zh#/research/topic/${encodeURIComponent('branch:hoi')}`);
     await page.locator('.guidance-invite .btn.ghost').click({ timeout: 4000 }).catch(() => {});
+    const topicsTab = page.locator('[data-view-icon="topics"]');
+    await topicsTab.waitFor({ timeout: 30000 });
+    if ((await topicsTab.getAttribute('aria-pressed')) !== 'true') await topicsTab.click();
     const explorer = page.locator('.wb-view[data-view="topics"] [data-topic-explorer]');
     await explorer.locator(`[data-outline-row="${pilot}"]`).waitFor({ timeout: 30000 });
     const selected = () => explorer.locator('[data-line-row][aria-selected="true"]').evaluateAll((rows) => rows.map((row) => row.dataset.lineRow));

@@ -181,9 +181,9 @@ type Hooks struct {
 	// server adds the setup readiness of the session's device and the
 	// task's state to the input.  nil = no start section.
 	StartPoint func(in StartInput) *sessionstart.Start
-	// ResolveWorker maps a connected remote workstation worker_id belonging to
-	// actor to its server-side mirror directory and metadata (T-0247 / D-0104).
+	// ResolveWorker maps a connected remote workstation worker_id to mirror metadata.
 	ResolveWorker func(actor, workerID string) (mirrorDir, name, osName string, allowExec bool, ok bool)
+	ListDevices   func(actor, projectID string) []ExternalDeviceSummary
 	// TaskFolder is where a session's files go on this device: the exact
 	// task folder of taskRef (or of the task it belongs to), the task space
 	// and every registered place (taskfolder.go).  nil = not known.
@@ -252,14 +252,13 @@ type Manager struct {
 	codexAppOff       atomic.Bool // codex_app.go
 	antigravityACPOff atomic.Bool // antigravity_acp.go
 	dshStreamOff      atomic.Bool // dsh_stream.go
-	// TurnHooks are the hooks of a turn ARK starts on its own: the next
-	// turn from the queue (queue_drain.go); nil = none.
+	// TurnHooks are the hooks of a turn ARK starts on its own (queue_drain.go).
 	TurnHooks func(s *Session) *Hooks
-	// TurnInspector semantically inspects a finished main conversation turn
-	// via the configured ARK Assistant API (turn_inspect.go). When nil or when
-	// it returns (nil, nil)/error, WaitingOn regex matching remains the fallback.
+	// TurnInspector inspects finished main turns via Assistant API (turn_inspect.go).
 	TurnInspector        func(ctx context.Context, in TurnInspectInput) (*TurnInspectResult, error)
+	ComplianceDeliver    func(s *Session, prompt string) error
 	GPUServersForProject func(projectID, actor string) []GPUServerBrief
+	ListExternalDevices  func(projectID, actor string) []ExternalDeviceSummary
 
 	mu              sync.Mutex
 	sessions        map[string]*Session
@@ -491,7 +490,7 @@ func (m *Manager) Brief() []*pyjson.Object {
 			"task_ref", or(meta.Value("task_ref"), ""), "created_at", meta.Value("created_at"),
 			"last_activity_at", meta.Value("last_activity_at"), "project", objOr(meta.Value("project")),
 			"counts", meta.Value("counts"), "session_type", or(meta.Value("session_type"), "standard"),
-			"remote_worker", meta.Value("remote_worker"),
+			"remote_worker", meta.Value("remote_worker"), "preferred_devices", strList(PreferredDeviceIDs(meta)),
 			"parent_id", or(meta.Value("parent_id"), ""), "side_chat_of", or(meta.Value("side_chat_of"), ""),
 			"forked_from", or(meta.Value("forked_from"), ""), "relation", or(meta.Value("relation"), ""),
 			"depth", intOr(meta.Value("depth"), 0))

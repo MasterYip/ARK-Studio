@@ -179,6 +179,7 @@ func (c *reqCtx) annotateContextWithOwnership(p *project.Project, out *pyjson.Ob
 			}
 		}
 		writers, _ := p.Store.UnitWritersByUIDs(c.ctx, uids)
+		checkouts, _ := p.Store.ActiveCheckoutsByUIDs(c.ctx, uids)
 		for _, raw := range tasks {
 			o, ok := raw.(*pyjson.Object)
 			if !ok {
@@ -196,6 +197,11 @@ func (c *reqCtx) annotateContextWithOwnership(p *project.Project, out *pyjson.Ob
 					Set("owner_session_alive", alive).
 					Set("owned_by_you", selfID != "" && ownerSID == selfID)
 			}
+			if lease := checkouts[uid]; lease != nil {
+				co := lease.Object()
+				c.annotateCheckoutObject(co)
+				o.Set("checkout", co)
+			}
 		}
 	}
 	if peers := c.peerSessionObjects(p, false); len(peers) > 0 {
@@ -204,14 +210,17 @@ func (c *reqCtx) annotateContextWithOwnership(p *project.Project, out *pyjson.Ob
 	if selfID != "" {
 		out.Set("self_session", selfID)
 	}
+	c.annotateContextWithDevices(p, out)
 }
 
 // annotateUnitOwnership adds owner_session / owner_session_alive / owned_by_you
-// to a single unit object returned by GET /api/agent/v1/units/{id}.
+// (and checkout liveness metadata) to a single unit object returned by
+// GET /api/agent/v1/units/{id}.
 func (c *reqCtx) annotateUnitOwnership(p *project.Project, unit *pyjson.Object) {
 	if p == nil || unit == nil {
 		return
 	}
+	c.annotateUnitCheckout(unit)
 	uid := pyjson.Str(unit.Value("uid"))
 	if uid == "" {
 		return
@@ -227,11 +236,16 @@ func (c *reqCtx) annotateUnitOwnership(p *project.Project, unit *pyjson.Object) 
 }
 
 // ownershipWarningForWrite returns a non-empty warning when an ARK session
-// writes to a unit currently owned by a DIFFERENT active/wakeable ARK session.
+// writes to a unit currently owned or checked out by a DIFFERENT active ARK session.
 func (c *reqCtx) ownershipWarningForWrite(p *project.Project, uid string) string {
 	selfID := c.agentSelf().Session
 	if selfID == "" || uid == "" || p == nil {
 		return ""
+	}
+	if lease, err := p.Store.GetCheckout(c.ctx, uid); err == nil && lease != nil && lease.SessionID != selfID {
+		if !lease.ManagedSession || c.checkoutAliveFn()(lease.SessionID, true) {
+			return fmt.Sprintf("Unit %s is currently checked out by active session %s until %s. Coordinate or wait for release instead of overwriting concurrently.", uid, lease.SessionID, lease.ExpiresAt)
+		}
 	}
 	ownerSID, alive := c.unitOwnerSession(p, uid)
 	if ownerSID == "" || !alive || ownerSID == selfID {
@@ -439,6 +453,7 @@ func (c *reqCtx) agentPeerSessionPost(path string, body *pyjson.Object, actor st
 
 	// Zero-wakeup note mode: persist on target session without waking or interrupting it.
 	if deliveryMode == "note" {
+		checkoutReleased := kind == "handoff" && unitUID != "" && c.autoReleasePeerHandoff(p, unitUID, senderSession, body, actor)
 		author := senderSession
 		if author == "" {
 			author = agentActor(actor)
@@ -457,6 +472,7 @@ func (c *reqCtx) agentPeerSessionPost(path string, body *pyjson.Object, actor st
 		c.ok(pyjson.NewObject(
 			"ok", true,
 			"deduplicated", dup,
+			"checkout_released", checkoutReleased,
 			"delivery", pyjson.NewObject(
 				"status", "queued_note",
 				"delivery_mode", "note",
@@ -483,6 +499,7 @@ func (c *reqCtx) agentPeerSessionPost(path string, body *pyjson.Object, actor st
 	if err != nil {
 		return true, err
 	}
+	checkoutReleased := kind == "handoff" && unitUID != "" && c.autoReleasePeerHandoff(p, unitUID, senderSession, body, actor)
 
 	senderTitle := ""
 	if senderSession != "" {
@@ -522,6 +539,7 @@ func (c *reqCtx) agentPeerSessionPost(path string, body *pyjson.Object, actor st
 	c.ok(pyjson.NewObject(
 		"ok", true,
 		"deduplicated", false,
+		"checkout_released", checkoutReleased,
 		"delivery", pyjson.NewObject(
 			"status", status,
 			"delivery_mode", "wake",

@@ -207,6 +207,9 @@ func (c *reqCtx) guardSessionFeed(id string) error {
 	if err := c.guardSessionAccess(id, "write"); err != nil {
 		return asWriteRequired(err)
 	}
+	if err := c.requireExistingSessionShellAllowed(id); err != nil {
+		return err
+	}
 	return nil
 }
 

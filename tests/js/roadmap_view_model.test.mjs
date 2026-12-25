@@ -69,6 +69,19 @@ test("pinchScrollView scales around the midpoint and follows it", () => {
   assert.deepEqual(degenerate, { scale: 1, left: 20, top: 10 });
 });
 
+test("pinchScrollView zooms out for WebKit normalised scales below 1", () => {
+  const start = { scale: 1, left: 20, top: 10 };
+  const mid = { x: 120, y: 90 };
+  const beforeX = contentAt(start, mid.x), beforeY = (start.top + mid.y) / start.scale;
+  const out = pinchScrollView(start, 1, 0.8, mid, mid);
+  near(out.scale, 0.8);
+  near((out.left + mid.x) / out.scale, beforeX);
+  near((out.top + mid.y) / out.scale, beforeY);
+  // Repeated pinch-in settles below 1 instead of ratcheting at the start scale.
+  const more = pinchScrollView(start, 1, 0.5, mid, mid);
+  near(more.scale, 0.5);
+});
+
 test("clampScroll keeps the viewport inside the content bounds", () => {
   assert.deepEqual(clampScroll({ scale: 1, left: -10, top: 500 }, 200, 100), { scale: 1, left: 0, top: 100 });
   assert.deepEqual(clampScroll({ scale: 1, left: 50, top: 20 }, 200, 100), { scale: 1, left: 50, top: 20 });

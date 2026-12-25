@@ -60,7 +60,7 @@ final class NodeAttachments {
     static void upload(NodeActivity a, Uri image) {
         String caption=a.attachmentCaption;
         a.attachmentCaption="";
-        a.toast(a.getString(R.string.node_uploading));
+        a.toast(a.getString(R.string.ext_uploading));
         a.call(() -> UnitImageUpload.upload(a,a.uid,image,a.getContentResolver().getType(image),caption),result -> a.changed());
     }
 

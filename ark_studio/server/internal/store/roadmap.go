@@ -51,7 +51,7 @@ const roadmapSchema = `CREATE TABLE IF NOT EXISTS project_roadmap(
 )`
 
 var (
-	roadmapKinds = map[string]bool{"start": true, "ok": true, "fail": true, "turn": true}
+	roadmapKinds = map[string]bool{"start": true, "ok": true, "fail": true, "turn": true, "merge": true}
 	roadmapIDRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 )
 
@@ -148,21 +148,9 @@ func cleanRoadmap(doc *pyjson.Object) (*pyjson.Object, error) {
 	}
 	lanes, laneIDs := []any{}, map[string]bool{}
 	for _, o := range rawLanes {
-		id, err := roadmapID(o, "lane", laneIDs)
+		lane, err := cleanRoadmapLane(o, laneIDs)
 		if err != nil {
 			return nil, err
-		}
-		lane := pyjson.NewObject("id", id)
-		for _, f := range []struct {
-			name     string
-			max      int
-			required bool
-		}{{"name", 24, true}, {"question", 60, true}, {"now", 60, false}, {"next", 60, false}} {
-			text, err := cleanTextField(o.Value(f.name), "lane "+id+": "+f.name, f.max, f.required)
-			if err != nil {
-				return nil, err
-			}
-			lane.Set(f.name, text)
 		}
 		lanes = append(lanes, lane)
 	}
@@ -183,7 +171,7 @@ func cleanRoadmap(doc *pyjson.Object) (*pyjson.Object, error) {
 		}
 		kind, _ := o.Value("kind").(string)
 		if !roadmapKinds[kind] {
-			return nil, storeErr("%skind must be start, ok, fail or turn", at)
+			return nil, storeErr("%skind must be start, ok, fail, turn or merge", at)
 		}
 		branch := int64(0)
 		if v := o.Value("branch"); v != nil {
@@ -223,10 +211,17 @@ func cleanRoadmap(doc *pyjson.Object) (*pyjson.Object, error) {
 		if err != nil {
 			return nil, err
 		}
+		if kind == "merge" && len(from) < 2 {
+			return nil, storeErr("%smerge point must come from at least 2 points in from", at)
+		}
 		owner, _ := o.Value("owner").(bool)
 		graph[id] = node{date, from}
-		points = append(points, pyjson.NewObject("id", id, "lane", lane, "branch", branch, "date", date, "kind", kind,
-			"label", label, "note", note, "owner", owner, "sources", anyStrings(sources), "from", anyStrings(from)))
+		pt := pyjson.NewObject("id", id, "lane", lane, "branch", branch, "date", date, "kind", kind,
+			"label", label, "note", note, "owner", owner, "sources", anyStrings(sources), "from", anyStrings(from))
+		if err := cleanRoadmapPointBranch(o, pt, at); err != nil {
+			return nil, err
+		}
+		points = append(points, pt)
 	}
 	// Connections run forward in time and never in a circle.
 	state := map[string]int{}

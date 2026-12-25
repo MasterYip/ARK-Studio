@@ -566,6 +566,7 @@ public abstract class BaseActivity extends AppCompatActivity implements Async.Fa
         super.finish();
         overridePendingTransition(0, 0);
     }
+    @SuppressWarnings("deprecation") void dispatchEmbeddedActivityResult(int req, int res, Intent data) { onActivityResult(req, res, data); }
 
     /** A secondary page can expose the primary destination even while its tab is highlighted. */
     boolean reopenActiveWorkspace() {

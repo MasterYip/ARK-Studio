@@ -42,6 +42,7 @@ type PollResult struct {
 	PID           int64
 	ExternalID    string
 	ExternalState string
+	StatusDetail  string
 	GPUIndices    []int
 	ExitCode      *int64
 	Error         string

@@ -427,11 +427,13 @@ func (m *Manager) startWithHistory(h *Hooks, body *pyjson.Object, baseURL, actor
 	if requestedAccount != "" {
 		meta.Set("model_account_explicit", true)
 	}
+	prefDevices, _ := ParsePreferredDevices(body)
 	if remoteWorker != nil {
 		meta.Set("remote_worker", remoteWorker).Set("session_type", "remote_worker")
 	} else {
 		meta.Set("session_type", "standard")
 	}
+	SetPreferredDevices(meta, prefDevices)
 	s := &Session{ID: sessionID, Folder: sessionFolder, Meta: meta, m: m, start: start}
 	if start != nil {
 		meta.Set("start", startObject(start))
@@ -567,24 +569,22 @@ func (m *Manager) failSpawn(s *Session, message string) {
 	m.notify(s, EventProcessExited)
 }
 
-// spawn is SessionManager._spawn.
 func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwdDir, workspace, artifacts string,
 	projectRef *pyjson.Object, apiBase, readToken string, recordPrompt bool, actor string) error {
+	if err := m.checkPreTurnBudget(s, actor, "spawn"); err != nil {
+		return err
+	}
 	origPrompt := prompt
 	m.mu.Lock()
-	meta := s.Meta
-	model := strOr(meta.Value("model"))
+	meta, model := s.Meta, strOr(s.Meta.Value("model"))
 	if actor == "" {
 		actor = strOr(meta.Value("actor"))
 	}
-	effort := strOr(meta.Value("effort"))
-	agent := strOr(meta.Value("agent"))
-	resumeID := strOr(meta.Delete("resume_native_id"))
-	forkID := strOr(meta.Delete("fork_native_id"))
+	effort, agent := strOr(meta.Value("effort")), strOr(meta.Value("agent"))
+	resumeID, forkID := strOr(meta.Delete("resume_native_id")), strOr(meta.Delete("fork_native_id"))
 	pending := s.pendingEntries
 	s.pendingEntries = nil
-	taskRefNow := strOr(meta.Value("task_ref"))
-	kept := folderFromMeta(meta.Value("task_folder"))
+	taskRefNow, kept := strOr(meta.Value("task_ref")), folderFromMeta(meta.Value("task_folder"))
 	titleNow, createdNow := strOr(meta.Value("title")), strOr(meta.Value("created_at"))
 	m.mu.Unlock()
 	// Where the work goes.  A folder the session already has stays its
@@ -641,7 +641,7 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	// their first message.
 	userPrompt := prompt
 	m.mu.Lock()
-	firstTurn := intOr(meta.Value("turn"), 1) <= 1
+	firstTurn := intOr(meta.Value("turn"), 1) <= 1 || pyjson.Truthy(meta.Delete("awaiting_first"))
 	freshProvider := (pyjson.Truthy(meta.Value("provider_switched")) || pyjson.Truthy(meta.Delete("worker_switched")) || pyjson.Truthy(meta.Delete("fresh_handoff"))) && resumeID == ""
 	start := s.start
 	s.start = nil
@@ -650,12 +650,7 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		start = m.resumeStart(h, s, actor)
 	}
 	preamble := m.sessionPreamble(h, s, preset, projectRef, env, actor, start)
-	// Any non-Claude run without --resume / --conversation / --session-id / --session
-	// starts a fresh provider conversation and needs the full session block + rules.
-	if preamble != "" && presetID != "claude" && (firstTurn || freshProvider || presetID == "codex" || presetID == "gemini" || presetID == PlatformAntigravity || presetID == "dsh" || presetID == "opencode") &&
-		resumeID == "" && forkID == "" && prompt != "" {
-		prompt = preamble + "\n\n---\n\n" + prompt
-	}
+	prompt, compactRules := prepareLaunchPromptAndRules(h, s, presetID, projectRef, actor, preamble, prompt, resumeID, forkID, firstTurn, freshProvider)
 	values := [][2]string{{"prompt", prompt}, {"model", model}, {"effort", effort}, {"workspace", cwdDir},
 		{"project", strOr(projectRef.Value("path"))}, {"context", filepath.Join(workspace, "ark-context.json")},
 		{"artifacts", artifacts}, {"api_base", apiBase}, {"session", s.ID}}
@@ -696,6 +691,9 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		}
 		if effort != "" {
 			codexTurn.Set("effort", effort)
+		}
+		if compactRules != "" {
+			codexThread.Set("developerInstructions", compactRules)
 		}
 	}
 	if codexApp || agyACP {
@@ -854,8 +852,9 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		meta.Set("linux_account", selected).Set("linux_account_home", info.Home)
 		m.mu.Unlock()
 	}
+	env = applyLaunchStartupContext(s, presetID, projectRef, workspace, preamble, compactRules, resumeID, forkID, codexApp, agyACP, argv, env)
 	var mcpAttached bool
-	argv, mcpAttached = attachSessionMCP(s, presetID, argv, env, codexApp, agyACP)
+	argv, env, mcpAttached = attachSessionMCPWithEnv(s, presetID, argv, env, codexApp, agyACP)
 	m.mu.Lock()
 	meta.Set("command_preview", preview(argv, prompt)).Set("mcp_attached", mcpAttached)
 	m.mu.Unlock()
@@ -920,7 +919,7 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 			m.codexAppBegin(s, prompt, m.codexImagePaths(s, pending), resumeID, preamble, codexThread, codexTurn, retry)
 		case agyACP:
 			m.antigravityACPBegin(s, prompt, pending, resumeID, cwdDir, agyACPDirs, model, effort, agyACPAccess,
-				m.rulesReminder(h, s, preset, projectRef, actor), retry)
+				m.rulesReminder(h, s, preset, projectRef, actor), preamble, retry)
 		case dshStream:
 			m.dshStreamBegin(s, prompt, pending, resumeID, m.rulesReminder(h, s, preset, projectRef, actor), retry)
 		}
@@ -1065,7 +1064,7 @@ func (m *Manager) buildEnv(h *Hooks, s *Session, projectRef *pyjson.Object, apiB
 			continue
 		}
 		key, value := kv[:i], kv[i+1:]
-		if isWriteCredential(key) || isCredentialEnv(key) || inheritedWakeEnv[strings.ToUpper(key)] {
+		if isWriteCredential(key) || isCredentialEnv(key) || inheritedWakeEnv[strings.ToUpper(key)] || isInheritedHostSecret(key) {
 			continue
 		}
 		skip := false
@@ -1201,21 +1200,9 @@ func (m *Manager) buildEnv(h *Hooks, s *Session, projectRef *pyjson.Object, apiB
 	}
 	m.mu.Lock()
 	rwObj, _ := s.Meta.Value("remote_worker").(*pyjson.Object)
+	prefDevs := PreferredDeviceIDs(s.Meta)
 	m.mu.Unlock()
-	if rwObj != nil {
-		if id := strOr(rwObj.Value("id")); id != "" {
-			env.set("ARK_WORKER_ID", id)
-		}
-		if name := strOr(rwObj.Value("name")); name != "" {
-			env.set("ARK_WORKER_NAME", name)
-		}
-		if osName := strOr(rwObj.Value("os")); osName != "" {
-			env.set("ARK_WORKER_OS", osName)
-		}
-		if md := strOr(rwObj.Value("mirror_dir")); md != "" {
-			env.set("ARK_WORKER_MIRROR_DIR", md)
-		}
-	}
+	setRemoteWorkerEnv(env, rwObj, prefDevs)
 	if access == "full_access" {
 		env.set("ARK_TASK_FULL_ACCESS", "1")
 	} else {
@@ -1257,7 +1244,7 @@ func (m *Manager) buildEnv(h *Hooks, s *Session, projectRef *pyjson.Object, apiB
 	override := objOr(AgentOverrides(h, actor).Value(platform))
 	values := objOr(override.Value("env"))
 	for _, name := range values.Keys() {
-		if v, ok := values.Value(name).(string); ok && name != "" {
+		if v, ok := values.Value(name).(string); ok && name != "" && !isForbiddenOverrideEnv(name) {
 			env.set(name, v)
 		}
 	}
@@ -1335,10 +1322,11 @@ func (m *Manager) contract(sessionID string, preset, project *pyjson.Object, tas
 		lines = append(lines,
 			"## Full access\n",
 			"- Project: **"+name+"** (`"+ppath+"`)",
-			"- ARK's write token is provided as `ARK_AGENT_TOKEN` (also `ARK_TOKEN`) for `$ARK_URL/api/agent/v1/...`, with `X-ARK-Project: $ARK_PROJECT`.",
+			"- ARK's session token is provided as `$ARKT` (also `ARK_AGENT_TOKEN` and `ARK_TOKEN`) for `$ARK_URL/api/agent/v1/...`, with `Authorization: Bearer $ARKT`, `X-ARK-Project: $ARK_PROJECT`, and `X-ARK-Session: $ARK_SESSION_ID`.",
 			"- Writes are logged as activity; use them deliberately and only for this project.")
 		lines = append(lines, m.gpuQueueContractLines(project, actor)...)
 	}
+	lines = append(lines, m.deviceContractLinesForSession(sessionID, project, actor, access)...)
 	if hasWorktree {
 		edit := "- Editing this worktree is expected."
 		if access == "plan" {

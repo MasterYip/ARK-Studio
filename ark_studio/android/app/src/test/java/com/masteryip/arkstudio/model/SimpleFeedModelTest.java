@@ -2069,6 +2069,34 @@ public class SimpleFeedModelTest {
         assertFalse(agByBase.get(1).isNew);
     }
 
+    @Test
+    public void enrichFromPicksNewestTimestampAcrossBoardAndBootstrap() throws Exception {
+        JSONObject proj = new JSONObject().put("id", "p1").put("name", "ARK");
+        SimpleFeedModel.FeedItem olderBoard = SimpleFeedModel.fromBoardItem(proj, new JSONObject()
+                .put("uid", "F-10")
+                .put("title", "Roadmap proposal")
+                .put("review_kind", "acceptance")
+                .put("new", true)
+                .put("since", "2026-12-25T08:00:00Z"), "review");
+        SimpleFeedModel.FeedItem newerBoot = SimpleFeedModel.fromBoardItem(proj, new JSONObject()
+                .put("uid", "F-10")
+                .put("title", "Roadmap proposal")
+                .put("review_kind", "acceptance")
+                .put("updated_at", "2026-12-25T08:15:00Z"), "review");
+        SimpleFeedModel.FeedItem merged1 = olderBoard.enrichFrom(newerBoot);
+        assertEquals("2026-12-25T08:15:00Z", merged1.updatedAt);
+        assertTrue(merged1.unread);
+
+        SimpleFeedModel.FeedItem newerBoard = SimpleFeedModel.fromBoardItem(proj, new JSONObject()
+                .put("uid", "F-10")
+                .put("title", "Roadmap proposal")
+                .put("review_kind", "acceptance")
+                .put("new", true)
+                .put("since", "2026-12-25T09:00:00Z"), "review");
+        SimpleFeedModel.FeedItem merged2 = newerBoard.enrichFrom(newerBoot);
+        assertEquals("2026-12-25T09:00:00Z", merged2.updatedAt);
+    }
+
     private static SimpleFeedModel.FeedItem makeUnit(String uid, String projectId, String kind, boolean unread) {
         return new SimpleFeedModel.FeedItem(
                 uid, SimpleFeedModel.TargetKind.UNIT, uid, "", "",

@@ -13,7 +13,7 @@ export function renderPlan(host, ctx) {
   return renderTopics(host, ctx, { defaultKey: sub === "topic" ? null : sub });
 }
 
-export function graphPanel(ctx, S) {
+export function graphPanel(ctx, S, { scopeFilter = null, onGraph = null } = {}) {
   const map = S.tab === "map";
   const panel = h("div", { class: "graph-panel", dataset: map ? { mapGraph: "1" } : {} });
   const host = h("div", { class: "graph-host" });
@@ -25,12 +25,20 @@ export function graphPanel(ctx, S) {
     onSelect: (node, dbl, event) => { if (node) ctx.openUnit(node.uid || node.id, event ? { x: event.clientX, y: event.clientY } : null); },
     ...mindGraphOptions(ctx),
     mapGraph: map,
-    roadmap: map,
+    roadmap: false,
     onOpenSettings: map ? () => ctx.openSettingsAt?.("schedules") : null,
     activity: true,
   });
+  if (typeof scopeFilter === "function") {
+    const rawSetData = graph.setData.bind(graph);
+    graph.setData = (nodes, edges, opts) => {
+      const next = scopeFilter(nodes, edges);
+      return rawSetData(next.nodes, next.edges, opts);
+    };
+  }
   ctx.trackGraph(graph);
-  graph.setData(S.graph?.nodes || [], S.graph?.edges || [], { selected: null, layout: preferredGraphLayout("force", { roadmap: map }) });
+  onGraph?.(graph);
+  graph.setData(S.graph?.nodes || [], S.graph?.edges || [], { selected: null, layout: preferredGraphLayout("force", { roadmap: false }) });
   if (map) {
     syncRevealNotice(ctx, panel);
     // "Locate in research map" / "Show on map": select and centre the node

@@ -18,6 +18,7 @@ import android.os.ParcelFileDescriptor;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -27,6 +28,7 @@ import android.widget.TextView;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.api.AttachmentHttpLoader;
 import com.masteryip.arkstudio.model.MediaFormat;
 import com.masteryip.arkstudio.model.TextPreview;
 import com.masteryip.arkstudio.ui.Async;
@@ -41,11 +43,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Authenticated project attachment preview (PDF with pinch/double-tap zoom & page jump, Markdown,
@@ -59,9 +58,9 @@ public final class AttachmentActivity extends BaseActivity {
     private static final int TEXT_LIMIT = TextPreview.DEFAULT_LIMIT_BYTES;
     private static final int PDF_LIMIT = 64 * 1024 * 1024;
     private static final int SNIFF_BYTES = 2048;
-    private static final Pattern CD_FILENAME = Pattern.compile("filename[*]?=(?:UTF-8''|\"?)([^\";]+)", Pattern.CASE_INSENSITIVE);
 
     private String path, name, targetProjectId, filenameHint, extHint;
+    private String detectedKind = "";
     private File pdf;
     private int pageIndex, pages;
     private int renderToken;
@@ -107,6 +106,9 @@ public final class AttachmentActivity extends BaseActivity {
                 ? extraProj.trim() : session.projectId;
         filenameHint = getIntent().getStringExtra(EXTRA_FILENAME);
         extHint = getIntent().getStringExtra(EXTRA_EXT);
+        if (MediaFormat.isPdfHint("", firstNonEmpty(filenameHint, name, path), extHint)) {
+            detectedKind = "pdf";
+        }
         if (path == null || !path.startsWith("/") || path.startsWith("//")) {
             finish();
             return;
@@ -115,7 +117,7 @@ public final class AttachmentActivity extends BaseActivity {
         buildFrame(name, true);
         setSubtitle(session.projectName);
         addIconAction(R.drawable.ic_web_download, getString(R.string.media_action_download),
-                v -> MediaDownload.download(this, api.url(path), name, "", targetProjectId));
+                v -> MediaDownload.download(this, api.url(path), firstNonEmpty(filenameHint, name), detectedKind, targetProjectId));
         addIconAction(R.drawable.ic_web_more, getString(R.string.media_action_more),
                 v -> openAttachmentMenu());
         reload();
@@ -123,7 +125,7 @@ public final class AttachmentActivity extends BaseActivity {
 
     private void openAttachmentMenu() {
         MediaMenu.show(this, new MediaMenu.Item(
-                api.url(path), name, "", MediaDownload.extractMediaRef(path),
+                api.url(path), firstNonEmpty(filenameHint, name), detectedKind, MediaDownload.extractMediaRef(path),
                 false, null, null, targetProjectId));
     }
 
@@ -137,7 +139,7 @@ public final class AttachmentActivity extends BaseActivity {
         String type = "", text = "", filename = "";
         MediaFormat.Kind detected = MediaFormat.Kind.OTHER;
         File pdf;
-        boolean isText, truncated;
+        boolean isText, truncated, pdfTooLarge;
     }
 
     @Override
@@ -151,24 +153,18 @@ public final class AttachmentActivity extends BaseActivity {
                 this,
                 () -> {
                     Document doc = new Document();
-                    HttpURLConnection connection =
-                            (HttpURLConnection) new URL(api.url(path)).openConnection();
-                    connection.setConnectTimeout(8000);
-                    connection.setReadTimeout(30000);
-                    connection.setInstanceFollowRedirects(false);
-                    connection.setRequestProperty(ArkClient.TOKEN_HEADER, session.token);
-                    if (targetProjectId != null && !targetProjectId.isEmpty()) {
-                        connection.setRequestProperty("X-ARK-Project", targetProjectId);
-                    }
+                    HttpURLConnection connection = AttachmentHttpLoader.openWithRedirects(
+                            session.serverUrl,
+                            api.url(path),
+                            session.token,
+                            ArkClient.deviceId(),
+                            targetProjectId,
+                            8000,
+                            30000);
                     try {
-                        int code = connection.getResponseCode();
-                        if (code != 200) {
-                            throw new ApiException(
-                                    code, "HTTP_" + code, connection.getResponseMessage());
-                        }
                         String type = connection.getContentType();
                         doc.type = MediaFormat.cleanMime(type);
-                        doc.filename = filenameFromDisposition(connection.getHeaderField("Content-Disposition"));
+                        doc.filename = MediaDownload.parseDispositionFilename(connection.getHeaderField("Content-Disposition"));
                         String detectionName = firstNonEmpty(filenameHint, doc.filename, extHint, name);
                         long contentLen = connection.getContentLengthLong();
                         if (doc.type.startsWith("video/") || doc.type.startsWith("audio/")) {
@@ -176,6 +172,12 @@ public final class AttachmentActivity extends BaseActivity {
                         }
                         if (contentLen > PDF_LIMIT) {
                             doc.detected = MediaFormat.detect(doc.type, detectionName, null);
+                            if (doc.detected == MediaFormat.Kind.OTHER) {
+                                doc.detected = MediaFormat.detect(doc.type, path, null);
+                            }
+                            if (doc.detected == MediaFormat.Kind.PDF) {
+                                doc.pdfTooLarge = true;
+                            }
                             return doc;
                         }
                         try (InputStream in = connection.getInputStream()) {
@@ -190,6 +192,7 @@ public final class AttachmentActivity extends BaseActivity {
                             boolean isPdf = doc.detected == MediaFormat.Kind.PDF;
                             if (isPdf) {
                                 doc.pdf = streamToPdfFile(head, in);
+                                if (doc.pdf == null) doc.pdfTooLarge = true;
                             } else if (!TextPreview.hasBinaryHint(doc.type, filenameHint, doc.filename, name, path, extHint)
                                     || TextPreview.hasKnownTextHint(filenameHint, doc.filename, name, path, extHint)) {
                                 byte[] raw = readTextBytes(head, in, doc);
@@ -209,8 +212,14 @@ public final class AttachmentActivity extends BaseActivity {
                     doneRefreshing();
                     content.removeAllViews();
                     if (doc.pdf != null) {
+                        detectedKind = "pdf";
                         pdf = doc.pdf;
                         drawPage();
+                        return;
+                    }
+                    if (doc.pdfTooLarge) {
+                        detectedKind = "pdf";
+                        showFallbackActions(getString(R.string.pdf_too_large_hint), "", false, false);
                         return;
                     }
                     if (MediaFormat.isImage(doc.detected)
@@ -239,14 +248,12 @@ public final class AttachmentActivity extends BaseActivity {
                         mountZoomableDoc(rendered);
                         return;
                     }
-                    TextView text = Ui.body(
-                            this,
-                            doc.text.isEmpty() ? getString(R.string.run_download_instead) : doc.text);
-                    text.setTextIsSelectable(true);
                     if (!doc.text.isEmpty()) {
+                        TextView text = Ui.body(this, doc.text);
+                        text.setTextIsSelectable(true);
                         mountZoomableDoc(text);
                     } else {
-                        content.addView(text);
+                        showFallbackActions(getString(R.string.run_download_instead), "", false, false);
                     }
                 },
                 this::showError);
@@ -296,18 +303,6 @@ public final class AttachmentActivity extends BaseActivity {
         return box;
     }
 
-    private static String filenameFromDisposition(String header) {
-        if (header == null || header.trim().isEmpty()) return "";
-        Matcher m = CD_FILENAME.matcher(header);
-        if (!m.find()) return "";
-        String value = m.group(1).trim();
-        try {
-            return Uri.decode(value);
-        } catch (Exception e) {
-            return value;
-        }
-    }
-
     private static String firstNonEmpty(String... values) {
         for (String v : values) {
             if (v != null && !v.trim().isEmpty()) return v.trim();
@@ -355,8 +350,12 @@ public final class AttachmentActivity extends BaseActivity {
     }
 
     private void ensurePdfStage() {
-        if (pdfContainer != null) return;
         if (refresher != null) refresher.setVisibility(View.GONE);
+        if (docZoomView != null) docZoomView.setVisibility(View.GONE);
+        if (pdfContainer != null) {
+            pdfContainer.setVisibility(View.VISIBLE);
+            return;
+        }
 
         pdfContainer = Ui.column(this);
         pdfContainer.setBackgroundColor(Ui.bg(this));
@@ -530,6 +529,8 @@ public final class AttachmentActivity extends BaseActivity {
                             page.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
                             return new RenderedPage(image, index, count);
                         }
+                    } catch (SecurityException locked) {
+                        throw new ApiException(0, "PDF_PASSWORD", locked.getMessage());
                     }
                 },
                 rendered -> {
@@ -553,10 +554,48 @@ public final class AttachmentActivity extends BaseActivity {
                 error -> {
                     if (token != renderToken || isFinishing() || isDestroyed()) return;
                     if (pdfSpinner != null) pdfSpinner.setVisibility(View.GONE);
-                    if (pdfContainer != null) pdfContainer.setVisibility(View.GONE);
-                    if (refresher != null) refresher.setVisibility(View.VISIBLE);
-                    showError(error);
+                    boolean passwordLocked = error != null && ("PDF_PASSWORD".equals(error.getCode())
+                            || error.getCause() instanceof SecurityException);
+                    String headline = passwordLocked
+                            ? getString(R.string.pdf_password_protected)
+                            : getString(R.string.pdf_render_failed);
+                    String detail = error == null || error.getMessage() == null ? "" : error.getMessage().trim();
+                    showFallbackActions(headline, detail, true, true);
                 });
+    }
+
+    private void showFallbackActions(String message, String detail, boolean allowRetry, boolean clearContent) {
+        doneRefreshing();
+        if (pdfContainer != null) pdfContainer.setVisibility(View.GONE);
+        if (docZoomView != null) docZoomView.setVisibility(View.GONE);
+        if (refresher != null) refresher.setVisibility(View.VISIBLE);
+        if (clearContent) content.removeAllViews();
+        TextView body = Ui.body(this, message);
+        body.setTextIsSelectable(true);
+        content.addView(body, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 8));
+        if (detail != null && !detail.isEmpty()) {
+            content.addView(Ui.small(this, detail), Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 12));
+        }
+        String dlName = firstNonEmpty(filenameHint, name);
+        String dlKind = detectedKind.isEmpty() ? "file" : detectedKind;
+        Button openWith = Ui.button(this, getString(R.string.media_action_open_with), true, false);
+        openWith.setOnClickListener(v -> MediaDownload.openWith(this, api.url(path), dlName, dlKind, targetProjectId));
+        content.addView(openWith, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 8));
+        Button download = Ui.button(this, getString(R.string.media_action_download), false, false);
+        download.setOnClickListener(v -> MediaDownload.download(this, api.url(path), dlName, dlKind, targetProjectId));
+        content.addView(download, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+        if (allowRetry) {
+            Button retry = Ui.button(this, getString(R.string.retry), false, false);
+            retry.setOnClickListener(v -> {
+                if (pdf != null) {
+                    //noinspection ResultOfMethodCallIgnored
+                    pdf.delete();
+                    pdf = null;
+                }
+                reload();
+            });
+            content.addView(retry, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+        }
     }
 
     private static final class RenderedPage {

@@ -198,13 +198,13 @@ final class SessionOptions {
                     "platform".equals(key)
                             ? R.string.session_provider
                             : "model".equals(key)
-                                    ? R.string.sw_model_name
+                                    ? R.string.prefs_model
                                     : "effort".equals(key)
                                             ? R.string.sw_effort
                                             : R.string.sw_access;
             text.append(a.getString(label))
                     .append(" · ")
-                    .append(v.isEmpty() ? a.getString(R.string.sw_default) : Labels.of(a, v))
+                    .append(v.isEmpty() ? a.getString(R.string.ui_mode_default) : Labels.of(a, v))
                     .append("\n");
         }
         dialogs.message(
@@ -296,7 +296,7 @@ final class SessionOptions {
             addOptionRow(
                     card,
                     a.getString(R.string.session_provider),
-                    provLabel.isEmpty() ? a.getString(R.string.sw_default) : provLabel,
+                    provLabel.isEmpty() ? a.getString(R.string.ui_mode_default) : provLabel,
                     !presets.isEmpty(),
                     () -> openProviderPicker(run, presets, repainter[0]),
                     false);
@@ -320,7 +320,7 @@ final class SessionOptions {
                     : findModelLabel(preset, curModel);
             addOptionRow(
                     card,
-                    a.getString(R.string.sw_model_name),
+                    a.getString(R.string.prefs_model),
                     modelDisplay,
                     true,
                     () -> openModelPicker(run, preset, repainter[0]),
@@ -333,7 +333,7 @@ final class SessionOptions {
             if (efforts.isEmpty() && curEffort.isEmpty()) {
                 effortDisplay = a.getString(R.string.sw_effort_unsupported);
             } else if (curEffort.isEmpty()) {
-                effortDisplay = a.getString(R.string.sw_default);
+                effortDisplay = a.getString(R.string.ui_mode_default);
             } else {
                 effortDisplay = Labels.of(a, curEffort);
             }
@@ -521,10 +521,10 @@ final class SessionOptions {
             rows.add(new SessionDialogs.Choice(
                     a.getString(R.string.sw_custom_model),
                     () -> promptCustomModel(run, preset, onUpdated)));
-            dialogs.choices(R.string.sw_model_name, rows, true);
+            dialogs.choices(R.string.prefs_model, rows, true);
             return;
         }
-        ActionSheet.Builder sheet = ActionSheet.with(a).title(R.string.sw_model_name);
+        ActionSheet.Builder sheet = ActionSheet.with(a).title(R.string.prefs_model);
         int idx = 0;
         for (Map.Entry<String, String> e : models.entrySet()) {
             String id = e.getKey();
@@ -576,7 +576,7 @@ final class SessionOptions {
         ActionSheet.Builder sheet = ActionSheet.with(a).title(R.string.sw_effort);
         sheet.add(new ActionSheet.Item(
                 "eff_default",
-                a.getString(R.string.sw_default),
+                a.getString(R.string.ui_mode_default),
                 "",
                 curEffort.isEmpty() ? "✓" : "",
                 0,

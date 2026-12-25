@@ -700,6 +700,7 @@ func (c *reqCtx) buildMeBoard(user string, auth bool, only string, now time.Time
 	body := pyjson.NewObject("generated_at", store.MarkTimeOf(now), "scope", scope, "projects", out, "token_series", boardTS,
 		"totals", pyjson.NewObject("total", int64(total), "new", int64(fresh)),
 		"session_prefs", pyjson.NewObject("done_unread", snap.prefs.DoneUnread, "show_done_unread", snap.prefs.ShowDoneUnread))
+	c.attachBoardCosts(body, only, now)
 	return body, nil
 }
 

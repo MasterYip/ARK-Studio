@@ -90,6 +90,9 @@ func (c *reqCtx) childLaunch(p *project.Project, body *pyjson.Object) error {
 // omitted by a human caller), parent permissions and pre-agent snapshot to
 // normal launches and launches seeded from the session library.
 func (c *reqCtx) prepareSessionLaunch(p *project.Project, body *pyjson.Object) error {
+	if err := c.requireShellPresetAllowed(strOrEmpty(body.Value("platform"))); err != nil {
+		return err
+	}
 	if c.token == nil && (body.Value("access_mode") == nil || pytext.Strip(pyjson.Str(body.Value("access_mode"))) == "") && c.app.Org != nil {
 		if actor := pytext.Strip(c.actor()); actor != "" && actor != "local" {
 			if profile, err := c.app.Org.Profile(c.ctx, actor); err == nil && profile != nil {

@@ -349,6 +349,7 @@ public class SimpleMessageCategoryActivity extends BaseActivity {
             sb.append(it.key).append(',')
                     .append(it.unread ? '1' : '0').append(',')
                     .append(it.updatedAt).append(',')
+                    .append(it.title).append(',')
                     .append(it.mergedUnitUids != null ? it.mergedUnitUids.size() : 0)
                     .append(';');
         }
@@ -572,7 +573,7 @@ public class SimpleMessageCategoryActivity extends BaseActivity {
             footer.addView(ZhihuReviewCardView.iconActionPill(
                     this,
                     R.drawable.ic_zhihu_comment,
-                    getString(R.string.simple_action_reply),
+                    getString(R.string.notify_tag_reply),
                     ZhihuReviewCardView.zhihuTitle(this),
                     ZhihuReviewCardView.zhihuPillBg(this),
                     false,

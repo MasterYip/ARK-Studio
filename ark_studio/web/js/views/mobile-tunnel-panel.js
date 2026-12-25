@@ -11,6 +11,7 @@ import { t } from "../i18n.js";
 import { icon } from "../icons.js";
 import { api } from "../api.js";
 import { relinkNotice, tunnelBusy, tunnelStateView } from "../mobile-tunnel-model.js";
+import { isHiddenOrAutofillEvent } from "../settings-keep.js";
 
 export function mobileTunnelPanel(ctx, { onUrlChange, onStatusChange, onDirtyChange, isActive = () => true } = {}) {
   let status = null;
@@ -63,7 +64,8 @@ export function mobileTunnelPanel(ctx, { onUrlChange, onStatusChange, onDirtyCha
     advanced,
     h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, t("settings.tunnel.network_note"))));
 
-  function syncAdvancedDirty() {
+  function syncAdvancedDirty(event) {
+    if (event && isHiddenOrAutofillEvent(event, advanced)) return;
     const dirty = Boolean(status) && (
       modeSelect.value !== (status.mode || "quick")
       || hostInput.value.trim() !== String(status.hostname || "").trim()

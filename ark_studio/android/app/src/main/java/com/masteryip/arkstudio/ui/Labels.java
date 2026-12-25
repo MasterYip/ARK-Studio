@@ -25,7 +25,7 @@ public final class Labels {
 
     static {
         // Unit types
-        put("idea", R.string.label_idea);
+        put("idea", R.string.type_idea);
         put("question", R.string.label_question);
         put("claim", R.string.label_claim);
         put("evidence", R.string.label_evidence);
@@ -35,7 +35,7 @@ public final class Labels {
         put("experiment", R.string.label_experiment);
         put("topic", R.string.label_topic);
         put("run", R.string.label_run);
-        put("task", R.string.label_task);
+        put("task", R.string.task);
         put("milestone", R.string.label_milestone);
         put("artifact", R.string.label_artifact);
         put("resource", R.string.label_resource);
@@ -45,7 +45,7 @@ public final class Labels {
         put("outreach", R.string.label_outreach);
         put("decision", R.string.label_decision);
         put("source", R.string.label_source);
-        put("note", R.string.label_note);
+        put("note", R.string.type_note);
         // Unit statuses
         put("inbox", R.string.status_inbox);
         put("open", R.string.status_open);
@@ -56,7 +56,7 @@ public final class Labels {
         put("stalled", R.string.status_stalled);
         put("quiet", R.string.status_quiet);
         put("abandoned", R.string.label_abandoned);
-        put("archived", R.string.status_archived);
+        put("archived", R.string.run_archived);
         // Run, GPU job, steer and approval states
         put("running", R.string.run_running);
         put("idle", R.string.run_idle);

@@ -98,7 +98,7 @@ public final class NotifySettingsActivity extends BaseActivity {
 
         content.addView(Ui.heading(this, getString(R.string.notify_quiet)));
         LinearLayout quiet = Ui.card(this);
-        quiet.addView(switchRow(getString(R.string.notify_quiet_toggle), s.quiet, (v, on) -> {
+        quiet.addView(switchRow(getString(R.string.notify_quiet), s.quiet, (v, on) -> {
             change(x -> x.quiet = on);
             render();
         }));
@@ -217,7 +217,7 @@ public final class NotifySettingsActivity extends BaseActivity {
                 .setMessage(R.string.notify_optin_body)
                 .setNegativeButton(R.string.cancel, (d, w) -> render())
                 .setOnCancelListener(d -> render())
-                .setPositiveButton(R.string.notify_optin_go, (d, w) -> {
+                .setPositiveButton(R.string.continue_run, (d, w) -> {
                     Accounts.setNotificationsEnabled(this, true);
                     Notifications.ensureChannels(this);
                     if (Build.VERSION.SDK_INT >= 33 && !Notifications.permitted(this)) {

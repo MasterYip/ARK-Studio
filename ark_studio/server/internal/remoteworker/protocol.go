@@ -17,8 +17,9 @@ package remoteworker
 
 import "encoding/json"
 
-// Worker operating modes and resource sharing scopes (F-0055 / D-0202).
+// Worker operating modes and resource sharing scopes (F-0055 / D-0202, T-0929).
 const (
+	ModeDevice    = "device" // general SSH-equivalent external device tunnel (zero mirror by default)
 	ModeWorkspace = "workspace"
 	ModeCompute   = "compute"
 	ModeHybrid    = "hybrid"
@@ -57,6 +58,16 @@ const (
 	MsgEnvProbe        = "env.probe"
 	MsgEnvEnsure       = "env.ensure"
 	MsgEnvResult       = "env.result"
+	MsgExecRun         = "exec.run"
+	MsgExecRunResp     = "exec.run.resp"
+	MsgFSStat          = "fs.stat"
+	MsgFSStatResp      = "fs.stat.resp"
+	MsgFSList          = "fs.list"
+	MsgFSListResp      = "fs.list.resp"
+	MsgFSRead          = "fs.read"
+	MsgFSReadResp      = "fs.read.resp"
+	MsgFSWrite         = "fs.write"
+	MsgFSWriteResp     = "fs.write.resp"
 )
 
 // MaxMessageBytes is the WebSocket frame cap for remote worker messages.
@@ -84,6 +95,9 @@ type HelloPayload struct {
 	Version      string               `json:"version,omitempty"`
 	Mode         string               `json:"mode,omitempty"`
 	Scope        string               `json:"scope,omitempty"`
+	ProjectID    string               `json:"project_id,omitempty"`
+	Hostname     string               `json:"hostname,omitempty"`
+	HomeDir      string               `json:"home_dir,omitempty"`
 	Capabilities *ComputeCapabilities `json:"capabilities,omitempty"`
 }
 
@@ -327,6 +341,101 @@ type ExecExitPayload struct {
 // ExecKillPayload requests termination of a running local job.
 type ExecKillPayload struct {
 	JobID string `json:"job_id"`
+}
+
+// ExecRunPayload requests synchronous SSH-equivalent command execution on a device.
+type ExecRunPayload struct {
+	Cmd        string            `json:"cmd"`
+	Cwd        string            `json:"cwd,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
+	TimeoutSec int               `json:"timeout_sec,omitempty"`
+	MaxBytes   int               `json:"max_bytes,omitempty"`
+}
+
+// ExecRunRespPayload carries the completed result of a synchronous exec.run RPC.
+type ExecRunRespPayload struct {
+	ExitCode   int    `json:"exit_code"`
+	Stdout     string `json:"stdout"`
+	Stderr     string `json:"stderr"`
+	Cwd        string `json:"cwd,omitempty"`
+	DurationMS int64  `json:"duration_ms"`
+	TimedOut   bool   `json:"timed_out,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// FSStatPayload requests metadata for a single remote path.
+type FSStatPayload struct {
+	Path string `json:"path"`
+}
+
+// FSEntry describes one file or directory on a tunneled device.
+type FSEntry struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	IsDir   bool   `json:"is_dir"`
+	Size    int64  `json:"size"`
+	Mode    string `json:"mode,omitempty"`
+	ModTime string `json:"mod_time,omitempty"`
+}
+
+// FSStatRespPayload returns stat metadata for one remote path.
+type FSStatRespPayload struct {
+	Exists bool     `json:"exists"`
+	Entry  *FSEntry `json:"entry,omitempty"`
+	Error  string   `json:"error,omitempty"`
+}
+
+// FSListPayload requests directory listing at Path.
+type FSListPayload struct {
+	Path  string `json:"path,omitempty"`
+	Limit int    `json:"limit,omitempty"`
+}
+
+// FSListRespPayload returns directory entries under Path.
+type FSListRespPayload struct {
+	Path      string    `json:"path"`
+	Entries   []FSEntry `json:"entries"`
+	Truncated bool      `json:"truncated,omitempty"`
+	Error     string    `json:"error,omitempty"`
+}
+
+// FSReadPayload requests reading a slice of a remote file.
+type FSReadPayload struct {
+	Path     string `json:"path"`
+	Offset   int64  `json:"offset,omitempty"`
+	MaxBytes int    `json:"max_bytes,omitempty"`
+	Encoding string `json:"encoding,omitempty"` // "utf8" (default) | "base64"
+}
+
+// FSReadRespPayload returns file contents from a tunneled device.
+type FSReadRespPayload struct {
+	Path       string `json:"path"`
+	Size       int64  `json:"size"`
+	Offset     int64  `json:"offset"`
+	BytesRead  int    `json:"bytes_read"`
+	EOF        bool   `json:"eof"`
+	Encoding   string `json:"encoding"`
+	Content    string `json:"content,omitempty"`
+	ContentB64 string `json:"content_b64,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// FSWritePayload writes or appends bytes to a remote file inside allowed roots.
+type FSWritePayload struct {
+	Path       string `json:"path"`
+	Content    string `json:"content,omitempty"`
+	ContentB64 string `json:"content_b64,omitempty"`
+	Mode       uint32 `json:"mode,omitempty"`
+	MkdirAll   bool   `json:"mkdir_all,omitempty"`
+	Append     bool   `json:"append,omitempty"`
+}
+
+// FSWriteRespPayload acknowledges a remote file write.
+type FSWriteRespPayload struct {
+	Path         string `json:"path"`
+	BytesWritten int    `json:"bytes_written"`
+	Error        string `json:"error,omitempty"`
 }
 
 func encodeEnvelope(typ, id string, payload any) ([]byte, error) {

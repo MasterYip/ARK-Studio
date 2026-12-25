@@ -138,7 +138,8 @@ test("offline Force renders the Web positions, glyphs and label pixels and route
         assert.ok(packedCamera.zoom > 0.55, "the test graph must retain visible labels");
         assert.ok(mediaRequests.includes("assets/force/inline/unit/19"),mediaRequests.join(","));
         assert.ok(mediaRequests.includes("assets/force/inline/project/20"),mediaRequests.join(","));
-        for(const [label,type] of [["Graph checks","checks"],["New claim","newClaim"],["List","list"],["Timeline","gantt"]]){
+        assert.equal(await page.getByRole("button",{name:"New claim",exact:true}).count(), 0);
+        for(const [label,type] of [["Graph checks","checks"],["List","list"],["Timeline","gantt"]]){
             await page.getByRole("button",{name:label,exact:true}).dispatchEvent("click");
             await until(page, type=>window.events.some(e=>e.type===type), type);
         }
@@ -308,7 +309,7 @@ test("offline Force renders the Web positions, glyphs and label pixels and route
         await page.evaluate(()=>window.arkForce.render({nodes:[],edges:[],lang:"zh",key:"other",dark:true,readOnly:true}));
         assert.equal(await page.locator("html").getAttribute("data-theme"),"dark");
         assert.equal(await page.locator("html").getAttribute("lang"),"zh-CN");
-        assert.ok(await page.locator(".head-actions .primary-btn").isDisabled());
+        assert.equal(await page.locator(".head-actions .primary-btn").count(),0);
         assert.equal(await page.locator(".graph-mode-btn").count(),0);
         assert.deepEqual(await page.evaluate(()=>window.events.filter(e=>e.type==="error")),[]);
     } finally { await browser.close(); }

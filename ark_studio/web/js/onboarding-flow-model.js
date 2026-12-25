@@ -273,6 +273,17 @@ export function isProjectSetupWaitingApproval(setupState, needsConfirmFlag = fal
 }
 
 /**
+ * Whether GET /api/setup/status reports an unconfigured Assistant API key.
+ * Keeps Step 1 (Configure ARK) visible for server operators / fresh installs
+ * until either the global assistant API key is configured or the user skips Step 1.
+ */
+export function needsOnboardingAssistantKey(arkStatus) {
+  if (!arkStatus || !Array.isArray(arkStatus.checks)) return false;
+  const row = arkStatus.checks.find((c) => c && c.id === "assistant_key");
+  return Boolean(row && row.ok !== true);
+}
+
+/**
  * Existing mature personal projects bypass the Phase 1 lock so returning users
  * with active work are never forced back into first-run onboarding.
  */
@@ -322,7 +333,10 @@ export function computeOnboardingFlow({
   const setupConfirmed = isProjectSetupConfirmed(setupState);
   const waitingApproval = !setupConfirmed && isProjectSetupWaitingApproval(setupState, needsSetupConfirm);
   const arkLoading = arkStatus === undefined && !rec.skippedArkAt;
-  const arkNeedsConfig = arkStatus !== undefined && offerArkConfig(arkStatus) && !rec.skippedArkAt;
+  const assistantNeedsKey = arkStatus !== undefined && needsOnboardingAssistantKey(arkStatus);
+  const arkNeedsConfig = arkStatus !== undefined
+    && (offerArkConfig(arkStatus) || assistantNeedsKey)
+    && !rec.skippedArkAt;
   const arkReady = !arkLoading && !arkNeedsConfig;
   const mature = isMatureWorkspace({ project, stats, setupState, agentConnected });
   const forced = Boolean(rec.forceShow);
@@ -371,6 +385,17 @@ export function computeOnboardingFlow({
     && !guidanceClosed
     && (forced || freshAccount || !mature);
 
+  const rawPath = rec.onboardingPath === "quick" || rec.onboardingPath === "full" || rec.onboardingPath === "choose"
+    ? rec.onboardingPath
+    : null;
+  const inProgressFull = Boolean(
+    rec.projectPickedId
+    || rec.skippedArkAt
+    || projectReady
+    || (rec.demoReturnStep && rec.demoReturnStep !== "choose_mode"),
+  );
+  const onboardingPath = rawPath === "choose" ? null : (rawPath || (inProgressFull ? "full" : null));
+
   // Full mode, completed onboarding, closed guidance, legacy server account,
   // or mature local workspace (unless explicitly re-triggered) -> unlocked.
   if (
@@ -383,6 +408,8 @@ export function computeOnboardingFlow({
       phase: rec.tourPending ? "tour" : "completed",
       step: "done",
       autoStep: "done",
+      onboardingPath,
+      needsPathChoice: false,
       stepIndex: PHASE1_STEPS.length,
       steps: PHASE1_STEPS.map((id) => ({ id, done: true, active: false, reachable: false })),
       visibleSteps: PHASE1_STEPS.map((id, idx) => ({ id, index: idx, done: true, active: false, reachable: false })),
@@ -395,6 +422,7 @@ export function computeOnboardingFlow({
       nextStep: null,
       isRevisiting: false,
       arkReady: true,
+      assistantKeyReady: !assistantNeedsKey,
       projectReady: true,
       setupReady: true,
       waitingApproval: false,
@@ -449,6 +477,8 @@ export function computeOnboardingFlow({
   const visibleStepNumber = visibleStepIdx >= 0 ? visibleStepIdx + 1 : 0;
   const visibleStepTotal = visibleSteps.length;
 
+  const needsPathChoice = Boolean(!demoPreviewActive && step !== "language" && !viewStep && !onboardingPath);
+
   if (demoPreviewActive) {
     return {
       locked: false,
@@ -456,6 +486,8 @@ export function computeOnboardingFlow({
       phase: "demo_preview",
       step: autoStep,
       autoStep,
+      onboardingPath,
+      needsPathChoice: false,
       stepIndex: PHASE1_STEPS.indexOf(autoStep),
       steps,
       visibleSteps,
@@ -468,6 +500,7 @@ export function computeOnboardingFlow({
       nextStep: null,
       isRevisiting: false,
       arkReady,
+      assistantKeyReady: !assistantNeedsKey,
       projectReady,
       setupReady: setupConfirmed,
       waitingApproval,
@@ -485,6 +518,8 @@ export function computeOnboardingFlow({
     phase: "setup",
     step,
     autoStep,
+    onboardingPath,
+    needsPathChoice,
     stepIndex,
     steps,
     visibleSteps,
@@ -497,6 +532,7 @@ export function computeOnboardingFlow({
     nextStep,
     isRevisiting,
     arkReady,
+    assistantKeyReady: !assistantNeedsKey,
     projectReady,
     setupReady: setupConfirmed,
     waitingApproval,

@@ -172,7 +172,7 @@ public final class OutputActivity extends BaseActivity {
                     page = 0;
                     paint();
                 };
-        action(searchRow, getString(R.string.node_search_go), false, find);
+        action(searchRow, getString(R.string.simple_search_btn), false, find);
         search.setOnEditorActionListener(
                 (v, id, e) -> {
                     find.run();
@@ -244,7 +244,7 @@ public final class OutputActivity extends BaseActivity {
             assetPanel.addView(scroller);
             action(
                     chips,
-                    getString(R.string.home_filter_all),
+                    getString(R.string.graph_all),
                     filter.isEmpty(),
                     () -> {
                         filter = "";
@@ -386,9 +386,9 @@ public final class OutputActivity extends BaseActivity {
         switch (channel) {
             case "x": return "X / Twitter";
             case "wechat": return getString(R.string.ew_wechat);
-            case "web": return getString(R.string.ew_web);
+            case "web": return getString(R.string.web_short);
             case "talk": return getString(R.string.ew_talk);
-            case "other": return getString(R.string.ew_other);
+            case "other": return getString(R.string.notify_ch_other);
             default: return channel;
         }
     }
@@ -522,7 +522,7 @@ public final class OutputActivity extends BaseActivity {
                 .setEnabled(page > 0);
         action(
                         row,
-                        getString(R.string.node_next),
+                        getString(R.string.pdf_next_page),
                         false,
                         () -> {
                             page++;

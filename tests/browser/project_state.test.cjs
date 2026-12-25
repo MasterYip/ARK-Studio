@@ -110,11 +110,14 @@ test('switching projects keeps each page; picker badges show new reviews', { ski
 
     browser = await chromium.launch({ headless: true, executablePath: process.env.ARK_TEST_BROWSER || undefined });
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    await context.addInitScript(() => {
+    await context.addInitScript(([a, b]) => {
       localStorage.setItem('ark.prefsV2', '1');
       localStorage.setItem('ark.lang', 'en');
       localStorage.setItem('ark.welcome.v1:local', '1');
-    });
+      localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+      localStorage.setItem('ark.uiMode.v1:local', 'full');
+      localStorage.setItem('ark.mapView.v1', JSON.stringify({ [a]: 'graph', [b]: 'graph', __default__: 'graph' }));
+    }, [A, B]);
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -126,6 +129,8 @@ test('switching projects keeps each page; picker badges show new reviews', { ski
     // ---- 1. Map: zoomed camera and a unit open in the inspector
     await page.evaluate(() => { location.hash = '#/map'; });
     await until(() => page.evaluate(() => window.__ARK__.graphs.some((g) => g._fitted && g.nodes.length >= 5)), 20000, 'map graph');
+    const rightToggle = page.locator('.wb-status-toggle[data-layout="right"]');
+    if (await rightToggle.count() && (await rightToggle.getAttribute('aria-pressed')) !== 'true') await rightToggle.click();
     await sleep(800);
     const before = await page.evaluate(async (uid) => {
       const g = window.__ARK__.graphs.find((x) => x._fitted);
@@ -195,9 +200,11 @@ test('switching projects keeps each page; picker badges show new reviews', { ski
     await sleep(1800);
     const stillNew = await api(base, 'GET', '/api/projects');
     assert.equal(stillNew.projects.find((p) => p.id === A).review_new, 1, 'not seen while on the Map');
-    // Opening Needs you (Research › Review) marks it seen.
+    // Opening Needs you (Research › Review) and opening the review item marks it seen.
     await page.evaluate(() => { location.hash = '#/research/review'; });
-    await page.locator('.review-list .needs-row').first().waitFor({ timeout: 10000 });
+    const reviewRow = page.locator('.review-board .needs-row .needs-title, .review-list .needs-row .needs-title').first();
+    await reviewRow.waitFor({ timeout: 10000 });
+    await reviewRow.click();
     await until(async () => (await api(base, 'GET', '/api/projects')).projects.find((p) => p.id === A).review_new === 0, 10000, 'seen');
     await page.locator('.project-picker').click();
     await until(() => page.evaluate((id) => !document.querySelector(`.project-card[data-project-id="${id}"] .project-card-new`)

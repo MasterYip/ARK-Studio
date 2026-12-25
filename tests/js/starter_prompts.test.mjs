@@ -392,6 +392,14 @@ test("ARK & dependency config: token and status checks, no core rules, a summary
       for (const id of ["agent_cli", "cli.*", "tool.*", "network", "updates", "assistant_key", "project_setup", "not_ready", "fix_by"]) {
         assert.ok(text.includes(id), `${lang}: ${id}`);
       }
+      // Global Assistant API configuration is guided inside the ARK config prompt (T-0934).
+      assert.match(text, /GET \/api\/server\/settings/, `${lang}: mentions server settings endpoint`);
+      assert.match(text, /\$ARK_PRIVATE_DIR\/assistant\.json/, `${lang}: mentions server assistant.json`);
+      assert.match(
+        text,
+        lang === "en" ? /Settings › Server › Global Assistant/ : /设置 › 服务端 › 全局助手/,
+        `${lang}: mentions Global Assistant settings UI path`,
+      );
       // Machine setup records no work: no core rules, no session block, no docs detour.
       assert.doesNotMatch(text, /CORE RULES|核心规则|ark-ses-abcdefghij|\/api\/agent\/v1\/docs/);
       assert.doesNotMatch(text, /\{\{|\}\}/);
@@ -423,5 +431,27 @@ test("prompts without a token point to a personal token, never the server token"
         }
       }
     }
+  }
+});
+
+test("quick-start prompt connects without stalling on setup and asks what the user wants to work on (T-0934)", () => {
+  const entry = prompts.BUILTIN_PROMPTS.find((p) => p.id === "quick-start");
+  assert.ok(entry, "quick-start entry must exist in BUILTIN_PROMPTS");
+  for (const lang of ["en", "zh"]) {
+    const text = prompts.starterPromptText("quick-start", PROJECT, {
+      url: "http://ark:9",
+      token: "arka_quick123",
+      sessionId: "ark-ses-quick12345",
+      lang,
+    });
+    assert.match(text, /arka_quick123/, `${lang}: embeds token`);
+    assert.match(text, /X-ARK-Project: prj_1/, `${lang}: embeds project id`);
+    assert.match(text, /GET http:\/\/ark:9\/api\/agent\/v1\/whoami/, `${lang}: checks whoami`);
+    assert.match(text, /GET http:\/\/ark:9\/api\/agent\/v1\/context/, `${lang}: checks context`);
+    assert.match(text, /readiness\.ready/, `${lang}: explicitly allows unconfirmed setup`);
+    assert.doesNotMatch(text, /do not start task work|不要开始任务工作/, `${lang}: must NOT stall on unconfirmed setup`);
+    assert.doesNotMatch(text, /\{\{|\}\}/, `${lang}: no unfilled placeholders`);
+    if (lang === "en") assert.match(text, /what I want to work on right now/i);
+    else assert.match(text, /立刻问我现在想做什么/);
   }
 });

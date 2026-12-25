@@ -23,7 +23,11 @@ type ExtraTool struct {
 	Name  string
 	Spec  *pyjson.Object // fnSpec(...)
 	Write bool           // changes the project (a proposal in suggest mode)
-	Run   func(args *pyjson.Object) (*pyjson.Object, error)
+	// ProposalOnly tools never change the project directly, even in apply
+	// mode: every call becomes a proposal for a person to review (T-0866:
+	// roadmap changes always stage a human-confirmed acceptance card).
+	ProposalOnly bool
+	Run          func(args *pyjson.Object) (*pyjson.Object, error)
 	// Check vets a write in suggest mode before it becomes a proposal: an
 	// answer with "error" goes back to the model (so it can correct the
 	// call) and is neither recorded nor counted; any other answer is
@@ -85,6 +89,12 @@ func (e *Env) scheduledSystemPrompt(req ScheduledRequest) string {
 	if req.Suggest {
 		lines = append(lines, "This is a dry run: the write tools do NOT change the project. Each call is a proposal that a person reviews in ARK afterwards. "+
 			"create_unit answers with a ref such as $n1; use that ref in link_units for the new unit.")
+	} else {
+		for _, t := range req.Extra {
+			if t.ProposalOnly {
+				lines = append(lines, "Some tools only stage proposals for a person to confirm ("+t.Name+"): even in apply mode they never change the live data directly; their call becomes a review card for a person to accept in ARK.")
+			}
+		}
 	}
 	lines = append(lines, "Finish with a short summary in the language of the task: what you found and what you changed (or proposed), with UIDs.",
 		"", "Task:", req.Prompt)
@@ -452,6 +462,7 @@ func cutNotice(n int) string {
 func (e *Env) scheduledTool(req ScheduledRequest, res *ScheduledResult, extra map[string]ExtraTool, name string, args *pyjson.Object,
 	writes, refs *int, known map[string]bool) (*pyjson.Object, error) {
 	t, isExtra := extra[name]
+	proposalOnly := isExtra && t.ProposalOnly
 	isWrite := (scheduledWriteTools[name] && !req.ExtraOnly) || (isExtra && t.Write)
 	switch {
 	case scheduledReadTools[name] && req.ExtraOnly:
@@ -476,17 +487,21 @@ func (e *Env) scheduledTool(req ScheduledRequest, res *ScheduledResult, extra ma
 		return pyjson.NewObject("error", "the write limit of this task ("+strconv.Itoa(req.MaxWrites)+") is reached; summarise and stop"), nil
 	}
 	var checked *pyjson.Object
-	if req.Suggest && isExtra && t.Check != nil {
+	if (req.Suggest || proposalOnly) && isExtra && t.Check != nil {
 		if checked = t.Check(args); checked != nil && checked.Has("error") {
 			return checked, nil
 		}
 	}
 	*writes++
-	if req.Suggest {
+	if req.Suggest || proposalOnly {
 		var op, answer *pyjson.Object
 		if isExtra {
 			op = pyjson.NewObject("op", name, "args", args)
-			answer = pyjson.NewObject("proposed", true, "note", "Not changed yet: a person confirms it in ARK.")
+			note := "Not changed yet: a person confirms it in ARK."
+			if proposalOnly && !req.Suggest {
+				note = "Not changed: this proposal always waits for a person to confirm it in ARK."
+			}
+			answer = pyjson.NewObject("proposed", true, "note", note)
 			if checked != nil {
 				for _, k := range checked.Keys() {
 					answer.Set(k, checked.Value(k))

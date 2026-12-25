@@ -14,6 +14,7 @@ import {
   isMatureWorkspace,
   isNewAccount,
   isOnboardingDemoPreview,
+  needsOnboardingAssistantKey,
   readOnboardingRecord,
   saveOnboardingRecord,
   adoptOnboardingRecord,
@@ -758,6 +759,121 @@ test("RG-158/RG-164: 4-scene live animated onboarding showcase covers all 4 offi
       }
     }
   }
+});
+
+test("T-0934: Step 1 stays visible when machine checks pass but assistant_key is missing, and advances once configured or skipped", () => {
+  const demo = { id: "ark-demo", demo: true, name: "ARK Demo" };
+  const readyWithoutAssistant = {
+    mode: "server",
+    ready: true,
+    not_ready: [],
+    checks: [
+      { id: "agent_cli", ok: true, level: "required" },
+      { id: "assistant_key", ok: false, level: "optional", state: "missing" },
+    ],
+  };
+  const readyWithAssistant = {
+    mode: "server",
+    ready: true,
+    not_ready: [],
+    checks: [
+      { id: "agent_cli", ok: true, level: "required" },
+      { id: "assistant_key", ok: true, level: "optional", state: "set" },
+    ],
+  };
+
+  assert.equal(needsOnboardingAssistantKey(readyWithoutAssistant), true);
+  assert.equal(needsOnboardingAssistantKey(readyWithAssistant), false);
+  assert.equal(needsOnboardingAssistantKey(null), false);
+
+  // Machine checks are green, but assistant_key is missing -> keep Step 1 visible.
+  const s1 = computeOnboardingFlow({
+    uiMode: "simple",
+    langChosen: true,
+    arkStatus: readyWithoutAssistant,
+    project: demo,
+  });
+  assert.equal(s1.locked, true);
+  assert.equal(s1.step, "ark_config");
+  assert.equal(s1.arkReady, false);
+  assert.equal(s1.assistantKeyReady, false);
+
+  // After configuring global assistant API -> assistant_key ok: true -> advances to Step 2.
+  const s2 = computeOnboardingFlow({
+    uiMode: "simple",
+    langChosen: true,
+    arkStatus: readyWithAssistant,
+    project: demo,
+  });
+  assert.equal(s2.locked, true);
+  assert.equal(s2.step, "create_project");
+  assert.equal(s2.arkReady, true);
+  assert.equal(s2.assistantKeyReady, true);
+
+  // Skipping Step 1 explicitly bypasses missing assistant_key too.
+  const skipped = computeOnboardingFlow({
+    uiMode: "simple",
+    langChosen: true,
+    arkStatus: readyWithoutAssistant,
+    project: demo,
+    record: { skippedArkAt: "2026-12-23T10:00:00Z" },
+  });
+  assert.equal(skipped.locked, true);
+  assert.equal(skipped.step, "create_project");
+  assert.equal(skipped.arkReady, true);
+});
+
+test("T-0934: initial path choice (choose_mode) gates quick vs 4-step full setup cleanly", () => {
+  const demo = { id: "ark-demo", demo: true, name: "ARK Demo" };
+  const arkNotReady = {
+    mode: "server",
+    ready: false,
+    not_ready: ["agent_cli"],
+    checks: [{ id: "agent_cli", ok: false, level: "required" }],
+  };
+
+  // Before language is chosen -> Step 0 language (no path choice yet).
+  const langStep = computeOnboardingFlow({ uiMode: "simple", langChosen: false, arkStatus: arkNotReady, project: demo });
+  assert.equal(langStep.step, "language");
+  assert.equal(langStep.needsPathChoice, false);
+
+  // After language is chosen with fresh record -> needsPathChoice is true.
+  const choice = computeOnboardingFlow({ uiMode: "simple", langChosen: true, arkStatus: arkNotReady, project: demo });
+  assert.equal(choice.locked, true);
+  assert.equal(choice.needsPathChoice, true);
+  assert.equal(choice.onboardingPath, null);
+
+  // Choosing "quick" or "full" clears needsPathChoice and records the active path.
+  const quick = computeOnboardingFlow({
+    uiMode: "simple", langChosen: true, arkStatus: arkNotReady, project: demo,
+    record: { onboardingPath: "quick" },
+  });
+  assert.equal(quick.onboardingPath, "quick");
+  assert.equal(quick.needsPathChoice, false);
+
+  const full = computeOnboardingFlow({
+    uiMode: "simple", langChosen: true, arkStatus: arkNotReady, project: demo,
+    record: { onboardingPath: "full" },
+  });
+  assert.equal(full.onboardingPath, "full");
+  assert.equal(full.needsPathChoice, false);
+  assert.equal(full.step, "ark_config");
+
+  // Going back to "choose" even after creating a project stays on path choice.
+  const backToChoose = computeOnboardingFlow({
+    uiMode: "simple", langChosen: true, arkStatus: arkNotReady, project: { id: "prj_1", demo: false },
+    record: { onboardingPath: "choose", projectPickedId: "prj_1" },
+  });
+  assert.equal(backToChoose.onboardingPath, null);
+  assert.equal(backToChoose.needsPathChoice, true);
+
+  // Legacy in-progress record (skippedArkAt without onboardingPath) resumes full setup.
+  const legacyMid = computeOnboardingFlow({
+    uiMode: "simple", langChosen: true, arkStatus: arkNotReady, project: demo,
+    record: { skippedArkAt: "2026-12-23T10:00:00Z" },
+  });
+  assert.equal(legacyMid.onboardingPath, "full");
+  assert.equal(legacyMid.needsPathChoice, false);
 });
 
 

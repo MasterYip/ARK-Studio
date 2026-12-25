@@ -660,7 +660,7 @@ public class SimpleBookmarksActivity extends BaseActivity {
         row.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
 
         // 1. All
-        addFilterChip(row, FILTER_ALL, getString(R.string.simple_bookmarks_filter_all), items.size());
+        addFilterChip(row, FILTER_ALL, getString(R.string.graph_all), items.size());
 
         // 2. Custom bookmark folders (with folder icon & indigo accent)
         if (!customFolders.isEmpty()) {

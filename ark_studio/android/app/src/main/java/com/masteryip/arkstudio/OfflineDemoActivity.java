@@ -27,7 +27,7 @@ public class OfflineDemoActivity extends AppCompatActivity
         implements View.OnClickListener, DialogInterface.OnClickListener, Runnable {
     private static final String[] UIDS = {"E-0104", "T-0208", "D-0019"};
     private static final int[] CARDS = {R.string.offline_demo_card1, R.string.offline_demo_card2, R.string.offline_demo_card3};
-    private static final int[] ACTS = {R.string.simple_action_accept, R.string.simple_action_approve, R.string.simple_action_decide};
+    private static final int[] ACTS = {R.string.simple_action_accept, R.string.needs_approve, R.string.needs_kind_decision};
     private static final int[] DONES = {R.string.needs_outcome_accepted, R.string.needs_approved, R.string.needs_outcome_decided};
 
     private final String[][] parts = new String[3][4];
@@ -115,7 +115,7 @@ public class OfflineDemoActivity extends AppCompatActivity
             LinearLayout row = Ui.row(this);
             row.addView(pill(getString(ACTS[i]), blue, blueSoft, true, 14, 0, 10 + i),
                     Ui.margins(this, Ui.WRAP, Ui.dp(this, 36), 0, 0, 8, 0));
-            row.addView(pill(getString(R.string.simple_action_send_back), muted, ZhihuReviewCardView.zhihuPillBg(this), false, 14, 0, 20 + i),
+            row.addView(pill(getString(R.string.needs_send_back), muted, ZhihuReviewCardView.zhihuPillBg(this), false, 14, 0, 20 + i),
                     Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
             rows[i] = row;
             card.addView(row, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 12, 0, 0));
@@ -172,7 +172,7 @@ public class OfflineDemoActivity extends AppCompatActivity
             android.app.AlertDialog.Builder b = new ArkDialogs.Platform(this)
                     .setTitle(p[2]).setMessage(p[0] + " · " + UIDS[preview] + "\n\n" + p[3])
                     .setNegativeButton(R.string.cancel, null);
-            if (state[preview] == 0) b.setPositiveButton(ACTS[preview], this).setNeutralButton(R.string.simple_action_send_back, this);
+            if (state[preview] == 0) b.setPositiveButton(ACTS[preview], this).setNeutralButton(R.string.needs_send_back, this);
             b.show();
         }
     }

@@ -107,6 +107,28 @@ func (s *Store) ActivityHead(ctx context.Context) (string, int64, error) {
 	return epoch, top, err
 }
 
+// ActivityHeadExcluding returns the epoch and newest activity id excluding rows
+// whose action starts with excludeActionPrefix (e.g. "schedule."), preventing
+// skip_when_idle heartbeats from self-triggering on their own run logs (T-0763).
+func (s *Store) ActivityHeadExcluding(ctx context.Context, excludeActionPrefix string) (string, int64, error) {
+	if strings.TrimSpace(excludeActionPrefix) == "" {
+		return s.ActivityHead(ctx)
+	}
+	var epoch string
+	var top int64
+	like := strings.TrimSpace(excludeActionPrefix) + "%"
+	err := s.read(ctx, func(q sqlitedb.Querier) error {
+		var err error
+		if epoch, _, err = MetaGet(ctx, q, ChangeLogID); err != nil {
+			return err
+		}
+		r, _, err := sqlitedb.QueryOne(ctx, q, "SELECT COALESCE(MAX(id),0) top FROM activity WHERE action NOT LIKE ?", like)
+		top = r.Int("top")
+		return err
+	})
+	return epoch, top, err
+}
+
 // UpdatesSince reads up to limit activity rows after the id after, oldest
 // first, with their unit and comment.
 func (s *Store) UpdatesSince(ctx context.Context, after int64, limit int) (*UpdatesBatch, error) {

@@ -268,7 +268,7 @@ final class AssistantNoticesUi {
             if (a == null) return;
             if (kind == COPY_UID) {
                 ActionSheet.copyToClipboard(a, "UID", uid);
-                a.toast(a.getString(R.string.cm_copied, uid));
+                a.toast(a.getString(R.string.media_copied_ref, uid));
             } else if (kind == OPEN_UNIT) {
                 ReviewUi.openUnit(a, uid, rawItem == null ? "" : rawItem.optString("type", ""));
             } else if (kind == AFTER_UNDO) {

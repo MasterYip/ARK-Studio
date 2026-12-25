@@ -396,14 +396,12 @@ func (q *Queue) Tick() error {
 		return nil
 	}
 	defer q.tickMu.Unlock()
-	cfg, err := q.loadConfig()
+	cfg, err := q.loadConfigOptional()
 	if err != nil {
 		return err
 	}
 	queue := cfg.Value("queue").(*pyjson.Object)
-	if !pyjson.Truthy(queue.Value("enabled")) {
-		return nil
-	}
+	queueEnabled := pyjson.Truthy(queue.Value("enabled"))
 	// Cross-process / multi-instance single-writer dispatcher lease.
 	held, err := q.acquireOrRenewLease()
 	if err != nil {
@@ -413,11 +411,17 @@ func (q *Queue) Tick() error {
 		return nil
 	}
 	defer q.NotifyFinished() // wake.go: whoever waits for a job that ended
+	if err := q.reapExternalWatch(cfg); err != nil {
+		return err
+	}
 	if err := q.reap(cfg); err != nil {
 		return err
 	}
+	if !queueEnabled {
+		return nil
+	}
 	q.maybeRunStateGC(cfg)
-	rows, err := q.query("SELECT * FROM gpu_jobs WHERE status='queued' AND external_id='' ORDER BY created_at LIMIT 64")
+	rows, err := q.query("SELECT * FROM gpu_jobs WHERE status='queued' AND external_id='' AND execution_mode != 'external_watch' ORDER BY created_at LIMIT 64")
 	if err != nil || len(rows) == 0 {
 		return err
 	}

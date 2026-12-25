@@ -327,39 +327,46 @@ final class SimpleMePage extends ShellActivity.Page implements View.OnClickListe
         return url.trim();
     }
 
-    // --------------------------------------------------- 2. History & Bookmarks Bar
+    // --------------------------------------------------- 2. History, Bookmarks & Queue Bar
 
     private View buildHistoryAndBookmarksBar() {
         LinearLayout card = surfaceCard();
-        int pad = Ui.dp(a, 10);
+        int pad = Ui.dp(a, 9);
         card.setPadding(pad, pad, pad, pad);
 
         LinearLayout row = Ui.row(a);
         row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBaselineAligned(false);
 
         int blue = ZhihuReviewCardView.zhihuBlue(a);
-        int blueBg = ZhihuReviewCardView.zhihuBlueSoft(a);
         View historyBtn = buildShortcutTile(
-                R.drawable.ic_zhihu_history,
-                blue,
-                blueBg,
-                a.getString(R.string.simple_me_history_title),
+                R.drawable.ic_zhihu_history, blue, ZhihuReviewCardView.zhihuBlueSoft(a),
+                a.getString(R.string.session_history_short),
                 a.getString(R.string.simple_me_history_sub),
                 Async.startClick(a, SimpleReviewHistoryActivity.intent(a)));
-        LinearLayout.LayoutParams leftLp = Ui.margins(a, 0, Ui.WRAP, 0, 0, 8, 0);
-        leftLp.weight = 1f;
-        row.addView(historyBtn, leftLp);
+        LinearLayout.LayoutParams lp1 = Ui.margins(a, 0, Ui.WRAP, 0, 0, 6, 0);
+        lp1.weight = 1f;
+        row.addView(historyBtn, lp1);
 
         int starColor = 0xFFF59E0B;
         int starBg = ColorUtils.setAlphaComponent(starColor, Ui.isDark(a) ? 46 : 28);
         View bookmarksBtn = buildShortcutTile(
-                R.drawable.ic_zhihu_star_filled,
-                starColor,
-                starBg,
+                R.drawable.ic_zhihu_star_filled, starColor, starBg,
                 a.getString(R.string.simple_me_bookmarks_title),
                 a.getString(R.string.simple_me_bookmarks_sub),
                 Async.startClick(a, SimpleBookmarksActivity.intent(a)));
-        row.addView(bookmarksBtn, Ui.lp(0, Ui.WRAP, 1f));
+        LinearLayout.LayoutParams lp2 = Ui.margins(a, 0, Ui.WRAP, 0, 0, 6, 0);
+        lp2.weight = 1f;
+        row.addView(bookmarksBtn, lp2);
+
+        int queueColor = 0xFF0D9488;
+        int queueBg = ColorUtils.setAlphaComponent(queueColor, Ui.isDark(a) ? 46 : 28);
+        View queueBtn = buildShortcutTile(
+                R.drawable.ic_nav_gpu, queueColor, queueBg,
+                a.getString(R.string.gpu_queue),
+                a.getString(R.string.simple_me_queue_sub),
+                Async.startClick(a, SimpleQueueActivity.intent(a)));
+        row.addView(queueBtn, Ui.lp(0, Ui.WRAP, 1f));
 
         card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
         return card;
@@ -372,10 +379,10 @@ final class SimpleMePage extends ShellActivity.Page implements View.OnClickListe
             String title,
             String subtitle,
             View.OnClickListener onClick) {
-        LinearLayout tile = Ui.row(a);
-        tile.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout tile = Ui.column(a);
+        tile.setGravity(Gravity.CENTER_HORIZONTAL);
         tile.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(a), 0, a, 10));
-        tile.setPadding(Ui.dp(a, 10), Ui.dp(a, 10), Ui.dp(a, 9), Ui.dp(a, 10));
+        tile.setPadding(Ui.dp(a, 6), Ui.dp(a, 9), Ui.dp(a, 6), Ui.dp(a, 9));
 
         FrameLayout badge = new FrameLayout(a);
         badge.setBackground(Ui.rounded(iconBgColor, 0, a, 999));
@@ -387,19 +394,17 @@ final class SimpleMePage extends ShellActivity.Page implements View.OnClickListe
         int iconSize = Ui.dp(a, 18);
         badge.addView(iv, new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER));
         int badgeSize = Ui.dp(a, 34);
-        tile.addView(badge, Ui.margins(a, badgeSize, badgeSize, 0, 0, 9, 0));
+        tile.addView(badge, Ui.margins(a, badgeSize, badgeSize, 0, 0, 0, 6));
 
-        LinearLayout textCol = Ui.column(a);
-        TextView titleTv = Ui.oneLine(Ui.label(a, title, 14.5f,
+        TextView titleTv = Ui.oneLine(Ui.label(a, title, 13.5f,
                 ZhihuReviewCardView.zhihuTitle(a), true));
-        textCol.addView(titleTv, Ui.lp(Ui.MATCH, Ui.WRAP));
-        TextView subTv = Ui.oneLine(Ui.label(a, subtitle, 11.5f,
-                ZhihuReviewCardView.zhihuMuted(a), false));
-        textCol.addView(subTv, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 2, 0, 0));
-        tile.addView(textCol, Ui.lp(0, Ui.WRAP, 1f));
+        titleTv.setGravity(Gravity.CENTER);
+        tile.addView(titleTv, Ui.lp(Ui.MATCH, Ui.WRAP));
 
-        TextView chevron = Ui.label(a, "›", 17f, Ui.faint(a), false);
-        tile.addView(chevron, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
+        TextView subTv = Ui.oneLine(Ui.label(a, subtitle, 10.5f,
+                ZhihuReviewCardView.zhihuMuted(a), false));
+        subTv.setGravity(Gravity.CENTER);
+        tile.addView(subTv, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 2, 0, 0));
 
         Ui.clickable(tile, onClick);
         return tile;
@@ -586,7 +591,7 @@ final class SimpleMePage extends ShellActivity.Page implements View.OnClickListe
         int mode = ThemeGuard.savedNightMode(a);
         if (mode == AppCompatDelegate.MODE_NIGHT_NO) return a.getString(R.string.prefs_light);
         if (mode == AppCompatDelegate.MODE_NIGHT_YES) return a.getString(R.string.prefs_dark);
-        return a.getString(R.string.prefs_system);
+        return a.getString(R.string.language_follow_system);
     }
 
     private void addInlineSegmentedRow(

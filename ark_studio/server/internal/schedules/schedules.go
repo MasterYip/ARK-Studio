@@ -59,31 +59,48 @@ type Spec struct {
 	TZOffset int    `json:"tz_offset,omitempty"` // minutes east of UTC
 }
 
-// Task is one scheduled task.
+// Task is one scheduled task (built-in Assistant or coding-agent session heartbeat).
 type Task struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Prompt    string `json:"prompt"`
-	Template  string `json:"template,omitempty"`
-	Spec      Spec   `json:"schedule"`
-	Mode      string `json:"mode"` // "suggest" (dry run, default) | "apply"
-	Enabled   bool   `json:"enabled"`
-	Owner     string `json:"owner"` // the admin it runs as
-	MaxSteps  int    `json:"max_steps"`
-	MaxWrites int    `json:"max_writes"`
-	MaxTokens int64  `json:"max_tokens"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	ID                string  `json:"id"`
+	Name              string  `json:"name"`
+	Prompt            string  `json:"prompt"`
+	Template          string  `json:"template,omitempty"`
+	Spec              Spec    `json:"schedule"`
+	Mode              string  `json:"mode"` // "suggest" (dry run, default) | "apply"
+	Enabled           bool    `json:"enabled"`
+	Owner             string  `json:"owner"` // the admin it runs as
+	MaxSteps          int     `json:"max_steps"`
+	MaxWrites         int     `json:"max_writes"`
+	MaxTokens         int64   `json:"max_tokens"`
+	TargetKind        string  `json:"target_kind,omitempty"`         // "assistant" (default) | "session" (T-0763)
+	SessionID         string  `json:"session_id,omitempty"`          // optional target coding session to wake
+	Platform          string  `json:"platform,omitempty"`            // harness when launching a new heartbeat session
+	Model             string  `json:"model,omitempty"`               // optional model override
+	AccessMode        string  `json:"access_mode,omitempty"`         // optional access mode for session heartbeat
+	TaskRef           string  `json:"task_ref,omitempty"`            // optional unit UID for P0-1 checkout lock + context
+	SkipWhenIdle      bool    `json:"skip_when_idle,omitempty"`      // skip with 0 tokens when no new project activity
+	MaxDailyRuns      int     `json:"max_daily_runs,omitempty"`      // 0 = unlimited
+	MaxDailyUSD       float64 `json:"max_daily_usd,omitempty"`       // 0 = unlimited (synced with P1-1 ledger)
+	CoalesceWindowSec int     `json:"coalesce_window_sec,omitempty"` // short-window burst coalescing (default 15s)
+	CreatedAt         string  `json:"created_at"`
+	UpdatedAt         string  `json:"updated_at"`
 }
 
-// State is a task's last run.
+// State is a task's last run and daily guardrail counters.
 type State struct {
-	LastRunAt   string `json:"last_run_at,omitempty"`
-	LastStatus  string `json:"last_status,omitempty"` // ok | failed | stopped
-	LastError   string `json:"last_error,omitempty"`
-	LastRunID   string `json:"last_run_id,omitempty"`
-	RunningFrom string `json:"running_since,omitempty"`
-	Failures    int    `json:"failures,omitempty"` // failed runs in a row
+	LastRunAt         string  `json:"last_run_at,omitempty"`
+	LastStatus        string  `json:"last_status,omitempty"` // ok | failed | stopped | skipped
+	LastError         string  `json:"last_error,omitempty"`
+	LastRunID         string  `json:"last_run_id,omitempty"`
+	RunningFrom       string  `json:"running_since,omitempty"`
+	Failures          int     `json:"failures,omitempty"` // failed runs in a row
+	DailyDate         string  `json:"daily_date,omitempty"`
+	DailyRuns         int     `json:"daily_runs,omitempty"`
+	DailyUSD          float64 `json:"daily_usd,omitempty"`
+	LastActivityEpoch string  `json:"last_activity_epoch,omitempty"`
+	LastActivityID    int64   `json:"last_activity_id,omitempty"`
+	LastSkipReason    string  `json:"last_skip_reason,omitempty"`
+	ActiveSessionID   string  `json:"active_session_id,omitempty"`
 }
 
 // Run is one logged run.
@@ -91,14 +108,17 @@ type Run struct {
 	ID              string   `json:"id"`
 	Task            string   `json:"task"`
 	Name            string   `json:"name"`
-	Trigger         string   `json:"trigger"` // schedule | manual
+	Trigger         string   `json:"trigger"` // schedule | manual | wake
 	Mode            string   `json:"mode"`
+	TargetKind      string   `json:"target_kind,omitempty"`
+	SessionID       string   `json:"session_id,omitempty"`
 	Owner           string   `json:"owner"`
 	StartedAt       string   `json:"started_at"`
 	FinishedAt      string   `json:"finished_at,omitempty"`
-	Status          string   `json:"status"` // running | ok | failed | stopped
+	Status          string   `json:"status"` // running | ok | failed | stopped | skipped | queued
 	Summary         string   `json:"summary,omitempty"`
 	Error           string   `json:"error,omitempty"`
+	SkipReason      string   `json:"skip_reason,omitempty"`
 	Touched         []string `json:"touched,omitempty"`
 	Review          string   `json:"review,omitempty"`           // the review unit of a dry run
 	ProposalSummary string   `json:"proposal_summary,omitempty"` // concise summary of dry-run proposals
@@ -108,8 +128,10 @@ type Run struct {
 	AppliedScope    string   `json:"applied_scope,omitempty"`
 	Steps           int      `json:"steps"`
 	Tokens          int64    `json:"tokens"`
+	CostUSD         float64  `json:"cost_usd,omitempty"`
 	Writes          int      `json:"writes"`
 	Proposals       int      `json:"proposals"`
+	CoalescedEvents int      `json:"coalesced_events,omitempty"`
 	Stopped         string   `json:"stopped,omitempty"`
 	Model           string   `json:"model,omitempty"`
 }
@@ -230,6 +252,27 @@ func Normalize(t *Task) error {
 	if t.MaxTokens > MaxTokens {
 		t.MaxTokens = MaxTokens
 	}
+	t.TargetKind = NormalizeTargetKind(t.TargetKind)
+	t.SessionID = strings.TrimSpace(t.SessionID)
+	t.Platform = strings.ToLower(strings.TrimSpace(t.Platform))
+	t.Model = strings.TrimSpace(t.Model)
+	t.AccessMode = strings.TrimSpace(t.AccessMode)
+	t.TaskRef = strings.TrimSpace(t.TaskRef)
+	if t.MaxDailyRuns < 0 {
+		return errors.New("max_daily_runs must be non-negative")
+	}
+	if t.MaxDailyRuns > MaxDailyRunsCap {
+		t.MaxDailyRuns = MaxDailyRunsCap
+	}
+	if t.MaxDailyUSD < 0 {
+		return errors.New("max_daily_usd must be non-negative")
+	}
+	if t.CoalesceWindowSec < 0 {
+		t.CoalesceWindowSec = 0
+	}
+	if t.CoalesceWindowSec > MaxCoalesceWindowSec {
+		t.CoalesceWindowSec = MaxCoalesceWindowSec
+	}
 	return nil
 }
 
@@ -255,7 +298,7 @@ func migrateLegacyPrompts(f *File) bool {
 	migrated := false
 	for i := range f.Tasks {
 		t := &f.Tasks[i]
-		if t.Template == RoadmapTemplate && t.Prompt == legacyRoadmapPrompt {
+		if t.Template == RoadmapTemplate && (t.Prompt == legacyRoadmapPrompt || t.Prompt == legacyRoadmapPromptV2) {
 			t.Prompt = roadmapPrompt
 			migrated = true
 		}

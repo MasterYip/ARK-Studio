@@ -99,6 +99,29 @@ type Comment struct {
 	Body   string
 }
 
+// AncestryNode is one step in the goal ancestry chain (root -> current).
+type AncestryNode struct {
+	UID    string `json:"uid"`
+	Type   string `json:"type"`
+	Title  string `json:"title"`
+	Status string `json:"status,omitempty"`
+}
+
+// AncestryDecision is an effective (status=done) decision linked along the chain.
+type AncestryDecision struct {
+	UID   string `json:"uid"`
+	Title string `json:"title"`
+}
+
+// Ancestry is the bounded strategic breadcrumb of a task (T-0760 / P0-2).
+type Ancestry struct {
+	Project   string             `json:"project,omitempty"`
+	Chain     []AncestryNode     `json:"chain,omitempty"`
+	Decisions []AncestryDecision `json:"decisions,omitempty"`
+	Summary   string             `json:"summary"`
+	Truncated bool               `json:"truncated,omitempty"`
+}
+
 // Task is the task chosen for the session.
 type Task struct {
 	UID          string
@@ -109,6 +132,7 @@ type Task struct {
 	LastOutcome  string // of the last closed review round
 	Open         []Comment
 	LastProgress string // the last dated line of the body
+	Ancestry     *Ancestry
 }
 
 // SendBacks counts the open send-back comments.
@@ -148,11 +172,12 @@ type Facts struct {
 
 // Start is the session's starting point.
 type Start struct {
-	Mode    string `json:"mode"`
-	Title   string `json:"title"`   // the chosen prompt's title, the task, ...
-	Summary string `json:"summary"` // one line (English)
-	Text    string `json:"text"`    // the "Start:" section of the session block
-	Task    string `json:"task,omitempty"`
+	Mode     string    `json:"mode"`
+	Title    string    `json:"title"`   // the chosen prompt's title, the task, ...
+	Summary  string    `json:"summary"` // one line (English)
+	Text     string    `json:"text"`    // the "Start:" section of the session block
+	Task     string    `json:"task,omitempty"`
+	Ancestry *Ancestry `json:"ancestry,omitempty"`
 }
 
 // DefaultMode is the start ARK proposes without a choice: resume for a
@@ -220,7 +245,19 @@ func Compose(f Facts) Start {
 	if f.Task != nil && st.Task == "" {
 		st.Task = f.Task.UID
 	}
+	st = withAncestry(st, f.Task)
 	return withFolder(st, f.Folder)
+}
+
+func withAncestry(st Start, t *Task) Start {
+	if t == nil || t.Ancestry == nil || strings.TrimSpace(t.Ancestry.Summary) == "" {
+		return st
+	}
+	st.Ancestry = t.Ancestry
+	if !strings.Contains(st.Text, "Goal ancestry:") && st.Text != "" {
+		st.Text += "\nGoal ancestry: " + t.Ancestry.Summary
+	}
+	return st
 }
 
 func en(lines []Line, vars map[string]string) []string {
@@ -295,6 +332,9 @@ func continueStart(t *Task) Start {
 	}
 	head += ")."
 	lines := []string{head}
+	if t.Ancestry != nil && strings.TrimSpace(t.Ancestry.Summary) != "" {
+		lines = append(lines, "Goal ancestry: "+t.Ancestry.Summary)
+	}
 	if t.LastProgress != "" {
 		lines = append(lines, "Last progress line: "+clip(t.LastProgress, 300))
 	}
@@ -331,6 +371,9 @@ func resumeStart(f Facts) Start {
 	}
 	if f.Task != nil {
 		lines = append(lines, fmt.Sprintf("Task %s \"%s\" (status %s).", f.Task.UID, f.Task.Title, f.Task.Status))
+		if f.Task.Ancestry != nil && strings.TrimSpace(f.Task.Ancestry.Summary) != "" {
+			lines = append(lines, "Goal ancestry: "+f.Task.Ancestry.Summary)
+		}
 		if f.Task.LastProgress != "" {
 			lines = append(lines, "Last progress line: "+clip(f.Task.LastProgress, 300))
 		}

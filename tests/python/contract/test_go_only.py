@@ -577,8 +577,15 @@ class GraphDisplayTest(unittest.TestCase):
         strip = go_only.augmented("/api/me")
         go = {"profile": {"username": "local", "prefs": {
             "lang": "en", "mind_layout": {"p": {"widths": {"U": 200}}},
+            "home_layout": {"v": 1, "order": ["hero"], "hidden": [], "feed": {"simple": "reading", "full": "lines"}},
             "appearance": {"graph_display": {"force": {"marker_scale": 2}}}}}}
         self.assertEqual(json.loads(strip(body(go))), self.PROFILE)
+        # T-0873 v2 free-form widgets are stripped the same way.
+        go_v2 = {"profile": {"username": "local", "prefs": {
+            "lang": "en",
+            "home_layout": {"v": 2, "widgets": [{"id": "hero", "x": 0, "y": 0, "w": 7, "h": 3, "hidden": False}],
+                            "feed": {"simple": "reading", "full": "lines"}, "preset": "custom"}}}}
+        self.assertEqual(json.loads(strip(body(go_v2))), self.PROFILE)
         kept = {"profile": {"prefs": {"appearance": {"graph": {"repulsion": 1}, "graph_display": {}}}}}
         self.assertEqual(json.loads(strip(body(kept))), {"profile": {"prefs": {"appearance": {"graph": {"repulsion": 1}}}}})
         same = body(self.PROFILE)
@@ -599,14 +606,18 @@ class GraphDisplayTest(unittest.TestCase):
         go = resp(200, body(self.PROFILE))
         group = resp(400, b'{"error": {"message": "unknown appearance group: graph_display", "code": "PROFILE_INVALID"}}')
         layout = resp(400, b'{"error": {"message": "unknown preference: mind_layout", "code": "PROFILE_INVALID"}}')
+        home = resp(400, b'{"error": {"message": "unknown preference: home_layout", "code": "PROFILE_INVALID"}}')
         self.assertEqual(go_only.fix_for("PATCH", "/api/me", group, go).id, "profile-graph-display")
         self.assertEqual(go_only.fix_for("PATCH", "/api/me", layout, go).id, "profile-mind-layout")
+        self.assertEqual(go_only.fix_for("PATCH", "/api/me", home, go).id, "profile-home-layout")
         # Narrow: another group or preference, a Go error, another route.
         other = resp(400, b'{"error": {"message": "unknown appearance group: fonts", "code": "PROFILE_INVALID"}}')
         self.assertIsNone(go_only.fix_for("PATCH", "/api/me", other, go))
         self.assertIsNone(go_only.fix_for("PATCH", "/api/me", layout, resp(400, layout.body)))
+        self.assertIsNone(go_only.fix_for("PATCH", "/api/me", home, resp(400, home.body)))
+        self.assertIsNone(go_only.fix_for("PATCH", "/api/me", home, resp(200, b"{}")))
         self.assertIsNone(go_only.fix_for("PATCH", "/api/me", group, resp(200, b"{}")))
-        self.assertIsNone(go_only.fix_for("PATCH", "/api/personal/settings", layout, go))
+        self.assertIsNone(go_only.fix_for("PATCH", "/api/personal/settings", home, go))
 
     def test_members_match_go(self):
         source = (REPO / "ark_studio/server/internal/settings/graphdisplay.go").read_text(encoding="utf-8")
@@ -615,7 +626,12 @@ class GraphDisplayTest(unittest.TestCase):
         for name in ("settings.go", "writes.go"):
             text = (REPO / "ark_studio/server/internal/settings" / name).read_text(encoding="utf-8")
             self.assertIn('"graph_display"', text, name)
-        self.assertIn('"mind_layout"', (REPO / "ark_studio/server/internal/org/admin.go").read_text(encoding="utf-8"))
+        prefs_go = (REPO / "ark_studio/server/internal/org/profileprefs.go").read_text(encoding="utf-8")
+        self.assertIn('"mind_layout"', prefs_go)
+        self.assertIn('"home_layout"', prefs_go)
+        home_source = (REPO / "ark_studio/server/internal/settings/homelayout.go").read_text(encoding="utf-8")
+        self.assertIn("HomeLayoutPrefs", home_source)
+        self.assertIn("UpdateHomeLayout", home_source)
 
 
 class RecordedFixturePathsTest(unittest.TestCase):

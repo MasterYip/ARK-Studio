@@ -46,7 +46,7 @@ final class SettingsDeviceSections {
         SettingsUi.factRow(
                 a,
                 modeCard,
-                a.getString(R.string.prefs_project),
+                a.getString(R.string.sp_project),
                 a.session.projectName
                         + " · "
                         + a.getString(

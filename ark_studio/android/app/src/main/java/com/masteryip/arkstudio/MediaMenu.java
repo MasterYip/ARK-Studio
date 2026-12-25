@@ -171,7 +171,11 @@ final class MediaMenu {
                     a.startActivity(MediaActivity.intent(a, resolvedUrl, item.caption,
                             isImage ? "image" : "video", projScope));
                 } else {
-                    Links.open(a, resolvedUrl);
+                    FeedReadStateResolver.openNonMediaAttachment(
+                            a, resolvedUrl, title, item.caption, kindKey,
+                            com.masteryip.arkstudio.model.PdfRouting.extractExtensionHint(
+                                    item.caption, title, resolvedUrl, ""),
+                            projScope);
                 }
             };
             addRow(a, list, sheet, R.drawable.ic_web_fullscreen,

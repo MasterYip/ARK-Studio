@@ -214,9 +214,9 @@ export function needsLightboxItems(media, fromLabel = (uid) => `from ${uid}`) {
   });
 }
 
-/** Thumbnail source kind for a preview: "image" | "video" | "". */
+/** Thumbnail source kind for a preview: "image" | "video" | "pdf" | "". */
 export function previewKind(media = {}) {
-  if (media.preview_kind === "image" || media.preview_kind === "video") return media.preview_kind;
+  if (media.preview_kind === "image" || media.preview_kind === "video" || media.preview_kind === "pdf") return media.preview_kind;
   const url = String(media.url || "").split(/[?#]/)[0].toLowerCase();
   const kind = String(media.kind || "").toLowerCase();
   if (media.is_image || kind === "image" || /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/.test(url)) return "image";

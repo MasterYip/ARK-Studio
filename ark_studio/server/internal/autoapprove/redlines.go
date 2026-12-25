@@ -16,6 +16,7 @@ const (
 	RedlineNoRecommendedOption  = "no_recommended_option"
 	RedlineOpenCommentsOrChecks = "open_comments_or_failed_checks"
 	RedlineConsecutiveLimit     = "consecutive_limit"
+	RedlineRoadmapProposal      = "roadmap_proposal_human_only"
 )
 
 // RedlineSpec describes one immutable safety guardrail for UI rendering.
@@ -57,6 +58,11 @@ func RedlineCatalog() []RedlineSpec {
 			Code:    RedlineConsecutiveLimit,
 			LabelZH: "防自审批循环与连续自动审批次数熔断上限",
 			LabelEN: "Self-approval loop prevention and max consecutive auto-approval circuit breaker",
+		},
+		{
+			Code:    RedlineRoadmapProposal,
+			LabelZH: "路线图修改提案必须由真人在「地图 › 路线图」验收卡片确认，永不自动审批",
+			LabelEN: "Roadmap proposals always require human confirmation on the Map > Roadmap acceptance card; never auto-approve",
 		},
 	}
 }
@@ -161,6 +167,11 @@ func CheckRedlines(c Candidate) []string {
 			}
 		}
 		hits = append(hits, code)
+	}
+
+	// 0. Roadmap proposals are always human-confirmed on their special card.
+	if c.IsRoadmapProposal {
+		add(RedlineRoadmapProposal)
 	}
 
 	// 1. P0 importance.

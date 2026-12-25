@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * Rendered Markdown / plain text documents inside the media lightbox
  * (web/js/image-viewer.js openMediaLightbox). */
-.iv-media .iv-media-stage[data-kind="doc"] { align-items: stretch; justify-content: stretch; }
+.iv-media .iv-media-stage[data-kind="doc"],
+.iv-media .iv-media-stage[data-kind="pdf"] { align-items: stretch; justify-content: stretch; }
 .iv-doc-preview {
   flex: 1 1 auto;
   align-self: stretch;
@@ -55,6 +56,138 @@
   color: var(--mute);
   font-size: var(--fs-sm);
 }
+.iv-doc-html {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 14px;
+  overflow: hidden;
+}
+.iv-doc-html-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+}
+.iv-doc-sandbox-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: var(--bg3);
+  color: var(--sub);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+.iv-doc-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg3);
+}
+.iv-doc-mode-btn {
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 10px;
+  background: transparent;
+  color: var(--sub);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.iv-doc-mode-btn.is-active {
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .08);
+}
+.iv-doc-html-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.iv-doc-html-frame[hidden],
+.iv-doc-html-source[hidden] { display: none; }
+.iv-doc-html-source {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.iv-doc-html-source .iv-doc-pre {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg3);
+  color: var(--ink);
+  font: var(--fs-sm)/1.6 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+.iv-pdf-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.iv-media .iv-pdf {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  background: #fff;
+}
+.iv-pdf-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--lane);
+  color: var(--sub);
+  font-size: var(--fs-xs);
+}
+.iv-pdf-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.iv-pdf-size {
+  font-family: var(--mono);
+  color: var(--ink);
+  font-weight: 600;
+}
+.iv-pdf-large {
+  color: var(--amber);
+}
+.iv-pdf-fallback-hint {
+  max-width: 420px;
+  margin: 0;
+  text-align: center;
+  color: var(--sub);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
 @media (max-width: 600px) {
   .iv-doc-preview { padding: 14px 14px 24px; }
+  .iv-doc-html { padding: 8px 8px 10px; }
+  .iv-pdf-bar { padding: 6px 8px; }
 }

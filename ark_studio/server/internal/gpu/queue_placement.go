@@ -39,7 +39,7 @@ func indicesOf(raw any) []int64 {
 }
 
 func (q *Queue) activeByGPU() (map[gpuKey]int64, error) {
-	rows, err := q.query("SELECT server, gpu_indices FROM gpu_jobs WHERE status IN ('starting','running')")
+	rows, err := q.query("SELECT server, gpu_indices FROM gpu_jobs WHERE status IN ('starting','running') AND execution_mode != 'external_watch'")
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func (q *Queue) reservedByGPU(results []*pyjson.Object) (map[gpuKey]int64, error
 		}
 	}
 	rows, err := q.query("SELECT id, server, gpu_indices, min_free_memory_mb FROM gpu_jobs " +
-		"WHERE status IN ('starting','running')")
+		"WHERE status IN ('starting','running') AND execution_mode != 'external_watch'")
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +93,7 @@ func (q *Queue) reservedByGPU(results []*pyjson.Object) (map[gpuKey]int64, error
 }
 
 func (q *Queue) activeCPUAndReservedRAM() (map[string]int64, map[string]int64, error) {
-	rows, err := q.query("SELECT server, status, gpu_count, min_free_ram_mb FROM gpu_jobs WHERE status IN ('starting','running')")
+	rows, err := q.query("SELECT server, status, gpu_count, min_free_ram_mb FROM gpu_jobs WHERE status IN ('starting','running') AND execution_mode != 'external_watch'")
 	if err != nil {
 		return nil, nil, err
 	}

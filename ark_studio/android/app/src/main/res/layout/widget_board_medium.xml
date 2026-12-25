@@ -358,7 +358,7 @@
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:text="@string/widget_kpi_gpu_short"
+                android:text="@string/nav_gpu"
                 android:textColor="@color/widget_ink_muted"
                 android:textSize="8.5sp"
                 android:textStyle="bold" />
@@ -471,7 +471,7 @@
                 android:includeFontPadding="false"
                 android:paddingStart="3.5dp"
                 android:paddingEnd="3.5dp"
-                android:text="@string/widget_unread_pill"
+                android:text="@string/simple_hot_tag_new"
                 android:textColor="@color/widget_badge_fg"
                 android:textSize="7sp"
                 android:textStyle="bold"

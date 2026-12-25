@@ -38,6 +38,7 @@ type diskTokenSample struct {
 	I int64  `json:"i,omitempty"`
 	O int64  `json:"o,omitempty"`
 	C int64  `json:"c,omitempty"`
+	W int64  `json:"w,omitempty"`
 	N int64  `json:"n,omitempty"`
 	E int64  `json:"e,omitempty"`
 	R bool   `json:"r,omitempty"`
@@ -323,6 +324,7 @@ func (c *sessionTokenCache) compactSamples() {
 				kept[n-1].in += sm.in
 				kept[n-1].out += sm.out
 				kept[n-1].cacheRead += sm.cacheRead
+				kept[n-1].cacheWrite += sm.cacheWrite
 				kept[n-1].total += sm.total
 				kept[n-1].events += sm.events
 				continue
@@ -358,14 +360,15 @@ func (c *sessionTokenCache) loadDiskIndex(folder string, logSize int64) bool {
 		c.samples = make([]tokenSample, len(idx.Samples))
 		for i, ds := range idx.Samples {
 			c.samples[i] = tokenSample{
-				at:        time.Unix(ds.T, 0).UTC(),
-				model:     c.normalizeSessionModel(ds.M),
-				in:        ds.I,
-				out:       ds.O,
-				cacheRead: ds.C,
-				total:     ds.N,
-				events:    ds.E,
-				reported:  ds.R,
+				at:         time.Unix(ds.T, 0).UTC(),
+				model:      c.normalizeSessionModel(ds.M),
+				in:         ds.I,
+				out:        ds.O,
+				cacheRead:  ds.C,
+				cacheWrite: ds.W,
+				total:      ds.N,
+				events:     ds.E,
+				reported:   ds.R,
 			}
 		}
 	}
@@ -410,6 +413,7 @@ func (c *sessionTokenCache) saveDiskIndex(folder string) {
 				I: sm.in,
 				O: sm.out,
 				C: sm.cacheRead,
+				W: sm.cacheWrite,
 				N: sm.total,
 				E: sm.events,
 				R: sm.reported,
@@ -538,6 +542,7 @@ func projectTokenBuckets(samples []tokenSample, bucketStart time.Time, span time
 		dst.Input += sm.in
 		dst.Output += sm.out
 		dst.CacheRead += sm.cacheRead
+		dst.CacheWrite += sm.cacheWrite
 		dst.Total += sm.total
 		dst.Events += sm.events
 	}

@@ -10,6 +10,7 @@ import android.view.View;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.Board;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
+import com.masteryip.arkstudio.model.TaskHandoffModel;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.Ui;
@@ -98,8 +99,14 @@ public final class NodeMenu {
         // Group 2: Writable mutations
         if (!readOnly) {
             out.add(ActionSheet.Item.of(ID_STATUS, "Change status", 0, 2, null));
-            if ("task".equals(type)) {
-                out.add(ActionSheet.Item.of(ID_DISPATCH, "Dispatch session", 0, 2, null));
+            if (TaskHandoffModel.isDispatchableUnit(unit)) {
+                boolean reassign = TaskHandoffModel.isReassignDispatchUnit(unit);
+                out.add(ActionSheet.Item.of(
+                        ID_DISPATCH,
+                        reassign ? "Reassign to another agent" : "Dispatch to Agent",
+                        0,
+                        2,
+                        null));
             }
             out.add(ActionSheet.Item.of(ID_MARKERS, "Markers", 0, 2, null));
             out.add(ActionSheet.Item.of(ID_ASSIGNEE, "Assignee", 0, 2, null));
@@ -267,7 +274,7 @@ public final class NodeMenu {
                     proj.put("id", item.projectId);
                     proj.put("name", item.projectName);
                 } catch (org.json.JSONException ignored) {}
-                SessionMenu.showCrossProject(a, proj, stub, onOpen);
+                SessionMenu.showCrossProject(a, proj, stub, onOpen, refresh);
             }
             return;
         }
@@ -358,7 +365,7 @@ public final class NodeMenu {
             String joined = android.text.TextUtils.join(", ", item.groupMemberUids);
             sheet.add(ActionSheet.Item.of("copy_uid", a.getString(R.string.ni_copy),
                     R.drawable.ic_web_copy, 3,
-                    ActionSheet.copyAction(a, "UIDs", joined, a.getString(R.string.ni_copied_uid, count + " items"))));
+                    ActionSheet.copyAction(a, "UIDs", joined, a.getString(R.string.media_copied_ref, count + " items"))));
         }
         sheet.show();
     }
@@ -532,15 +539,11 @@ public final class NodeMenu {
                 case ID_DISPATCH:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_play)
-                                    .withLabel(a.getString(R.string.board_dispatch_session))
-                                    .withAction(() -> {
-                                        if (sameProject) {
-                                            new SessionDialogs(a).launch(uid);
-                                        } else {
-                                            a.openProjectDestination(targetProjId, targetProjName,
-                                                    TaskActivity.intent(a, uid));
-                                        }
-                                    }));
+                                    .withLabel(a.getString(TaskHandoffModel.isReassignDispatchUnit(unit)
+                                            ? R.string.dispatch_reassign
+                                            : R.string.dispatch_menu_item))
+                                    .withAction(() -> TaskHandoffSheet.showForUnit(
+                                            a, targetProjId, targetProjName, unit, done)));
                     break;
                 case ID_MARKERS:
                     hydrated.add(
@@ -596,7 +599,7 @@ public final class NodeMenu {
                             spec.withIcon(R.drawable.ic_web_copy)
                                     .withLabel(a.getString(R.string.ni_copy))
                                     .withAction(
-                                            ActionSheet.copyAction(a, "UID", uid, a.getString(R.string.ni_copied_uid, uid))));
+                                            ActionSheet.copyAction(a, "UID", uid, a.getString(R.string.media_copied_ref, uid))));
                     if (!title.isEmpty() && !title.equals(uid)) {
                         final String copyTitle = title;
                         hydrated.add(
@@ -605,7 +608,7 @@ public final class NodeMenu {
                                         a.getString(R.string.cm_copy_title),
                                         R.drawable.ic_web_copy,
                                         3,
-                                        ActionSheet.copyAction(a, "Title", copyTitle, a.getString(R.string.cm_copied_plain))));
+                                        ActionSheet.copyAction(a, "Title", copyTitle, a.getString(R.string.setp_copied))));
                     }
                     break;
                 case ID_TRASH:
@@ -787,7 +790,7 @@ public final class NodeMenu {
                             spec.withIcon(R.drawable.ic_web_copy)
                                     .withLabel(a.getString(R.string.cm_copy_group_id))
                                     .withAction(
-                                            ActionSheet.copyAction(a, "Review Group", id, a.getString(R.string.cm_copied, id))));
+                                            ActionSheet.copyAction(a, "Review Group", id, a.getString(R.string.media_copied_ref, id))));
                     if (!title.isEmpty() && !title.equals(id)) {
                         final String copyTitle = title;
                         hydrated.add(
@@ -796,7 +799,7 @@ public final class NodeMenu {
                                         a.getString(R.string.cm_copy_title),
                                         R.drawable.ic_web_copy,
                                         2,
-                                        ActionSheet.copyAction(a, "Title", copyTitle, a.getString(R.string.cm_copied_plain))));
+                                        ActionSheet.copyAction(a, "Title", copyTitle, a.getString(R.string.setp_copied))));
                     }
                     break;
                 default:
@@ -895,14 +898,14 @@ public final class NodeMenu {
                             spec.withIcon(R.drawable.ic_web_copy)
                                     .withLabel(a.getString(R.string.ni_copy))
                                     .withAction(
-                                            ActionSheet.copyAction(a, "UID", uid, a.getString(R.string.ni_copied_uid, uid))));
+                                            ActionSheet.copyAction(a, "UID", uid, a.getString(R.string.media_copied_ref, uid))));
                     break;
                 case ID_COPY_TITLE:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_copy)
                                     .withLabel(a.getString(R.string.cm_copy_title))
                                     .withAction(
-                                            ActionSheet.copyAction(a, "Title", title, a.getString(R.string.cm_copied_plain))));
+                                            ActionSheet.copyAction(a, "Title", title, a.getString(R.string.setp_copied))));
                     break;
                 default:
                     hydrated.add(spec);

@@ -119,11 +119,13 @@ async function openPage(browser, base, hash) {
     localStorage.setItem('ark.prefsV2', '1');
     localStorage.setItem('ark.lang', 'zh');
     localStorage.setItem('ark.welcome.v1:local', '1');
+    localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+    localStorage.setItem('ark.uiMode.v1:local', 'full');
   });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.goto(`${base}/?lang=zh${hash}`);
+  await page.goto(`${base}/?lang=zh&view=graph${hash}`);
   await page.locator('.guidance-invite .btn.ghost').click({ timeout: 4000 }).catch(() => {});
   await page.evaluate(PAGE_HELPERS);
   await until(() => page.evaluate(() => (window.__gv.graph()?.nodes.length || 0) >= 30), 30000);
@@ -213,6 +215,8 @@ test('filter changes keep the graph in view on the Map and topic pages', { skip:
       ...(process.env.ARK_TEST_BROWSER ? { executablePath: process.env.ARK_TEST_BROWSER } : {}) });
     for (const [where, hash] of [['map', '#/map'], ['topic', `#/research/topic/${env.topic}`]]) {
       const { page, context, errors } = await openPage(browser, env.base, hash);
+      const rightToggle = page.locator('.wb-status-toggle[data-layout="right"]');
+      if (await rightToggle.count() && (await rightToggle.getAttribute('aria-pressed')) !== 'true') await rightToggle.click();
       for (const layout of LAYOUTS) {
         await page.evaluate(async (layout) => {
           const g = window.__gv.graph();
@@ -343,6 +347,8 @@ test('a fullscreen graph shows node details as a popover', { skip: !chromium || 
       ...(process.env.ARK_TEST_BROWSER ? { executablePath: process.env.ARK_TEST_BROWSER } : {}) });
     for (const [where, hash] of [['map', '#/map'], ['topic', `#/research/topic/${env.topic}`]]) {
       const { page, context, errors } = await openPage(browser, env.base, hash);
+      const rightToggle = page.locator('.wb-status-toggle[data-layout="right"]');
+      if (await rightToggle.count() && (await rightToggle.getAttribute('aria-pressed')) !== 'true') await rightToggle.click();
       for (const layout of ['force', 'timeline', 'mind', 'node', '3d']) {
         const label = `${where}-${layout}`;
         await page.evaluate(async (layout) => {

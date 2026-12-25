@@ -105,6 +105,9 @@ func orDefault(v any, def any) any {
 // storePost handles the store-backed POST routes; handled=false means the
 // path is not one of them.
 func (c *reqCtx) storePost(path string, body *pyjson.Object, actor string) (bool, error) {
+	if handled, err := c.unitCheckoutPost(path, body, actor); handled { // Go only (routes_checkout.go, T-0759)
+		return true, err
+	}
 	route := ""
 	var m []string
 	switch {
@@ -237,8 +240,13 @@ func (c *reqCtx) storePatch(p *project.Project, path string, body *pyjson.Object
 		uType := strings.ToLower(pyjson.Str(unit.Value("type")))
 		if uStatus == "review" || (uType == "decision" && !store.IsClosedStatus(uStatus)) {
 			c.app.onUnitNeedsReview(p, unit, c.actor())
-		} else if !store.IsAgentActor(actor) && c.app.AutoApprove != nil {
-			c.app.resetUserConsecutiveAuto(c.ctx, c.actor())
+		} else {
+			if uType == "decision" && uStatus == "done" {
+				c.budgetOverrideAnswered(p, ref, "")
+			}
+			if !store.IsAgentActor(actor) && c.app.AutoApprove != nil {
+				c.app.resetUserConsecutiveAuto(c.ctx, c.actor())
+			}
 		}
 		out = pyjson.NewObject("unit", unit)
 		if ownerWarn != "" {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { h, clear, typeColor, fmtDate, fmtDateTime, relativeTime, dueState, typeBadge, statusPill, impDot, tagChip, avatarFor, copyText, linksLabel } from "./dom-core.js"; import { isImeComposing, trackImeComposition } from "./ime-guard.js";
 import { t, getLang, typeLabel, statusLabel, impLabel, relLabel, nsLabel } from "./i18n.js";
-import { icon } from "./icons.js";
+import { icon } from "./icons.js"; import { mountCreateDispatch, mountQuickTypeBar, quickCreatePlaceholder } from "./quick-dispatch.js"; import { hasActiveAgentOwner } from "./task-handoff-model.js"; import { defaultCreateQuick, simpleModeActive } from "./simple-mode-ui.js";
 import { api } from "./api.js";
 import { sortNeedsValues } from "./needs-model.js";
 import {
@@ -337,8 +337,8 @@ export function openCreateUnit(ctx, defaults = {}) {
   const vocab = ctx.S.vocab;
   const type = defaults.type || defaultTypeForTab(ctx.S.tab, ctx.S.sub);
   // Capture idea is a one-line form (Enter creates); "More fields" opens the rest.
-  const quick = defaults.quick ?? defaults.type === "idea";
-  const title = h("input", { class: "input", placeholder: quick ? t("create.quick_placeholder") : t("common.title"), id: "create-title" });
+  const quick = defaultCreateQuick(defaults, simpleModeActive(ctx));
+  const title = h("input", { class: "input", placeholder: quick ? quickCreatePlaceholder(type) : t("common.title"), id: "create-title" });
   const typeIds = (vocab?.types || []).map((item) => item.id);
   const option = (id) => h("option", { value: id, selected: id === type ? true : undefined }, typeLabel(id));
   const common = COMMON_TYPES.filter((id) => typeIds.includes(id));
@@ -370,12 +370,13 @@ export function openCreateUnit(ctx, defaults = {}) {
     class: "btn sm ghost", type: "button", "data-create-more": "1",
     onclick: () => { typeRow.hidden = false; extra.hidden = false; more.remove(); title.focus(); },
   }, icon("chevron", "sm"), t("create.more_fields")) : null;
+  const qd = mountCreateDispatch({ ctx, typeSel, tagsInput: tags, titleInput: title, bodyInput: body });
+  const quickTypeBar = quick ? mountQuickTypeBar({ typeSel, initialType: type }) : null;
   const form = h("div", { "data-create-quick": quick ? "1" : undefined },
-    h("div", { class: "field" }, h("label", null, t("inspector.title")), title),
+    quickTypeBar?.el, h("div", { class: "field" }, h("label", null, t("inspector.title")), title),
     typeRow,
     h("div", { class: "field" }, h("label", null, quick ? t("create.quick_body_label") : t("inspector.body")), body),
-    extra,
-    more);
+    extra, more, qd.el);
   const canStartFor = (currentType) => canStartSessionFromCreate({
     type: currentType, project: ctx.S?.project, readOnly: ctx.readOnly,
     hasLauncher: typeof ctx.openSessionLaunch === "function",
@@ -386,19 +387,21 @@ export function openCreateUnit(ctx, defaults = {}) {
     const text = title.value.trim();
     if (!text) { ctx.toast(t("error.required"), "err"); return false; }
     const tagList = tags.value.split(",").map((x) => x.trim()).filter(Boolean);
+    const payload = {
+      title: text, type: typeSel.value, status: statusSel.value, importance: impSel.value,
+      body: body.value, tags: tagList, start_at: start.value || null, end_at: end.value || null,
+    };
     submitting = true;
     try {
-      const data = await api.createUnit({
-        title: text, type: typeSel.value, status: statusSel.value, importance: impSel.value,
-        body: body.value, tags: tagList, start_at: start.value || null, end_at: end.value || null,
-      });
-      modal.close();
-      ctx.toast(t("toast.created", { uid: data.unit.uid }), "ok");
-      await ctx.refresh();
-      if (startSession && typeof ctx.openSessionLaunch === "function") {
-        ctx.openSessionLaunch(ideaSessionPrefill(data.unit, { title: text, body: body.value.trim() }));
+      if (startSession) {
+        await qd.dispatch({
+          createPayload: payload, onCreated: () => modal.close(),
+          fallbackLaunch: (u) => ctx.openSessionLaunch?.(ideaSessionPrefill(u, { title: text, body: body.value.trim() })),
+        });
       } else {
-        ctx.openUnit(data.unit.uid);
+        const data = await api.createUnit(payload);
+        modal.close(); ctx.toast(t("toast.created", { uid: data.unit.uid }), "ok");
+        await ctx.refresh(); ctx.openUnit(data.unit.uid);
       }
     } catch (err) { ctx.toast(err.message, "err"); return false; } finally { submitting = false; }
   };
@@ -409,27 +412,23 @@ export function openCreateUnit(ctx, defaults = {}) {
     onClick: () => submitCreate({ startSession: true }),
   };
   const modal = openModal({
-    title: newTypeLabel(type),
-    body: form,
-    wide: false,
+    title: newTypeLabel(type), body: form, wide: false, onClose: () => qd.destroy(),
     actions: [{ label: t("action.cancel"), ghost: true }, createAction, startAction],
   });
   const syncStartButton = () => {
     const canStart = canStartFor(typeSel.value);
-    startAction.primary = canStart;
-    createAction.primary = !canStart;
-    if (startAction._btn) {
-      startAction._btn.hidden = !canStart;
-      startAction._btn.classList.toggle("primary", canStart);
-    }
+    startAction.primary = canStart; createAction.primary = !canStart;
+    if (startAction._btn) { startAction._btn.hidden = !canStart; startAction._btn.classList.toggle("primary", canStart); }
     createAction._btn?.classList.toggle("primary", !canStart);
+    qd.sync(canStart, startAction._btn);
   };
   startAction._btn?.setAttribute("data-create-start-session", "1");
   syncStartButton();
   const heading = modal.modal.querySelector(".modal-head h3");
   typeSel.addEventListener("change", () => {
     if (heading) heading.textContent = newTypeLabel(typeSel.value);
-    syncStartButton();
+    if (quick) title.placeholder = quickCreatePlaceholder(typeSel.value);
+    quickTypeBar?.sync(typeSel.value); syncStartButton();
   });
   const titleIme = trackImeComposition(title); // Enter creates; Ctrl/Cmd+Enter creates & starts session (IME guarded).
   const bodyIme = trackImeComposition(body);
@@ -555,10 +554,10 @@ export async function openRelationModal(ctx, edge, source, target) {
 }
 
 // "Run with agent" (dispatch) is offered only on tasks that still wait for
-// work: Inbox, Open and Blocked (not active, in review or done).
+// work: Inbox, Open and Blocked without a live owning agent (not active, in review or done).
 const RUNNABLE_STATUSES = new Set(["inbox", "open", "blocked"]);
 export function canRunWithAgent(unit) {
-  return unit?.type === "task" && RUNNABLE_STATUSES.has(unit.status || "open");
+  return unit?.type === "task" && RUNNABLE_STATUSES.has(unit.status || "open") && !hasActiveAgentOwner(unit);
 }
 
 export async function openDispatchModal(ctx, unit) {
@@ -635,7 +634,7 @@ export async function openImportModal(ctx) {
     try {
       preview = await api.previewImport(path);
       clear(previewBox);
-      previewBox.append(
+      previewBox.append(...[
         h("div", { class: "row", style: { gap: "12px", marginBottom: "8px" } },
           h("span", { class: "pill" }, t("import.found", { n: preview.units })),
           h("span", { class: "pill ok" }, t("import.topics_found", { n: preview.topics })),
@@ -646,7 +645,8 @@ export async function openImportModal(ctx) {
           ...preview.sample.map((item) => h("div", { class: "row", style: { fontSize: "var(--fs-xs)", alignItems: "baseline" } },
             h("span", { class: "pill" }, item.kind || "?"),
             h("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, item.title)))) : null,
-        h("div", { class: "muted", style: { fontSize: "var(--fs-2xs)", marginTop: "8px" } }, t("import.tags_preserved")));
+        h("div", { class: "muted", style: { fontSize: "var(--fs-2xs)", marginTop: "8px" } }, t("import.tags_preserved")),
+      ].filter(Boolean));
     } catch (err) {
       clear(previewBox);
       previewBox.appendChild(h("div", { class: "notice" }, icon("alert"), h("div", null, err.message)));

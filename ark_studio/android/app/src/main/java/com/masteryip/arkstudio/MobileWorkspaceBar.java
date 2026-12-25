@@ -38,7 +38,7 @@ final class MobileWorkspaceBar extends LinearLayout {
     enum Workspace {
         HOME(R.string.nav_home, R.drawable.ic_web_home),
         RESEARCH(R.string.shell_research, R.drawable.ic_web_bulb),
-        MAP(R.string.shell_map, R.drawable.ic_web_map),
+        MAP(R.string.simple_nav_map, R.drawable.ic_web_map),
         EXECUTE(R.string.shell_execute, R.drawable.ic_web_play),
         ASSISTANT(R.string.web_assistant, R.drawable.ic_web_message),
         SETTINGS(R.string.web_settings, R.drawable.ic_web_settings);
@@ -124,7 +124,7 @@ final class MobileWorkspaceBar extends LinearLayout {
         setBackgroundColor(ZhihuReviewCardView.zhihuChrome(a));
         setPadding(Ui.dp(a, 4), Ui.dp(a, 5), Ui.dp(a, 4), Ui.dp(a, 5));
 
-        addSimpleTab(a, ShellActivity.SIMPLE_TAB_FEED, R.string.simple_nav_feed,
+        addSimpleTab(a, ShellActivity.SIMPLE_TAB_FEED, R.string.nav_home,
                 R.drawable.ic_web_home, true, false, false, onSelect);
         addSimpleTab(a, ShellActivity.SIMPLE_TAB_MAP, R.string.simple_nav_map,
                 R.drawable.ic_web_map, false, false, false, onSelect);

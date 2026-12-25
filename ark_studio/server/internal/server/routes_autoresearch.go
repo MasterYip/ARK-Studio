@@ -439,6 +439,7 @@ func (c *reqCtx) launchAutoResearchSession(p *project.Project, run *autoresearch
 	if err != nil {
 		return "", nil, err
 	}
+	c.app.seedSessionNudgeCursor(c.ctx, s)
 	return s.ID, c.app.Sessions.Public(s, true), nil
 }
 

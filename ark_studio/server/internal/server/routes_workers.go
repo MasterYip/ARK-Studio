@@ -81,7 +81,7 @@ func (c *reqCtx) trustedLoopbackServerAgent() bool {
 }
 
 func (c *reqCtx) workerRequestOwner(serverAgent bool) string {
-	if serverAgent && strings.TrimSpace(c.user) == "" {
+	if serverAgent && strings.TrimSpace(c.user) == "" && c.app.Auth() == nil {
 		return strings.TrimSpace(c.header("X-ARK-Worker-Owner"))
 	}
 	return c.workerOwner()
@@ -99,8 +99,11 @@ func toPyValue(v any) any {
 	return out
 }
 
-// agentWorkersGet handles GET /api/agent/v1/workers... (before project lookup).
+// agentWorkersGet handles GET /api/agent/v1/workers... and /api/agent/v1/devices... (before project lookup).
 func (c *reqCtx) agentWorkersGet(path string) (bool, error) {
+	if handled, err := c.agentDevicesGet(path); handled {
+		return true, err
+	}
 	if path != agentWorkersPath && !strings.HasPrefix(path, agentWorkersPath+"/") {
 		return false, nil
 	}
@@ -110,8 +113,11 @@ func (c *reqCtx) agentWorkersGet(path string) (bool, error) {
 	return true, c.workersGet(path)
 }
 
-// agentWorkersPost handles POST /api/agent/v1/workers... (before project lookup).
+// agentWorkersPost handles POST /api/agent/v1/workers... and /api/agent/v1/devices... (before project lookup).
 func (c *reqCtx) agentWorkersPost(path string, body *pyjson.Object) (bool, error) {
+	if handled, err := c.agentDevicesPost(path, body); handled {
+		return true, err
+	}
 	if !strings.HasPrefix(path, agentWorkersPath+"/") {
 		return false, nil
 	}
@@ -121,6 +127,11 @@ func (c *reqCtx) agentWorkersPost(path string, body *pyjson.Object) (bool, error
 func (c *reqCtx) workersWS() error {
 	if c.app.Workers == nil {
 		return apiErr(503, "Remote worker hub is unavailable.", "WORKERS_UNAVAILABLE")
+	}
+	if c.app.Auth() != nil {
+		if err := c.requireDeviceWriteAccess(); err != nil {
+			return err
+		}
 	}
 	if !wsock.IsUpgrade(c.r) {
 		c.w.Header().Set("Upgrade", "websocket")
@@ -157,11 +168,23 @@ func (c *reqCtx) workersGet(path string) error {
 	}
 	owner := c.workerRequestOwner(serverAgent)
 	if path == workersPath || path == agentWorkersPath {
-		items := c.app.Workers.ListWorkers(owner)
+		var items []remoteworker.WorkerInfo
+		if serverAgent && c.app.Auth() != nil && c.user == "" {
+			items = c.filterServerAgentWorkers(c.app.Workers.ListVisibleWorkers(remoteworker.DeviceAccessScope{NoAuth: true}))
+		} else {
+			items = c.app.Workers.ListVisibleWorkers(c.deviceAccessScopeFor("", false))
+		}
 		c.ok(pyjson.NewObject("workers", toPyValue(items)))
 		return nil
 	}
 	if m := reWorkerJobs.FindStringSubmatch(path); m != nil {
+		if serverAgent && c.app.Auth() != nil && c.user == "" {
+			effOwner, ok := c.serverAgentWorkerAllowed(m[1])
+			if !ok {
+				return apiErr(404, "worker not found", "WORKER_NOT_FOUND")
+			}
+			owner = effOwner
+		}
 		jobs, err := c.app.Workers.ListJobs(owner, m[1])
 		if err != nil {
 			return apiErr(404, err.Error(), "WORKER_NOT_FOUND")
@@ -170,6 +193,13 @@ func (c *reqCtx) workersGet(path string) error {
 		return nil
 	}
 	if m := reWorkerJob.FindStringSubmatch(path); m != nil {
+		if serverAgent && c.app.Auth() != nil && c.user == "" {
+			effOwner, ok := c.serverAgentWorkerAllowed(m[1])
+			if !ok {
+				return apiErr(404, "worker not found", "WORKER_NOT_FOUND")
+			}
+			owner = effOwner
+		}
 		offset := 0
 		if raw := strings.TrimSpace(c.r.URL.Query().Get("offset")); raw != "" {
 			if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
@@ -198,7 +228,19 @@ func (c *reqCtx) workersPost(path string, body *pyjson.Object) error {
 	if path == workersTokenPath {
 		return c.workersIssueToken(owner, body)
 	}
+	if err := c.requireDeviceWriteAccess(); err != nil {
+		if !(serverAgent && c.app.Auth() != nil && c.user == "") {
+			return err
+		}
+	}
 	if m := reWorkerJobs.FindStringSubmatch(path); m != nil {
+		if serverAgent && c.app.Auth() != nil && c.user == "" {
+			effOwner, ok := c.serverAgentWorkerAllowed(m[1])
+			if !ok {
+				return apiErr(404, "worker not found", "WORKER_NOT_FOUND")
+			}
+			owner = effOwner
+		}
 		var req remoteworker.StartJobRequest
 		if body != nil {
 			req.Cmd = strOrEmpty(body.Value("cmd"))
@@ -231,6 +273,13 @@ func (c *reqCtx) workersPost(path string, body *pyjson.Object) error {
 		return nil
 	}
 	if m := reWorkerJobKill.FindStringSubmatch(path); m != nil {
+		if serverAgent && c.app.Auth() != nil && c.user == "" {
+			effOwner, ok := c.serverAgentWorkerAllowed(m[1])
+			if !ok {
+				return apiErr(404, "worker not found", "WORKER_NOT_FOUND")
+			}
+			owner = effOwner
+		}
 		if err := c.app.Workers.KillJob(owner, m[1], m[2]); err != nil {
 			return apiErr(404, err.Error(), "WORKER_JOB_NOT_FOUND")
 		}
@@ -238,6 +287,13 @@ func (c *reqCtx) workersPost(path string, body *pyjson.Object) error {
 		return nil
 	}
 	if m := reWorkerSync.FindStringSubmatch(path); m != nil {
+		if serverAgent && c.app.Auth() != nil && c.user == "" {
+			effOwner, ok := c.serverAgentWorkerAllowed(m[1])
+			if !ok {
+				return apiErr(404, "worker not found", "WORKER_NOT_FOUND")
+			}
+			owner = effOwner
+		}
 		puts, dels, err := c.app.Workers.TriggerSync(owner, m[1])
 		if err != nil {
 			code := 409
@@ -273,6 +329,9 @@ func (c *reqCtx) workersIssueToken(owner string, body *pyjson.Object) error {
 	if c.app.Auth() != nil {
 		if c.user == "" || c.app.Org == nil {
 			return apiErr(401, "Sign in with a user account to connect a remote computer.", "AUTH_REQUIRED")
+		}
+		if err := c.requireDeviceWriteAccess(); err != nil {
+			return err
 		}
 		tokObj, err := c.app.Org.CreateAgentToken(c.ctx, c.user, pyjson.NewObject(
 			"label", "worker:"+name,

@@ -1,7 +1,6 @@
 <resources>
     <string name="prefs_profile">Profile</string>
     <string name="prefs_display">Appearance and language</string>
-    <string name="prefs_project">Project</string>
     <string name="prefs_lines">Lines of work</string>
     <string name="prefs_schedules">Scheduled tasks</string>
     <string name="prefs_data">Project data</string>
@@ -17,7 +16,6 @@
     <string name="prefs_email">Email</string>
     <string name="prefs_avatar">Initials avatar color</string>
     <string name="prefs_theme">Theme</string>
-    <string name="prefs_system">Follow system</string>
     <string name="prefs_light">Light</string>
     <string name="prefs_dark">Dark</string>
     <string name="prefs_done">Completed sessions</string>
@@ -54,7 +52,6 @@
     <string name="prefs_default_markers">The project uses the standard star, flag, priority, progress and symbol groups.</string>
     <string name="prefs_base_url">Service URL</string>
     <string name="prefs_model">Model</string>
-    <string name="prefs_effort">Reasoning effort</string>
     <string name="prefs_env_name">Credential environment variable name</string>
     <string name="prefs_inherit">Inherit server default</string>
     <string name="prefs_server">Server account</string>

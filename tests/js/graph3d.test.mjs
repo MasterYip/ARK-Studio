@@ -5,13 +5,13 @@ import { test } from "node:test";
 
 import {
   createSim3D, setSimLinks, stepForce3D, exactRepulsion3D, octreeRepulsion3D, buildOctree, applyCluster3D,
-  seededRandom, simBounds,
+  seededRandom, simBounds, nodeRadius3D, syncSimRadii3D, COLLISION_PAD_3D,
 } from "../../ark_studio/web/js/graph3d-force.js";
 import {
   nodeStates, pickLabels, labelFade, pickNode, fitDistance, pixelRatioCap, normalizeGraph3DSettings,
   loadViewChoice, saveViewChoice, viewStorageKey, loadGraph3DSettings, saveGraph3DSettings, GRAPH3D_DEFAULTS,
 } from "../../ark_studio/web/js/graph3d-model.js";
-import { GRAPH_DEFAULTS } from "../../ark_studio/web/js/graph-core.js";
+import { GRAPH_DEFAULTS, syncGraphDegrees } from "../../ark_studio/web/js/graph-core.js";
 
 const TYPES = ["task", "idea", "question", "claim", "evidence"];
 
@@ -227,4 +227,84 @@ test("camera fit and pixel-ratio cap", () => {
   assert.equal(pixelRatioCap(3, false), 2);
   assert.equal(pixelRatioCap(3, false, true), 1.5);
   assert.equal(pixelRatioCap(1, false), 1);
+});
+
+test("T-0926: nodeRadius3D supports configurable metrics, scales, and uniform sizing", () => {
+  const hub = { id: "h", degree: 36, inDegree: 28, outDegree: 8, importance: "p0" };
+  const leaf = { id: "l", degree: 1, inDegree: 0, outDegree: 1, importance: "p3" };
+  const stats = { degree: 36, in_degree: 28, out_degree: 8, importance: 16, uniform: 1 };
+  assert.equal(
+    nodeRadius3D(hub, 1, { nodeSizeMetric: "degree", nodeSizeScale: "sqrt", nodeSizeMin: 7, nodeSizeMax: 28, nodeSizeContrast: 1, sizeStats: stats }),
+    nodeRadius3D(hub, 1),
+  );
+  const hubsOpts = { nodeSizeMetric: "degree", nodeSizeScale: "linear", nodeSizeMin: 4, nodeSizeMax: 56, nodeSizeContrast: 1.35, sizeStats: stats };
+  assert.ok(nodeRadius3D(hub, 1, hubsOpts) > nodeRadius3D(hub, 1));
+  assert.ok(nodeRadius3D(leaf, 1, hubsOpts) < nodeRadius3D(leaf, 1));
+  const uni = { nodeSizeMetric: "uniform", nodeSizeScale: "sqrt", nodeSizeMin: 10, nodeSizeMax: 40, nodeSizeContrast: 1, sizeStats: stats };
+  assert.equal(nodeRadius3D(hub, 1.5, uni), 15);
+  assert.equal(nodeRadius3D(leaf, 1.5, uni), 15);
+});
+
+test("T-0960: 3D force collision & link resting distance honor live T-0926 size options in exact and octree paths", () => {
+  const hubsPreset = { nodeSizeMetric: "degree", nodeSizeScale: "linear", nodeSizeMin: 4, nodeSizeMax: 56, nodeSizeContrast: 1.35 };
+
+  // 1) Exact path (n <= 400): high-contrast hub (degree 36) + 36 small leaves settle with zero overlap.
+  const exactNodes = [{ id: "hub" }];
+  const exactEdges = [];
+  for (let i = 0; i < 36; i++) {
+    exactNodes.push({ id: `l${i}` });
+    exactEdges.push({ source: "hub", target: `l${i}`, relation: "part_of" });
+  }
+  const exactStats = syncGraphDegrees(exactNodes, exactEdges);
+  const exactSizeOpts = { ...hubsPreset, sizeStats: exactStats };
+  const sim = createSim3D(exactNodes, { seed: 7, sizeOpts: exactSizeOpts });
+  assert.equal(sim.r[0], 56, "createSim3D initializes sim.r using T-0926 sizeOpts");
+  setSimLinks(sim, exactEdges);
+  // Start all leaves inside the hub to verify collision + surface-aware links expel them cleanly.
+  sim.x.fill(0); sim.y.fill(0); sim.z.fill(0);
+  sim.fixed[0] = 1;
+  let motion;
+  for (let t = 0; t < 240; t++) motion = stepForce3D(sim, exactNodes, GRAPH_DEFAULTS, { sizeOpts: exactSizeOpts });
+  assert.deepEqual([sim.x[0], sim.y[0], sim.z[0]], [0, 0, 0], "pinned 3D hub stays fixed");
+  assert.ok(motion.mean < 0.25, `3D hub graph settled cleanly (mean=${motion.mean})`);
+  for (let i = 0; i < sim.n; i++) {
+    for (let j = i + 1; j < sim.n; j++) {
+      const d = Math.hypot(sim.x[i] - sim.x[j], sim.y[i] - sim.y[j], sim.z[i] - sim.z[j]);
+      const minDist = sim.r[i] + sim.r[j] + 2 * COLLISION_PAD_3D;
+      assert.ok(d >= minDist - 1e-4, `3D exact pair (${i},${j}) d=${d.toFixed(3)} < ${minDist.toFixed(3)}`);
+    }
+  }
+
+  // 2) Pure spring + collision (distance=0, repulsion=0, gravity=0) with nodeScale=1.5 honors surface rest length.
+  const pairNodes = [{ id: "h", degree: 36 }, { id: "l", degree: 1 }];
+  const pairSim = createSim3D(pairNodes, { seed: 1 });
+  syncSimRadii3D(pairSim, pairNodes, { scale: 1, sizeOpts: exactSizeOpts });
+  setSimLinks(pairSim, [{ source: "h", target: "l", relation: "part_of" }]);
+  pairSim.x[0] = 0; pairSim.y[0] = 0; pairSim.z[0] = 0; pairSim.fixed[0] = 1;
+  pairSim.x[1] = 15; pairSim.y[1] = 0; pairSim.z[1] = 0;
+  const zeroRepel = { ...GRAPH_DEFAULTS, repulsion: 0, gravity: 0, distance: 0, nodeScale: 1.5 };
+  for (let t = 0; t < 150; t++) stepForce3D(pairSim, pairNodes, zeroRepel);
+  const scaledMin = (pairSim.r[0] + pairSim.r[1]) * 1.5 + 2 * COLLISION_PAD_3D;
+  const pairDist = Math.hypot(pairSim.x[1], pairSim.y[1], pairSim.z[1]);
+  assert.ok(pairDist >= scaledMin, `3D scaled surface rest (${pairDist.toFixed(2)} >= ${scaledMin.toFixed(2)})`);
+
+  // 3) Octree path (n > 400): buildOctree tracks maxR and stepForce3D prevents giant hubs swallowing leaves.
+  const octNodes = [{ id: "hub" }];
+  const octEdges = [];
+  for (let i = 0; i < 450; i++) {
+    octNodes.push({ id: `n${i}` });
+    octEdges.push({ source: i < 40 ? "hub" : `n${i % 40}`, target: `n${i}`, relation: "part_of" });
+  }
+  const octStats = syncGraphDegrees(octNodes, octEdges);
+  const octSizeOpts = { ...hubsPreset, sizeStats: octStats };
+  const octSim = createSim3D(octNodes, { seed: 9, sizeOpts: octSizeOpts });
+  setSimLinks(octSim, octEdges);
+  const octree = buildOctree(octSim);
+  assert.equal(octree.maxR[0], Math.max(...octSim.r), "octree root records exact maxR");
+  for (let t = 0; t < 220; t++) stepForce3D(octSim, octNodes, GRAPH_DEFAULTS, { sizeOpts: octSizeOpts });
+  for (let j = 1; j < octSim.n; j++) {
+    const d = Math.hypot(octSim.x[0] - octSim.x[j], octSim.y[0] - octSim.y[j], octSim.z[0] - octSim.z[j]);
+    const minDist = octSim.r[0] + octSim.r[j] + 2 * COLLISION_PAD_3D;
+    assert.ok(d >= minDist - 1e-4, `3D octree hub-neighbor ${j} d=${d.toFixed(3)} < ${minDist.toFixed(3)}`);
+  }
 });

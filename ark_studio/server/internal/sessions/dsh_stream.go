@@ -230,20 +230,15 @@ func (m *Manager) dshStreamFallback(s *Session) func() {
 }
 
 // dshStreamWithReminder prepends the compact rules reminder on subsequent turns
-// within the same long-lived DSH process (caller holds m.mu).
+// within the same long-lived DSH process via the unified context lifecycle controller (caller holds m.mu).
 func dshStreamWithReminderLocked(s *Session, text string, steering bool) string {
 	if steering {
 		return text
 	}
 	n := s.dsh.promptsSent
 	s.dsh.promptsSent = n + 1
-	if s.dsh.rulesReminder == "" || n < s.dsh.rulesFrom || pytext.Strip(text) == "" {
-		return text
-	}
-	if v := s.Meta.Value("rules_reminder"); v != nil && !pyjson.Truthy(v) {
-		return text
-	}
-	return s.dsh.rulesReminder + "\n\n---\n\n" + text
+	out, _ := prepareTurnAnchorLocked(s, "dsh", false, int(n), int(s.dsh.rulesFrom), false, s.dsh.rulesReminder, "", "", text)
+	return out
 }
 
 // dshStreamSend delivers a message to a live DSH stream session: starts a new

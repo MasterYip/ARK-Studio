@@ -83,19 +83,63 @@ test("wheelPanDelta converts two-finger scroll / wheel deltas to stage pixels", 
   assert.deepEqual(m.wheelPanDelta(Number.NaN, undefined), { x: 0, y: 0 });
 });
 
-test("image viewer routes pinch to zoom and plain two-finger scroll to pan", async () => {
+test("imageWheelIntent classifies mouse wheel zoom, trackpad scroll pan with gesture lock, and pinch", () => {
+  assert.equal(m.imageWheelIntent({ ctrlKey: true, deltaY: -5 }), "pinch");
+  assert.equal(m.imageWheelIntent({ metaKey: true, deltaY: 0 }), "pinch");
+  assert.equal(m.imageWheelIntent({ deltaY: -100 }), "zoom");
+  assert.equal(m.imageWheelIntent({ deltaY: m.WHEEL_ZOOM_NOTCH }), "zoom");
+  assert.equal(m.imageWheelIntent({ deltaY: 3, deltaMode: 1 }), "zoom");
+  assert.equal(m.imageWheelIntent({ deltaY: 1, deltaMode: 2 }), "zoom");
+  assert.equal(m.imageWheelIntent({ deltaY: 16 }), "pan");
+  assert.equal(m.imageWheelIntent({ deltaY: -100, deltaX: 6 }), "pan");
+  assert.equal(m.imageWheelIntent({ deltaY: 0, deltaX: 0 }), "none");
+  assert.equal(m.imageWheelIntent({}), "none");
+  // Fast vertical trackpad fling inside TRACKPAD_PAN_LOCK_MS stays "pan".
+  assert.equal(m.imageWheelIntent({ deltaY: -80 }, { lastPanAt: 1000, lastPinchAt: -Infinity }, 1050), "pan");
+  // Interleaved plain wheel inside a trackpad pinch gesture also stays "pan".
+  assert.equal(m.imageWheelIntent({ deltaY: -80 }, { lastPanAt: -Infinity, lastPinchAt: 1000 }, 1050), "pan");
+  // Classic line-mode mouse wheel still zooms even right after a trackpad gesture.
+  assert.equal(m.imageWheelIntent({ deltaY: -3, deltaMode: 1 }, { lastPanAt: 1000, lastPinchAt: -Infinity }, 1050), "zoom");
+  // After the lock window expires, a mouse wheel notch zooms again.
+  assert.equal(m.imageWheelIntent({ deltaY: -100 }, { lastPanAt: 1000, lastPinchAt: -Infinity }, 1000 + m.TRACKPAD_PAN_LOCK_MS + 10), "zoom");
+});
+
+test("applyPinchWheelStep couples zoom and moving-cursor / horizontal pan without anchor drift", () => {
+  const start = { scale: 1, x: 0, y: 0 };
+  // Zero-delta begin frame produces no view change (caller still prevents default & anchors pointer).
+  assert.equal(m.applyPinchWheelStep(start, { deltaY: 0, deltaX: 0 }, { x: 200, y: 150 }, null), null);
+  // First pinch frame zooms around current pointer.
+  const first = m.applyPinchWheelStep(start, { deltaY: -10, deltaX: 0 }, { x: 200, y: 150 }, null);
+  const expectedFactor = m.pinchWheelFactor(-10);
+  near(first.scale, expectedFactor);
+  near(first.x + 200 * first.scale, 200);
+  near(first.y + 150 * first.scale, 150);
+  // Second frame: pointer moves from (200, 150) to (230, 170) while zooming further.
+  // The image point originally under (200, 150) must stay pinned under (230, 170).
+  const imgX = (200 - first.x) / first.scale;
+  const imgY = (150 - first.y) / first.scale;
+  const second = m.applyPinchWheelStep(first, { deltaY: -10, deltaX: 0 }, { x: 230, y: 170 }, { x: 200, y: 150 });
+  near(second.scale, first.scale * expectedFactor);
+  near(second.x + imgX * second.scale, 230);
+  near(second.y + imgY * second.scale, 170);
+  // Pure cursor movement during pinch (deltaY=0) still pans smoothly.
+  const panOnly = m.applyPinchWheelStep(second, { deltaY: 0, deltaX: 5 }, { x: 240, y: 165 }, { x: 230, y: 170 });
+  near(panOnly.scale, second.scale);
+  near(panOnly.x, second.x + 10 - 5);
+  near(panOnly.y, second.y - 5);
+});
+
+test("image viewer routes mouse wheel to zoom, trackpad scroll to pan, and coupled pinch+pan", async () => {
   const src = await readFile(new URL("../../ark_studio/web/js/image-viewer.js", import.meta.url), "utf8");
-  assert.match(src, /const zoomGesture = event\.ctrlKey \|\| event\.metaKey;/);
-  assert.match(src, /pinchWheelFactor\(event\.deltaY/);
+  assert.match(src, /const intent = imageWheelIntent\(event, wheelState, nowMs\);/);
+  assert.match(src, /applyPinchWheelStep\(view, event, p, prev, root\.clientHeight\)/);
+  assert.match(src, /const factor = wheelFactor\(event\.deltaY, event\.deltaMode, root\.clientHeight\);/);
   assert.match(src, /wheelPanDelta\(event\.deltaX, event\.deltaY/);
   assert.match(src, /apply\(panBy\(view, dx, dy\)\)/);
   // Compound gesture: WebKit GestureEvents zoom and pan in one gesture.
   assert.match(src, /addEventListener\("gesturestart"/);
   assert.match(src, /addEventListener\("gesturechange"/);
   assert.match(src, /pinchView\(safariGesture\.view, 1, scale, safariGesture\.mid, point\(event\)\)/);
-  // Ctrl/Cmd+wheel pinch also applies horizontal delta and moving-cursor pan.
-  assert.match(src, /const pan = wheelPanDelta\(event\.deltaX, 0/);
-  assert.match(src, /moved \? p\.x - moved\.x : 0/);
 });
 
 test("stepScale multiplies by STEP within limits", () => {
@@ -153,6 +197,14 @@ test("mediaDocKind detects markdown and plain text attachments from URL, caption
   assert.equal(m.mediaDocKind({ kind: "file", url: "/api/media/7/raw?path=docs%2Fnotes.markdown" }), "markdown");
   assert.equal(m.mediaDocKind({ kind: "file", url: "/api/media/7/raw", mime: "text/markdown; charset=utf-8" }), "markdown");
   assert.equal(m.mediaDocKind({ kind: "file", url: "/api/media/7/raw", mime: "text/plain", caption: "notes.txt" }), "text");
+  // HTML attachments render directly as sandboxed HTML pages (T-0900), not code.
+  for (const url of ["reports/weekly.html", "pages/index.htm", "/api/media/7/raw?path=out%2Fsummary.html"]) {
+    assert.equal(m.mediaDocKind({ kind: "file", url }), "html", url);
+  }
+  assert.equal(m.mediaDocKind({ kind: "file", url: "/api/media/7/raw", mime: "text/html; charset=utf-8" }), "html");
+  assert.equal(m.mediaDocKind({ kind: "file", url: "/api/media/7/raw", mime: "application/xhtml+xml" }), "html");
+  assert.equal(m.mediaDocKind({ kind: "html", url: "/api/media/7/raw" }), "html");
+  assert.equal(m.mediaDocKind({ kind: "file", url: "/api/media/7/raw", caption: "weekly-report.html" }), "html");
   // Plain text/code extensions render preformatted.
   for (const url of ["logs/run.log", "data/result.json", "notes.txt", "src/app.js", "analysis.py", "table.csv", "config.yaml"]) {
     assert.equal(m.mediaDocKind({ kind: "file", url }), "text", url);
@@ -164,6 +216,26 @@ test("mediaDocKind detects markdown and plain text attachments from URL, caption
   assert.equal(m.mediaDocKind({ kind: "image", url: "assets/photo.png", caption: "notes.md" }), "");
   assert.equal(m.mediaDocKind({ kind: "video", url: "clip.mp4" }), "");
   assert.equal(m.mediaDocKind({ kind: "markdown", url: "/api/media/7/raw" }), "markdown");
+});
+
+test("mediaLightboxKind accurately classifies PDFs across all URL/path/MIME/kind/caption sources", () => {
+  assert.equal(m.mediaLightboxKind({ kind: "file", url: "reports/paper.pdf" }), "pdf");
+  assert.equal(m.mediaLightboxKind({ kind: "file", url: "/api/media/7/raw", sourceUrl: "a.pdf" }), "pdf");
+  assert.equal(m.mediaLightboxKind({ kind: "file", url: "/api/media/7/raw", source_url: "docs/b.PDF?download=1#page=2" }), "pdf");
+  assert.equal(m.mediaLightboxKind({ kind: "file", url: "/api/media/7/raw", filename: "slides.pdf" }), "pdf");
+  assert.equal(m.mediaLightboxKind({ kind: "file", url: "/api/media/7/raw" }, "spec.pdf"), "pdf");
+  assert.equal(m.mediaLightboxKind({ kind: "file", url: "/api/agent-sessions/s1/artifacts/download?path=out%2Freport.pdf&inline=1" }), "pdf");
+  assert.equal(m.mediaLightboxKind({ kind: "file", url: "/api/media/7/raw?path=report.pdf#page=3" }), "pdf");
+  assert.equal(m.mediaLightboxKind({ kind: "file", url: "/api/media/7/raw", caption: "Annual report.pdf · from T-1" }), "pdf");
+  assert.equal(m.mediaLightboxKind({ kind: "file", url: "/api/media/7/raw", mime: "application/pdf; charset=binary" }), "pdf");
+  assert.equal(m.mediaLightboxKind({ kind: "file", url: "/api/media/7/raw", content_type: "application/pdf" }), "pdf");
+  assert.equal(m.mediaLightboxKind({ kind: "pdf", url: "/api/media/7/raw" }), "pdf");
+  assert.equal(m.mediaLightboxKind({ mediaKind: "pdf", url: "/api/media/7/raw" }), "pdf");
+  // Explicit image with caption mentioning a .pdf stays image.
+  assert.equal(m.mediaLightboxKind({ kind: "image", is_image: true, url: "/api/media/8/raw", caption: "Screenshot of paper.pdf" }), "image");
+  assert.equal(m.mediaLightboxKind({ kind: "file", url: "/api/media/9/raw", sourceUrl: "clip.mp3" }), "audio");
+  assert.equal(m.mediaLightboxKind({ kind: "file", url: "/api/media/10/raw", sourceUrl: "demo.mp4" }), "video");
+  assert.equal(m.mediaLightboxKind({ kind: "file", url: "/api/media/11/raw", sourceUrl: "app.apk" }), "file");
 });
 
 test("media lightbox source wires onEdit, richText and doc preview", async () => {

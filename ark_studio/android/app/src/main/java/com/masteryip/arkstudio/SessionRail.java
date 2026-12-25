@@ -72,7 +72,7 @@ final class SessionRail {
                                 sheet.dismiss();
                                 dialogs.launch();
                             }));
-        tools.addView(action("↻", a.getString(R.string.graph_refresh), this::load));
+        tools.addView(action("↻", a.getString(R.string.refresh), this::load));
         body.addView(tools);
         search(
                 body,

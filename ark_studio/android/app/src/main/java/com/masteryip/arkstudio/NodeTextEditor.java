@@ -61,7 +61,7 @@ final class NodeTextEditor {
         ScrollView scroll = new ScrollView(a);
         scroll.addView(form);
         dialog = new ArkDialogs.Platform(a).setTitle(R.string.node_edit).setView(scroll)
-                .setNegativeButton(R.string.cancel, null).setPositiveButton(R.string.node_save, null).create();
+                .setNegativeButton(R.string.cancel, null).setPositiveButton(R.string.share_save, null).create();
         dialog.setOnDismissListener(d -> a.editor = null);
         dialog.setCanceledOnTouchOutside(false);
         dialog.setOnKeyListener((d, code, ev) -> {

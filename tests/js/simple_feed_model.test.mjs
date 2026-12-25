@@ -236,21 +236,24 @@ test("extractMediaRefs resolves cross-project media URLs and supports images, vi
         { id: 11, preview_kind: "video", poster_url: "/api/media/11/poster", raw_url: "/api/media/11/raw", caption: "Demo" },
         { id: 12, kind: "audio", url: "assets/bgm.mp3", raw_url: "/api/media/12/raw", caption: "BGM" },
         { id: 13, kind: "file", url: "assets/report.pdf", raw_url: "/api/media/13/raw", caption: "Report PDF" },
+        { id: 14, kind: "file", url: "assets/bundle.zip", raw_url: "/api/media/14/raw", caption: "Archive" },
       ],
     },
     "See ![shot](media:77)",
     "",
     { projectId: "prj_other", currentProjectId: "prj_a" },
   );
-  assert.equal(refs.length, 5);
+  assert.equal(refs.length, 6);
   assert.equal(refs[0].mediaKind, "image");
   assert.equal(refs[0].raw_url, "/api/media/10/raw?ark_project=prj_other");
   assert.equal(refs[0].thumb_url, "/api/media/10/thumb?ark_project=prj_other");
   assert.equal(refs[1].mediaKind, "video");
   assert.equal(refs[1].poster_url, "/api/media/11/poster?ark_project=prj_other");
   assert.equal(refs[2].mediaKind, "audio");
-  assert.equal(refs[3].mediaKind, "file");
-  assert.equal(refs[4].url, "/api/media/77/raw?ark_project=prj_other");
+  assert.equal(refs[3].mediaKind, "pdf");
+  assert.equal(refs[3].isPdf, true);
+  assert.equal(refs[4].mediaKind, "file");
+  assert.equal(refs[5].url, "/api/media/77/raw?ark_project=prj_other");
 });
 
 test("parseBoardFeed hydrates lightweight board items from needsLookup with full media and review notes", () => {

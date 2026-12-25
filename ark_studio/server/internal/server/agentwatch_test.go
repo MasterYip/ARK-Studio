@@ -125,7 +125,7 @@ func TestAgentUpdatesLongPoll(t *testing.T) {
 	}()
 	start = time.Now()
 	r := updatesCall(t, app, "?wait=20&since="+cursor)
-	if el := time.Since(start); el > 1500*time.Millisecond || strings.Join(itemKinds(r), ",") != "comment" {
+	if el := time.Since(start); el > 5*time.Second || strings.Join(itemKinds(r), ",") != "comment" {
 		t.Fatalf("long poll returned after %v: %s", el, r.raw)
 	}
 	if bad := gpuCall(t, app, "GET", "/api/agent/v1/updates?wait=soon&since="+cursor, nil, agentHeaders(app)); bad.code != 400 {

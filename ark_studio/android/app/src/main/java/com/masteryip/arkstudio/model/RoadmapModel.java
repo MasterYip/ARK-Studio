@@ -19,8 +19,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Pure data model and portrait top-to-bottom layout engine for the project Roadmap
- * ({@code GET /api/project/roadmap}, aligned with web T-0754 {@code graph-roadmap-model.js}).
+ * Pure data model and layout engine for the project Roadmap
+ * ({@code GET /api/project/roadmap}, aligned with web {@code graph-roadmap-model.js},
+ * including T-0897 / T-0899 unfinished lane &amp; branch stalled markers).
  */
 public final class RoadmapModel {
     public static final int MAX_BANDS = 8;
@@ -30,6 +31,7 @@ public final class RoadmapModel {
     public static final class RoadmapDocument {
         public final long revision;
         public final String goal;
+        public final String updatedAt;
         public final List<Lane> lanes;
         public final List<Point> points;
         public final Map<String, Lane> laneById;
@@ -38,8 +40,13 @@ public final class RoadmapModel {
         public final boolean hasUnlinked;
 
         public RoadmapDocument(long revision, String goal, List<Lane> lanes, List<Point> points) {
+            this(revision, goal, "", lanes, points);
+        }
+
+        public RoadmapDocument(long revision, String goal, String updatedAt, List<Lane> lanes, List<Point> points) {
             this.revision = revision;
             this.goal = goal;
+            this.updatedAt = safe(updatedAt);
             this.lanes = lanes;
             this.points = points;
             Map<String, Lane> lMap = new LinkedHashMap<>();
@@ -67,17 +74,57 @@ public final class RoadmapModel {
         }
     }
 
+    public static final class BranchDecl {
+        public final String id, name, purpose, status, parent;
+        public final boolean stalled;
+        public final int stalledDays;
+
+        public BranchDecl(String id, String name, String purpose, String status, String parent,
+                          boolean stalled, int stalledDays) {
+            this.id = safe(id);
+            this.name = safe(name);
+            this.purpose = safe(purpose);
+            this.status = safe(status);
+            this.parent = safe(parent);
+            this.stalled = stalled;
+            this.stalledDays = Math.max(0, stalledDays);
+        }
+    }
+
     public static final class Lane {
-        public final String id, name, question, now, next;
+        public final String id, name, question, purpose, now, next;
         public final int colorIndex;
+        public final boolean stalled;
+        public final int stalledDays;
+        public final List<BranchDecl> branches;
+        public final Map<String, BranchDecl> branchById;
 
         public Lane(String id, String name, String question, String now, String next, int colorIndex) {
+            this(id, name, question, "", now, next, colorIndex, false, 0, Collections.emptyList());
+        }
+
+        public Lane(String id, String name, String question, String purpose, String now, String next,
+                    int colorIndex, boolean stalled, int stalledDays, List<BranchDecl> branches) {
             this.id = id;
             this.name = name;
             this.question = question;
+            this.purpose = safe(purpose);
             this.now = now;
             this.next = next;
             this.colorIndex = colorIndex;
+            this.stalled = stalled;
+            this.stalledDays = Math.max(0, stalledDays);
+            List<BranchDecl> list = branches == null ? Collections.emptyList() : branches;
+            this.branches = Collections.unmodifiableList(list);
+            Map<String, BranchDecl> map = new LinkedHashMap<>();
+            for (BranchDecl b : list) {
+                if (b != null && !b.id.isEmpty()) map.put(b.id, b);
+            }
+            this.branchById = Collections.unmodifiableMap(map);
+        }
+
+        public String subtitle() {
+            return !purpose.isEmpty() ? purpose : question;
         }
     }
 
@@ -95,7 +142,9 @@ public final class RoadmapModel {
     public static final class Point {
         public final String id, lane, date, kind, label, note;
         public final int branch;
-        public final boolean owner;
+        public final boolean owner, isMerge;
+        public final String branchId, branchName, branchPurpose, branchStatus, branchKey;
+        public final boolean branchStalled;
         public final List<SourceUnit> units;
         public final List<String> from;
         public final Set<String> linked;
@@ -104,9 +153,19 @@ public final class RoadmapModel {
                 String id, String lane, int branch, String date, String kind,
                 String label, String note, boolean owner,
                 List<SourceUnit> units, List<String> from, Set<String> linked) {
+            this(id, lane, branch, date, kind, label, note, owner, units, from, linked,
+                    "", "", "", "", false);
+        }
+
+        public Point(
+                String id, String lane, int branch, String date, String kind,
+                String label, String note, boolean owner,
+                List<SourceUnit> units, List<String> from, Set<String> linked,
+                String branchId, String branchName, String branchPurpose,
+                String branchStatus, boolean branchStalled) {
             this.id = id;
             this.lane = lane;
-            this.branch = branch;
+            this.branch = Math.max(0, branch);
             this.date = date;
             this.kind = kind;
             this.label = label;
@@ -115,6 +174,96 @@ public final class RoadmapModel {
             this.units = units;
             this.from = from;
             this.linked = linked;
+            this.isMerge = "merge".equals(kind) || (from != null && from.size() >= 2);
+            this.branchId = safe(branchId);
+            this.branchName = safe(branchName);
+            this.branchPurpose = safe(branchPurpose);
+            this.branchStatus = safe(branchStatus);
+            this.branchStalled = branchStalled;
+            this.branchKey = RoadmapStalled.branchKeyOf(this.branchId, this.branchName, this.branch);
+        }
+
+        public String displayKind() {
+            return isMerge ? "merge" : kind;
+        }
+    }
+
+    public static final class BranchState {
+        public final String key, id, laneId, name, purpose, status, parentId;
+        public final boolean named, stalled;
+        public final int track, idleDays, stalledDays;
+        public final String lastDate, firstPointId, lastPointId;
+        public final List<String> pointIds;
+
+        public BranchState(String key, String id, String laneId, boolean named,
+                           String name, String purpose, String status, String parentId,
+                           int track, String lastDate, int idleDays, boolean stalled, int stalledDays,
+                           String firstPointId, String lastPointId, List<String> pointIds) {
+            this.key = key;
+            this.id = id;
+            this.laneId = laneId;
+            this.named = named;
+            this.name = name;
+            this.purpose = purpose;
+            this.status = status;
+            this.parentId = parentId;
+            this.track = track;
+            this.lastDate = lastDate;
+            this.idleDays = idleDays;
+            this.stalled = stalled;
+            this.stalledDays = stalledDays;
+            this.firstPointId = firstPointId;
+            this.lastPointId = lastPointId;
+            this.pointIds = pointIds;
+        }
+
+        public String displayName() {
+            return !name.isEmpty() ? name : purpose;
+        }
+    }
+
+    public static final class LaneState {
+        public final Lane lane;
+        public final boolean active, stalled;
+        public final String lastDate;
+        public final int idleDays, stalledDays;
+        public final List<BranchState> branches;
+        public final Map<String, BranchState> branchByPointId;
+        public final Map<Integer, BranchState> branchByTrack;
+
+        public LaneState(Lane lane, boolean active, String lastDate, int idleDays,
+                         boolean stalled, int stalledDays, List<BranchState> branches,
+                         Map<String, BranchState> branchByPointId,
+                         Map<Integer, BranchState> branchByTrack) {
+            this.lane = lane;
+            this.active = active;
+            this.lastDate = lastDate;
+            this.idleDays = idleDays;
+            this.stalled = stalled;
+            this.stalledDays = stalledDays;
+            this.branches = branches;
+            this.branchByPointId = branchByPointId;
+            this.branchByTrack = branchByTrack;
+        }
+    }
+
+    public static final class TailSegment {
+        public final String laneId, branchId, lastDate;
+        public final PlacedPoint lastPoint;
+        public final int colorIndex, stalledDays;
+        public final boolean branch, stalled;
+
+        public TailSegment(String laneId, String branchId, PlacedPoint lastPoint,
+                           int colorIndex, boolean branch, boolean stalled,
+                           int stalledDays, String lastDate) {
+            this.laneId = laneId;
+            this.branchId = branchId;
+            this.lastPoint = lastPoint;
+            this.colorIndex = colorIndex;
+            this.branch = branch;
+            this.stalled = stalled;
+            this.stalledDays = stalledDays;
+            this.lastDate = lastDate;
         }
     }
 
@@ -137,17 +286,28 @@ public final class RoadmapModel {
     public static final class PlacedPoint {
         public final Point point;
         public final Lane lane;
-        public final int rowIndex, bandIndex, trackIndex, branchOffset, colorIndex;
+        public final int rowIndex, bandIndex, trackIndex, branchOffset, branchTrack, colorIndex;
+        public final LaneState laneState;
+        public final BranchState branchState;
 
         public PlacedPoint(Point point, Lane lane, int rowIndex, int bandIndex,
                            int trackIndex, int branchOffset, int colorIndex) {
+            this(point, lane, rowIndex, bandIndex, trackIndex, branchOffset, branchOffset, colorIndex, null, null);
+        }
+
+        public PlacedPoint(Point point, Lane lane, int rowIndex, int bandIndex,
+                           int trackIndex, int branchOffset, int branchTrack, int colorIndex,
+                           LaneState laneState, BranchState branchState) {
             this.point = point;
             this.lane = lane;
             this.rowIndex = rowIndex;
             this.bandIndex = bandIndex;
             this.trackIndex = trackIndex;
             this.branchOffset = branchOffset;
+            this.branchTrack = branchTrack;
             this.colorIndex = colorIndex;
+            this.laneState = laneState;
+            this.branchState = branchState;
         }
     }
 
@@ -168,25 +328,40 @@ public final class RoadmapModel {
     public static final class PortraitLayout {
         public final boolean singleLaneMode;
         public final int trackCount;
+        public final String referenceDate;
         public final List<Lane> visibleLanes;
         public final List<DateBand> bands;
         public final List<PlacedPoint> points;
         public final List<PlacedEdge> edges;
         public final List<PlacedPoint> tails;
+        public final List<TailSegment> tailSegments;
+        public final List<BranchState> branches;
+        public final Map<String, LaneState> laneStates;
         public final Map<String, PlacedPoint> byId;
+        public final boolean hasStalled;
+        public final boolean hasActiveBranchTail;
 
-        public PortraitLayout(boolean singleLaneMode, int trackCount, List<Lane> visibleLanes,
-                              List<DateBand> bands, List<PlacedPoint> points,
-                              List<PlacedEdge> edges, List<PlacedPoint> tails,
-                              Map<String, PlacedPoint> byId) {
+        public PortraitLayout(boolean singleLaneMode, int trackCount, String referenceDate,
+                              List<Lane> visibleLanes, List<DateBand> bands,
+                              List<PlacedPoint> points, List<PlacedEdge> edges,
+                              List<PlacedPoint> tails, List<TailSegment> tailSegments,
+                              List<BranchState> branches, Map<String, LaneState> laneStates,
+                              Map<String, PlacedPoint> byId,
+                              boolean hasStalled, boolean hasActiveBranchTail) {
             this.singleLaneMode = singleLaneMode;
             this.trackCount = trackCount;
+            this.referenceDate = safe(referenceDate);
             this.visibleLanes = visibleLanes;
             this.bands = bands;
             this.points = points;
             this.edges = edges;
             this.tails = tails;
+            this.tailSegments = tailSegments;
+            this.branches = branches;
+            this.laneStates = laneStates;
             this.byId = byId;
+            this.hasStalled = hasStalled;
+            this.hasActiveBranchTail = hasActiveBranchTail;
         }
     }
 
@@ -232,6 +407,8 @@ public final class RoadmapModel {
         if (doc == null) return null;
         long revision = root.optLong("revision", 0L);
         String goal = safe(doc.optString("goal", ""));
+        String updatedAt = safe(doc.optString("updated_at", ""));
+        if (updatedAt.isEmpty()) updatedAt = safe(root.optString("updated_at", ""));
         List<Lane> lanes = new ArrayList<>();
         JSONArray rawLanes = doc.optJSONArray("lanes");
         for (int i = 0; rawLanes != null && i < rawLanes.length(); i++) {
@@ -239,8 +416,12 @@ public final class RoadmapModel {
             if (o == null) continue;
             String id = safe(o.optString("id", ""));
             if (id.isEmpty()) continue;
-            lanes.add(new Lane(id, safe(o.optString("name", id)), safe(o.optString("question", "")),
-                    safe(o.optString("now", "")), safe(o.optString("next", "")), lanes.size()));
+            List<BranchDecl> bDecls = parseLaneBranches(o.optJSONArray("branches"));
+            int stalledDays = o.optInt("stalled_days", o.optInt("stalledDays", 0));
+            lanes.add(new Lane(id, safe(o.optString("name", id)),
+                    safe(o.optString("question", "")), safe(o.optString("purpose", "")),
+                    safe(o.optString("now", "")), safe(o.optString("next", "")),
+                    lanes.size(), o.optBoolean("stalled", false), stalledDays, bDecls));
         }
         List<Point> points = new ArrayList<>();
         JSONArray rawPoints = doc.optJSONArray("points");
@@ -250,7 +431,7 @@ public final class RoadmapModel {
             String id = safe(o.optString("id", "")), lane = safe(o.optString("lane", ""));
             if (id.isEmpty() || lane.isEmpty()) continue;
             String k = safe(o.optString("kind", "ok"));
-            if (!"start".equals(k) && !"fail".equals(k) && !"turn".equals(k)) k = "ok";
+            if (!"start".equals(k) && !"fail".equals(k) && !"turn".equals(k) && !"merge".equals(k)) k = "ok";
             List<SourceUnit> units = new ArrayList<>();
             JSONArray rawUnits = o.optJSONArray("units");
             if (rawUnits != null && rawUnits.length() > 0) {
@@ -266,9 +447,28 @@ public final class RoadmapModel {
             points.add(new Point(id, lane, Math.max(0, o.optInt("branch", 0)),
                     safe(o.optString("date", "")), k, safe(o.optString("label", id)),
                     safe(o.optString("note", "")), o.optBoolean("owner", false),
-                    units, stringList(o.optJSONArray("from")), new HashSet<>(stringList(o.optJSONArray("linked")))));
+                    units, stringList(o.optJSONArray("from")), new HashSet<>(stringList(o.optJSONArray("linked"))),
+                    safe(o.optString("branch_id", "")), safe(o.optString("branch_name", "")),
+                    safe(o.optString("branch_purpose", "")), safe(o.optString("branch_status", "")),
+                    o.optBoolean("branch_stalled", false)));
         }
-        return (lanes.isEmpty() && points.isEmpty()) ? null : new RoadmapDocument(revision, goal, lanes, points);
+        return (lanes.isEmpty() && points.isEmpty()) ? null : new RoadmapDocument(revision, goal, updatedAt, lanes, points);
+    }
+
+    private static List<BranchDecl> parseLaneBranches(JSONArray raw) {
+        if (raw == null || raw.length() == 0) return Collections.emptyList();
+        List<BranchDecl> out = new ArrayList<>(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            JSONObject o = raw.optJSONObject(i);
+            if (o == null) continue;
+            String id = safe(o.optString("id", ""));
+            if (id.isEmpty()) continue;
+            int sd = o.optInt("stalled_days", o.optInt("stalledDays", 0));
+            out.add(new BranchDecl(id, safe(o.optString("name", "")),
+                    safe(o.optString("purpose", "")), safe(o.optString("status", "")),
+                    safe(o.optString("parent", "")), o.optBoolean("stalled", false), sd));
+        }
+        return out;
     }
 
     /** Exact port of web {@code dateBands(dates, max)}: merges sparsest adjacent bands down to {@code max}. */
@@ -303,10 +503,20 @@ public final class RoadmapModel {
     }
 
     public static PortraitLayout layoutPortrait(RoadmapDocument doc, String filterLaneId) {
+        return layoutPortrait(doc, filterLaneId, null, RoadmapStalled.DEFAULT_ROADMAP_STALLED_DAYS);
+    }
+
+    public static PortraitLayout layoutPortrait(
+            RoadmapDocument doc, String filterLaneId, String referenceDateOverride, int stalledDays) {
         if (doc == null) {
-            return new PortraitLayout(false, 1, Collections.emptyList(), Collections.emptyList(),
-                    Collections.emptyList(), Collections.emptyList(), Collections.emptyList(), Collections.emptyMap());
+            return new PortraitLayout(false, 1, "", Collections.emptyList(), Collections.emptyList(),
+                    Collections.emptyList(), Collections.emptyList(), Collections.emptyList(),
+                    Collections.emptyList(), Collections.emptyList(), Collections.emptyMap(),
+                    Collections.emptyMap(), false, false);
         }
+        String refDate = RoadmapStalled.resolveReferenceDate(doc.updatedAt, doc.points, referenceDateOverride);
+        Map<String, LaneState> allLaneStates = RoadmapStalled.evaluateLanes(doc, refDate, stalledDays);
+
         String target = safe(filterLaneId);
         List<Lane> visibleLanes = new ArrayList<>();
         Map<String, Integer> laneTrack = new HashMap<>();
@@ -334,7 +544,10 @@ public final class RoadmapModel {
         int maxBranch = 0;
         for (Point p : ordered) {
             dates.add(p.date);
-            if (p.branch > maxBranch) maxBranch = p.branch;
+            LaneState ls = allLaneStates.get(p.lane);
+            BranchState bs = ls == null ? null : ls.branchByPointId.get(p.id);
+            int brTrack = bs != null ? bs.track : p.branch;
+            if (brTrack > maxBranch) maxBranch = brTrack;
         }
         List<DateBand> bands = dateBands(dates, MAX_BANDS);
         boolean single = visibleLanes.size() == 1;
@@ -345,13 +558,17 @@ public final class RoadmapModel {
         for (int row = 0; row < ordered.size(); row++) {
             Point p = ordered.get(row);
             Lane l = doc.laneById.get(p.lane);
+            LaneState ls = allLaneStates.get(p.lane);
+            BranchState bs = ls == null ? null : ls.branchByPointId.get(p.id);
+            int brTrack = bs != null ? bs.track : p.branch;
             int bIdx = 0;
             for (int i = 0; i < bands.size(); i++) {
                 bIdx = i;
                 if (p.date.compareTo(bands.get(i).to) <= 0) break;
             }
-            int tIdx = single ? p.branch : laneTrack.getOrDefault(p.lane, 0);
-            PlacedPoint pp = new PlacedPoint(p, l, row, bIdx, tIdx, single ? 0 : p.branch, l == null ? 0 : l.colorIndex);
+            int tIdx = single ? brTrack : laneTrack.getOrDefault(p.lane, 0);
+            PlacedPoint pp = new PlacedPoint(p, l, row, bIdx, tIdx, single ? 0 : brTrack, brTrack,
+                    l == null ? 0 : l.colorIndex, ls, bs);
             placed.add(pp);
             byId.put(p.id, pp);
         }
@@ -361,7 +578,7 @@ public final class RoadmapModel {
             for (String fid : to.point.from) {
                 PlacedPoint from = byId.get(fid);
                 if (from == null) continue;
-                boolean main = from.point.lane.equals(to.point.lane) && from.point.branch == 0 && to.point.branch == 0;
+                boolean main = from.point.lane.equals(to.point.lane) && from.branchTrack == 0 && to.branchTrack == 0;
                 edges.add(new PlacedEdge(from, to, from.colorIndex, main, to.point.linked.contains(fid)));
             }
         }
@@ -371,12 +588,41 @@ public final class RoadmapModel {
         for (PlacedEdge e : edges) if (e.linked) sortedEdges.add(e);
 
         List<PlacedPoint> tails = new ArrayList<>();
+        List<TailSegment> tailSegments = new ArrayList<>();
+        List<BranchState> visibleBranches = new ArrayList<>();
+        boolean hasStalled = false;
+        boolean hasActiveBranchTail = false;
         for (Lane l : visibleLanes) {
+            LaneState ls = allLaneStates.get(l.id);
+            boolean laneActive = ls == null || ls.active;
+            boolean laneStalled = ls != null && ls.stalled;
+            if (laneStalled) hasStalled = true;
             PlacedPoint lastMain = null;
-            for (PlacedPoint pp : placed) if (pp.point.lane.equals(l.id) && pp.point.branch == 0) lastMain = pp;
-            if (lastMain != null) tails.add(lastMain);
+            for (PlacedPoint pp : placed) {
+                if (pp.point.lane.equals(l.id) && pp.branchTrack == 0) lastMain = pp;
+            }
+            if (laneActive && lastMain != null) {
+                tails.add(lastMain);
+                tailSegments.add(new TailSegment(l.id, "", lastMain, l.colorIndex, false,
+                        laneStalled, ls == null ? 0 : ls.stalledDays, ls == null ? "" : ls.lastDate));
+            }
+            if (ls != null) {
+                for (BranchState bs : ls.branches) {
+                    visibleBranches.add(bs);
+                    if (bs.stalled) hasStalled = true;
+                    if ("active".equals(bs.status)) {
+                        PlacedPoint lastBr = byId.get(bs.lastPointId);
+                        if (lastBr != null) {
+                            tailSegments.add(new TailSegment(l.id, bs.id, lastBr, l.colorIndex, true,
+                                    bs.stalled, bs.stalledDays, bs.lastDate));
+                            if (!bs.stalled) hasActiveBranchTail = true;
+                        }
+                    }
+                }
+            }
         }
-        return new PortraitLayout(single, trackCount, visibleLanes, bands, placed, sortedEdges, tails, byId);
+        return new PortraitLayout(single, trackCount, refDate, visibleLanes, bands, placed, sortedEdges,
+                tails, tailSegments, visibleBranches, allLaneStates, byId, hasStalled, hasActiveBranchTail);
     }
 
     public static List<String> inferredFromLabels(Point point, RoadmapDocument doc) {
@@ -397,7 +643,7 @@ public final class RoadmapModel {
         return d.length() >= 10 ? d.substring(5, 10) : d;
     }
 
-    private static List<Point> sortTopToBottom(List<Point> points, Map<String, Integer> origIdx) {
+    static List<Point> sortTopToBottom(List<Point> points, Map<String, Integer> origIdx) {
         if (points.size() <= 1) return new ArrayList<>(points);
         Map<String, Point> map = new HashMap<>();
         Map<String, Integer> inDeg = new HashMap<>();

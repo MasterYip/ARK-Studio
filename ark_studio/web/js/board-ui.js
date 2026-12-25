@@ -51,6 +51,9 @@ import {
   toggleSelectedProject, unifiedKindCounts,
 } from "./board-model.js";
 import { loadBoardPrefs as loadPrefs, saveBoardPrefs as savePrefs } from "./board-prefs.js";
+import { homeLayoutFor } from "./profile.js";
+import { isWidgetVisible } from "./home-layout-model.js";
+import { createMyBoardWidgetBoard, unifiedHeroBackdrop, unifiedTrendEl } from "./myboard-widget-board.js";
 
 const GROUP_MODES = ["kind", "line"]; // i18n-ignore: mode ids, labels come from t()
 const KIND_ICON = { decision: "target", review: "check", assigned: "user", reply: "reply", session: "cpu" };
@@ -636,9 +639,10 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
   root.append(head, body);
   let simpleWrap = null;
   let simpleTopSlot = null;
-  let simpleMonitorSlot = null;
   let simpleLinesSlot = null;
   let simpleFeedEl = null;
+  let unifiedBoard = null;
+  const activeSimpleFeed = () => (simpleMode ? simpleFeedEl : unifiedBoard?.simpleFeed?.()) || null;
   // Pin item & project ordering during live interactions (unread -> read) and reset on explicit refresh / re-entry.
   let pinnedEntryOrder = null; // Map<uKey, rankIndex>
   let pinnedProjOrder = null;  // Map<projectId, rankIndex>
@@ -707,70 +711,6 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
   };
 
   const fmtNum = (n) => Number(n || 0).toLocaleString(getLang() === "zh" ? "zh-CN" : "en-US");
-  const barPct = (value, max) => (!value ? 0 : Math.max(8, Math.round((value / max) * 100)));
-  const unifiedTrendEl = (ov, onOpenMap) => {
-    const days = ov?.days || [];
-    if (!days.length) return null;
-    const max = Math.max(1, ...days.map((d) => Math.max(d.created || 0, d.completed || 0)));
-    const totalCreated = days.reduce((s, d) => s + (Number(d.created) || 0), 0);
-    const totalDone = days.reduce((s, d) => s + (Number(d.completed) || 0), 0);
-    const bars = h("div", {
-      class: "ov-bars", role: "img",
-      "aria-label": t("home.trend_aria", { c: totalCreated, d: totalDone }),
-    }, days.map((d) => h("div", {
-      class: "ov-day", title: t("home.day_tip", { date: fmtDate(d.date), c: d.created || 0, d: d.completed || 0 }),
-      dataset: { date: d.date },
-    },
-      h("span", { class: "ov-bar created", style: { height: `${barPct(d.created, max)}%` } }),
-      h("span", { class: "ov-bar done", style: { height: `${barPct(d.completed, max)}%` } }))));
-    const first = days[0]?.date;
-    return h("button", {
-      class: "ov-trend", type: "button", dataset: { kpi: "trend" },
-      title: t("home.trend_title_14"),
-      onclick: () => onOpenMap?.(),
-    },
-      h("div", { class: "ov-trend-head" },
-        h("span", { class: "ov-kpi-k" }, t("home.trend")),
-        h("span", { class: "ov-legend" },
-          h("span", { class: "ov-key created" }), t("home.created"),
-          h("b", { dataset: { total: "created" } }, fmtNum(totalCreated)),
-          h("span", { class: "ov-key done" }), t("home.completed"),
-          h("b", { dataset: { total: "done" } }, fmtNum(totalDone)))),
-      bars,
-      h("div", { class: "ov-axis" }, h("span", null, first ? fmtDate(first) : ""), h("span", null, t("home.today"))));
-  };
-
-  const unifiedHeroBackdrop = () => {
-    const ns = "http://www.w3.org/2000/svg";
-    const el = (tag, attrs = {}) => {
-      const n = document.createElementNS(ns, tag);
-      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-      return n;
-    };
-    const pts = [
-      [250, 26, 7, "var(--accent)"], [305, 58, 9, "var(--accent)"], [368, 34, 7, "var(--green)"],
-      [415, 76, 10, "var(--accent)"], [282, 114, 8, "var(--purple, #8b5cf6)"], [352, 104, 11, "var(--accent)"],
-      [430, 134, 8, "var(--green)"], [322, 162, 9, "var(--amber)"], [392, 174, 8, "var(--accent)"],
-      [258, 166, 6, "var(--green)"], [456, 48, 6, "var(--purple, #8b5cf6)"], [464, 104, 7, "var(--amber)"],
-    ];
-    const edges = [
-      [0, 1], [1, 2], [1, 5], [2, 3], [3, 5], [3, 6], [4, 5], [4, 7],
-      [5, 6], [5, 7], [5, 8], [6, 8], [7, 8], [7, 9], [2, 10], [3, 11], [6, 11],
-    ];
-    const svg = el("svg", { class: "mb-hero-svg", viewBox: "0 0 490 205", preserveAspectRatio: "xMaxYMid slice", "aria-hidden": "true" });
-    for (const [a, b] of edges) {
-      svg.appendChild(el("line", {
-        x1: pts[a][0], y1: pts[a][1], x2: pts[b][0], y2: pts[b][1],
-        stroke: "var(--accent)", "stroke-opacity": "0.18", "stroke-width": "1.3",
-      }));
-    }
-    for (const [cx, cy, r, col] of pts) {
-      svg.appendChild(el("circle", { cx, cy, r: r + 3.5, fill: col, "fill-opacity": "0.11" }));
-      svg.appendChild(el("circle", { cx, cy, r, fill: "var(--card)", stroke: col, "stroke-opacity": "0.55", "stroke-width": "1.5" }));
-      svg.appendChild(el("circle", { cx, cy, r: Math.max(2, r * 0.32), fill: col, "fill-opacity": "0.7" }));
-    }
-    return h("div", { class: "hero-graph mb-hero-backdrop", "aria-hidden": "true", inert: true }, svg);
-  };
 
   const kindMinisEl = (items) => {
     const c = messageCounts(items);
@@ -780,6 +720,12 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
       class: `hc-mini kind-${k}`, title: t(`mb.kind.${k}`),
     }, icon(KIND_ICON[k], "sm"), String(c[k]))));
   };
+
+  const buildCustomizeBtn = () => h("button", {
+    class: "ghost-btn hero-secondary", type: "button", "data-home-layout-open": "1",
+    title: t("home.layout.button"), "aria-label": t("home.layout.button"),
+    onclick: () => unifiedBoard?.toggleEdit?.(),
+  }, icon("layers", "sm"), h("span", { class: "hero-btn-label" }, t("home.layout.button")));
 
   const buildViewSwitch = (viewMode) => h("div", {
     class: "mb-view-switch segmented", role: "group", "aria-label": t("mb.view_mode"), dataset: { mbViewMode: viewMode },
@@ -1124,7 +1070,6 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
     const shown = filterKind(scopedAll, kindFilter);
     const groupMode = normalizeUnifiedGroupMode(prefs.unifiedGroup);
 
-    const wrap = h("div", { class: "mb-unified-wrap mb-unified-home ov-page" });
     const singleProjObj = isFiltered && selectedProjects.length === 1 ? projectMap.get(selectedProjects[0]) : null;
     const fallbackPid = singleProjObj?.id || scopedEntries[0]?.project?.id || ctx?.S?.project?.id || "";
     const aggOv = aggregateOverview(scopedProjects);
@@ -1140,7 +1085,8 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
     for (const s of aggPulse?.token_series?.sessions || []) { const sid = tokenSeriesSessionId(s); if (sid && s.project_id) sessionProjMap.set(sid, s.project_id); }
     const resolvePid = (item) => item?.project_id || fallbackPid;
     const focusUnifiedNeeds = (kind) => {
-      if (simpleFeedEl?.focusChannel && simpleFeedEl.focusChannel(kind)) {
+      const feed = activeSimpleFeed();
+      if (feed?.focusChannel && feed.focusChannel(kind)) {
         return;
       }
       const target = {
@@ -1245,18 +1191,8 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
           fallbackPid ? h("button", {
             class: "ghost-btn hero-secondary", type: "button",
             onclick: () => onOpenProject(fallbackPid, "#/map"),
-          }, icon("map", "sm"), t("overview.map_short")) : null)));
-
-    const topRow = h("div", { class: "ov-top mb-unified-top" },
-      heroCard,
-      sharedRuntimeOpts ? runtimeCommandPanel(ctx, { ...sharedRuntimeOpts, layout: "summary" }) : null);
-    const monitorDeckEl = (!simpleMode && sharedRuntimeOpts)
-      ? runtimeCommandPanel(ctx, { ...sharedRuntimeOpts, layout: "monitors" })
-      : null;
-    if (!simpleMode && typeof createSimpleFeed !== "function") {
-      wrap.appendChild(topRow);
-      if (monitorDeckEl) wrap.appendChild(monitorDeckEl);
-    }
+          }, icon("map", "sm"), t("overview.map_short")) : null,
+          simpleMode ? null : buildCustomizeBtn())));
 
     // 3. Home-layout Needs You panel (hc-panel): strictly aligned 1:1 with NeedsYou
     //    (inline previews, review highlights, anchors, rounds, diff badges, filters,
@@ -1399,39 +1335,58 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
     }
 
     const finishUnifiedMount = (unifiedPanel) => {
-      if (typeof createSimpleFeed === "function") {
-        if (!simpleWrap) {
-          simpleTopSlot = h("div", { class: "mb-simple-top-slot" });
-          simpleMonitorSlot = h("div", { class: "mb-simple-monitor-slot" });
-          simpleLinesSlot = h("div", { class: "mb-simple-lines-slot" });
-          simpleFeedEl = createSimpleFeed({ renderLinesView: () => simpleLinesSlot });
-          simpleWrap = h("div", {
-            class: `mb-unified-wrap mb-unified-home ov-page${simpleMode ? " mb-simple-wrap" : " mb-full-feed-wrap"}`,
-          }, simpleTopSlot, simpleMonitorSlot, simpleFeedEl);
-        }
-        simpleTopSlot.replaceChildren(topRow);
-        if (monitorDeckEl) {
-          simpleMonitorSlot.hidden = false;
-          simpleMonitorSlot.replaceChildren(monitorDeckEl);
+      const needsByProject = new Map();
+      for (const [pid, p] of pCtxMap) {
+        if (p.loaded && Array.isArray(p.S?.needsYou)) needsByProject.set(pid, p.S.needsYou);
+      }
+      const freshSync = pendingFreshSync;
+      pendingFreshSync = false;
+      const syncFeedPayload = { data, selectedProjects, onlyUnread, fresh: freshSync, needsByProject };
+      if (!simpleMode) {
+        if (!unifiedBoard) {
+          unifiedBoard = createMyBoardWidgetBoard(ctx, {
+            createSimpleFeed,
+            initialHeroCard: heroCard,
+            initialRuntimeOpts: sharedRuntimeOpts,
+            initialUnifiedPanel: unifiedPanel,
+            onLayoutChange: (nextLayout) => {
+              const wantHidden = Boolean(data) && isWidgetVisible(nextLayout, "hero");
+              if (root.isConnected && head.hidden !== wantHidden) schedulePaint(0);
+            },
+          });
+          body.replaceChildren(unifiedBoard.element);
+          unifiedBoard.simpleFeed()?.syncExternalBoard?.(syncFeedPayload);
         } else {
-          simpleMonitorSlot.hidden = true;
-          clear(simpleMonitorSlot);
+          if (unifiedBoard.element.parentElement !== body || body.childElementCount !== 1) body.replaceChildren(unifiedBoard.element);
+          unifiedBoard.update({ heroCard, sharedRuntimeOpts, unifiedPanel, syncFeedPayload });
         }
-        simpleLinesSlot.replaceChildren(unifiedPanel);
-        if (simpleWrap.parentElement !== body || body.childElementCount !== 1) {
-          body.replaceChildren(simpleWrap);
-        }
-        const needsByProject = new Map();
-        for (const [pid, p] of pCtxMap) {
-          if (p.loaded && Array.isArray(p.S?.needsYou)) needsByProject.set(pid, p.S.needsYou);
-        }
-        const freshSync = pendingFreshSync;
-        pendingFreshSync = false;
-        simpleFeedEl?.syncExternalBoard?.({ data, selectedProjects, onlyUnread, fresh: freshSync, needsByProject });
         return;
       }
-      wrap.appendChild(unifiedPanel);
-      body.replaceChildren(wrap);
+      const layout = homeLayoutFor();
+      const showHero = isWidgetVisible(layout, "hero");
+      const pulseEl = isWidgetVisible(layout, "pulse") && sharedRuntimeOpts
+        ? runtimeCommandPanel(ctx, { ...sharedRuntimeOpts, layout: "summary" })
+        : null;
+      if (!simpleWrap) {
+        simpleTopSlot = h("div", { class: "mb-simple-top-slot" });
+        simpleLinesSlot = h("div", { class: "mb-simple-lines-slot" });
+        simpleFeedEl = typeof createSimpleFeed === "function"
+          ? createSimpleFeed({ renderLinesView: () => simpleLinesSlot })
+          : simpleLinesSlot;
+        simpleWrap = h("div", { class: "mb-unified-wrap mb-unified-home ov-page mb-simple-wrap" }, simpleTopSlot, simpleFeedEl);
+      }
+      if (showHero || pulseEl) {
+        simpleTopSlot.hidden = false;
+        simpleTopSlot.replaceChildren(h("div", {
+          class: `ov-top mb-unified-top${showHero !== Boolean(pulseEl) ? " is-layout-single" : ""}`,
+        }, showHero ? heroCard : null, pulseEl));
+      } else {
+        simpleTopSlot.hidden = true;
+        clear(simpleTopSlot);
+      }
+      simpleLinesSlot.replaceChildren(unifiedPanel);
+      if (simpleWrap.parentElement !== body || body.childElementCount !== 1) body.replaceChildren(simpleWrap);
+      simpleFeedEl?.syncExternalBoard?.(syncFeedPayload);
     };
 
     if (!shownEntries.length) {
@@ -1751,8 +1706,12 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
     const projFoldKeys = ids.map((id) => `p:${id}`);
     const laneFoldKeys = MESSAGE_KINDS.map((k) => `lane:${k}`);
 
+    if (viewMode !== "unified" && unifiedBoard) {
+      unifiedBoard.destroy();
+      unifiedBoard = null;
+    }
     // In unified mode, Hero is pinned directly at the top and hosts all header controls.
-    head.hidden = viewMode === "unified" && Boolean(data);
+    head.hidden = viewMode === "unified" && Boolean(data) && (simpleMode || isWidgetVisible(homeLayoutFor(), "hero"));
     if (!head.hidden) {
       head.replaceChildren(...[
         h("div", { class: "mb-title" },
@@ -1764,6 +1723,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
         buildProjectFilterBtn(allEntries, onlyUnread),
         buildUnreadToggle(onlyUnread),
         buildSessionsBtn(allEntries.reduce((sum, e) => sum + (Number(e.project.pulse?.agents?.running) || 0), 0)),
+        viewMode === "unified" && !simpleMode && Boolean(data) ? buildCustomizeBtn() : null,
         (viewMode === "projects" && entries.length > 1) || viewMode === "lanes"
           ? h("div", { class: "needs-fold-bar mb-fold-bar", role: "group", "aria-label": t("needs.fold.label") },
             h("button", {
@@ -1782,7 +1742,8 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
     if (!data) { body.replaceChildren(h("div", { class: "mb-empty muted" }, t("action.loading"))); restoreScroll(); return; }
     if (viewMode === "unified") {
       paintUnified(allEntries, onlyUnread);
-      if (!(simpleFeedEl?.isConnected && simpleFeedEl.isReadingOrWaterfall?.())) restoreScroll();
+      const feed = activeSimpleFeed();
+      if (!(feed?.isConnected && feed.isReadingOrWaterfall?.())) restoreScroll();
       if (filterOpen) requestAnimationFrame(() => renderFilterPopover());
       return;
     }
@@ -1979,8 +1940,9 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
         // Background project update while user is browsing reading/waterfall:
         // update channel badges immediately, auto-apply only when resting at top,
         // otherwise keep `data`, feed DOM and scroll untouched behind a refresh pill.
-        if (remote && simpleFeedEl?.isConnected && simpleFeedEl.isReadingOrWaterfall?.()) {
-          const applied = Boolean(simpleFeedEl.notifyRemoteUpdate?.({ boardData: next }));
+        const liveFeed = activeSimpleFeed();
+        if (remote && liveFeed?.isConnected && liveFeed.isReadingOrWaterfall?.()) {
+          const applied = Boolean(liveFeed.notifyRemoteUpdate?.({ boardData: next }));
           if (applied) {
             data = next;
             lastSig = boardSig(data);

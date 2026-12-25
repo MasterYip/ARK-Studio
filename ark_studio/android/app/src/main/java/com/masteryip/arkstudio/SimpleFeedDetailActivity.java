@@ -192,6 +192,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     private static final int DRAWER_TAB_ATTACHMENTS = 1;
 
     private TextView scrollJumpBtn;
+    private ImageView topDispatchBtn;
     private boolean nearBottom;
     private LinearLayout stickyBar;
     private View stickyDivider;
@@ -345,7 +346,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             String raw = !reviewGroupId.isEmpty() ? reviewGroupId : (!unitUid.isEmpty() ? unitUid : displayUid);
             SimpleFeedPage.markFeedKeysReadAsync(this, effectiveProjectId(), sk, raw);
         }
-        String barTitle = targetProjectName.isEmpty() ? getString(R.string.simple_nav_feed) : targetProjectName;
+        String barTitle = targetProjectName.isEmpty() ? getString(R.string.nav_home) : targetProjectName;
         buildFrame(barTitle, true);
         AdaptiveLayout.centerScrollContent(scroll, AdaptiveWidth.Column.READING);
         int surface = ZhihuReviewCardView.zhihuSurface(this);
@@ -363,6 +364,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         scroll.setBackgroundColor(surface);
         content.setBackgroundColor(surface);
         if (!displayUid.isEmpty()) setSubtitle(displayUid);
+        topDispatchBtn = addIconAction(R.drawable.ic_web_play, getString(R.string.dispatch_menu_item), v -> {});
+        topDispatchBtn.setColorFilter(ZhihuReviewCardView.zhihuBlue(this));
+        topDispatchBtn.setVisibility(View.GONE);
         addIconAction(R.drawable.ic_web_more, getString(R.string.nav_more), v -> openCurrentItemContextMenu());
         installOverlayAndStickyBar();
         seenMutationVersion = mutationVersion;
@@ -1075,12 +1079,12 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         boolean approval = "approval".equalsIgnoreCase(unit.optString("review_kind", ""))
                 || SimpleFeedModel.KIND_APPROVAL.equals(initialKind);
         if (ACTION_APPROVE.equals(action) || ACTION_ACCEPT.equals(action)) {
-            postActionIfAlive(unitActionOp(approval ? R.string.simple_action_approve : R.string.simple_action_accept, R.string.needs_accept_note, true, "accepted", approval ? "active" : "done", null, ""), 140);
+            postActionIfAlive(unitActionOp(approval ? R.string.needs_approve : R.string.simple_action_accept, R.string.needs_accept_note, true, "accepted", approval ? "active" : "done", null, ""), 140);
         } else if (ACTION_SEND_BACK.equals(action)) {
-            postActionIfAlive(unitActionOp(R.string.simple_action_send_back, R.string.needs_send_back_reason, false, "sent_back", approval ? "open" : "active", null, ""), 140);
+            postActionIfAlive(unitActionOp(R.string.needs_send_back, R.string.needs_send_back_reason, false, "sent_back", approval ? "open" : "active", null, ""), 140);
         } else if (ACTION_DECIDE.equals(action)) {
             List<String> options = InlineReview.options(unit.optString("body", ""));
-            postActionIfAlive(unitActionOp(R.string.simple_action_decide, R.string.needs_decide_answer, false, "decided", "done", options, ""), 140);
+            postActionIfAlive(unitActionOp(R.string.needs_kind_decision, R.string.needs_decide_answer, false, "decided", "done", options, ""), 140);
         }
     }
 
@@ -1518,7 +1522,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         tri.setImageResource(R.drawable.ic_zhihu_upvote);
         tri.setColorFilter(ZhihuReviewCardView.zhihuBlue(this));
         heading.addView(tri, Ui.margins(this, Ui.dp(this, 14), Ui.dp(this, 14), 0, 0, 5, 0));
-        heading.addView(Ui.label(this, getString(R.string.simple_action_decide),
+        heading.addView(Ui.label(this, getString(R.string.needs_kind_decision),
                 13.5f, ZhihuReviewCardView.zhihuBlue(this), true), Ui.lp(Ui.WRAP, Ui.WRAP));
         box.addView(heading, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
         List<LinearLayout> optionRows = new ArrayList<>();
@@ -1539,7 +1543,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             row.addView(aaBadge, Ui.margins(this, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
             row.addView(Ui.mediumLabel(this, "›", 16f, ZhihuReviewCardView.zhihuBlue(this)),
                     Ui.margins(this, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
-            Ui.clickable(row, unitActionOp(R.string.simple_action_decide, R.string.needs_decide_answer, false, "decided", "done", options, opt));
+            Ui.clickable(row, unitActionOp(R.string.needs_kind_decision, R.string.needs_decide_answer, false, "decided", "done", options, opt));
             optionRows.add(row);
             optionBadges.add(aaBadge);
             box.addView(row, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, i < options.size() - 1 ? 6 : 0));
@@ -1804,11 +1808,16 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         commentComposer.toggleResolveComment(commentId, resolved);
     }
 
+    private void updateTopDispatchAction(JSONObject candidate) {
+        TaskHandoffSheet.bindTopBarAction(topDispatchBtn, this, targetKind == SimpleFeedModel.TargetKind.UNIT && !unitUid.isEmpty(), effectiveProjectId(), targetProjectName, candidate, Links.reloadRun(this));
+    }
+
     // ----------------------------------------- Signature Zhihu Sticky Bottom Bar
 
     private void renderStickyBarForUnit(JSONObject unit, int commentCount) {
         stickyBar.removeAllViews();
         if (unitUid.isEmpty() || session.isReadOnly()) {
+            updateTopDispatchAction(null);
             stickyDivider.setVisibility(View.GONE);
             stickyBar.setVisibility(View.GONE);
             return;
@@ -1817,6 +1826,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         stickyBar.setVisibility(View.VISIBLE);
 
         JSONObject effectiveUnit = unit != null ? unit : initialRawItem;
+        updateTopDispatchAction(effectiveUnit);
         String status = unit != null ? unit.optString("status", "") : resolveInitialStatus();
         String type = unit != null ? unit.optString("type", "") : resolveInitialUnitType();
         String reviewKind = unit != null ? unit.optString("review_kind", "") : resolveInitialReviewKind();
@@ -1834,37 +1844,37 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             //   acceptance -> accept  -> done,   send back -> active
             View approveCapsule = zhihuCapsule(
                     R.drawable.ic_zhihu_upvote,
-                    getString(approval ? R.string.simple_action_approve : R.string.simple_action_accept),
+                    getString(approval ? R.string.needs_approve : R.string.simple_action_accept),
                     ZhihuReviewCardView.zhihuBlue(this),
                     ZhihuReviewCardView.zhihuBlueSoft(this),
                     true,
-                    unitActionOp(approval ? R.string.simple_action_approve : R.string.simple_action_accept, R.string.needs_accept_note, true, "accepted", approval ? "active" : "done", null, ""));
+                    unitActionOp(approval ? R.string.needs_approve : R.string.simple_action_accept, R.string.needs_accept_note, true, "accepted", approval ? "active" : "done", null, ""));
             autoApproval.bindPrimaryAction(approveCapsule, "accept");
             stickyBar.addView(approveCapsule, Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 6, 0));
 
             stickyBar.addView(zhihuCapsule(
                     R.drawable.ic_zhihu_downvote,
-                    getString(R.string.simple_action_send_back),
+                    getString(R.string.needs_send_back),
                     ZhihuReviewCardView.zhihuMuted(this),
                     ZhihuReviewCardView.zhihuPillBg(this),
                     false,
-                    unitActionOp(R.string.simple_action_send_back, R.string.needs_send_back_reason, false, "sent_back", approval ? "open" : "active", null, "")),
+                    unitActionOp(R.string.needs_send_back, R.string.needs_send_back_reason, false, "sent_back", approval ? "open" : "active", null, "")),
                     Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 8, 0));
         } else if (openDecision) {
             List<String> options = InlineReview.options(bodyForOptions);
             View decideCapsule = zhihuCapsule(
                     R.drawable.ic_zhihu_upvote,
-                    getString(R.string.simple_action_decide),
+                    getString(R.string.needs_kind_decision),
                     ZhihuReviewCardView.zhihuBlue(this),
                     ZhihuReviewCardView.zhihuBlueSoft(this),
                     true,
-                    unitActionOp(R.string.simple_action_decide, R.string.needs_decide_answer, false, "decided", "done", options, ""));
+                    unitActionOp(R.string.needs_kind_decision, R.string.needs_decide_answer, false, "decided", "done", options, ""));
             autoApproval.bindPrimaryAction(decideCapsule, "decide");
             stickyBar.addView(decideCapsule, Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 8, 0));
         } else if (SimpleFeedModel.KIND_QUESTION.equals(initialKind) || "question".equals(type)) {
             stickyBar.addView(zhihuCapsule(
                     R.drawable.ic_zhihu_reply,
-                    getString(R.string.simple_action_reply),
+                    getString(R.string.notify_tag_reply),
                     ZhihuReviewCardView.zhihuBlue(this),
                     ZhihuReviewCardView.zhihuBlueSoft(this),
                     true,
@@ -1879,6 +1889,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
     private void renderStickyBarForReviewGroup(int commentCount) {
         stickyBar.removeAllViews();
+        updateTopDispatchAction(null);
         if (reviewGroupId.isEmpty() || session.isReadOnly()) {
             stickyDivider.setVisibility(View.GONE);
             stickyBar.setVisibility(View.GONE);
@@ -1896,7 +1907,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         if (!rgClosed) {
             View rgCapsule = zhihuCapsule(
                     R.drawable.ic_zhihu_upvote,
-                    getString(isApproval ? R.string.simple_action_approve : R.string.simple_action_accept),
+                    getString(isApproval ? R.string.needs_approve : R.string.simple_action_accept),
                     ZhihuReviewCardView.zhihuBlue(this),
                     ZhihuReviewCardView.zhihuBlueSoft(this),
                     true,
@@ -1906,7 +1917,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
             stickyBar.addView(zhihuCapsule(
                     R.drawable.ic_zhihu_downvote,
-                    getString(R.string.simple_action_send_back),
+                    getString(R.string.needs_send_back),
                     ZhihuReviewCardView.zhihuMuted(this),
                     ZhihuReviewCardView.zhihuPillBg(this),
                     false,
@@ -1943,6 +1954,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
     private void renderStickyBarForAutoGroup(List<JSONObject> pending, boolean isApproval) {
         stickyBar.removeAllViews();
+        updateTopDispatchAction(null);
         if (session.isReadOnly()) {
             stickyDivider.setVisibility(View.GONE);
             stickyBar.setVisibility(View.GONE);
@@ -1966,7 +1978,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
             stickyBar.addView(zhihuCapsule(
                     R.drawable.ic_zhihu_downvote,
-                    getString(R.string.simple_action_send_back),
+                    getString(R.string.needs_send_back),
                     ZhihuReviewCardView.zhihuMuted(this),
                     ZhihuReviewCardView.zhihuPillBg(this),
                     false,

@@ -49,27 +49,32 @@ func randomID(prefix string) string {
 
 // WorkerInfo is the public snapshot of a remote worker for REST/UI/agent APIs.
 type WorkerInfo struct {
-	ID            string                  `json:"id"`
-	Name          string                  `json:"name"`
-	Owner         string                  `json:"owner"`
-	OS            string                  `json:"os"`
-	Arch          string                  `json:"arch"`
-	RootName      string                  `json:"root_name"`
-	MirrorDir     string                  `json:"mirror_dir"`
-	Mode          string                  `json:"mode,omitempty"`
-	Scope         string                  `json:"scope,omitempty"`
-	AllowExec     bool                    `json:"allow_exec"`
-	ReadOnly      bool                    `json:"read_only"`
-	Online        bool                    `json:"online"`
-	ConnectedAt   string                  `json:"connected_at,omitempty"`
-	LastSyncAt    string                  `json:"last_sync_at,omitempty"`
-	TelemetryAt   string                  `json:"telemetry_at,omitempty"`
-	SyncedFiles   int                     `json:"synced_files"`
-	ActiveJobs    int                     `json:"active_jobs"`
-	TotalJobs     int                     `json:"total_jobs"`
-	ClientVersion string                  `json:"client_version,omitempty"`
-	Capabilities  *ComputeCapabilities    `json:"capabilities,omitempty"`
-	Telemetry     *TelemetryReportPayload `json:"telemetry,omitempty"`
+	ID               string                  `json:"id"`
+	Name             string                  `json:"name"`
+	Owner            string                  `json:"owner"`
+	OS               string                  `json:"os"`
+	Arch             string                  `json:"arch"`
+	Hostname         string                  `json:"hostname,omitempty"`
+	HomeDir          string                  `json:"home_dir,omitempty"`
+	RootName         string                  `json:"root_name"`
+	MirrorDir        string                  `json:"mirror_dir"`
+	Mode             string                  `json:"mode,omitempty"`
+	Scope            string                  `json:"scope,omitempty"`
+	ProjectID        string                  `json:"project_id,omitempty"`
+	AllowExec        bool                    `json:"allow_exec"`
+	ReadOnly         bool                    `json:"read_only"`
+	Online           bool                    `json:"online"`
+	ConnectedAt      string                  `json:"connected_at,omitempty"`
+	LastSeenAt       string                  `json:"last_seen_at,omitempty"`
+	LastSyncAt       string                  `json:"last_sync_at,omitempty"`
+	TelemetryAt      string                  `json:"telemetry_at,omitempty"`
+	SyncedFiles      int                     `json:"synced_files"`
+	ActiveJobs       int                     `json:"active_jobs"`
+	TotalJobs        int                     `json:"total_jobs"`
+	ClientVersion    string                  `json:"client_version,omitempty"`
+	CapabilitiesList []string                `json:"capabilities_list,omitempty"`
+	Capabilities     *ComputeCapabilities    `json:"capabilities,omitempty"`
+	Telemetry        *TelemetryReportPayload `json:"telemetry,omitempty"`
 }
 
 // ComputeWorkerSnapshot captures a compute/hybrid worker's identity, capabilities, and latest telemetry.
@@ -190,15 +195,19 @@ type workerState struct {
 	owner         string
 	osName        string
 	arch          string
+	hostname      string
+	homeDir       string
 	rootName      string
 	mirrorDir     string
 	mode          string
 	scope         string
+	projectID     string
 	allowExec     bool
 	readOnly      bool
 	clientVersion string
 	online        bool
 	connectedAt   time.Time
+	lastSeenAt    time.Time
 	lastSyncAt    time.Time
 	capabilities  *ComputeCapabilities
 	telemetry     *TelemetryReportPayload
@@ -233,27 +242,36 @@ func (w *workerState) infoLocked() WorkerInfo {
 		synced = w.mirror.FileCount()
 	}
 	info := WorkerInfo{
-		ID:            w.id,
-		Name:          w.name,
-		Owner:         w.owner,
-		OS:            w.osName,
-		Arch:          w.arch,
-		RootName:      w.rootName,
-		MirrorDir:     w.mirrorDir,
-		Mode:          w.mode,
-		Scope:         w.scope,
-		AllowExec:     w.allowExec,
-		ReadOnly:      w.readOnly,
-		Online:        w.online,
-		SyncedFiles:   synced,
-		ActiveJobs:    active,
-		TotalJobs:     len(w.jobs),
-		ClientVersion: w.clientVersion,
-		Capabilities:  cloneCapabilities(w.capabilities),
-		Telemetry:     cloneTelemetry(w.telemetry),
+		ID:               w.id,
+		Name:             w.name,
+		Owner:            w.owner,
+		OS:               w.osName,
+		Arch:             w.arch,
+		Hostname:         w.hostname,
+		HomeDir:          w.homeDir,
+		RootName:         w.rootName,
+		MirrorDir:        w.mirrorDir,
+		Mode:             w.mode,
+		Scope:            w.scope,
+		ProjectID:        w.projectID,
+		AllowExec:        w.allowExec,
+		ReadOnly:         w.readOnly,
+		Online:           w.online,
+		SyncedFiles:      synced,
+		ActiveJobs:       active,
+		TotalJobs:        len(w.jobs),
+		ClientVersion:    w.clientVersion,
+		CapabilitiesList: w.capabilitiesListLocked(),
+		Capabilities:     cloneCapabilities(w.capabilities),
+		Telemetry:        cloneTelemetry(w.telemetry),
 	}
 	if !w.connectedAt.IsZero() {
 		info.ConnectedAt = w.connectedAt.UTC().Format(time.RFC3339)
+	}
+	if !w.lastSeenAt.IsZero() {
+		info.LastSeenAt = w.lastSeenAt.UTC().Format(time.RFC3339)
+	} else if !w.connectedAt.IsZero() {
+		info.LastSeenAt = w.connectedAt.UTC().Format(time.RFC3339)
 	}
 	if !w.lastSyncAt.IsZero() {
 		info.LastSyncAt = w.lastSyncAt.UTC().Format(time.RFC3339)
@@ -262,49 +280,6 @@ func (w *workerState) infoLocked() WorkerInfo {
 		info.TelemetryAt = w.telemetryAt.UTC().Format(time.RFC3339)
 	}
 	return info
-}
-
-func cloneCapabilities(in *ComputeCapabilities) *ComputeCapabilities {
-	if in == nil {
-		return nil
-	}
-	cp := *in
-	if in.WorkRoots != nil {
-		cp.WorkRoots = append([]string(nil), in.WorkRoots...)
-	}
-	if in.GPUAllow != nil {
-		cp.GPUAllow = append([]int(nil), in.GPUAllow...)
-	}
-	if in.Labels != nil {
-		cp.Labels = append([]string(nil), in.Labels...)
-	}
-	return &cp
-}
-
-func cloneTelemetry(in *TelemetryReportPayload) *TelemetryReportPayload {
-	if in == nil {
-		return nil
-	}
-	cp := *in
-	if in.GPUs != nil {
-		cp.GPUs = make([]GPUDeviceTelemetry, len(in.GPUs))
-		for i, g := range in.GPUs {
-			cp.GPUs[i] = g
-			if g.Processes != nil {
-				cp.GPUs[i].Processes = append([]GPUProcessTelemetry(nil), g.Processes...)
-			}
-		}
-	}
-	if in.Disks != nil {
-		cp.Disks = append([]DiskTelemetry(nil), in.Disks...)
-	}
-	if in.ActiveJobs != nil {
-		cp.ActiveJobs = append([]ManagedJobState(nil), in.ActiveJobs...)
-	}
-	if in.Envs != nil {
-		cp.Envs = append([]EnvInfo(nil), in.Envs...)
-	}
-	return &cp
 }
 
 func (w *workerState) enqueue(typ, id string, payload any) error {
@@ -341,11 +316,13 @@ type Hub struct {
 
 // NewHub creates a Hub storing server-side workspace mirrors under mirrorRoot.
 func NewHub(mirrorRoot string) *Hub {
-	return &Hub{
+	h := &Hub{
 		mirrorRoot:   mirrorRoot,
 		syncInterval: defaultSyncInterval,
 		workers:      map[string]*workerState{},
 	}
+	h.loadRegistry()
+	return h
 }
 
 // SetSyncInterval overrides the server-side mirror watch interval (for tests).
@@ -397,7 +374,7 @@ func (h *Hub) ServeConn(ctx context.Context, conn *wsock.Conn, owner string) err
 	hello.Scope = scope
 
 	mirrorDir := ""
-	if mode != ModeCompute {
+	if mode != ModeCompute && mode != ModeDevice {
 		mirrorDir = filepath.Join(h.mirrorRoot, safeOwner, workerID)
 		if err := os.MkdirAll(mirrorDir, 0o755); err != nil {
 			return fmt.Errorf("create mirror dir: %w", err)
@@ -408,6 +385,7 @@ func (h *Hub) ServeConn(ctx context.Context, conn *wsock.Conn, owner string) err
 	if err != nil {
 		return err
 	}
+	h.saveRegistry()
 	if prevStop != nil {
 		select {
 		case <-prevStop:
@@ -553,10 +531,13 @@ func (h *Hub) attachWorker(id, owner, mirrorDir string, hello HelloPayload, conn
 		existing.name = firstNonEmpty(hello.Name, existing.name, id)
 		existing.osName = hello.OS
 		existing.arch = hello.Arch
+		existing.hostname = firstNonEmpty(hello.Hostname, existing.hostname)
+		existing.homeDir = firstNonEmpty(hello.HomeDir, existing.homeDir)
 		existing.rootName = hello.RootName
 		existing.mirrorDir = mirrorDir
 		existing.mode = hello.Mode
 		existing.scope = hello.Scope
+		existing.projectID = hello.ProjectID
 		existing.capabilities = cloneCapabilities(hello.Capabilities)
 		existing.allowExec = hello.AllowExec
 		existing.readOnly = hello.ReadOnly
@@ -577,6 +558,7 @@ func (h *Hub) attachWorker(id, owner, mirrorDir string, hello HelloPayload, conn
 		existing.pendingRPC = map[string]chan Envelope{}
 		existing.online = true
 		existing.connectedAt = time.Now()
+		existing.lastSeenAt = existing.connectedAt
 		existing.reconciled = false
 		existing.mu.Unlock()
 		return existing, prevStop, nil
@@ -589,22 +571,27 @@ func (h *Hub) attachWorker(id, owner, mirrorDir string, hello HelloPayload, conn
 			mirror.MinScanInterval = h.syncInterval
 		}
 	}
+	now := time.Now()
 	w := &workerState{
 		id:            id,
-		name:          firstNonEmpty(hello.Name, hello.RootName, id),
+		name:          firstNonEmpty(hello.Name, hello.Hostname, hello.RootName, id),
 		owner:         owner,
 		osName:        hello.OS,
 		arch:          hello.Arch,
+		hostname:      hello.Hostname,
+		homeDir:       hello.HomeDir,
 		rootName:      hello.RootName,
 		mirrorDir:     mirrorDir,
 		mode:          hello.Mode,
 		scope:         hello.Scope,
+		projectID:     hello.ProjectID,
 		capabilities:  cloneCapabilities(hello.Capabilities),
 		allowExec:     hello.AllowExec,
 		readOnly:      hello.ReadOnly,
 		clientVersion: hello.Version,
 		online:        true,
-		connectedAt:   time.Now(),
+		connectedAt:   now,
+		lastSeenAt:    now,
 		mirror:        mirror,
 		conn:          conn,
 		sendCh:        make(chan []byte, 256),
@@ -618,12 +605,13 @@ func (h *Hub) attachWorker(id, owner, mirrorDir string, hello HelloPayload, conn
 
 func (h *Hub) detachWorker(w *workerState, conn *wsock.Conn) {
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	if w.conn != conn {
+		w.mu.Unlock()
 		return // already replaced by a newer reconnect
 	}
 	w.online = false
 	w.conn = nil
+	w.lastSeenAt = time.Now()
 	if w.stopCh != nil {
 		select {
 		case <-w.stopCh:
@@ -632,13 +620,10 @@ func (h *Hub) detachWorker(w *workerState, conn *wsock.Conn) {
 		}
 		w.stopCh = nil
 	}
-	// Fail any in-flight RPC callers immediately so they do not wait for timeout.
 	for reqID, ch := range w.pendingRPC {
 		close(ch)
 		delete(w.pendingRPC, reqID)
 	}
-	// Mark any still-running legacy ephemeral exec jobs as failed due to disconnect.
-	// Detached compute jobs supervised on the worker survive disconnects and reconcile on reconnect.
 	now := time.Now()
 	for _, j := range w.jobs {
 		if j.status == JobStatusRunning {
@@ -648,6 +633,7 @@ func (h *Hub) detachWorker(w *workerState, conn *wsock.Conn) {
 			j.durationMS = now.Sub(j.createdAt).Milliseconds()
 		}
 	}
+	w.mu.Unlock()
 }
 
 func (h *Hub) handleInbound(w *workerState, in Envelope) {
@@ -754,7 +740,8 @@ func (h *Hub) handleInbound(w *workerState, in Envelope) {
 		if cb := h.OnTelemetry; cb != nil {
 			cb(workerID, owner, rep)
 		}
-	case MsgJobLaunched, MsgJobStatus, MsgJobCanceled, MsgJobLogsResp, MsgEnvResult:
+	case MsgJobLaunched, MsgJobStatus, MsgJobCanceled, MsgJobLogsResp, MsgEnvResult,
+		MsgExecRunResp, MsgFSStatResp, MsgFSListResp, MsgFSReadResp, MsgFSWriteResp:
 		h.deliverRPC(w, in)
 	}
 }
@@ -1080,7 +1067,7 @@ func (h *Hub) ListComputeWorkers() []ComputeWorkerSnapshot {
 	var out []ComputeWorkerSnapshot
 	for _, w := range h.workers {
 		w.mu.Lock()
-		if w.mode == ModeCompute || w.mode == ModeHybrid {
+		if isSupervisedMode(w.mode) {
 			out = append(out, ComputeWorkerSnapshot{
 				Info:         w.infoLocked(),
 				Capabilities: cloneCapabilities(w.capabilities),
@@ -1104,7 +1091,7 @@ func (h *Hub) GetComputeWorker(workerID string) (ComputeWorkerSnapshot, bool) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.mode != ModeCompute && w.mode != ModeHybrid {
+	if !isSupervisedMode(w.mode) {
 		return ComputeWorkerSnapshot{}, false
 	}
 	return ComputeWorkerSnapshot{

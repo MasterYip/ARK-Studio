@@ -225,9 +225,10 @@ await modelMod.evaluate();
 const { renderOnboardingWalkthrough } = wtMod.namespace;
 const { readOnboardingRecord, saveOnboardingRecord } = modelMod.namespace;
 
-function resetEnv() {
+function resetEnv({ chooseFull = true } = {}) {
   storage.clear();
   docEl.dataset = {};
+  if (chooseFull) saveOnboardingRecord(storage, "freshuser", { onboardingPath: "full" });
   loadSetupHandler = async () => ({ layers: { project: { state: "unset" } } });
 }
 

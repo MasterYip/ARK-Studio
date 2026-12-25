@@ -96,7 +96,7 @@ public final class AgentConversationActivity extends BaseActivity {
         JSONObject last = conversation.optJSONObject("last");
         if (last != null) row.addView(Ui.oneLine(Ui.small(a, last.optString("body"))));
         String seen = conversation.optString("last_seen");
-        String status = conversation.optBoolean("online") ? a.getString(R.string.ext_online)
+        String status = conversation.optBoolean("online") ? a.getString(R.string.pulse_dev_online)
                 : seen.isEmpty() ? "" : Fmt.ago(a, seen);
         if (unread > 0) status = (status.isEmpty() ? "" : status + " · ")
                 + a.getString(R.string.ext_unread, unread);
@@ -120,7 +120,7 @@ public final class AgentConversationActivity extends BaseActivity {
             if (!targetId.isEmpty()) {
                 sheet.add(ActionSheet.Item.of("copy_target", a.getString(R.string.cm_copy_agent_target),
                         R.drawable.ic_web_copy, 2,
-                        ActionSheet.copyAction(a, "Agent Target", targetId, a.getString(R.string.cm_copied, targetId))));
+                        ActionSheet.copyAction(a, "Agent Target", targetId, a.getString(R.string.media_copied_ref, targetId))));
             }
             sheet.show();
         });
@@ -157,7 +157,7 @@ public final class AgentConversationActivity extends BaseActivity {
                         R.drawable.ic_web_list, 1, () -> new SessionDialogs(this).sessions(null)))
                 .add(ActionSheet.Item.of("copy_target", getString(R.string.cm_copy_agent_target),
                         R.drawable.ic_web_copy, 2,
-                        ActionSheet.copyAction(this, "Agent Target", target, getString(R.string.cm_copied, target))))
+                        ActionSheet.copyAction(this, "Agent Target", target, getString(R.string.media_copied_ref, target))))
                 .show());
         root.addView(header,root.indexOfChild(stage));
 
@@ -311,7 +311,7 @@ public final class AgentConversationActivity extends BaseActivity {
             String status = item.optString("status");
             int label = "answered".equals(status) ? R.string.ext_replied
                     : "read".equals(status) || !SessionJobs.text(item,"seen_at").isEmpty() ? R.string.ext_seen
-                    : "delivered".equals(status) ? R.string.ext_delivered : R.string.ext_sent;
+                    : "delivered".equals(status) ? R.string.label_delivered : R.string.ext_sent;
             line.addView(Ui.small(this,getString(label)));
         }
         content.addView(line);

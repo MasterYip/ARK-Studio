@@ -31,6 +31,7 @@ import {
 import { guidanceKey, readGuidance } from "../guidance-model.js";
 import { getUiMode, setUiMode } from "../ui-mode.js";
 import { createOnboardingShowcase } from "./onboarding-showcase.js";
+import { renderOnboardingChoosePathCard, renderOnboardingQuickStartCard } from "./onboarding-quick-start.js";
 
 const POLL_MS = 5000;
 
@@ -41,6 +42,7 @@ export function restartOnboardingWalkthrough(ctx) {
       completedAt: null,
       skippedArkAt: null,
       projectPickedId: null,
+      onboardingPath: "choose",
       demoPreview: false,
       demoPreviewSince: null,
       demoReturnStep: null,
@@ -158,34 +160,20 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
     "aria-label": t("onboard.wt.aria"),
   });
 
-  let destroyed = false, pollTimer = 0, busy = false, viewingStep = null;
+  let destroyed = false, pollTimer = 0, busy = false, viewingStep = null, quickStartState = {};
   let copiedSteps = new Set(), unlockHandler = onUnlock, setupFetch = null;
   let splitPanel = null, leftSlot = null, showcaseEl = null, currentStepCard = null;
 
-  const cleanupShowcase = () => {
-    (showcaseEl || root.querySelector?.("[data-wt-showcase]"))?.__cleanupShowcase?.();
-    showcaseEl = splitPanel = leftSlot = currentStepCard = null;
+  const choosePath = (path) => { stopPolling(); viewingStep = null; saveOnboardingRecord(storage, user, { onboardingPath: path }); render(); };
+  const cleanupShowcase = () => { (showcaseEl || root.querySelector?.("[data-wt-showcase]"))?.__cleanupShowcase?.(); showcaseEl = splitPanel = leftSlot = currentStepCard = null; };
+  const goToStep = (targetStep, autoStep = null) => { stopPolling(); viewingStep = !targetStep || (autoStep && targetStep === autoStep) ? null : targetStep; render(); };
+
+  const backButton = (flow) => {
+    if (!flow.canGoBack) return null;
+    const toChoice = flow.prevStep === "language";
+    return h("button", { class: "btn ghost sm onboard-wt-back-btn", type: "button", "data-wt-back": toChoice ? "choose_mode" : flow.prevStep, onclick: () => (toChoice ? choosePath("choose") : goToStep(flow.prevStep, flow.autoStep)) }, icon("arrowLeft", "sm"), t("onboard.wt.back"));
   };
-
-  const goToStep = (targetStep, autoStep = null) => {
-    stopPolling();
-    viewingStep = !targetStep || (autoStep && targetStep === autoStep) ? null : targetStep;
-    render();
-  };
-
-  const backButton = (flow) => (flow.canGoBack ? h("button", {
-    class: "btn ghost sm onboard-wt-back-btn",
-    type: "button",
-    "data-wt-back": flow.prevStep,
-    onclick: () => goToStep(flow.prevStep, flow.autoStep),
-  }, icon("arrowLeft", "sm"), t("onboard.wt.back")) : null);
-
-  const forwardButton = (flow) => (flow.canGoForward ? h("button", {
-    class: "btn ghost sm onboard-wt-next-btn",
-    type: "button",
-    "data-wt-next": flow.nextStep,
-    onclick: () => goToStep(flow.nextStep, flow.autoStep),
-  }, t("onboard.wt.next"), icon("arrowRight", "sm")) : null);
+  const forwardButton = (flow) => (flow.canGoForward ? h("button", { class: "btn ghost sm onboard-wt-next-btn", type: "button", "data-wt-next": flow.nextStep, onclick: () => goToStep(flow.nextStep, flow.autoStep) }, t("onboard.wt.next"), icon("arrowRight", "sm")) : null);
 
   const stopPolling = () => { if (pollTimer) { clearInterval(pollTimer); pollTimer = 0; } };
   const startPolling = (fn) => {
@@ -397,31 +385,24 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
 
   const renderStep1ArkConfig = (flow) => {
     const status = S._onboardingArkStatus;
-    const rows = status ? orderedRows(status).filter((r) => r.id !== "project_setup") : [];
+    const rawRows = status ? orderedRows(status).filter((r) => r.id !== "project_setup") : [];
+    const rows = [...rawRows.filter((r) => !r.ok), ...rawRows.filter((r) => r.ok)];
     const entry = arkConfigEntry(status?.mode || "local");
     const copied = copiedSteps.has("ark_config");
 
     const copyBtn = h("button", {
-      class: "btn primary onboard-wt-primary-cta",
-      type: "button",
-      "data-wt-copy": "ark-config",
+      class: "btn primary onboard-wt-primary-cta", type: "button", "data-wt-copy": "ark-config",
       onclick: async () => {
         const res = await copyOnboardingPrompt(
           (token) => entryPromptText(entry, S.project || {}, { token, sessionId: newArkSessionId(), user }),
           { user },
         );
-        if (res?.copied) {
-          copiedSteps.add("ark_config");
-          startPolling(fetchArkStatus);
-          render();
-        }
+        if (res?.copied) { copiedSteps.add("ark_config"); startPolling(fetchArkStatus); render(); }
       },
     }, icon("copy", "sm"), t(copied ? "onboard.wt.ark.copied_cta" : "onboard.wt.ark.copy_cta"));
 
     const checkBtn = h("button", {
-      class: "onboard-wt-recheck-link",
-      type: "button",
-      "data-wt-recheck": "ark-config",
+      class: "onboard-wt-recheck-link", type: "button", "data-wt-recheck": "ark-config",
       onclick: async () => {
         checkBtn.disabled = true;
         await fetchArkStatus();
@@ -430,28 +411,14 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
     }, icon("refresh", "xs"), t("onboard.wt.recheck"));
 
     const secondaryBtn = flow.canGoForward
-      ? h("button", {
-        class: "btn onboard-wt-skip-btn onboard-wt-next-btn",
-        type: "button",
-        "data-wt-next": flow.nextStep,
-        onclick: () => goToStep(flow.nextStep, flow.autoStep),
-      }, t("onboard.wt.next"), icon("arrowRight", "sm"))
+      ? h("button", { class: "btn onboard-wt-skip-btn onboard-wt-next-btn", type: "button", "data-wt-next": flow.nextStep, onclick: () => goToStep(flow.nextStep, flow.autoStep) }, t("onboard.wt.next"), icon("arrowRight", "sm"))
       : h("button", {
-        class: "btn onboard-wt-skip-btn",
-        type: "button",
-        "data-wt-skip-ark": "1",
-        title: t("onboard.wt.ark.skip_note"),
-        onclick: () => {
-          saveOnboardingRecord(storage, user, { skippedArkAt: new Date().toISOString() });
-          viewingStep = null;
-          stopPolling();
-          render();
-        },
+        class: "btn onboard-wt-skip-btn", type: "button", "data-wt-skip-ark": "1", title: t("onboard.wt.ark.skip_note"),
+        onclick: () => { saveOnboardingRecord(storage, user, { skippedArkAt: new Date().toISOString() }); viewingStep = null; stopPolling(); render(); },
       }, t("onboard.wt.ark.skip"));
 
     const checksList = flow.arkLoading
-      ? h("div", { class: "onboard-wt-checks" },
-        h("div", { class: "onboard-wt-loading muted" }, t("onboard.wt.ark.checking")))
+      ? h("div", { class: "onboard-wt-checks" }, h("div", { class: "onboard-wt-loading muted" }, t("onboard.wt.ark.checking")))
       : h("div", { class: "onboard-wt-checks" },
         rows.length
           ? h("ul", { class: "onboard-wt-checks-list" },
@@ -464,9 +431,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
 
     return h("div", { class: "onboard-wt-card", "data-wt-stage": "ark_config" },
       h("div", { class: "onboard-wt-head-row" },
-        h("div", { class: "onboard-wt-head-left" },
-          backButton(flow),
-          stepKicker(flow, 1)),
+        h("div", { class: "onboard-wt-head-left" }, backButton(flow), stepKicker(flow, 1)),
         langQuickToggle()),
       renderProgressBar(flow),
       h("h1", { class: "onboard-wt-title" }, t("onboard.wt.ark.title")),
@@ -745,18 +710,31 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
     setOnboardingLockAttr(true);
     let stepCard = null;
     if (flow.step === "language") {
+      stopPolling(); stepCard = renderStep0Language(flow);
+    } else if (flow.needsPathChoice) {
       stopPolling();
-      stepCard = renderStep0Language(flow);
+      stepCard = renderOnboardingChoosePathCard({
+        flow, langToggle: langQuickToggle, tryDemoBtn: tryDemoButton({ ...flow, step: "choose_mode" }),
+        onBackToLang: () => goToStep("language", flow.autoStep),
+        onChooseQuick: () => choosePath("quick"),
+        onChooseFull: () => choosePath("full"),
+      });
+    } else if (flow.onboardingPath === "quick") {
+      stopPolling();
+      stepCard = renderOnboardingQuickStartCard({
+        ctx, flow, user, storage, state: quickStartState, langToggle: langQuickToggle,
+        onBack: () => choosePath("choose"),
+        onUpdate: () => { if (!destroyed && root.isConnected) render(); },
+        onFinish: ({ startTour = true } = {}) => finishOnboarding({ startTour }),
+      });
     } else if (flow.step === "ark_config") {
       stepCard = renderStep1ArkConfig(flow);
     } else if (flow.step === "create_project") {
-      stopPolling();
-      stepCard = renderStep2CreateProject(flow);
+      stopPolling(); stepCard = renderStep2CreateProject(flow);
     } else if (flow.step === "setup_project") {
       stepCard = renderStep3SetupProject(flow);
     } else {
-      stopPolling();
-      stepCard = renderStep4StartTeam(flow);
+      stopPolling(); stepCard = renderStep4StartTeam(flow);
     }
     if (!splitPanel || splitPanel.parentNode !== root) {
       clear(root);

@@ -7,6 +7,8 @@ import { h, clear } from "../dom.js";
 import { t } from "../i18n.js";
 import { globalBoard } from "../board-ui.js";
 import { getCurveWindow, PULSE_WINDOW_CHANGED } from "../home-widgets.js";
+import { homeLayoutFor, saveHomeFeedLayout } from "../profile.js";
+import { layoutFeed } from "../home-layout-model.js";
 import { isSimpleMode } from "../ui-mode.js";
 import { renderSimpleHome } from "./simple-home.js";
 
@@ -18,11 +20,14 @@ export function renderMyBoard(host, ctx) {
   const simple = isSimpleMode(ctx.S?.session?.user);
   if (simple) {
     const page = h("div", { class: "page home-page ov-page myboard-page is-unified", "data-ui-target": "view.myboard", dataset: { pulseWindow: getCurveWindow() } });
+    const layout = homeLayoutFor();
     const board = globalBoard(ctx, {
       simpleMode: true,
       createSimpleFeed: ({ renderLinesView }) => renderSimpleHome(ctx, null, {
         scope: "all",
         externalBoard: true,
+        defaultLayout: layoutFeed(layout, "simple"),
+        onLayoutChange: (mode) => { saveHomeFeedLayout(mode, "simple").catch(() => {}); },
         renderLinesView,
       }),
     });
@@ -59,14 +64,19 @@ export function renderMyBoard(host, ctx) {
   };
   const board = globalBoard(ctx, {
     onModeChange: syncMode,
-    createSimpleFeed: ({ renderLinesView }) => renderSimpleHome(ctx, null, {
+    createSimpleFeed: ({ renderLinesView, topBarSlot = null, defaultLayout, onLayoutChange }) => renderSimpleHome(ctx, null, {
       scope: "all",
       externalBoard: true,
       embedded: true,
-      defaultLayout: "reading",
+      topBarSlot,
+      defaultLayout: defaultLayout ?? layoutFeed(homeLayoutFor(), "full"),
       layoutStorageKey: "ark.fullFeed.layout.v1",
       showAskAssistant: false,
       renderLinesView,
+      onLayoutChange: (mode) => {
+        if (onLayoutChange) onLayoutChange(mode);
+        else saveHomeFeedLayout(mode, "full").catch(() => {});
+      },
     }),
   });
   syncMode(board.dataset.viewMode);

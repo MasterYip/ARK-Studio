@@ -178,11 +178,11 @@ final class ResearchReviews {
         LinearLayout filter = a.strip();
         String[] kinds = {"", "review", "decision", "reply", "assigned"};
         int[] labels = {
-            R.string.home_filter_all,
+            R.string.graph_all,
             R.string.review_title,
             R.string.needs_kind_decision,
             R.string.home_replies,
-            R.string.notify_kind_assigned
+            R.string.notify_ch_assigned
         };
         int[] icons = {
             R.drawable.ic_web_inbox,
@@ -246,7 +246,7 @@ final class ResearchReviews {
             String stateLabel = "partial".equals(state)
                     ? a.getString(R.string.simple_history_outcome_partial)
                     : ("accepted".equals(state) && "approval".equals(text(item, "review_kind"))
-                            ? a.getString(R.string.simple_history_outcome_approved)
+                            ? a.getString(R.string.needs_approved)
                             : ReviewUi.outcome(a, state));
             LinearLayout row = Ui.card(a);
             row.addView(Ui.label(a, text(item, "title"), 16, Ui.text(a), true));
@@ -254,8 +254,8 @@ final class ResearchReviews {
                     ? ReviewHistoryModel.parseMembers(item.optJSONArray("members"))
                     : Collections.emptyList();
             String prefix = isGroup
-                    ? a.getString(R.string.simple_history_kind_review_group) + "  ·  " + text(item, "uid")
-                            + (members.isEmpty() ? "" : "  ·  " + a.getString(R.string.simple_history_group_members_count, members.size()))
+                    ? a.getString(R.string.review_group) + "  ·  " + text(item, "uid")
+                            + (members.isEmpty() ? "" : "  ·  " + a.getString(R.string.simple_scope_assignee_count, members.size()))
                     : text(item, "uid");
             row.addView(
                     Ui.small(

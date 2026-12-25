@@ -226,7 +226,7 @@ func (a *App) visibleComputeWorkerNamesFor(owner string, allowOrgWorkers bool) [
 	var out []string
 	for _, s := range snaps {
 		isPersonalOwner := ownerLow != "" && strings.ToLower(strings.TrimSpace(s.Info.Owner)) == ownerLow
-		isAllowedOrg := allowOrgWorkers && s.Info.Scope == remoteworker.ScopeOrg
+		isAllowedOrg := allowOrgWorkers && (s.Info.Scope == remoteworker.ScopeOrg || s.Info.Scope == remoteworker.ScopeProject)
 		if noAuth || isAllowedOrg || isPersonalOwner {
 			out = append(out, gpu.WorkerServerName(toGPUWorkerNode(s)))
 		}

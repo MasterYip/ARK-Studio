@@ -5,7 +5,8 @@
 
 export const INSTALL_SCRIPT_URL = "https://masteryip.github.io/ark-studio-site/install.sh";
 export const DOCS_BASE_URL = "https://masteryip.github.io/ark-studio-site/docs/";
-export const DEPLOY_MODES = ["worker", "both", "server", "binary"];
+export const DEPLOY_MODES = ["tunnel", "worker", "both", "server", "binary"];
+export const TUNNEL_SCOPES = ["personal", "project", "org"];
 export const INSTALL_SOURCES = ["server", "github"];
 
 export const DEFAULT_DEPLOY_OPTIONS = Object.freeze({
@@ -26,10 +27,11 @@ export const DEFAULT_DEPLOY_OPTIONS = Object.freeze({
   publicUrl: "",
   authUser: "admin",
   trustProxy: true,
-  // Worker
+  // Worker / Tunnel
   workerServer: "",
   workerToken: "",
   workerName: "",
+  workerScope: "personal",
   workerDirs: ["/data/workspace"],
   workerReadOnly: false,
   workerNoExec: false,
@@ -92,6 +94,7 @@ export function normalizeDeployOptions(raw = {}, { origin = "" } = {}) {
     workerServer: workerServer.replace(/\/+$/, ""),
     workerToken: String(src.workerToken || "").trim(),
     workerName: String(src.workerName || "").trim(),
+    workerScope: TUNNEL_SCOPES.includes(src.workerScope) ? src.workerScope : "personal",
     workerDirs: dirs.length ? dirs : [],
     workerReadOnly: Boolean(src.workerReadOnly),
     workerNoExec: Boolean(src.workerNoExec),
@@ -140,6 +143,26 @@ export function buildDeployCommand(rawOptions, { origin = "", scriptUrl = "" } =
     scriptUrl,
     { installSource: opts.installSource, workerServer: serverBase },
   );
+
+  if (opts.mode === "tunnel") {
+    const targetServer = opts.workerServer || opts.publicUrl || "https://ark.example.com";
+    if (!opts.workerServer && !opts.publicUrl) warnings.push("missing_server");
+    const flags = [`--server ${shellQuote(targetServer)}`];
+    if (opts.workerToken) {
+      flags.push(`--token ${shellQuote(opts.workerToken)}`);
+    } else {
+      warnings.push("missing_token");
+      flags.push('--token "$ARK_TOKEN"');
+    }
+    if (opts.workerName) flags.push(`--name ${shellQuote(opts.workerName)}`);
+    if (opts.workerScope && opts.workerScope !== "personal") flags.push(`--scope ${shellQuote(opts.workerScope)}`);
+    if (opts.workerReadOnly) flags.push("--read-only");
+    if (opts.workerNoExec) flags.push("--no-exec");
+    if (opts.workerInsecure) flags.push("--insecure");
+    const head = "ark-server tunnel";
+    const command = opts.singleLine ? `${head} ${flags.join(" ")}` : `${head} \\\n  ${flags.join(" \\\n  ")}`;
+    return { command, args: flags, warnings, docsAnchor: "#remote-worker" };
+  }
 
   if (opts.mode === "binary" && !opts.binDir && !opts.version && !opts.dryRun && (useGitHub || !serverBase)) {
     return {
@@ -239,6 +262,9 @@ export function buildVerifyCommands(rawOptions, { origin = "" } = {}) {
       : base;
     out.push(`journalctl --user -u ark-worker@${unit} -f`);
   }
+  if (opts.mode === "tunnel") {
+    out.push("ark-server device list");
+  }
   if (opts.mode === "binary") {
     out.push("~/.local/bin/ark-server version");
     out.push("~/.local/bin/ark-worker --help");
@@ -257,6 +283,29 @@ export function saveDeployDraft(storage, projectId, opts) {
   try {
     storage.setItem(key, JSON.stringify(safe));
   } catch { /* ignore quota / private mode */ }
+}
+
+/** Build the default SSH-equivalent `ark-server tunnel` connect command (no --dir needed). */
+export function tunnelConnectCommand(origin, token = "", { scope = "personal", name = "MyDevice" } = {}) {
+  const base = String(origin || "https://ark.example.com").replace(/\/+$/, "");
+  const tokArg = token ? `"${token}"` : '"$ARK_TOKEN"';
+  const scopeArg = scope && scope !== "personal" ? ` --scope ${scope}` : "";
+  return `ark-server tunnel --server ${base} --token ${tokArg} --name ${name}${scopeArg}`; // i18n-ignore: CLI command template
+}
+
+/** Normalize a preferred_devices list into unique trimmed IDs. */
+export function normalizePreferredDevices(raw) {
+  const arr = Array.isArray(raw) ? raw : (typeof raw === "string" ? raw.split(",") : []);
+  const seen = new Set();
+  const out = [];
+  for (const item of arr) {
+    const id = String(item || "").trim();
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
 }
 
 export function loadDeployDraft(storage, projectId) {

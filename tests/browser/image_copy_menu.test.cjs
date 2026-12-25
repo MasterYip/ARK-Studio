@@ -75,7 +75,7 @@ test('image previews offer copy image / copy link / open in new tab', { skip: !c
     const menu = page.locator('.graph-menu.image-copy-menu');
     await menu.waitFor();
     assert.deepEqual((await menu.locator('.graph-menu-label').allTextContents()).map((s) => s.trim()),
-      ['Copy image', 'Copy image link', 'Open in new tab']);
+      ['Copy image', 'Copy image link', 'Open in new tab', 'Direct download', 'Save as…']);
     assert.match(await menu.locator('kbd').first().textContent(), /C$/);
 
     // Open in new tab: absolute URL.
@@ -94,6 +94,7 @@ test('image previews offer copy image / copy link / open in new tab', { skip: !c
       await page.click('#thumb', { button: 'right' });
       await page.locator('.image-copy-menu button', { hasText: 'Copy image link' }).click();
       await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes('/api/media/7/raw'));
+      await page.waitForSelector('#toast-root .toast.ok');
       assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `${origin}/api/media/7/raw`);
 
       // Copy image: SVG fetched with the cookie, converted, written as image/png.
@@ -105,7 +106,10 @@ test('image previews offer copy image / copy link / open in new tab', { skip: !c
         const bitmap = await createImageBitmap(blob);
         return { type: blob.type, width: bitmap.width, height: bitmap.height };
       });
-      await page.evaluate(() => navigator.clipboard.writeText('reset'));
+      await page.evaluate(() => {
+        document.getElementById('toast-root').replaceChildren();
+        return navigator.clipboard.writeText('reset');
+      });
       await page.click('#thumb', { button: 'right' });
       await page.locator('.image-copy-menu button', { hasText: 'Copy image' }).first().click();
       await page.waitForSelector('#toast-root .toast.ok');
@@ -134,7 +138,7 @@ test('image previews offer copy image / copy link / open in new tab', { skip: !c
     const box = await page.locator('.iv-overlay .iv').boundingBox();
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' });
     await page.locator('.image-copy-menu').waitFor();
-    assert.equal(await page.locator('.image-copy-menu .graph-menu-label').count(), 3);
+    assert.equal(await page.locator('.image-copy-menu .graph-menu-label').count(), 5);
     // Esc closes the menu first, then the lightbox.
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('.image-copy-menu').count(), 0);

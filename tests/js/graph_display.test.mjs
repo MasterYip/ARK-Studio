@@ -9,8 +9,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
-  GRAPH_DISPLAY_TABS, GRAPH_DISPLAY_DEFAULTS, GRAPH_STORAGE_CLASSES, normalizeGraphDisplay,
-  resolveGraphDisplay, setGraphDisplayValue, clearGraphDisplayTab, toMindSettings,
+  FORCE_NODE_SIZE_PRESETS, GRAPH_DISPLAY_TABS, GRAPH_DISPLAY_DEFAULTS, GRAPH_STORAGE_CLASSES,
+  normalizeGraphDisplay, resolveGraphDisplay, setGraphDisplayValue, clearGraphDisplayTab, toMindSettings,
 } from "../../ark_studio/web/js/graph-display.js";
 import { resolveAppearance, mergeOverrides } from "../../ark_studio/web/js/appearance-overrides.js";
 import {
@@ -38,15 +38,27 @@ test("classification: every old browser setting has a home", () => {
   const view = toMindSettings(GRAPH_DISPLAY_DEFAULTS);
   for (const key of OLD_MIND_KEYS) assert.ok(key in view, key);
   assert.deepEqual(
-    { ...view, imageSize: undefined, localDepth: undefined, localRings: undefined, agentPresence: undefined, rememberPositions: undefined },
-    { align: "left", autoLayout: true, markerScale: 1.35, markerGap: 0.55, markerArc: 0.4, mindMarkerScale: 0.7,
+    {
+      ...view,
+      imageSize: undefined, localDepth: undefined, localRings: undefined, agentPresence: undefined, rememberPositions: undefined,
+      nodeSizeMetric: undefined, nodeSizeScale: undefined, nodeSizeMin: undefined, nodeSizeMax: undefined, nodeSizeContrast: undefined,
+    },
+    {
+      align: "left", autoLayout: true, markerScale: 1.35, markerGap: 0.55, markerArc: 0.4, mindMarkerScale: 0.7,
       showMindImages: true, nodeTransitions: true, imageSize: undefined, localDepth: undefined, localRings: undefined,
-      agentPresence: undefined, rememberPositions: undefined },
+      agentPresence: undefined, rememberPositions: undefined,
+      nodeSizeMetric: undefined, nodeSizeScale: undefined, nodeSizeMin: undefined, nodeSizeMax: undefined, nodeSizeContrast: undefined,
+    },
     "built-in defaults are the old MIND_DEFAULTS");
   // T-0043: agent activity on the graphs is on by default.
   assert.equal(view.agentPresence, true);
   // T-0344: remembering graph positions & view is on by default.
   assert.equal(view.rememberPositions, true);
+  // T-0926: configurable force/3D node size defaults preserve legacy sizing.
+  assert.deepEqual(
+    [view.nodeSizeMetric, view.nodeSizeScale, view.nodeSizeMin, view.nodeSizeMax, view.nodeSizeContrast],
+    ["degree", "sqrt", 7, 28, 1],
+  );
 });
 
 test("the client table matches the Go validation (graphdisplay.go)", async () => {
@@ -199,4 +211,43 @@ test("Local graph: the default depth applies until a depth is picked", () => {
   assert.deepEqual([loaded.options.depth, loaded.options.direction, loaded.depthChosen], [2, "out", false]);
   loaded = loadLocalOptions(JSON.stringify({ depth: 3 }), 2);
   assert.deepEqual([loaded.options.depth, loaded.depthChosen], [3, true]);
+});
+
+test("T-0926: force node size settings normalize, resolve per layer, and presets stay valid", () => {
+  for (const [name, preset] of Object.entries(FORCE_NODE_SIZE_PRESETS)) {
+    const clean = normalizeGraphDisplay({ force: preset });
+    assert.deepEqual(clean.force, preset, `preset ${name} should survive normalizeGraphDisplay`);
+  }
+  assert.deepEqual(FORCE_NODE_SIZE_PRESETS.hubs, {
+    node_size_metric: "degree",
+    node_size_scale: "linear",
+    node_size_min: 4,
+    node_size_max: 34,
+    node_size_contrast: 0.9,
+  });
+  const invalid = normalizeGraphDisplay({
+    force: {
+      node_size_metric: "pagerank",
+      node_size_scale: "exp",
+      node_size_min: 1,
+      node_size_max: 200,
+      node_size_contrast: 9,
+    },
+  });
+  assert.deepEqual(invalid, {});
+  const resolved = resolveGraphDisplay(
+    { force: { node_size_metric: "in_degree", node_size_max: 56 } },
+    { force: { node_size_scale: "power", node_size_contrast: 1.8 } },
+  );
+  assert.equal(resolved.values.force.node_size_metric, "in_degree");
+  assert.equal(resolved.source.force.node_size_metric, "project");
+  assert.equal(resolved.values.force.node_size_scale, "power");
+  assert.equal(resolved.source.force.node_size_scale, "personal");
+  assert.equal(resolved.values.force.node_size_min, 7);
+  assert.equal(resolved.source.force.node_size_min, "default");
+  const mind = toMindSettings(resolved.values);
+  assert.deepEqual(
+    [mind.nodeSizeMetric, mind.nodeSizeScale, mind.nodeSizeMin, mind.nodeSizeMax, mind.nodeSizeContrast],
+    ["in_degree", "power", 7, 56, 1.8],
+  );
 });

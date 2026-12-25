@@ -323,7 +323,7 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout sectionHeader = Ui.row(this);
         sectionHeader.setGravity(Gravity.CENTER_VERTICAL);
         sectionHeader.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 8));
-        sectionHeader.addView(Ui.label(this, getString(R.string.servers_heading), 14.5f,
+        sectionHeader.addView(Ui.label(this, getString(R.string.change_server), 14.5f,
                 ZhihuReviewCardView.zhihuTitle(this), true), Ui.lp(0, Ui.WRAP, 1f));
         serverCountPill = Ui.oneLine(Ui.mediumLabel(this, "0", 11.5f,
                 ZhihuReviewCardView.zhihuMuted(this)));
@@ -588,7 +588,7 @@ public class MainActivity extends AppCompatActivity {
         if (accounts == null || accounts.isEmpty()) return;
         AccountSession current = Accounts.session(this, entry.getUrl());
         ActionSheet.Builder sheet = ActionSheet.with(this)
-                .title(getString(R.string.account_switcher_title))
+                .title(getString(R.string.switch_account))
                 .subtitle(ServerUrl.displayHost(entry.getUrl()));
         for (int i = 0; i < accounts.size(); i++) {
             final AccountSession acc = accounts.get(i);

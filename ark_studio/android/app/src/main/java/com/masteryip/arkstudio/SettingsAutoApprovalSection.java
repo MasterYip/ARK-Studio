@@ -451,7 +451,7 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
         maxIn.setEnabled(canEditPolicy);
         streakRow.addView(maxIn, Ui.margins(a, Ui.dp(a, 64), Ui.WRAP, 6, 0, 6, 0));
         if (canEditPolicy) {
-            Button saveMax = Ui.button(a, a.getString(R.string.node_save), false, false);
+            Button saveMax = Ui.button(a, a.getString(R.string.share_save), false, false);
             saveMax.setTag(maxIn);
             saveMax.setOnClickListener(this);
             streakRow.addView(saveMax);
@@ -766,7 +766,7 @@ final class SettingsAutoApprovalSection implements View.OnClickListener,
                         : tr("编辑偏好规则", "Edit preference rule"))
                 .setView(sv)
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.node_save, null)
+                .setPositiveButton(R.string.share_save, null)
                 .create();
         Task dlg = new Task(this, Task.DIALOG, 0, false, null, null, "");
         dlg.dialog = dialog; dlg.existing = existing; dlg.negBox = negBox;

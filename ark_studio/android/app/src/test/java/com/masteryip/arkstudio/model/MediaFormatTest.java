@@ -93,4 +93,46 @@ public class MediaFormatTest {
         assertTrue(MediaFormat.isPdfHint("", "/api/media/99/raw", "PDF"));
         assertFalse(MediaFormat.isImage(MediaFormat.Kind.PDF));
     }
+
+    @Test
+    public void detectsPdfMagicAnywhereWithinFirst1024Bytes() {
+        byte[] bomAndWhitespace = new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, ' ', '\n', '%', 'P', 'D', 'F', '-', '1', '.', '7'};
+        assertEquals(5, MediaFormat.findPdfMagicOffset(bomAndWhitespace));
+        assertEquals(MediaFormat.Kind.PDF, MediaFormat.detect("application/octet-stream", "/api/media/101/raw", bomAndWhitespace));
+
+        // Exact boundary: %PDF- at offset 1019 (bytes 1019..1023, inside 1024B window)
+        byte[] atBoundary = new byte[1030];
+        java.util.Arrays.fill(atBoundary, (byte) ' ');
+        byte[] marker = "%PDF-2.0".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(marker, 0, atBoundary, 1019, marker.length);
+        assertEquals(1019, MediaFormat.findPdfMagicOffset(atBoundary));
+        assertEquals(MediaFormat.Kind.PDF, MediaFormat.detectByMagic(atBoundary));
+
+        // Past 1024B window: offset 1020 must NOT match
+        byte[] pastBoundary = new byte[1040];
+        java.util.Arrays.fill(pastBoundary, (byte) ' ');
+        System.arraycopy(marker, 0, pastBoundary, 1020, marker.length);
+        assertEquals(-1, MediaFormat.findPdfMagicOffset(pastBoundary));
+        assertEquals(MediaFormat.Kind.OTHER, MediaFormat.detectByMagic(pastBoundary));
+
+        // Real PNG/SVG containing literal "%PDF-1.7" inside metadata/text must NOT be misclassified as PDF
+        byte[] svgWithPdfText = "<svg xmlns=\"http://www.w3.org/2000/svg\"><text>%PDF-1.7</text></svg>"
+                .getBytes(StandardCharsets.UTF_8);
+        assertEquals(MediaFormat.Kind.SVG, MediaFormat.detectByMagic(svgWithPdfText));
+        byte[] pngWithPdfMeta = new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, '%', 'P', 'D', 'F', '-', '1'};
+        assertEquals(MediaFormat.Kind.RASTER_IMAGE, MediaFormat.detectByMagic(pngWithPdfMeta));
+    }
+
+    @Test
+    public void detectsFormatsFromQueryPathAndFilenameParams() {
+        assertEquals(MediaFormat.Kind.PDF,
+                MediaFormat.detectByName("/api/workspace/raw?path=docs%2Freport.pdf&project=prj_1"));
+        assertEquals(MediaFormat.Kind.PDF,
+                MediaFormat.detectByName("/api/agent-sessions/s_2026/artifacts/download?path=out/slides.PDF"));
+        assertEquals(MediaFormat.Kind.PDF,
+                MediaFormat.detectByName("/api/media/42/raw?filename=manual.pdf"));
+        assertEquals(MediaFormat.Kind.RASTER_IMAGE,
+                MediaFormat.detectByName("/api/workspace/raw?path=figs%2Fchart.png"));
+        assertTrue(MediaFormat.isPdfHint("", "/api/workspace/raw?path=paper.pdf", ""));
+    }
 }

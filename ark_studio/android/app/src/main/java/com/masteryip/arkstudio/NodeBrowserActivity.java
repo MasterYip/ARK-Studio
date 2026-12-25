@@ -94,10 +94,10 @@ public final class NodeBrowserActivity extends BaseActivity {
         }
         boolean research = WebRoutes.IDEAS.equals(route) || WebRoutes.PLAN.equals(route);
         if (primary && (research || WebRoutes.MAP.equals(route))) {
-            buildWorkspaceFrame(getString(research ? R.string.shell_research : R.string.shell_map),
+            buildWorkspaceFrame(getString(research ? R.string.shell_research : R.string.simple_nav_map),
                     research ? MobileWorkspaceBar.Workspace.RESEARCH : MobileWorkspaceBar.Workspace.MAP);
             if (research) {
-                setWorkspaceTabs(new int[]{R.string.shell_ideas, R.string.shell_topics, R.string.review_title},
+                setWorkspaceTabs(new int[]{R.string.count_ideas, R.string.shell_topics, R.string.review_title},
                         WebRoutes.IDEAS.equals(route) ? 0 : 1, index -> {
                             if (index == 2) {
                                 startActivity(ResearchActivity.intent(this,"#/research/review"));
@@ -142,7 +142,7 @@ public final class NodeBrowserActivity extends BaseActivity {
             return true;
         });
         bar.addView(search, Ui.lp(0, Ui.WRAP, 1));
-        Button go = Ui.button(this, getString(R.string.node_search_go), false, false);
+        Button go = Ui.button(this, getString(R.string.simple_search_btn), false, false);
         go.setOnClickListener(v -> submit());
         bar.addView(go);
         root.addView(bar, root.indexOfChild(stage));
@@ -262,7 +262,7 @@ public final class NodeBrowserActivity extends BaseActivity {
     private void addPager(int total) {
         LinearLayout pager = Ui.row(this);
         pageButton(pager, R.string.node_previous, offset > 0, -PAGE);
-        pageButton(pager, R.string.node_next, offset + PAGE < total, PAGE);
+        pageButton(pager, R.string.pdf_next_page, offset + PAGE < total, PAGE);
         content.addView(pager);
     }
 

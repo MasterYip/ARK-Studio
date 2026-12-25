@@ -364,7 +364,7 @@ export function serverTerminalPanel(ctx = null) {
         class: "ghost-btn sm", type: "button",
         onclick: () => save({ account: account.value.trim() }),
       }, t("admin.terminal.save")))) : null;
-    body.append(
+    body.append(...[
       h("div", { class: "settings-list" },
         h("label", { class: "settings-toggle-row" }, toggle,
           h("div", { class: "settings-toggle-copy" },
@@ -375,7 +375,8 @@ export function serverTerminalPanel(ctx = null) {
         h("div", null, t("admin.terminal.root_warning"))) : null,
       !data.server_is_root && data.server_can_sudo ? h("div", { class: "settings-note warn" }, icon("alert", "sm"),
         h("div", null, t("admin.terminal.sudo_warning"))) : null,
-      ...terminalLinks(data.links || []));
+      ...terminalLinks(data.links || []),
+    ].filter(Boolean));
   }
 
   async function refresh() {

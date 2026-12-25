@@ -9,9 +9,12 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Pure-Java formatting, worker-list normalization, and validation helpers for the
@@ -125,13 +128,144 @@ public final class SessionLaunchUiFormat {
         return sb.toString();
     }
 
-    /** Builds the 1-line CLI command to attach a remote PC worker (aligned with Web tasks.js). */
-    public static String buildWorkerCommand(String serverUrl, String mintedToken) {
+    /** Normalized external tunnel device descriptor from {@code GET /api/devices} (or legacy {@code /api/workers}). */
+    public static final class DeviceInfo {
+        public final String id;
+        public final String name;
+        public final String os;
+        public final String arch;
+        public final String mode;
+        public final String scope;
+        public final boolean online;
+        public final boolean allowExec;
+        public final boolean readOnly;
+        public final int gpuCount;
+        public final boolean hasGpu;
+
+        public DeviceInfo(
+                String id,
+                String name,
+                String os,
+                String arch,
+                String mode,
+                String scope,
+                boolean online,
+                boolean allowExec,
+                boolean readOnly,
+                int gpuCount,
+                boolean hasGpu) {
+            this.id = id == null ? "" : id.trim();
+            this.name = (name == null || name.trim().isEmpty()) ? this.id : name.trim();
+            this.os = os == null ? "" : os.trim();
+            this.arch = arch == null ? "" : arch.trim();
+            this.mode = mode == null ? "" : mode.trim();
+            this.scope = scope == null ? "" : scope.trim();
+            this.online = online;
+            this.allowExec = allowExec;
+            this.readOnly = readOnly;
+            this.gpuCount = Math.max(0, gpuCount);
+            this.hasGpu = hasGpu || this.gpuCount > 0;
+        }
+    }
+
+    /** Parses {@code GET /api/devices} (falling back to {@code workers}) online-first, then by name. */
+    public static List<DeviceInfo> parseDevices(JSONObject response) {
+        if (response == null) return Collections.emptyList();
+        JSONArray arr = response.optJSONArray("devices");
+        if (arr == null || arr.length() == 0) arr = response.optJSONArray("workers");
+        if (arr == null || arr.length() == 0) return Collections.emptyList();
+        List<DeviceInfo> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            String id = o.isNull("id") ? "" : o.optString("id", "").trim();
+            if (id.isEmpty()) continue;
+            String name = o.isNull("name") ? "" : o.optString("name", "");
+            String os = o.isNull("os") ? "" : o.optString("os", "");
+            String arch = o.isNull("arch") ? "" : o.optString("arch", "");
+            String mode = o.isNull("mode") ? "" : o.optString("mode", "");
+            String scope = o.isNull("scope") ? "" : o.optString("scope", "");
+            boolean online = o.optBoolean("online", false);
+            boolean allowExec = o.optBoolean("allow_exec", false);
+            boolean readOnly = o.optBoolean("read_only", false);
+            JSONObject caps = o.optJSONObject("capabilities");
+            JSONObject tel = o.optJSONObject("telemetry");
+            JSONArray gpus = tel == null ? null : tel.optJSONArray("gpus");
+            int gpuCount = gpus == null ? o.optInt("gpu_count", 0) : gpus.length();
+            boolean hasGpu =
+                    o.optBoolean("has_gpu", false)
+                            || (caps != null && caps.optBoolean("has_gpu", false))
+                            || (tel != null && tel.optBoolean("has_gpu", false))
+                            || gpuCount > 0;
+            out.add(
+                    new DeviceInfo(
+                            id, name, os, arch, mode, scope, online, allowExec, readOnly, gpuCount, hasGpu));
+        }
+        out.sort((a, b) -> {
+            int cmpOnline = Boolean.compare(b.online, a.online);
+            if (cmpOnline != 0) return cmpOnline;
+            return a.name.toLowerCase(Locale.ROOT).compareTo(b.name.toLowerCase(Locale.ROOT));
+        });
+        return out;
+    }
+
+    public static int countOnlineDevices(List<DeviceInfo> devices) {
+        if (devices == null) return 0;
+        int n = 0;
+        for (DeviceInfo d : devices) {
+            if (d != null && d.online) n++;
+        }
+        return n;
+    }
+
+    /** Deduplicates and trims preferred external device IDs while preserving order (T-0929). */
+    public static List<String> normalizePreferredDevices(Collection<String> raw) {
+        if (raw == null || raw.isEmpty()) return Collections.emptyList();
+        Set<String> seen = new LinkedHashSet<>();
+        for (String item : raw) {
+            if (item == null) continue;
+            String trimmed = item.trim();
+            if (!trimmed.isEmpty()) seen.add(trimmed);
+        }
+        return new ArrayList<>(seen);
+    }
+
+    /** Formats a compact external device soft-affinity chip label. */
+    public static String formatDeviceChipLabel(DeviceInfo d, String offlineLabel) {
+        if (d == null) return "";
+        StringBuilder sb = new StringBuilder();
+        sb.append(d.online ? "● " : "○ ").append(d.name);
+        if (d.gpuCount > 0) {
+            sb.append(" · ").append(d.gpuCount).append(" GPU");
+        } else if (d.hasGpu) {
+            sb.append(" · GPU");
+        }
+        if (!d.online && offlineLabel != null && !offlineLabel.isEmpty()) {
+            sb.append(" (").append(offlineLabel).append(')');
+        }
+        return sb.toString();
+    }
+
+    /** Builds the 1-line CLI command to connect a generic external tunnel device (T-0929). */
+    public static String buildTunnelCommand(String serverUrl, String mintedToken) {
+        String origin = normalizeOrigin(serverUrl);
+        String tok = (mintedToken == null || mintedToken.trim().isEmpty())
+                ? "\"$ARK_TOKEN\""
+                : "\"" + mintedToken.trim() + "\"";
+        return "ark-server tunnel --server " + origin + " --token " + tok + " --name MyDevice";
+    }
+
+    private static String normalizeOrigin(String serverUrl) {
         String origin = serverUrl == null ? "" : serverUrl.trim();
         int hash = origin.indexOf('#');
         if (hash >= 0) origin = origin.substring(0, hash);
         while (origin.endsWith("/")) origin = origin.substring(0, origin.length() - 1);
-        if (origin.isEmpty()) origin = "https://ark.example.com";
+        return origin.isEmpty() ? "https://ark.example.com" : origin;
+    }
+
+    /** Builds the 1-line CLI command to attach a remote PC worker (aligned with Web tasks.js). */
+    public static String buildWorkerCommand(String serverUrl, String mintedToken) {
+        String origin = normalizeOrigin(serverUrl);
         String tok = (mintedToken == null || mintedToken.trim().isEmpty())
                 ? "\"$ARK_TOKEN\""
                 : "\"" + mintedToken.trim() + "\"";

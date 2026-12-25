@@ -51,17 +51,17 @@ final class AssistantActivityRows {
         return new AssistantStreamModel.Labels() {
             @Override
             public String thinking() {
-                return c.getString(R.string.assistant_phase_thinking);
+                return c.getString(R.string.sw_thinking);
             }
 
             @Override
             public String writing() {
-                return c.getString(R.string.assistant_phase_writing);
+                return c.getString(R.string.sw_writing);
             }
 
             @Override
             public String stopping() {
-                return c.getString(R.string.assistant_stopping);
+                return c.getString(R.string.stopping);
             }
 
             @Override
@@ -113,7 +113,7 @@ final class AssistantActivityRows {
             case "create_unit": return R.string.assistant_tn_create_unit;
             case "update_unit": return R.string.assistant_tn_update_unit;
             case "link_units": return R.string.assistant_tn_link_units;
-            case "search_units": return R.string.assistant_tn_search_units;
+            case "search_units": return R.string.simple_search_btn;
             case "dispatch_task": return R.string.assistant_tn_dispatch_task;
             case "get_unit": return R.string.assistant_tn_get_unit;
             case "list_units": return R.string.assistant_tn_list_units;
@@ -335,7 +335,7 @@ final class AssistantActivityRows {
         if (running) {
             TextView chip = Ui.chip(
                     activity,
-                    activity.getString(R.string.assistant_tool_status_running),
+                    activity.getString(R.string.run_running),
                     Ui.accent(activity),
                     Ui.accentSoft(activity));
             chip.setTextSize(10f);
@@ -343,7 +343,7 @@ final class AssistantActivityRows {
         } else if (!ok) {
             TextView chip = Ui.chip(
                     activity,
-                    activity.getString(R.string.assistant_tool_status_failed),
+                    activity.getString(R.string.label_failed),
                     Ui.danger(activity),
                     Ui.dangerSoft(activity));
             chip.setTextSize(10f);

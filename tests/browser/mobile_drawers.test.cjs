@@ -78,6 +78,8 @@ test('phone: session sheets on Runs take taps', { skip: !chromium || !SERVER, ti
         localStorage.setItem('ark.prefsV2', '1');
         localStorage.setItem('ark.lang', lang);
         localStorage.setItem('ark.welcome.v1:local', '1');
+        localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+        localStorage.setItem('ark.uiMode.v1:local', 'full');
       }, lang);
       const page = await context.newPage();
       const errors = [];

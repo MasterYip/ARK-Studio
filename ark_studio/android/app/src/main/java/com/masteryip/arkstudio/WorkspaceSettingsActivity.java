@@ -97,7 +97,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         R.string.switch_project,
         R.string.setp_tab_tokens,
         R.string.web_settings_tab_mobile,
-        R.string.prefs_project,
+        R.string.sp_project,
         R.string.prefs_lines,
         R.string.prefs_schedules,
         R.string.setp_tab_agents,
@@ -527,7 +527,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
     void settingsHeading(String page) {
         int scope = nav.scopeOf(page);
         String context = getString(scope);
-        if (scope == R.string.prefs_project) context += " · " + session.projectName;
+        if (scope == R.string.sp_project) context += " · " + session.projectName;
         else if (scope == R.string.prefs_personal)
             context += " · " + android.net.Uri.parse(session.serverUrl).getAuthority();
         content.addView(Ui.small(this, context));
@@ -665,7 +665,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                             R.string.prefs_bio,
                             R.string.prefs_email,
                             R.string.prefs_avatar,
-                            R.string.setp_account_title,
+                            R.string.account,
                             R.string.setp_env_title,
                             R.string.sign_out
                         };
@@ -685,7 +685,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                 labels =
                         new int[] {
                             R.string.prefs_theme,
-                            R.string.prefs_system,
+                            R.string.language_follow_system,
                             R.string.prefs_light,
                             R.string.prefs_dark,
                             R.string.language,
@@ -743,7 +743,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                 labels =
                         new int[] {
                             R.string.switch_project,
-                            R.string.setp_projects_export,
+                            R.string.menu_export_short,
                             R.string.prefs_archive
                         };
                 break;

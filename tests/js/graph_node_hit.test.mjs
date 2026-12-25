@@ -105,3 +105,34 @@ test("node-graph edge hits match a full polyline scan", async () => {
   }
   assert.ok(hits >= 120, `probes hit edges (${hits})`);
 });
+
+test("T-0960: GraphView._hit in Force layout prioritizes small/topmost nodes over large T-0926 hubs", async () => {
+  const { GraphView } = await load();
+  const graph = Object.create(GraphView.prototype);
+  const hub = { id: "hub", degree: 40, x: 0, y: 0 };
+  const small = { id: "small", degree: 1, x: 10, y: 0 };
+  const hubsSettings = {
+    nodeSizeMetric: "degree", nodeSizeScale: "linear", nodeSizeMin: 4, nodeSizeMax: 56, nodeSizeContrast: 1.35,
+  };
+  Object.assign(graph, {
+    layout: "force",
+    opts: { compact: false, backdrop: false },
+    nodes: [small, hub],
+    edges: [],
+    selectedNodes: new Set(),
+    selected: null,
+    hover: null,
+    _sizeStats: { degree: 40, in_degree: 40, out_degree: 40, importance: 16, uniform: 1 },
+    _sizeOpts: () => ({ ...hubsSettings, compact: false, sizeStats: graph._sizeStats }),
+    canvas: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+    _transform: () => ({ x: 200, y: 200, z: 1 }),
+  });
+  // Clicking on the small node overlapping the giant hub picks the small node first.
+  assert.equal(graph._hit({ clientX: 210, clientY: 200 })?.id, "small");
+  // Clicking the outer part of the 56px hub (past old 28px clamp!) still hits the hub.
+  assert.equal(graph._hit({ clientX: 248, clientY: 200 })?.id, "hub");
+  // Selecting or hovering the hub puts it on top for hit-testing (reverse draw order).
+  graph.selected = "hub";
+  graph.selectedNodes = new Set(["hub"]);
+  assert.equal(graph._hit({ clientX: 210, clientY: 200 })?.id, "hub");
+});

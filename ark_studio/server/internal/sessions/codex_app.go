@@ -344,13 +344,11 @@ func codexTurnParamsLocked(st *pyjson.Object, text string, images []string) *pyj
 // codexStartTurn sends turn/start with a message (recorded as display when
 // record is set).
 func (m *Manager) codexStartTurn(s *Session, text string, images []string, display string, record bool) error {
-	m.mu.Lock()
-	st := codexStateLocked(s)
-	if st == nil {
-		m.mu.Unlock()
-		return serr("not a Codex app-server session", 409, "")
+	sendText, st, err := m.prepareCodexTurnText(s, text)
+	if err != nil {
+		return err
 	}
-	params := codexTurnParamsLocked(st, text, images)
+	params := codexTurnParamsLocked(st, sendText, images)
 	st.Set("turn", "").Set("turn_usage", pyjson.NewObject())
 	s.Meta.Delete("codex_stall")
 	s.Meta.Set("turn_state", "running")

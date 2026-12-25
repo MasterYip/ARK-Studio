@@ -288,3 +288,10 @@ test("networkFirstNavigation requires id=\"app\" before caching INDEX so sub-fra
   assert.ok(cached, "real SPA shell should be cached into INDEX");
   assert.match(await cached.text(), /id="app"/);
 });
+
+test("T-0873: the free-form Home widget board is precached and CACHE_VERSION is bumped", () => {
+  const src = fs.readFileSync(new URL("../../ark_studio/web/sw.js", import.meta.url), "utf8");
+  const m = src.match(/const CACHE_VERSION = "ark-shell-v(\d+)";/);
+  assert.ok(m && Number(m[1]) >= 795, `expected CACHE_VERSION >= 795, got ${m?.[0]}`);
+  assert.match(src, /"\.\/js\/home-widget-board\.js"/);
+});

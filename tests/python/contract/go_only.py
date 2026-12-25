@@ -98,15 +98,16 @@ ROUTES = {
     # ark_studio/server/internal/server/routes_roadmap.go, ark_studio/server/internal/store/roadmap.go
     # (T-0754; test internal/server/routes_roadmap_test.go). Table project_roadmap, created on first write.
     "goonly:exact:/api/project/roadmap": "the project's roadmap: up to 7 questions and 40 turning points (Roadmap graph layout)",
-    "goonly:exact:/api/agent/v1/roadmap": "the roadmap for agents: read it, or replace it with {base_revision, roadmap}",
+    "goonly:exact:/api/agent/v1/roadmap": "the roadmap for agents: read it, or stage a human-confirmed roadmap proposal card with {base_revision, roadmap} (no direct live write)",
     "goonly:exact:/api/agent/v1/branches": "lines of work for agents (same reply as /api/project/branches)",
     "goonly:exact:/api/agent/v1/project/branches": "a project admin's agent sets the line tag namespace (settings.branches)",
     # ark_studio/server/internal/server/routes_schedules.go, ark_studio/server/internal/schedules,
     # ark_studio/server/internal/chat/scheduled.go (tests schedules_test.go, routes_schedules_test.go).
-    # File <project>/schedules.json and logs/schedules/ (not in the database).
-    "goonly:exact:/api/project/schedules": "scheduled Assistant tasks: list with state and runs (GET), save/delete/run (POST, admins)",
+    # File <project>/schedules.json and logs/schedules/ for runs; roadmap proposals are staged in the
+    # lazy SQLite table roadmap_proposals and exposed through synthetic runs (T-0866).
+    "goonly:exact:/api/project/schedules": "scheduled Assistant tasks: list with state, runs and pending roadmap proposals (GET), save/delete/run and human-only accept_roadmap/apply_roadmap (POST, admins/edit_graph)",
     "goonly:exact:/api/project/schedules/transcript": "the messages of one scheduled task run",
-    "goonly:exact:/api/agent/v1/schedules": "scheduled Assistant tasks for agents (same as /api/project/schedules)",
+    "goonly:exact:/api/agent/v1/schedules": "scheduled Assistant tasks for agents (same as /api/project/schedules, except accept_roadmap/apply_roadmap are human-only)",
     # ark_studio/server/internal/server/routes_projectarchive.go, ark_studio/server/internal/store/archived.go
     # (test internal/server/routes_projectarchive_test.go).  project.json "archived"; project summaries and lists
     # carry "archived": true only for an archived project (none in any replay), whose writes answer 409 PROJECT_ARCHIVED.
@@ -1140,6 +1141,7 @@ FIXES += [
 
 GRAPH_DISPLAY = "graph_display"
 MIND_LAYOUT = "mind_layout"
+HOME_LAYOUT = "home_layout"
 
 
 def _strip_project_graph_display(body: bytes) -> bytes:
@@ -1153,8 +1155,9 @@ def _strip_project_graph_display(body: bytes) -> bytes:
 
 
 def _strip_profile_display(body: bytes) -> bytes:
-    """Remove profile.prefs.mind_layout and prefs.appearance.graph_display
-    (and an appearance left empty) from GET/PATCH /api/me."""
+    """Remove profile.prefs.mind_layout, profile.prefs.home_layout and
+    prefs.appearance.graph_display (and an appearance left empty) from
+    GET/PATCH /api/me."""
     payload = _json(body)
     profile = payload.get("profile") if isinstance(payload, dict) else None
     prefs = profile.get("prefs") if isinstance(profile, dict) else None
@@ -1162,6 +1165,8 @@ def _strip_profile_display(body: bytes) -> bytes:
         return body
     appearance = prefs.get("appearance")
     changed = prefs.pop(MIND_LAYOUT, None) is not None
+    if prefs.pop(HOME_LAYOUT, None) is not None:
+        changed = True
     if isinstance(appearance, dict) and GRAPH_DISPLAY in appearance:
         appearance.pop(GRAPH_DISPLAY)
         changed = True
@@ -1200,8 +1205,16 @@ def _profile_mind_layout(py, go) -> bool:
     return py.status == 400 and b"unknown preference: mind_layout" in py.body and _go_profile_ok(go)
 
 
+def _profile_home_layout(py, go) -> bool:
+    """PATCH /api/me with prefs.home_layout: Python 400 unknown preference, Go 200."""
+    return py.status == 400 and b"unknown preference: home_layout" in py.body and _go_profile_ok(go)
+
+
 GRAPH_DISPLAY_FILE = ("ark_studio/server/internal/settings/graphdisplay.go (GraphDisplay, UpdateMindLayout; "
                       "tests graphdisplay_test.go, internal/server/graph_display_test.go)")
+HOME_LAYOUT_FILE = ("ark_studio/server/internal/settings/homelayout.go (HomeLayoutPrefs, UpdateHomeLayout; "
+                    "v1 order/hidden + v2 free-form widget board; tests homelayout_test.go, "
+                    "internal/server/home_layout_test.go)")
 
 FIXES += [
     Fix("project-graph-display", "PATCH", "/api/project/settings", GRAPH_DISPLAY_FILE,
@@ -1215,6 +1228,10 @@ FIXES += [
         "T-0036: Mind card widths and pinned images per project (prefs.mind_layout); Python refuses the "
         "unknown preference",
         _profile_mind_layout),
+    Fix("profile-home-layout", "PATCH", "/api/me", HOME_LAYOUT_FILE,
+        "T-0865/T-0873: Home widget layout/feed, v2 free-form grid board (prefs.home_layout); "
+        "Python refuses the unknown preference",
+        _profile_home_layout),
 ]
 
 

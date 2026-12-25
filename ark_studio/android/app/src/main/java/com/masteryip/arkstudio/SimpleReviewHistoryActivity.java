@@ -159,7 +159,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (!ready()) return;
-        buildFrame(getString(R.string.simple_me_history_title), true);
+        buildFrame(getString(R.string.session_history_short), true);
         allProjectsScope = UiModeStore.isAllProjectsScope(this, session);
         scopeProjectId = session == null ? "" : session.projectId;
         scopeProjectName = session == null ? "" : session.projectName;
@@ -701,11 +701,11 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         HorizontalStripScrollView strip = new HorizontalStripScrollView(this);
         LinearLayout row = Ui.row(this);
         row.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
-        addFilterChip(row, FILTER_ALL, getString(R.string.simple_history_filter_all), allCount);
+        addFilterChip(row, FILTER_ALL, getString(R.string.graph_all), allCount);
         addFilterChip(row, FILTER_REVIEW, getString(R.string.simple_history_filter_review), reviewCount);
-        addFilterChip(row, FILTER_DECISION, getString(R.string.simple_history_filter_decision), decisionCount);
+        addFilterChip(row, FILTER_DECISION, getString(R.string.pulse_kind_decision), decisionCount);
         addFilterChip(row, FILTER_ASSIGNED, getString(R.string.simple_history_filter_assigned), assignedCount);
-        addFilterChip(row, FILTER_REPLY, getString(R.string.simple_history_filter_reply), replyCount);
+        addFilterChip(row, FILTER_REPLY, getString(R.string.pulse_kind_replies), replyCount);
         strip.addView(row);
         return strip;
     }
@@ -848,7 +848,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         }
         if (entry.isReviewGroup && !entry.members.isEmpty()) {
             if (sb.length() > 0) sb.append("  ·  ");
-            sb.append(getString(R.string.simple_history_group_members_count, entry.members.size()));
+            sb.append(getString(R.string.simple_scope_assignee_count, entry.members.size()));
         } else if (!entry.unitType.isEmpty()) {
             if (sb.length() > 0) sb.append("  ·  ");
             sb.append(Labels.of(this, entry.unitType));

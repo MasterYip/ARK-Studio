@@ -9,7 +9,7 @@ import { icon } from "./icons.js"; import { isRoadmapProposalItem, openRoadmapPr
 import { agentNameEl, openModal, toast, tWho } from "./components.js";
 import { appendFolded } from "./show-more.js";
 import { apiFor, authenticatedUrl, mediaUrl } from "./api.js";
-import { openMediaLightbox } from "./image-viewer.js"; import { mediaSource } from "./editor-media.js";
+import { openMediaLightbox } from "./image-viewer.js"; import { mediaLightboxKind } from "./image-viewer-model.js"; import { mediaSource } from "./editor-media.js";
 import { attachImageContextMenu } from "./image-copy.js";
 import { attachVideoPreview } from "./video-preview.js";
 import { fileExtensionInfo } from "./media-ext.js";
@@ -935,17 +935,14 @@ function needsThumb(ctx, media, index, preview) {
       stage.replaceWith(h("span", { class: `needs-thumb-file is-ext-${extInfo.kind}` },
         h("span", { class: "sf-file-ext-badge" }, extInfo.label)));
     });
-  } else {
+  } else if (kind === "video") {
     const poster = still ? h("img", { src: still, alt: label, loading: "lazy", decoding: "async" }) : lazyVideo();
     stage = h("span", { class: "needs-video" }, poster, h("span", { class: "needs-play", "aria-hidden": "true" }, icon("play", "sm")));
     if (src) attachVideoPreview(stage, { src, poster: still });
-    if (still) {
-      poster.addEventListener("error", () => {
-        const video = lazyVideo();
-        poster.replaceWith(video);
-        observeVideo(video);
-      }, { once: true });
-    }
+    if (still) { poster.addEventListener("error", () => { const video = lazyVideo(); poster.replaceWith(video); observeVideo(video); }, { once: true }); }
+  } else {
+    const extInfo = fileExtensionInfo(media);
+    stage = h("span", { class: `needs-thumb-file is-ext-${extInfo.kind}` }, h("span", { class: "sf-file-ext-badge" }, extInfo.label));
   }
   const thumb = h("button", {
     class: `needs-thumb kind-${kind}${media.new ? " is-new" : ""}`, type: "button",
@@ -1308,8 +1305,8 @@ export async function revealAnchor(ctx, anchor, selfUid = "") {
 export function openMediaAnchor(anchor, ctx = null) {
   const item = anchor.media_item;
   if (!item) { toast(t("review_req.anchor_missing"), "err"); return; }
-  const detected = item.preview_kind || previewKind(item);
-  const kind = detected || (anchor.start != null ? "video" : (item.is_image === false || item.url ? "file" : "image"));
+  const detected = item.preview_kind || previewKind(item) || mediaLightboxKind(item);
+  const kind = detected !== "file" ? detected : (anchor.start != null ? "video" : (item.is_image === false || item.url ? "file" : "image"));
   const timeLabel = anchor.start != null
     ? `${clockLabel(anchor.start)}${anchor.end != null ? `–${clockLabel(anchor.end)}` : ""}`
     : "";

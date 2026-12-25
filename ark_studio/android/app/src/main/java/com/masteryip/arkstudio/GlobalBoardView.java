@@ -115,7 +115,7 @@ final class GlobalBoardView {
                 a.getString(R.string.board_all),
                 a.getString(R.string.label_decision),
                 a.getString(R.string.review_title),
-                a.getString(R.string.notify_kind_assigned),
+                a.getString(R.string.notify_ch_assigned),
                 a.getString(R.string.home_replies),
                 a.getString(R.string.nav_runs)
         };
@@ -285,7 +285,7 @@ final class GlobalBoardView {
                         }))
                 .add(ActionSheet.Item.of("copy_id", a.getString(R.string.cm_copy_project_id),
                         R.drawable.ic_web_copy, 2,
-                        ActionSheet.copyAction(a, "Project ID", entry.id, a.getString(R.string.cm_copied, entry.id))))
+                        ActionSheet.copyAction(a, "Project ID", entry.id, a.getString(R.string.media_copied_ref, entry.id))))
                 .show());
         head.addView(nameCol, Ui.lp(0, Ui.WRAP, 1));
 
@@ -363,7 +363,7 @@ final class GlobalBoardView {
         LinearLayout bar = Ui.row(a);
         bar.setMinimumHeight(Ui.dp(a, 34));
         StringBuilder summary = new StringBuilder();
-        summary.append(a.getString(R.string.pulse_tab_agents)).append(" ")
+        summary.append(a.getString(R.string.pulse_kind_agent)).append(" ")
                 .append(a.getString(R.string.pulse_agents_running, p.agents.running));
         if (p.agents.waiting > 0) {
             summary.append(" · ").append(a.getString(R.string.pulse_agents_waiting, p.agents.waiting));
@@ -409,7 +409,7 @@ final class GlobalBoardView {
                                 .put("id", it.id)
                                 .put("title", it.title)
                                 .put("status", it.state);
-                        ActionSheet.bindLongPress(row, () -> SessionMenu.showCrossProject(a, entry.project, stub, openRun));
+                        ActionSheet.bindLongPress(row, () -> SessionMenu.showCrossProject(a, entry.project, stub, openRun, Links.reloadRun(a)));
                     } catch (org.json.JSONException ignored) {}
                 }
                 box.addView(row);
@@ -452,7 +452,7 @@ final class GlobalBoardView {
                     if (!copyVal.isEmpty()) {
                         sheet.add(ActionSheet.Item.of("copy", a.getString(R.string.cm_copy_id),
                                 R.drawable.ic_web_copy, 2,
-                                ActionSheet.copyAction(a, "GPU Job", copyVal, a.getString(R.string.cm_copied, copyVal))));
+                                ActionSheet.copyAction(a, "GPU Job", copyVal, a.getString(R.string.media_copied_ref, copyVal))));
                     }
                     sheet.show();
                 });
@@ -501,7 +501,7 @@ final class GlobalBoardView {
             String projId = project == null ? "" : project.optString("id", "");
             String projName = project == null ? "" : project.optString("name", projId);
             if ("session".equals(msg.kind)) {
-                SessionMenu.showCrossProject(a, project, msg.item, openItem);
+                SessionMenu.showCrossProject(a, project, msg.item, openItem, Links.reloadRun(a));
             } else if ("review".equals(msg.kind) && (msg.item.optString("kind").contains("group")
                     || msg.item.optString("uid", "").toUpperCase(java.util.Locale.ROOT).startsWith("RG-"))) {
                 NodeMenu.showForReviewGroup(a, projId, projName, msg.item, openItem, Links.reloadRun(a));

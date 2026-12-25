@@ -13,6 +13,7 @@ import android.widget.TextView;
 
 import com.masteryip.arkstudio.model.NeedsCards;
 import com.masteryip.arkstudio.model.NeedsToolbarLayout;
+import com.masteryip.arkstudio.model.RoadmapProposal;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.Ui;
@@ -51,7 +52,7 @@ final class NeedsSection {
         int listWidthDp = NeedsToolbarLayout.availableListWidthDp(
                 a.getResources().getConfiguration().screenWidthDp, true);
         boolean compactHeader = NeedsToolbarLayout.useCompactSectionHeaderAction(listWidthDp);
-        String viewAllLabel = a.getString(R.string.home_view_all);
+        String viewAllLabel = a.getString(R.string.pulse_view_all);
         LinearLayout all = Ui.row(a);
         all.setGravity(Gravity.CENTER);
         all.setMinimumHeight(Ui.dp(a, 44));
@@ -136,10 +137,10 @@ final class NeedsSection {
         if (decision) {
             badgeRow.addView(kindChip(a, a.getString(R.string.needs_kind_decision), true));
         } else if (approval) {
-            badgeRow.addView(Ui.chip(a, a.getString(R.string.needs_stage_approval),
+            badgeRow.addView(Ui.chip(a, a.getString(R.string.notify_tag_approval),
                     Ui.accent(a), Ui.accentSoft(a)));
         } else {
-            badgeRow.addView(kindChip(a, a.getString(R.string.needs_stage_acceptance), false));
+            badgeRow.addView(kindChip(a, a.getString(R.string.pulse_kind_acceptance), false));
         }
         String unitType = item.optString("type", "");
         if (!unitType.isEmpty()) {
@@ -179,8 +180,8 @@ final class NeedsSection {
             more.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             int pad = Ui.dp(a, 8);
             more.setPadding(pad, pad, pad, pad);
-            more.setContentDescription(a.getString(R.string.ni_actions));
-            more.setTooltipText(a.getString(R.string.ni_actions));
+            more.setContentDescription(a.getString(R.string.graph_menu));
+            more.setTooltipText(a.getString(R.string.graph_menu));
             Ui.clickable(more, v -> NodeMenu.show(a, v, item, true, itemExtra));
             badgeRow.addView(more, Ui.lp(Ui.dp(a, 34), Ui.dp(a, 34)));
         }
@@ -215,10 +216,21 @@ final class NeedsSection {
         JSONArray media = item.optJSONArray("media");
         if (media != null && media.length() > 0) card.addView(ReviewUi.thumbStrip(a, media, item.optString("title")));
         if (!a.session.isReadOnly()) {
-            new InlineReview(a, card, item, decision, refresh);
+            if (RoadmapProposal.isCard(item)) {
+                // Roadmap proposal cards have a dedicated Map > Roadmap acceptance
+                // flow; hide the generic unit Accept (T-0866) and show one button
+                // that opens the current/proposed preview.
+                card.addView(ReviewUi.actionBar(a, Collections.singletonList(
+                        new ReviewUi.Action(R.drawable.ic_web_external,
+                                a.getString(R.string.roadmap_proposal_preview_accept), true,
+                                v -> MapScopeRequest.openRoadmapProposal(a, item, item.optString("project_id"),
+                                        item.optString("project_name"))))));
+            } else {
+                new InlineReview(a, card, item, decision, refresh);
+            }
         } else {
             card.addView(ReviewUi.actionBar(a, Collections.singletonList(
-                    new ReviewUi.Action(R.drawable.ic_web_external, a.getString(R.string.needs_open), false,
+                    new ReviewUi.Action(R.drawable.ic_web_external, a.getString(R.string.open), false,
                             ReviewUi.openUnitClick(a, uid, item.optString("type"))))));
         }
         if (!uid.isEmpty()) NodeMenu.attach(a, card, item, itemExtra);
@@ -339,7 +351,7 @@ final class NeedsSection {
         if (!primaryUid.isEmpty()) {
             sheet.add(ActionSheet.Item.of("copy_uid", a.getString(R.string.ni_copy),
                     R.drawable.ic_web_copy, 3,
-                    ActionSheet.copyAction(a, "UID", primaryUid, a.getString(R.string.ni_copied_uid, primaryUid))));
+                    ActionSheet.copyAction(a, "UID", primaryUid, a.getString(R.string.media_copied_ref, primaryUid))));
         }
         sheet.show();
     }

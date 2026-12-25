@@ -34,14 +34,12 @@
     <string name="sl_prompt_placeholder">Write the first instruction, or leave blank to wait…</string>
     <string name="sl_title_placeholder">Auto-generated from task or first message</string>
     <string name="sl_cwd_placeholder">Subfolder path (optional)</string>
-    <string name="sl_clear">Clear</string>
     <string name="sl_type_standard">Server session</string>
     <string name="sl_type_remote">Remote PC</string>
     <string name="sl_remote_mode_short">Remote PC workspace</string>
     <string name="sl_worker_online_n">%1$d online</string>
     <string name="sl_worker_none_short">0 online</string>
     <string name="sl_worker_select">Remote computer</string>
-    <string name="sl_worker_refresh">Refresh</string>
     <string name="sl_worker_state_online">online</string>
     <string name="sl_worker_state_offline">offline</string>
     <string name="sl_worker_empty_opt">No remote computers connected</string>
@@ -57,4 +55,9 @@
     <string name="sl_worker_token_ready">Connection token inserted into command</string>
     <string name="sl_worker_copy_cmd">Copy</string>
     <string name="sl_worker_copied">Connect command copied</string>
+    <string name="sl_devices_preferred_label">Preferred external devices (optional)</string>
+    <string name="sl_devices_preferred_hint">Optional affinity: agents can still access all authorized devices even when none are selected.</string>
+    <string name="sl_devices_none_connected">No external tunnel devices connected yet.</string>
+    <string name="sl_tunnel_cmd_toggle">Connect external device (ark-server tunnel)</string>
+    <string name="sl_tunnel_copied">Tunnel command copied</string>
 </resources>

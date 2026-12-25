@@ -88,6 +88,8 @@ test('device SSH dialog opens prefilled from the machine record', { skip: !chrom
         localStorage.setItem('ark.prefsV2', '1');
         localStorage.setItem('ark.lang', l);
         localStorage.setItem('ark.welcome.v1:local', '1');
+        localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+        localStorage.setItem('ark.uiMode.v1:local', 'full');
       }, lang);
       const page = await context.newPage();
       const errors = [];
@@ -160,11 +162,11 @@ test('graph menu of a remote repository opens it in VS Code directly', { skip: !
     mkdirSync(path.join(folder, 'setup'), { recursive: true });
     writeFileSync(path.join(folder, 'setup', 'project.json'), JSON.stringify({ profile: {
       repositories: [{ id: 'robokit', path: '/data/RoboKit', role: 'code' }],
-      compute: [{ id: 'gpu-lab', kind: 'ssh', gpu_server: 'gpu-lab', use: 'ask', device_id: '709270ec09fc' }] } }));
+      compute: [{ id: 'gpu-lab', kind: 'ssh', gpu_server: 'gpu-lab', use: 'ask', device_id: 'deadbeef0123' }] } }));
     // The repository's folder on the GPU machine's own setup host.
-    const device = 'host:709270ec09fc';
+    const device = 'host:deadbeef0123';
     await api(base, 'POST', '/api/skills/setup/location', { resource: 'project/robokit', path_or_ref: '/data/RoboKit',
-      host_label: 'deskhost7k2pq' }, id, { 'X-ARK-Host': '709270ec09fc' });
+      host_label: 'deskhost7k2pq' }, id, { 'X-ARK-Host': 'deadbeef0123' });
     const connect = await api(base, 'GET', '/api/resources/connect', null, id);
     assert.deepEqual(connect.links[device], { machine: 'gpu:gpu-lab', how: 'setup' }, JSON.stringify(connect.links));
 
@@ -178,6 +180,8 @@ test('graph menu of a remote repository opens it in VS Code directly', { skip: !
         localStorage.setItem('ark.prefsV2', '1');
         localStorage.setItem('ark.lang', l);
         localStorage.setItem('ark.welcome.v1:local', '1');
+        localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+        localStorage.setItem('ark.uiMode.v1:local', 'full');
       }, lang);
       const page = await context.newPage();
       const errors = [];
@@ -246,7 +250,7 @@ test('graph menu of a remote repository opens it in VS Code directly', { skip: !
         await menu.waitFor({ timeout: 5000 });
         await menu.getByText(M.terminal, { exact: true }).click();
         const copied = await until(() => page.evaluate(() => navigator.clipboard.readText()).then((v) => v || null), 5000, 'clipboard');
-        assert.equal(copied, "ssh -t -p 2022 -- user@198.51.100.23 'cd -- ''/data/RoboKit'' && exec ${SHELL:-/bin/sh} -l'");
+        assert.equal(copied, "ssh -t -p 2022 -- user@198.51.100.23 'cd -- '\\''/data/RoboKit'\\'' && exec ${SHELL:-/bin/sh} -l'");
         await page.waitForFunction(() => document.querySelector('#toast-root')?.textContent.includes('SSH'));
         await page.screenshot({ path: path.join(process.env.ARK_TEST_SHOTS || dir, 'graph-menu-terminal-copied-zh.png') });
       }

@@ -134,9 +134,10 @@ var (
 		// Registering a computer (workersTokenPath) stays desktop only.
 		"/api/workers"}
 	mobileScopedGet = map[string]bool{"/api/org": true, "/api/projects": true, "/api/gpu/dashboard": true,
-		notificationsPath:      true, // Go only (notifications.go)
-		runtimeTokenSeriesPath: true, // Go only (routes_token_series.go)
-		"/api/mobile/apps":     true} // the app downloads (/download/android-apps.json lists them publicly)
+		notificationsPath:             true, // Go only (notifications.go)
+		runtimeTokenSeriesPath:        true, // Go only (routes_token_series.go)
+		modelAccountsQuotaSummaryPath: true, // Go only (routes_modelaccounts_quota_summary.go)
+		"/api/mobile/apps":            true} // the app downloads (/download/android-apps.json lists them publicly)
 )
 
 // mobileDevicePathAllowed is server.mobile_device_path_allowed.
@@ -190,7 +191,7 @@ func (c *reqCtx) guardMobile() error {
 		c.bindMobile(ds.user, ms)
 		return nil
 	}
-	if path == "/api/health" || path == "/api/mobile/pair/claim" || path == "/api/mobile/login" {
+	if path == "/api/health" || path == "/api/mobile/pair/claim" || path == "/api/mobile/login" || (c.r.Method == "POST" && isQueueCallbackPath(path)) {
 		return nil
 	}
 	if c.token != nil && c.personalAgentPathAllowed(path) {

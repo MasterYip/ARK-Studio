@@ -73,6 +73,11 @@ test('invite links: create, sign up and join, existing account joins, bogus link
         localStorage.setItem('ark.lang', l);
         if (extra) sessionStorage.setItem('ark.tabProject', extra);
         localStorage.setItem('ark.welcome.v1:owner', '1');
+        const done = JSON.stringify({ completedAt: Date.now(), tourPending: false });
+        for (const u of ['local', 'owner', 'guest_en', 'guest_zh', 'bob_en', 'bob_zh']) {
+          localStorage.setItem(`ark.unifiedOnboarding.v1:${u}`, done);
+          localStorage.setItem(`ark.uiMode.v1:${u}`, 'full');
+        }
       }, [lang, init]);
       return context;
     };

@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Pure maths for the roadmap viewer's pan/zoom (graph-roadmap.js).
 //
-// The roadmap lives in a scroll container (so its sticky lane column and
-// native scrollbars keep working) whose content is scaled with CSS `zoom`.
+// The roadmap lives in a scroll container (so its sticky lane column, sticky
+// branch badges and native scrollbars keep working) whose inner layers are
+// geometrically scaled with CSS `transform: scale(...)` (avoiding CSS `zoom`,
+// which triggers browser minimum-font-size clamping on HTML text while
+// shrinking line-height).
 // A view is { scale, left, top }: `left`/`top` are the scroll offsets in
 // viewport pixels and one unscaled content pixel is drawn `scale` viewport
 // pixels wide.  No DOM access, so `node --test tests/js/roadmap_view_model.test.mjs`
@@ -62,8 +65,11 @@ export function dragScroll(view, dx, dy) {
  * as it moves (one gesture can zoom and pan at once).
  */
 export function pinchScrollView(start, startDist, dist, startMid, mid) {
-  const startDistance = Math.max(1, finite(startDist, 1));
-  const distance = Math.max(1, finite(dist, startDistance));
+  // WebKit GestureEvents pass a normalised scale (startDist=1, dist=event.scale),
+  // which is < 1 when pinching in to zoom out: keep positive distances instead
+  // of clamping them to 1, so both zooming in and zooming out work.
+  const startDistance = Math.max(1e-6, finite(startDist, 1));
+  const distance = Math.max(1e-6, finite(dist, startDistance));
   const zoomed = zoomScrollAt(start, start.scale * (distance / startDistance), startMid.x, startMid.y);
   return panScroll(zoomed, -(mid.x - startMid.x), -(mid.y - startMid.y));
 }

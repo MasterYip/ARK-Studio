@@ -249,7 +249,7 @@ public class BoardWidgetListService extends RemoteViewsService {
             rv.setTextViewText(R.id.widget_row_name, d.label);
             String meta = d.runningJobs > 0
                     ? c.getString(R.string.widget_dev_jobs, d.runningJobs)
-                    : ("online".equalsIgnoreCase(d.state) ? c.getString(R.string.widget_dev_idle) : d.state);
+                    : ("online".equalsIgnoreCase(d.state) ? c.getString(R.string.run_idle) : d.state);
             rv.setTextViewText(R.id.widget_row_meta, meta);
             rv.setOnClickFillInIntent(R.id.widget_item_root, fillInTabIntent(ShellActivity.SIMPLE_TAB_ME));
             return rv;
@@ -267,7 +267,7 @@ public class BoardWidgetListService extends RemoteViewsService {
             rv.setTextViewText(R.id.widget_act_sub,
                     a.subtitle.isEmpty() ? BoardWidgetProvider.resolveScopeTitle(c, snap) : a.subtitle);
             rv.setViewVisibility(R.id.widget_act_unread, a.unread ? View.VISIBLE : View.GONE);
-            rv.setTextViewText(R.id.widget_act_unread, c.getString(R.string.widget_unread_pill));
+            rv.setTextViewText(R.id.widget_act_unread, c.getString(R.string.simple_hot_tag_new));
 
             // Deep-link fill-in intent routed via NotifyOpenActivity directly to unit / review group / session
             Intent fill = new Intent()

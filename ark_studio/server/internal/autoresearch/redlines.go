@@ -46,6 +46,7 @@ type RoundCandidate struct {
 	Cost         *float64 `json:"cost,omitempty"`
 	GPUHours     float64  `json:"gpu_hours,omitempty"`
 	TokensSpent  int64    `json:"tokens_spent,omitempty"`
+	SpentUSD     float64  `json:"spent_usd,omitempty"`
 	GPUJobID     string   `json:"gpu_job_id,omitempty"`
 	CommitSHA    string   `json:"commit_sha,omitempty"`
 	SessionID    string   `json:"session_id,omitempty"`
@@ -249,6 +250,15 @@ func CheckHardRedlines(run *Run, cand RoundCandidate, nextRound int, nextGPUHour
 			Hard:    true,
 			LabelZH: "达到轮次或算力预算上限",
 			Detail:  pyjson.Str(bRes.Value("stop_reason")),
+		})
+	}
+	if cfg.Budget.MaxUSD > 0 && cand.SpentUSD >= cfg.Budget.MaxUSD {
+		hits = append(hits, RedlineHit{
+			Code:    RedlineBudgetExhausted,
+			Target:  "max_usd",
+			Hard:    true,
+			LabelZH: "达到美元费用硬红线，暂停自动循环等待人工放行",
+			Detail:  fmt.Sprintf("spent USD %.4f reached hard limit %.4f", cand.SpentUSD, cfg.Budget.MaxUSD),
 		})
 	}
 

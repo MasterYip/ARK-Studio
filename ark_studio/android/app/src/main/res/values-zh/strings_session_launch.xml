@@ -34,14 +34,12 @@
     <string name="sl_prompt_placeholder">输入首条指令，留空则按开始方式启动或等待消息…</string>
     <string name="sl_title_placeholder">留空自动使用任务标题或首条消息</string>
     <string name="sl_cwd_placeholder">相对子目录路径（可选）</string>
-    <string name="sl_clear">清空</string>
     <string name="sl_type_standard">标准服务器</string>
     <string name="sl_type_remote">远程电脑</string>
     <string name="sl_remote_mode_short">远程电脑工作区</string>
     <string name="sl_worker_online_n">%1$d 在线</string>
     <string name="sl_worker_none_short">0 在线</string>
     <string name="sl_worker_select">目标远程电脑</string>
-    <string name="sl_worker_refresh">刷新</string>
     <string name="sl_worker_state_online">在线</string>
     <string name="sl_worker_state_offline">离线</string>
     <string name="sl_worker_empty_opt">暂无在线远程电脑</string>
@@ -57,4 +55,9 @@
     <string name="sl_worker_token_ready">连接令牌已填入命令</string>
     <string name="sl_worker_copy_cmd">复制命令</string>
     <string name="sl_worker_copied">已复制连接命令</string>
+    <string name="sl_devices_preferred_label">关联偏好设备（可选）</string>
+    <string name="sl_devices_preferred_hint">可选偏好：不选择时智能体仍可访问全部已授权外部设备；选中表示本任务与该设备密切相关。</string>
+    <string name="sl_devices_none_connected">暂未接入外部隧道设备。</string>
+    <string name="sl_tunnel_cmd_toggle">接入外部隧道设备（ark-server tunnel）</string>
+    <string name="sl_tunnel_copied">已复制隧道接入命令</string>
 </resources>

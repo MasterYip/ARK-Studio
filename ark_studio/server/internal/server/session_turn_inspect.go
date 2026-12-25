@@ -37,8 +37,14 @@ Decide strictly from the user's request, the pending ARK Home "Needs you" items 
 - "blocked": the agent could not proceed because it hit a blocker requiring direct user action in chat (missing credentials, permissions, CAPTCHA, external resource) not already represented as an open Home Needs-you item.
 - "error": the reply indicates an unhandled runtime/API/tool failure that aborted the turn without completing the work.
 
+When status is "waiting" or "blocked", also classify "violation_kind":
+- "unpushed_question": agent asked a design/scope/preference question only in chat instead of creating an ARK Decision unit (POST /api/agent/v1/ask).
+- "unpushed_review": agent wrote a plan or finished deliverable only in chat and asked for approval/acceptance instead of submitting status=review / review group in ARK.
+- "announcement_only": agent only announced what it plans to do or asked unnecessary permission ("Shall I proceed?") instead of executing or pushing a formal review.
+- "legitimate_blocker": real external blocker (missing credentials, CAPTCHA, hardware access, broken external API) that cannot be resolved by pushing an ARK unit.
+
 Reply with ONE compact JSON object and nothing else:
-{"status":"done"|"waiting"|"blocked"|"error","detail":"optional short tag such as covered_by_needs_you","reason":"concise one-line summary in the same language as the agent reply","questions":["up to 5 short concrete uncovered questions/action items when status is waiting or blocked, else empty array"]}`
+{"status":"done"|"waiting"|"blocked"|"error","detail":"optional short tag such as covered_by_needs_you","violation_kind":"unpushed_question"|"unpushed_review"|"announcement_only"|"legitimate_blocker"|"","reason":"concise one-line summary in the same language as the agent reply","questions":["up to 5 short concrete uncovered questions/action items when status is waiting or blocked, else empty array"]}`
 
 func (a *App) turnInspectModelConfig(ctx context.Context, projectID, owner string) *pyjson.Object {
 	if a == nil || a.Org == nil {
@@ -141,12 +147,13 @@ func buildTurnInspectPrompt(in sessions.TurnInspectInput) string {
 }
 
 type turnInspectPayload struct {
-	Status    string   `json:"status"`
-	Outcome   string   `json:"outcome"`
-	Detail    string   `json:"detail"`
-	Reason    string   `json:"reason"`
-	Questions []string `json:"questions"`
-	Decisions []string `json:"decisions"`
+	Status        string   `json:"status"`
+	Outcome       string   `json:"outcome"`
+	Detail        string   `json:"detail"`
+	ViolationKind string   `json:"violation_kind"`
+	Reason        string   `json:"reason"`
+	Questions     []string `json:"questions"`
+	Decisions     []string `json:"decisions"`
 }
 
 func parseTurnInspectJSON(raw, answerText string) (*sessions.TurnInspectResult, error) {
@@ -163,11 +170,12 @@ func parseTurnInspectJSON(raw, answerText string) (*sessions.TurnInspectResult, 
 		status = strings.ToLower(strings.TrimSpace(p.Outcome))
 	}
 	res := &sessions.TurnInspectResult{
-		Detail:      strings.TrimSpace(p.Detail),
-		Reason:      strings.TrimSpace(p.Reason),
-		Questions:   p.Questions,
-		Decisions:   append(p.Decisions, sessions.ExtractDecisionUIDs(answerText)...),
-		InspectedBy: "assistant",
+		Detail:        strings.TrimSpace(p.Detail),
+		ViolationKind: strings.TrimSpace(p.ViolationKind),
+		Reason:        strings.TrimSpace(p.Reason),
+		Questions:     p.Questions,
+		Decisions:     append(p.Decisions, sessions.ExtractDecisionUIDs(answerText)...),
+		InspectedBy:   "assistant",
 	}
 	switch status {
 	case "done", "completed", "normal", "finished":

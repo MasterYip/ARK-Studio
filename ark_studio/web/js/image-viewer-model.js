@@ -19,6 +19,13 @@ const MAX_WHEEL_FACTOR = 2;
 // rate is larger than a mouse notch so the gesture follows the fingers.
 export const PINCH_RATE = 0.01;
 const MAX_PINCH_FACTOR = 1.35;
+// A classic mouse-wheel notch is ~100px (or deltaMode 1/2); trackpad scroll
+// gestures arrive as small pixel deltas or carry a horizontal component.
+export const WHEEL_ZOOM_NOTCH = 50;
+// Keep fast vertical trackpad flings or interleaved pinch+pan translations
+// from flipping mid-gesture into mouse-wheel zoom.
+export const TRACKPAD_PAN_LOCK_MS = 180;
+export const PINCH_COMPOUND_MS = 250;
 
 const finite = (value, fallback = 0) => (Number.isFinite(value) ? value : fallback);
 
@@ -75,6 +82,49 @@ export function wheelPanDelta(deltaX, deltaY, deltaMode = 0, pageHeight = 800) {
   return { x: finite(deltaX) * unit, y: finite(deltaY) * unit };
 }
 
+/**
+ * Classify a wheel event for the image viewer:
+ *  - "pinch": trackpad two-finger pinch or Ctrl/Cmd+wheel
+ *  - "zoom":  desktop mouse wheel (line/page mode, or a vertical notch outside
+ *             an active trackpad pan/pinch gesture)
+ *  - "pan":   trackpad two-finger scroll (horizontal delta, small pixel deltas,
+ *             or continuation within TRACKPAD_PAN_LOCK_MS of a trackpad pan/pinch)
+ *  - "none":  zero delta without pinch modifier
+ */
+export function imageWheelIntent(event = {}, state = null, nowMs = 0) {
+  if (event.ctrlKey || event.metaKey) return "pinch";
+  const dx = Math.abs(finite(event.deltaX));
+  const dy = Math.abs(finite(event.deltaY));
+  if (!dx && !dy) return "none";
+  if (event.deltaMode) return "zoom";
+  if (dx > 0) return "pan";
+  const inWindow = (at) => Number.isFinite(at) && nowMs - at >= 0 && nowMs - at < TRACKPAD_PAN_LOCK_MS;
+  if (state && (inWindow(state.lastPanAt) || inWindow(state.lastPinchAt))) return "pan";
+  if (dy >= WHEEL_ZOOM_NOTCH) return "zoom";
+  return "pan";
+}
+
+/**
+ * One Ctrl/Cmd+wheel (trackpad pinch) step: zooms around the previous pointer
+ * position (or current pointer on the first frame) and translates by both the
+ * horizontal wheel component and cursor movement so a single pinch gesture can
+ * zoom and pan simultaneously without anchor drift.
+ */
+export function applyPinchWheelStep(view, event, p, prevPointer = null, pageHeight = 800) {
+  const factor = pinchWheelFactor(event?.deltaY, event?.deltaMode, pageHeight);
+  const pan = wheelPanDelta(event?.deltaX, 0, event?.deltaMode, pageHeight);
+  const moveX = prevPointer ? finite(p?.x) - finite(prevPointer.x) : 0;
+  const moveY = prevPointer ? finite(p?.y) - finite(prevPointer.y) : 0;
+  const dx = -pan.x + moveX;
+  const dy = moveY;
+  if (factor === 1 && !dx && !dy) return null;
+  const anchor = prevPointer || p;
+  let next = view;
+  if (factor !== 1) next = zoomAt(next, next.scale * factor, finite(anchor?.x), finite(anchor?.y));
+  if (dx || dy) next = panBy(next, dx, dy);
+  return next;
+}
+
 export function stepScale(scale, direction) {
   return clampScale(direction > 0 ? scale * STEP : scale / STEP);
 }
@@ -124,32 +174,36 @@ export function sameView(a, b, epsilon = 0.01) {
 
 // ------------------------------------------------------------ document preview
 // Attachments that the media lightbox renders as a document instead of a bare
-// file card: Markdown (rendered with dom.js richText) and plain text/code
-// (shown preformatted).  Extensions are read from the item's original URL,
-// filename, caption/title or a ?path= / ?filename= query parameter; the
-// server's /api/media/N/raw endpoint has no extension of its own.
+// file card: Markdown (rendered with dom.js richText), HTML (rendered inside an
+// isolated sandboxed iframe, T-0900), and plain text/code (shown preformatted).
+// Extensions are read from the item's original URL, filename, caption/title or
+// a ?path= / ?filename= query parameter; the server's /api/media/N/raw endpoint
+// has no extension of its own.
 const MARKDOWN_DOC_EXT = new Set(["md", "markdown", "mdx", "mdown", "mkd"]);
+const HTML_DOC_EXT = new Set(["html", "htm"]);
 const TEXT_DOC_EXT = new Set([
   "txt", "text", "log", "json", "jsonl", "ndjson", "csv", "tsv", "yaml", "yml", "toml",
   "xml", "ini", "cfg", "conf", "env", "properties", "tex", "bib", "rst", "srt", "vtt",
   "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "py", "pyi", "go", "rs", "java",
   "kt", "swift", "scala", "c", "h", "cc", "cpp", "cxx", "hpp", "cs", "sh", "bash", "zsh",
-  "ps1", "bat", "cmd", "sql", "html", "htm", "css", "scss", "less", "vue", "svelte",
+  "ps1", "bat", "cmd", "sql", "css", "scss", "less", "vue", "svelte",
   "rb", "php", "pl", "lua", "r", "jl", "gradle", "dockerfile", "makefile", "cmake",
 ]);
 const DOC_EXT_RE = /\.([a-z][a-z0-9]{0,9})$/i;
 const DOC_CAPTION_EXT_RE = /(?:^|[\s([{"'`/])[^\s/[\]{}"'`]+\.([a-z][a-z0-9]{0,9})(?=$|[\s)\]}"'`,;:])/i;
 const MEDIA_RAW_ENDPOINT_RE = /\/api\/media\/\d+\/(?:raw|thumb|poster)$/i;
+const VIDEO_LIGHTBOX_EXT = new Set(["mp4", "webm", "mov", "m4v", "ogv"]);
+const AUDIO_LIGHTBOX_EXT = new Set(["mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "opus"]);
+const IMAGE_LIGHTBOX_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"]);
 
 function docExtFromPath(raw) {
   const text = String(raw || "").trim();
   if (!text || /^(?:data:|blob:)/i.test(text)) return "";
-  let pathText = text;
+  const hash = text.indexOf("#");
+  let pathText = hash >= 0 ? text.slice(0, hash) : text;
   let search = "";
   const q = pathText.indexOf("?");
   if (q >= 0) { search = pathText.slice(q + 1); pathText = pathText.slice(0, q); }
-  const hash = pathText.indexOf("#");
-  if (hash >= 0) pathText = pathText.slice(0, hash);
   const candidates = [];
   if (search) {
     for (const part of search.split("&")) {
@@ -172,31 +226,65 @@ function docExtFromPath(raw) {
   return "";
 }
 
+function pathExtFromItem(item = {}, filename = "") {
+  const pathCandidates = [item.sourceUrl, item.source_url, item.filename, filename, item.url, item.raw_url];
+  for (const candidate of pathCandidates) {
+    const ext = docExtFromPath(candidate);
+    if (ext) return ext;
+  }
+  return "";
+}
+
+function captionExtFromItem(item = {}) {
+  for (const candidate of [item.caption, item.title]) {
+    const match = DOC_CAPTION_EXT_RE.exec(String(candidate || ""));
+    if (match) return match[1].toLowerCase();
+  }
+  return "";
+}
+
+function itemMime(item = {}) {
+  return String(item.mime || item.mime_type || item.contentType || item.content_type || "")
+    .split(";")[0].trim().toLowerCase();
+}
+
+/** What the media lightbox shows for an attachment: "video" | "audio" | "pdf" | "image" | "file". */
+export function mediaLightboxKind(item = {}, filename = "") {
+  const pathExt = pathExtFromItem(item, filename);
+  const mime = itemMime(item);
+  const kind = String(item.kind || item.mediaKind || "").toLowerCase();
+  if (kind === "video" || mime.startsWith("video/") || VIDEO_LIGHTBOX_EXT.has(pathExt)) return "video";
+  if (kind === "audio" || mime.startsWith("audio/") || AUDIO_LIGHTBOX_EXT.has(pathExt)) return "audio";
+  if (kind === "pdf" || mime === "application/pdf" || pathExt === "pdf") return "pdf";
+  const explicitImage = Boolean(item.is_image) || kind === "image" || mime.startsWith("image/")
+    || /^data:image\//i.test(item.url || "") || IMAGE_LIGHTBOX_EXT.has(pathExt);
+  if (!pathExt && !explicitImage) {
+    const capExt = captionExtFromItem(item);
+    if (VIDEO_LIGHTBOX_EXT.has(capExt)) return "video";
+    if (AUDIO_LIGHTBOX_EXT.has(capExt)) return "audio";
+    if (capExt === "pdf") return "pdf";
+  }
+  if (kind === "file" || item.is_image === false) return "file";
+  if (explicitImage) return "image";
+  return "file";
+}
+
 /**
- * "markdown" | "text" | "" for a lightbox attachment.  Uses the original
- * filename/URL first, then the caption/title (which may carry " · from T-1"),
- * then the MIME type or kind.
+ * "markdown" | "html" | "text" | "" for a lightbox attachment.  Uses the
+ * original filename/URL first, then the caption/title (which may carry
+ * " · from T-1"), then the MIME type or kind.
  */
 export function mediaDocKind(item = {}, filename = "") {
   const kind = String(item.kind || item.mediaKind || "").toLowerCase();
   if (["image", "video", "audio", "pdf"].includes(kind)) return "";
   if (kind === "markdown") return "markdown";
-  const pathCandidates = [item.sourceUrl, item.source_url, item.filename, filename, item.url, item.raw_url];
-  let ext = "";
-  for (const candidate of pathCandidates) {
-    ext = docExtFromPath(candidate);
-    if (ext) break;
-  }
-  if (!ext) {
-    for (const candidate of [item.caption, item.title]) {
-      const match = DOC_CAPTION_EXT_RE.exec(String(candidate || ""));
-      if (match) { ext = match[1].toLowerCase(); break; }
-    }
-  }
+  if (kind === "html") return "html";
+  const ext = pathExtFromItem(item, filename) || captionExtFromItem(item);
   if (MARKDOWN_DOC_EXT.has(ext)) return "markdown";
-  const mime = String(item.mime || item.mime_type || item.contentType || item.content_type || "")
-    .split(";")[0].trim().toLowerCase();
+  if (HTML_DOC_EXT.has(ext)) return "html";
+  const mime = itemMime(item);
   if (mime === "text/markdown" || mime === "text/x-markdown") return "markdown";
+  if (mime === "text/html" || mime === "application/xhtml+xml") return "html";
   if (TEXT_DOC_EXT.has(ext)) return "text";
   if (/^(?:text\/(?:plain|csv)|application\/(?:json|xml|x-yaml|x-sh))$/.test(mime)) return "text";
   return "";

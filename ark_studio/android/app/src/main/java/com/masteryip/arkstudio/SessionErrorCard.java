@@ -152,7 +152,7 @@ final class SessionErrorCard {
         actions.setPadding(0, Ui.dp(host, 6), 0, 0);
 
         int stroke = ColorUtils.setAlphaComponent(danger, Ui.isDark(host) ? 140 : 110);
-        int toggleRes = expanded ? R.string.simple_comment_collapse_body : R.string.simple_comment_expand_body;
+        int toggleRes = expanded ? R.string.review_collapse : R.string.simple_comment_expand_body;
         TextView toggleBtn = Ui.mediumLabel(host, host.getString(toggleRes), 11.5f, danger);
         toggleBtn.setGravity(Gravity.CENTER);
         toggleBtn.setMinHeight(Ui.dp(host, 36));

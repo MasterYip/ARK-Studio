@@ -78,9 +78,9 @@ final class SimpleFeedPage extends ShellActivity.Page {
     private static final int[] CHANNEL_LABELS = {
             R.string.simple_tab_all,
             R.string.simple_tab_hot,
-            R.string.simple_tab_acceptance,
-            R.string.simple_tab_approval,
-            R.string.simple_tab_decision,
+            R.string.pulse_kind_acceptance,
+            R.string.notify_tag_approval,
+            R.string.label_decision,
             R.string.simple_tab_assigned
     };
 
@@ -181,7 +181,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
 
     SimpleFeedPage(ShellActivity activity) {
         super(activity);
-        AdaptiveLayout.centerScrollContent(scroll, AdaptiveWidth.Column.GRID);
+        AdaptiveLayout.centerScrollContent(scroll, AdaptiveWidth.Column.READING);
         content.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         headerScrollState = new FeedHeaderScrollState(Ui.dp(a, 48), Ui.dp(a, 16), Ui.dp(a, 18), Ui.dp(a, 20));
         feedShell = new FrameLayout(a);
@@ -212,7 +212,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
     }
 
     @Override View view() { return feedShell; }
-    @Override CharSequence title() { return a.getString(R.string.simple_nav_feed); }
+    @Override CharSequence title() { return a.getString(R.string.nav_home); }
     @Override long periodMs() { return AUTO_SYNC_PERIOD_MS; }
 
     @Override
@@ -896,11 +896,11 @@ final class SimpleFeedPage extends ShellActivity.Page {
         }
         searchBarHost = buildZhihuSearchBar();
         searchBarHost.setClickable(true);
-        stickyHeader.addView(AdaptiveLayout.centered(searchBarHost, AdaptiveWidth.Column.GRID), Ui.lp(Ui.MATCH, Ui.WRAP));
+        stickyHeader.addView(AdaptiveLayout.centered(searchBarHost, AdaptiveWidth.Column.READING), Ui.lp(Ui.MATCH, Ui.WRAP));
 
         channelTabsHost = buildChannelTabsBar();
         channelTabsHost.setClickable(true);
-        stickyHeader.addView(AdaptiveLayout.centered(channelTabsHost, AdaptiveWidth.Column.GRID), Ui.lp(Ui.MATCH, Ui.WRAP));
+        stickyHeader.addView(AdaptiveLayout.centered(channelTabsHost, AdaptiveWidth.Column.READING), Ui.lp(Ui.MATCH, Ui.WRAP));
 
         if (syncBannerBar != null) {
             if (syncBannerBar.getParent() instanceof android.view.ViewGroup) {
@@ -1461,7 +1461,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
             pagedHot = !searching && SimpleFeedModel.FILTER_HOT.equals(selectedChannel);
             pagedShowRecommend = !searching && SimpleFeedModel.FILTER_RECOMMEND.equals(selectedChannel);
             pagedLightStream = lightStream; pagedNowMs = nowMs; pagedCap = FEED_SOFT_CAP;
-            feedGrid.reset(pagedHot ? 1 : AdaptiveWidth.columns(AdaptiveLayout.widthDp(scroll)), lightStream);
+            feedGrid.reset(1, lightStream);
             appendNextFeedPage();
         }
         if (preserveScroll && prevRendered > pagedRendered) {
@@ -1740,7 +1740,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
 
         int redFg = 0xFFEF4444;
         int redSoft = ColorUtils.setAlphaComponent(redFg, Ui.isDark(a) ? 48 : 26);
-        TextView pill = Ui.chip(a, a.getString(R.string.simple_ticker_unread), redFg, redSoft);
+        TextView pill = Ui.chip(a, a.getString(R.string.simple_unread_badge), redFg, redSoft);
         row.addView(pill);
 
         TextView title = Ui.oneLine(Ui.mediumLabel(a, item.title, 13f, ZhihuReviewCardView.zhihuTitle(a)));

@@ -17,65 +17,83 @@ import { clear, h } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { layoutRoadmap, NOW_W } from "./graph-roadmap-model.js";
+import { applyLaneLabelScale, buildLaneRows, diffKind, diffSig, laneLabelEntries, traceLineage } from "./graph-roadmap-lane-labels.js";
 import {
   clampScale, clampScroll, dragScroll, fitWidthScale, panScroll, pinchScrollView,
   pinchWheelFactor, wheelFactor, wheelIntent, wheelPanDelta, zoomScrollAt,
 } from "./roadmap-view-model.js";
 import { svgEl } from "./widgets/widget-shared.js";
 
-const KINDS = ["start", "ok", "fail", "turn"];
+const KINDS = ["start", "ok", "merge", "turn", "fail"];
+const DATES_H = 26;
 const shortDate = (date) => date.slice(5);
+const bandLabel = (band) => (band.from === band.to ? shortDate(band.from) : `${shortDate(band.from)} – ${shortDate(band.to)}`);
 
 function mark(kind, x, y, color) {
   const at = { class: `rm-mark rm-${kind}`, style: `--rm:${color}` };
   if (kind === "turn") return svgEl("path", { ...at, d: `M${x} ${y - 9}l9 9-9 9-9-9z` });
+  if (kind === "merge") {
+    return svgEl("g", { class: "rm-merge-group", style: `--rm:${color}` },
+      svgEl("circle", { class: "rm-mark rm-merge-outer", cx: x, cy: y, r: 8.5 }),
+      svgEl("circle", { class: "rm-merge-core", cx: x, cy: y, r: 3.8 }));
+  }
   const dot = svgEl("circle", { ...at, cx: x, cy: y, r: 7.5 });
   return kind === "fail"
     ? svgEl("g", {}, dot, svgEl("path", { class: "rm-cross", d: `M${x - 3.2} ${y - 3.2}l6.4 6.4m0-6.4l-6.4 6.4` })) : dot;
 }
 
 const textEl = (attrs, text) => { const el = svgEl("text", attrs); el.textContent = text; return el; };
+const stalledHint = (item) => t("graph.roadmap.stalled_hint", { days: item.stalledDays || 0, date: item.lastDate || "" });
+const stalledBadge = (item) => (item?.stalled
+  ? h("em", { class: "rm-stalled-badge", title: stalledHint(item) }, t("graph.roadmap.stalled_badge"))
+  : null);
 
 /** The roadmap element: { el, show(on), zoomBy, resetView, captureAnchor, restoreAnchor, destroy }. */
-export function createRoadmap({ onSelect, onError, onOpenSettings, roadmapScope = "" }) {
+export function createRoadmap({ onSelect, onError, onOpenSettings, roadmapScope = "", renderEmpty = null }) {
   const head = h("div", { class: "graph-roadmap-head" });
   const scroll = h("div", { class: "graph-roadmap-scroll", tabindex: "0", role: "region", "aria-label": t("graph.layout_roadmap") });
   const detail = h("div", { class: "graph-roadmap-detail hidden", role: "status" });
   const root = h("div", { class: "graph-roadmap hidden" }, head, scroll, detail);
   let destroyed = false, on = false, revision = null, canvas = null, scale = 1, timer = 0, picked = "";
-  let baseWidth = 0;
-  // A preview document (Map > Roadmap suggestion review, T-0818) replaces the
-  // loaded roadmap until cleared; null means show the stored roadmap.
-  let overrideDoc = null, overrideOn = false;
-  // Taking the element out of the page loses its scroll position.
-  let at = null;
-  scroll.addEventListener("scroll", () => { if (root.isConnected) at = { left: scroll.scrollLeft, top: scroll.scrollTop }; }, { passive: true });
+  let baseWidth = 0, applyScale = null, hasPositioned = false, rendering = false;
+  let renderedDocKey = "", renderedDerived = false, pendingSync = false;
+  // Preview doc (Map > Roadmap review, T-0818) overrides stored roadmap until null.
+  let overrideDoc = null, overrideKey = "", overrideOn = false, overrideHighlight = null, overrideSig = "", at = null;
+  const docKey = (doc, sig = "") => (doc ? `${JSON.stringify(doc)}\x00${sig}` : "");
+  scroll.addEventListener("scroll", () => {
+    if (rendering || !root.isConnected || !canvas) return;
+    at = { left: scroll.scrollLeft, top: scroll.scrollTop };
+    hasPositioned = true;
+  }, { passive: true });
 
   const currentView = () => ({ scale, left: scroll.scrollLeft, top: scroll.scrollTop });
-  const pointInScroll = (event) => {
-    const rect = scroll.getBoundingClientRect();
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  const captureViewportTarget = () => {
+    const pos = root.isConnected && canvas ? { left: scroll.scrollLeft, top: scroll.scrollTop } : (at || { left: 0, top: 0 });
+    return { first: !hasPositioned, left: pos.left, top: pos.top };
   };
-  const maxScroll = () => ({
-    left: Math.max(0, scroll.scrollWidth - scroll.clientWidth),
-    top: Math.max(0, scroll.scrollHeight - scroll.clientHeight),
-  });
+  const pointInScroll = (event) => { const r = scroll.getBoundingClientRect(); return { x: event.clientX - r.left, y: event.clientY - r.top }; };
+  const maxScroll = () => ({ left: Math.max(0, scroll.scrollWidth - scroll.clientWidth), top: Math.max(0, scroll.scrollHeight - scroll.clientHeight) });
   const setView = (view) => {
     scale = clampScale(view.scale);
     if (!canvas) return;
-    canvas.style.zoom = String(scale);
+    applyScale?.(scale);
+    if (!root.isConnected) {
+      if (Number.isFinite(view.left) && Number.isFinite(view.top)) at = { left: view.left, top: view.top };
+      return;
+    }
     const bounds = maxScroll();
     const next = clampScroll({ scale, left: view.left, top: view.top }, bounds.left, bounds.top);
-    scroll.scrollLeft = next.left;
-    scroll.scrollTop = next.top;
+    scroll.scrollLeft = next.left; scroll.scrollTop = next.top;
     at = { left: scroll.scrollLeft, top: scroll.scrollTop };
+    hasPositioned = true;
   };
 
   // Wheel / trackpad --------------------------------------------------------
-  let zoomPointer = null;
-  let safariGesture = null;
-  let gestureEndTimer = 0;
-  const endSafariGesture = () => { safariGesture = null; zoomPointer = null; clearTimeout(gestureEndTimer); };
+  let zoomPointer = null, safariGesture = null, gestureEndTimer = 0, pan = null, touchBase = null;
+  const touches = new Map();
+  const isGesturing = () => pan !== null || touchBase !== null || safariGesture !== null;
+  const flushPendingSync = () => { if (!pendingSync || isGesturing() || destroyed || !on) return; pendingSync = false; load(); };
+  const endSafariGesture = () => { safariGesture = null; zoomPointer = null; clearTimeout(gestureEndTimer); flushPendingSync(); };
 
   scroll.addEventListener("wheel", (event) => {
     if (!canvas) return;
@@ -134,9 +152,6 @@ export function createRoadmap({ onSelect, onError, onOpenSettings, roadmapScope 
   }, { passive: false });
 
   // Pointer: right-drag pans, touch drags and pinches -----------------------
-  let pan = null;
-  const touches = new Map();
-  let touchBase = null;
   let suppressClick = false, suppressTimer = 0;
   const armSuppressClick = () => {
     suppressClick = true;
@@ -156,14 +171,14 @@ export function createRoadmap({ onSelect, onError, onOpenSettings, roadmapScope 
     pan.moved = true;
     setView(dragScroll(pan.start, dx, dy));
   };
-  const endPan = () => { pan = null; scroll.classList.remove("is-panning"); };
+  const endPan = () => { pan = null; scroll.classList.remove("is-panning"); flushPendingSync(); };
   const capture = (pointerId) => {
     try { scroll.setPointerCapture?.(pointerId); } catch { /* ignore */ }
   };
 
   const startTouchBase = () => {
     const entries = [...touches.entries()];
-    if (!entries.length) { touchBase = null; return; }
+    if (!entries.length) { touchBase = null; flushPendingSync(); return; }
     if (entries.length >= 2) {
       const [id1, a] = entries[0], [id2, b] = entries[1];
       touchBase = {
@@ -267,123 +282,302 @@ export function createRoadmap({ onSelect, onError, onOpenSettings, roadmapScope 
     event.stopPropagation();
   }, true);
 
-  function showDetail(point, byId) {
+  let currentSvg = null, currentEdges = [];
+  function applyTrace(seedIds) {
+    if (!currentSvg) return;
+    if (!seedIds || !seedIds.length) {
+      currentSvg.classList.remove("rm-tracing");
+      for (const el of currentSvg.querySelectorAll(".is-hi")) el.classList.remove("is-hi");
+      return;
+    }
+    const { pointIds, edgeIds } = traceLineage(seedIds, currentEdges);
+    currentSvg.classList.add("rm-tracing");
+    for (const el of currentSvg.querySelectorAll(".rm-point")) el.classList.toggle("is-hi", pointIds.has(el.dataset.id));
+    for (const el of currentSvg.querySelectorAll(".rm-edge[data-edge-id]")) el.classList.toggle("is-hi", edgeIds.has(el.dataset.edgeId));
+  }
+
+  function showDetail(point, byId, out) {
     picked = point.id;
     for (const el of scroll.querySelectorAll(".rm-point")) el.classList.toggle("on", el.dataset.id === picked);
-    const guessed = point.from.filter((id) => !(point.linked || []).includes(id)).map((id) => byId.get(id)?.label).filter(Boolean);
+    applyTrace([picked]);
+    const guessed = (point.from || []).filter((id) => !(point.linked || []).includes(id)).map((id) => byId.get(id)?.label).filter(Boolean);
+    const kindKey = point.displayKind || point.kind;
+    const parents = (point.from || []).map((id) => byId.get(id)).filter(Boolean);
+    const children = (out?.points || []).filter((p) => (p.from || []).includes(point.id));
+    const branchInfo = (point.branchLabel || point.branchPurposeText) ? h("div", { class: "graph-roadmap-detail-branch", style: `--rm:${point.color}` },
+      h("span", { class: "rm-branch-dot" }),
+      point.branchLabel ? h("strong", null, point.branchLabel) : null,
+      point.branchPurposeText && point.branchPurposeText !== point.branchLabel ? h("span", { class: "muted" }, point.branchPurposeText) : null,
+      point.branchStalled
+        ? h("span", { class: "rm-branch-state is-stalled" }, t("graph.roadmap.stalled_badge"))
+        : point.branchStatus ? h("span", { class: `rm-branch-state is-${point.branchStatus}` }, t(`graph.roadmap.branch_${point.branchStatus}`)) : null) : null;
+    const jumpRow = (labelKey, list) => (list.length ? h("div", { class: "graph-roadmap-relations" },
+      h("span", { class: "muted" }, t(labelKey)),
+      list.map((target) => h("button", {
+        class: "btn sm ghost rm-rel-chip", type: "button", style: `--rm:${target.color}`,
+        onclick: () => showDetail(target, byId, out),
+      }, h("i", { class: "rm-rel-dot" }), target.label))) : null);
+    const diff = diffKind(point.id, overrideHighlight?.addedPointIds, overrideHighlight?.removedPointIds);
     clear(detail);
-    detail.append(
+    detail.append(...[
       h("div", { class: "graph-roadmap-detail-head" },
         h("strong", null, point.label),
-        h("span", null, [point.date, t(`graph.roadmap.kind.${point.kind}`), point.owner ? t("graph.roadmap.owner") : ""].filter(Boolean).join(" · ")),
+        diff ? h("span", { class: `rm-diff-badge is-diff-${diff}`, "data-roadmap-diff-badge": diff },
+          t(diff === "added" ? "graph.roadmap.diff_added_badge" : "graph.roadmap.diff_removed_badge")) : null,
+        h("span", null, [point.date, t(`graph.roadmap.kind.${kindKey}`), point.owner ? t("graph.roadmap.owner") : ""].filter(Boolean).join(" · ")),
         h("button", {
           class: "btn sm ghost", type: "button", "aria-label": t("graph.roadmap.close"),
-          onclick: () => { picked = ""; detail.classList.add("hidden"); scroll.querySelector(".rm-point.on")?.classList.remove("on"); },
+          onclick: () => {
+            picked = "";
+            detail.classList.add("hidden");
+            scroll.querySelector(".rm-point.on")?.classList.remove("on");
+            applyTrace([]);
+          },
         }, "×")),
-      point.note ? h("p", null, point.note) : "",
-      guessed.length ? h("p", { class: "muted" }, t("graph.roadmap.unlinked", { steps: guessed.join(" / ") })) : "",
+      branchInfo,
+      point.note ? h("p", null, point.note) : null,
+      jumpRow(parents.length >= 2 ? "graph.roadmap.merged_from" : "graph.roadmap.from_step", parents),
+      jumpRow("graph.roadmap.next_steps", children),
+      guessed.length ? h("p", { class: "muted" }, t("graph.roadmap.unlinked", { steps: guessed.join(" / ") })) : null,
       h("div", { class: "graph-roadmap-sources" }, (point.units || []).map((unit) => (unit.found
         ? h("button", {
           class: "btn sm", type: "button", title: unit.title,
           onclick: (event) => onSelect?.({ id: unit.uid, uid: unit.uid }, false, event),
         }, h("b", null, unit.uid), h("span", null, unit.title))
-        : h("span", { class: "muted" }, t("graph.roadmap.missing", { uid: unit.uid }))))));
+        : h("span", { class: "muted" }, t("graph.roadmap.missing", { uid: unit.uid }))))),
+    ].filter(Boolean));
     detail.classList.remove("hidden");
   }
 
-  function pointEl(point, byId) {
-    const open = () => showDetail(point, byId);
+  function pointEl(point, byId, out) {
+    const open = () => showDetail(point, byId, out);
+    const kindKey = point.displayKind || point.kind;
+    const diff = diffKind(point.id, overrideHighlight?.addedPointIds, overrideHighlight?.removedPointIds);
     const el = svgEl("g", {
-      class: `rm-point${point.id === picked ? " on" : ""}`, "data-id": point.id, tabindex: 0, role: "button",
-      "aria-label": `${point.date} ${t(`graph.roadmap.kind.${point.kind}`)} ${point.label}`,
-    }, svgEl("rect", { class: "rm-hit", x: point.x - 12, y: point.y - 14, width: 120, height: 30 + point.lines.length * 15, rx: 5 }),
-    mark(point.kind, point.x, point.y, point.color),
+      class: `rm-point${point.id === picked ? " on" : ""}${diff ? ` is-diff-${diff}` : ""}`, "data-id": point.id, tabindex: 0, role: "button",
+      "aria-label": `${point.date} ${t(`graph.roadmap.kind.${kindKey}`)} ${point.label}`,
+    },
+    diff ? svgEl("rect", { class: `rm-diff-bg is-diff-${diff}`, x: point.x - 14, y: point.y - 16, width: 124, height: 34 + point.lines.length * 15, rx: 8 }) : null,
+    svgEl("rect", { class: "rm-hit", x: point.x - 12, y: point.y - 14, width: 120, height: 30 + point.lines.length * 15, rx: 5 }),
+    mark(kindKey, point.x, point.y, point.color),
     point.lines.map((line, i) => textEl({ class: "rm-label", x: point.x - 9, y: point.y + 24 + i * 15 }, line)),
     point.owner ? textEl({ class: "rm-owner", x: point.x + 12, y: point.y - 7 }, t("graph.roadmap.owner_short")) : null);
     el.addEventListener("click", open);
+    el.addEventListener("mouseenter", () => { if (!picked) applyTrace([point.id]); });
+    el.addEventListener("mouseleave", () => { if (!picked) applyTrace([]); });
     el.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
     });
     return el;
   }
 
-  function render(doc, derived) {
-    clear(head); clear(scroll);
-    canvas = null;
-    baseWidth = 0;
-    if (!doc) {
-      detail.classList.add("hidden");
-      const empty = roadmapScope
-        ? [h("strong", null, t("graph.roadmap.empty_scoped")), h("p", null, t("graph.roadmap.empty_scoped_help"))]
-        : [h("strong", null, t("graph.roadmap.empty")), h("p", null, t("graph.roadmap.empty_help"))];
-      if (onOpenSettings) empty.push(h("button", {
-        class: "btn sm primary graph-roadmap-settings", type: "button",
-        onclick: () => onOpenSettings(),
-      }, icon("clock", "sm"), t("graph.roadmap.open_settings")));
-      scroll.append(h("div", { class: "graph-roadmap-empty" }, empty));
-      return;
-    }
-    const out = layoutRoadmap(doc);
-    const byId = new Map(out.points.map((point) => [point.id, point]));
-    head.append(h("p", null, h("b", null, t("graph.roadmap.goal")), doc.goal),
-      derived ? h("p", { class: "graph-roadmap-derived" }, t("graph.roadmap.derived")) : "",
-      h("div", { class: "graph-roadmap-legend" },
-        KINDS.map((kind) => h("span", null, svgEl("svg", { width: 20, height: 20, viewBox: "0 0 20 20", "aria-hidden": "true" }, mark(kind, 10, 10, "currentColor")), t(`graph.roadmap.kind.${kind}`))),
-        out.points.some((point) => point.owner) ? h("span", null, h("i", { class: "rm-owner" }, t("graph.roadmap.owner_short")), t("graph.roadmap.owner_legend")) : null,
-        out.edges.some((edge) => !edge.linked) ? h("span", null, h("i", { class: "rm-faint" }), t("graph.roadmap.faint")) : null));
-    const svg = svgEl("svg", { width: out.width, height: out.height, viewBox: `0 0 ${out.width} ${out.height}` },
-      out.lanes.map((lane) => svgEl("rect", { class: "rm-lane", x: 0, y: lane.y, width: out.width, height: lane.h })),
-      out.bands.flatMap((band) => [
-        svgEl("line", { class: "rm-rule", x1: band.x + 0.5, x2: band.x + 0.5, y1: 24, y2: out.height }),
-        textEl({ class: "rm-date", x: band.x + 8, y: 19 }, band.from === band.to ? shortDate(band.from) : `${shortDate(band.from)} – ${shortDate(band.to)}`)]),
-      svgEl("line", { class: "rm-rule rm-now-rule", x1: out.nowX, x2: out.nowX, y1: 24, y2: out.height }),
-      textEl({ class: "rm-date", x: out.nowX + 24, y: 19 }, t("graph.roadmap.now_next")),
-      out.lanes.filter((lane) => lane.last).map((lane) => svgEl("path", { class: "rm-edge rm-main", style: `--rm:${lane.color}`, d: `M${lane.last.x} ${lane.last.y}H${out.nowX + 6}` })),
-      // Faint lines first, so a confirmed one is never hidden under them.
-      [...out.edges].sort((a, b) => a.linked - b.linked).map((edge) => svgEl("path", {
-        class: `rm-edge${edge.main ? " rm-main" : ""}${edge.linked ? "" : " rm-unlinked"}`, style: `--rm:${edge.color}`, d: edge.d,
-      })),
-      out.lanes.filter((lane) => lane.last).map((lane) => svgEl("path", { class: "rm-arrow", style: `--rm:${lane.color}`, d: `M${out.nowX + 5} ${lane.last.y - 7}l12 7-12 7z` })),
-      out.points.map((point) => pointEl(point, byId)));
-    const box = (lane) => ({ top: `${lane.y}px`, height: `${lane.h}px`, "--rm": lane.color });
-    canvas = h("div", { class: "graph-roadmap-canvas", style: { height: `${out.height}px` } },
-      h("div", { class: "graph-roadmap-lanes" }, out.lanes.map((lane) => h("div", { style: box(lane), title: lane.question },
-        h("b", null, lane.name), h("span", null, lane.question)))),
-      h("div", { class: "graph-roadmap-plot", style: { width: `${out.width}px` } }, svg,
-        out.lanes.map((lane) => h("div", { class: "graph-roadmap-now", style: { ...box(lane), width: `${NOW_W - 26}px` } },
-          lane.now ? h("p", null, t("graph.roadmap.now", { text: lane.now })) : null,
-          lane.next ? h("p", null, h("b", null, t("graph.roadmap.next", { text: lane.next }))) : null))));
-    scroll.append(canvas);
-    // Measure the unscaled content width once, so fit works at any zoom.
-    const restoreScale = scale;
-    canvas.style.zoom = "1";
-    baseWidth = canvas.offsetWidth || out.width + (canvas.firstElementChild?.offsetWidth || 182);
-    setView({ scale: restoreScale, left: scroll.scrollLeft, top: scroll.scrollTop });
-    if (picked && byId.has(picked)) showDetail(byId.get(picked), byId);
-    else { picked = ""; detail.classList.add("hidden"); }
+  function render(doc, derived, target = null) {
+    rendering = true;
+    try {
+      clear(head); clear(scroll);
+      canvas = null;
+      applyScale = null;
+      currentSvg = null;
+      currentEdges = [];
+      baseWidth = 0;
+      if (!doc) {
+        detail.classList.add("hidden");
+        const customEmpty = typeof renderEmpty === "function" ? renderEmpty({ scope: roadmapScope }) : null;
+        if (customEmpty) { scroll.append(customEmpty); return; }
+        const empty = roadmapScope
+          ? [h("strong", null, t("graph.roadmap.empty_scoped")), h("p", null, t("graph.roadmap.empty_scoped_help"))]
+          : [h("strong", null, t("graph.roadmap.empty")), h("p", null, t("graph.roadmap.empty_help"))];
+        if (onOpenSettings) empty.push(h("button", {
+          class: "btn sm primary graph-roadmap-settings", type: "button",
+          onclick: () => onOpenSettings(),
+        }, icon("clock", "sm"), t("graph.roadmap.open_settings")));
+        scroll.append(h("div", { class: "graph-roadmap-empty" }, empty));
+        return;
+      }
+      const out = layoutRoadmap(doc);
+      const branches = out.branches || [];
+      const tails = out.tails || [];
+      const stops = out.stops || [];
+      const hasStalled = out.lanes.some((lane) => lane.stalled) || tails.some((tail) => tail.stalled);
+      const byId = new Map(out.points.map((point) => [point.id, point]));
+      const laneRows = buildLaneRows(out);
+      const hl = overrideHighlight;
+      const hasAdded = Boolean(hl && (out.points.some((p) => hl.addedPointIds?.has(p.id)) || out.lanes.some((l) => hl.addedLaneIds?.has(l.id))));
+      const hasRemoved = Boolean(hl && (out.points.some((p) => hl.removedPointIds?.has(p.id)) || out.lanes.some((l) => hl.removedLaneIds?.has(l.id))));
+      head.append(h("p", null, h("b", null, t("graph.roadmap.goal")), doc.goal),
+        derived ? h("p", { class: "graph-roadmap-derived" }, t("graph.roadmap.derived")) : "",
+        h("div", { class: "graph-roadmap-legend" },
+          KINDS.map((kind) => h("span", null, svgEl("svg", { width: 20, height: 20, viewBox: "0 0 20 20", "aria-hidden": "true" }, mark(kind, 10, 10, "currentColor")), t(`graph.roadmap.kind.${kind}`))),
+          out.points.some((point) => point.owner) ? h("span", null, h("i", { class: "rm-owner" }, t("graph.roadmap.owner_short")), t("graph.roadmap.owner_legend")) : null,
+          tails.some((tail) => !tail.stalled) ? h("span", null, h("i", { class: "rm-legend-dash" }), t("graph.roadmap.active_tail_legend")) : null,
+          hasStalled ? h("span", { class: "rm-legend-stalled-item" }, h("i", { class: "rm-legend-stalled" }), t("graph.roadmap.stalled_legend")) : null,
+          out.edges.some((edge) => edge.cross) ? h("span", null, h("i", { class: "rm-legend-cross" }), t("graph.roadmap.cross_legend")) : null,
+          out.edges.some((edge) => !edge.linked) ? h("span", null, h("i", { class: "rm-faint" }), t("graph.roadmap.faint")) : null,
+          hasAdded ? h("span", { class: "rm-legend-diff is-diff-added", "data-roadmap-diff-legend": "added" }, h("i", { class: "rm-legend-swatch is-diff-added" }), t("graph.roadmap.diff_added_legend")) : null,
+          hasRemoved ? h("span", { class: "rm-legend-diff is-diff-removed", "data-roadmap-diff-legend": "removed" }, h("i", { class: "rm-legend-swatch is-diff-removed" }), t("graph.roadmap.diff_removed_legend")) : null));
+      const activeLanes = out.lanes.filter((lane) => lane.last && lane.active !== false);
+      const svg = svgEl("svg", { width: out.width, height: out.height, viewBox: `0 0 ${out.width} ${out.height}` },
+        laneRows.map((row) => {
+          const laneDiff = !row.shared && row.lanes[0] ? diffKind(row.lanes[0].id, hl?.addedLaneIds, hl?.removedLaneIds) : "";
+          return svgEl("rect", { class: `rm-lane${laneDiff ? ` is-diff-${laneDiff}` : ""}`, x: 0, y: row.y, width: out.width, height: row.h });
+        }),
+        out.bands.map((band) => svgEl("line", { class: "rm-rule", x1: band.x + 0.5, x2: band.x + 0.5, y1: 24, y2: out.height })),
+        svgEl("line", { class: "rm-rule rm-now-rule", x1: out.nowX, x2: out.nowX, y1: 24, y2: out.height }),
+        activeLanes.map((lane) => svgEl("path", { class: lane.stalled ? "rm-edge rm-main is-stalled" : "rm-edge rm-main", style: `--rm:${lane.color}`, d: `M${lane.last.x} ${lane.last.y}H${out.nowX + 6}` })),
+        tails.flatMap((tail) => [
+          svgEl("path", { class: tail.stalled ? "rm-edge rm-branch-tail is-stalled" : "rm-edge rm-branch-tail", style: `--rm:${tail.color}`, d: `M${tail.fromX} ${tail.y}H${tail.toX}` }),
+          tail.stalled
+            ? svgEl("path", { class: "rm-stalled-bar is-branch", d: `M${out.nowX + 7} ${tail.y - 4.5}v9M${out.nowX + 11} ${tail.y - 4.5}v9` })
+            : svgEl("path", { class: "rm-branch-tail-arrow", style: `--rm:${tail.color}`, d: `M${out.nowX + 4} ${tail.y - 4.5}l8 4.5-8 4.5` }),
+        ]),
+        stops.flatMap((stop) => [
+          svgEl("path", { class: "rm-edge rm-stop-stub", style: `--rm:${stop.color}`, d: `M${stop.x - 18} ${stop.y}H${stop.x}` }),
+          svgEl("path", { class: "rm-stop-bar", style: `--rm:${stop.color}`, d: `M${stop.x} ${stop.y - 6}V${stop.y + 6}` }),
+        ]),
+        // Faint lines first, so a confirmed one is never hidden under them.
+        [...out.edges].sort((a, b) => a.linked - b.linked).map((edge) => svgEl("path", {
+          class: `rm-edge${edge.main ? " rm-main" : ""}${edge.cross ? " rm-edge-cross" : ""}${edge.kind ? ` rm-edge-${edge.kind}` : ""}${edge.linked ? "" : " rm-unlinked"}`,
+          "data-edge-id": edge.id,
+          style: `--rm:${edge.color}`,
+          d: edge.d,
+        })),
+        activeLanes.map((lane) => (lane.stalled
+          ? svgEl("path", { class: "rm-stalled-bar", d: `M${out.nowX + 7} ${lane.last.y - 6}v12M${out.nowX + 12} ${lane.last.y - 6}v12` })
+          : svgEl("path", { class: "rm-arrow", style: `--rm:${lane.color}`, d: `M${out.nowX + 5} ${lane.last.y - 7}l12 7-12 7z` }))),
+        out.points.map((point) => pointEl(point, byId, out)));
+      currentSvg = svg;
+      currentEdges = out.edges || [];
+      const box = (lane) => ({ top: `${lane.y}px`, height: `${lane.h}px`, "--rm": lane.color });
+      const branchEntries = branches.filter((b) => b.named && (b.name || b.purpose)).map((b) => {
+        const title = [b.name, b.purpose, b.stalled ? stalledHint(b) : ""].filter(Boolean).join(" — ");
+        const badge = h("button", {
+          class: `rm-branch-badge is-${b.status || "active"}${b.stalled ? " is-stalled" : ""}`,
+          type: "button",
+          title: title || t("graph.roadmap.branch_purpose"),
+          "data-branch-id": b.id,
+          style: { maxWidth: `${b.spanWidth}px` },
+          onclick: () => {
+            const first = byId.get(b.firstPointId);
+            if (first) showDetail(first, byId, out);
+          },
+        },
+        h("i", { class: "rm-branch-dot" }),
+        b.name ? h("b", null, b.name) : null,
+        b.purpose && b.purpose !== b.name ? h("span", { class: "rm-branch-purpose" }, b.purpose) : null,
+        b.stalled
+          ? h("em", { class: "rm-branch-state is-stalled", title: stalledHint(b) }, t("graph.roadmap.stalled_badge"))
+          : b.status ? h("em", { class: `rm-branch-state is-${b.status}` }, t(`graph.roadmap.branch_${b.status}`)) : null);
+        badge.addEventListener("mouseenter", () => { if (!picked) applyTrace(b.pointIds || [b.firstPointId]); });
+        badge.addEventListener("mouseleave", () => { if (!picked) applyTrace([]); });
+        const pin = h("div", { class: "rm-branch-pin" }, badge);
+        const span = h("div", { class: "rm-branch-span", style: { "--rm": b.color } }, pin);
+        return { b, badge, pin, span, baseW: 0 };
+      });
+      const lanesCap = h("div", { class: "graph-roadmap-lanes-cap", "aria-hidden": "true" });
+      const lanesInner = h("div", { class: "graph-roadmap-lanes-inner", style: { height: `${out.height}px` } },
+        laneRows.filter((row) => !row.shared && row.lanes[0]).map((row) => {
+          const lane = row.lanes[0];
+          const laneDiff = diffKind(lane.id, hl?.addedLaneIds, hl?.removedLaneIds);
+          const subtitle = lane.subtitle || lane.question || "";
+          const title = lane.stalled ? [subtitle, stalledHint(lane)].filter(Boolean).join(" · ") : subtitle;
+          const cls = [lane.stalled ? "is-stalled" : "", laneDiff ? `is-diff-${laneDiff}` : ""].filter(Boolean).join(" ");
+          return h("div", {
+            class: cls || undefined, "data-lane-id": lane.id, style: box(lane), title,
+          },
+          h("div", { class: "rm-lane-head" }, h("b", null, lane.name), stalledBadge(lane)),
+          h("span", null, subtitle));
+        }));
+      const lanesEl = h("div", { class: "graph-roadmap-lanes" },
+        h("div", { class: "graph-roadmap-lanes-clip" }, lanesInner),
+        lanesCap);
+      const stage = h("div", { class: "graph-roadmap-stage", style: { width: `${out.width}px`, height: `${out.height}px` } },
+        svg,
+        laneRows.filter((row) => row.nowLane).map((row) => {
+          const lane = row.nowLane;
+          return h("div", { class: "graph-roadmap-now", style: { ...box(lane), width: `${NOW_W - 26}px` } },
+            lane.now ? h("p", null, t("graph.roadmap.now", { text: lane.now })) : null,
+            lane.next ? h("p", null, h("b", null, t("graph.roadmap.next", { text: lane.next }))) : null);
+        }));
+      const datesInner = h("div", { class: "graph-roadmap-dates-inner", style: { width: `${out.width}px` } },
+        out.bands.map((band) => h("span", { class: "rm-date-tick", style: { left: `${band.x}px` } }, bandLabel(band))),
+        h("span", { class: "rm-date-tick rm-date-now", style: { left: `${out.nowX}px` } }, t("graph.roadmap.now_next")));
+      const datesEl = h("div", { class: "graph-roadmap-dates" }, datesInner);
+      const laneLabelItems = laneLabelEntries(out, h, {
+        highlight: hl, stalledLabel: t("graph.roadmap.stalled_badge"), formatStalledHint: stalledHint,
+      });
+      const plotEl = h("div", { class: "graph-roadmap-plot" },
+        h("div", { class: "graph-roadmap-stage-clip" }, stage),
+        branchEntries.map((entry) => entry.span),
+        laneLabelItems.map((entry) => entry.span),
+        datesEl);
+      canvas = h("div", { class: "graph-roadmap-canvas" }, lanesEl, plotEl);
+      scroll.append(canvas);
+      for (const entry of branchEntries) {
+        entry.baseW = Math.min(entry.b.spanWidth, entry.badge.offsetWidth || entry.b.spanWidth);
+      }
+      // Scale via CSS 2D transform rather than CSS `zoom`, so HTML text in lanes,
+      // NOW summaries, and branch badges never hits browser minimum-font-size
+      // clamping while line-height shrinks (T-0864).
+      applyScale = (s) => {
+        const lw = lanesInner.offsetWidth || 182;
+        baseWidth = lw + out.width;
+        const tf = s === 1 ? "" : `scale(${s})`;
+        canvas.dataset.scale = String(s);
+        canvas.style.width = `${baseWidth * s}px`;
+        canvas.style.height = `${out.height * s}px`;
+        lanesEl.style.width = `${lw * s}px`;
+        lanesEl.style.height = `${out.height * s}px`;
+        lanesCap.style.height = `${DATES_H * s}px`;
+        lanesInner.style.transform = tf;
+        plotEl.style.width = `${out.width * s}px`;
+        plotEl.style.height = `${out.height * s}px`;
+        datesEl.style.height = `${DATES_H * s}px`;
+        datesInner.style.transform = tf;
+        stage.style.transform = tf;
+        for (const entry of branchEntries) {
+          const bw = entry.baseW || Math.min(entry.b.spanWidth, entry.badge.offsetWidth || entry.b.spanWidth);
+          entry.span.style.left = `${entry.b.spanLeft * s}px`;
+          entry.span.style.top = `${entry.b.tagY * s}px`;
+          entry.span.style.width = `${entry.b.spanWidth * s}px`;
+          entry.span.style.height = `${22 * s}px`;
+          entry.pin.style.left = `${(lw + 8) * s}px`;
+          entry.pin.style.width = `${bw * s}px`;
+          entry.pin.style.height = `${22 * s}px`;
+          entry.badge.style.transform = tf;
+        }
+        applyLaneLabelScale(laneLabelItems, { scale: s, lanesWidth: lw, transform: tf });
+      };
+      const first = target ? target.first : !hasPositioned;
+      // Initial render jumps right to "now"; later renders keep (scale, left, top).
+      setView({ scale, left: first ? scroll.scrollWidth : (target?.left ?? at?.left ?? 0), top: first ? 0 : (target?.top ?? at?.top ?? 0) });
+      if (picked && byId.has(picked)) showDetail(byId.get(picked), byId, out);
+      else { picked = ""; clear(detail); detail.classList.add("hidden"); }
+    } finally { rendering = false; }
   }
+  const renderDoc = (doc, derived, key) => { render(doc, derived, captureViewportTarget()); renderedDocKey = key; renderedDerived = derived; };
 
   async function load() {
     if (overrideDoc !== null) {
-      if (!on || overrideOn) return;
-      const first = revision === null && !canvas, left = scroll.scrollLeft;
-      render(overrideDoc, false);
+      if (!on || (overrideOn && overrideKey === renderedDocKey && canvas)) return;
+      if (isGesturing()) { pendingSync = true; return; }
+      if (overrideKey === renderedDocKey && canvas) { overrideOn = true; return; }
+      renderDoc(overrideDoc, false, overrideKey);
       overrideOn = true;
-      scroll.scrollLeft = first ? scroll.scrollWidth : left;
       return;
     }
+    if (isGesturing()) { pendingSync = true; return; }
     try {
       const data = await api.roadmap(roadmapScope);
-      if (overrideDoc !== null) return; // a proposal preview took over while loading
+      if (destroyed || !on || overrideDoc !== null) return;
       // A part of the project's roadmap has revision 0: it changes with the project's.
       const key = `${data.revision}:${data.project_revision || 0}`;
-      if (destroyed || !on || key === revision && canvas && !overrideOn) return;
-      const first = revision === null, left = scroll.scrollLeft;
-      revision = key;
-      overrideOn = false;
-      render(data.roadmap, Boolean(roadmapScope) && data.own === false);
-      // The newest steps and "now" are on the right.
-      scroll.scrollLeft = first ? scroll.scrollWidth : left;
+      if (key === revision && canvas && !overrideOn) return;
+      if (isGesturing()) { pendingSync = true; return; }
+      const doc = data.roadmap && data.updated_at && !data.roadmap.updated_at ? { ...data.roadmap, updated_at: data.updated_at } : data.roadmap;
+      const derived = Boolean(roadmapScope) && data.own === false, nextKey = docKey(doc);
+      revision = key; overrideOn = false;
+      if (canvas && nextKey === renderedDocKey && derived === renderedDerived) return;
+      renderDoc(doc, derived, nextKey);
     } catch (err) {
       if (!destroyed) onError?.(err);
     }
@@ -399,34 +593,41 @@ export function createRoadmap({ onSelect, onError, onOpenSettings, roadmapScope 
 
   return {
     el: root,
+    load() {
+      if (destroyed || !on) return;
+      revision = null;
+      return load();
+    },
     show(next) {
       on = next;
       root.classList.toggle("hidden", !on);
       if (!on) return;
-      if (at) requestAnimationFrame(() => { scroll.scrollLeft = at.left; scroll.scrollTop = at.top; });
+      if (at) requestAnimationFrame(() => { if (!destroyed && on && canvas && at && root.isConnected) setView({ scale, left: at.left, top: at.top }); });
       load();
     },
     zoomBy(factor) {
       const view = currentView();
-      const next = zoomScrollAt(
-        view, view.scale * factor,
-        scroll.clientWidth / 2, scroll.clientHeight / 2,
-      );
-      setView(next);
+      setView(zoomScrollAt(view, view.scale * factor, scroll.clientWidth / 2, scroll.clientHeight / 2));
     },
     // Show a preview document (or null to return to the stored roadmap).
-    setDocument(doc) {
+    setDocument(doc, opts = null) {
+      if (destroyed) return;
       const next = doc || null;
-      if (destroyed || next === overrideDoc) return;
-      overrideDoc = next;
-      if (!on) return;
+      const nextHighlight = next ? (opts?.highlight || null) : null;
+      const nextSig = diffSig(nextHighlight);
+      const nextKey = docKey(next, nextSig);
       if (next) {
-        const first = revision === null && !canvas, left = scroll.scrollLeft;
-        render(next, false);
+        if (nextKey === overrideKey && overrideOn && canvas) { overrideDoc = next; overrideHighlight = nextHighlight; overrideSig = nextSig; return; }
+        if (nextKey === renderedDocKey && canvas) { overrideDoc = next; overrideHighlight = nextHighlight; overrideSig = nextSig; overrideKey = nextKey; overrideOn = true; pendingSync = false; return; }
+        overrideDoc = next; overrideHighlight = nextHighlight; overrideSig = nextSig; overrideKey = nextKey; overrideOn = false;
+        if (!on) return;
+        if (isGesturing()) { pendingSync = true; return; }
+        renderDoc(next, false, nextKey);
         overrideOn = true;
-        scroll.scrollLeft = first ? scroll.scrollWidth : left;
       } else {
-        overrideOn = false;
+        if (overrideDoc === null && !overrideOn && !overrideSig && canvas) return;
+        overrideDoc = null; overrideHighlight = null; overrideSig = ""; overrideKey = ""; overrideOn = false;
+        if (!on) return;
         revision = null;
         load();
       }
@@ -435,31 +636,17 @@ export function createRoadmap({ onSelect, onError, onOpenSettings, roadmapScope 
     resetView() {
       const fit = fitWidthScale(baseWidth, scroll.clientWidth);
       const target = Math.abs(scale - fit) < 0.01 ? 1 : fit;
-      const next = zoomScrollAt(currentView(), target, scroll.clientWidth / 2, scroll.clientHeight / 2);
-      setView(next);
+      setView(zoomScrollAt(currentView(), target, scroll.clientWidth / 2, scroll.clientHeight / 2));
     },
     // Keep the same content point centred across a viewport change (fullscreen).
-    captureAnchor() {
-      return {
-        scale,
-        x: (scroll.scrollLeft + scroll.clientWidth / 2) / scale,
-        y: (scroll.scrollTop + scroll.clientHeight / 2) / scale,
-      };
-    },
+    captureAnchor() { return { scale, x: (scroll.scrollLeft + scroll.clientWidth / 2) / scale, y: (scroll.scrollTop + scroll.clientHeight / 2) / scale }; },
     restoreAnchor(anchor) {
       if (!anchor || !canvas) return;
       const s = clampScale(anchor.scale || scale);
-      setView({
-        scale: s,
-        left: anchor.x * s - scroll.clientWidth / 2,
-        top: anchor.y * s - scroll.clientHeight / 2,
-      });
+      setView({ scale: s, left: anchor.x * s - scroll.clientWidth / 2, top: anchor.y * s - scroll.clientHeight / 2 });
     },
     destroy() {
-      destroyed = true;
-      clearTimeout(timer);
-      clearTimeout(gestureEndTimer);
-      clearTimeout(suppressTimer);
+      destroyed = true; clearTimeout(timer); clearTimeout(gestureEndTimer); clearTimeout(suppressTimer);
       window.removeEventListener("ark:revision", refresh);
       document.removeEventListener("visibilitychange", refresh);
       root.remove();

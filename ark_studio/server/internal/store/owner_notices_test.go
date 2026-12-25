@@ -200,7 +200,7 @@ func TestOwnerNoticeCards(t *testing.T) {
 	}
 	uAgent, err := st.CreateUnit(ctx, pyjson.NewObject(
 		"type", "task", "title", "Agent Action", "body", "x",
-		"status", "review", "assignee", "owner",
+		"status", "active", "assignee", "owner",
 	), "human:owner", Who{})
 	if err != nil {
 		t.Fatal(err)

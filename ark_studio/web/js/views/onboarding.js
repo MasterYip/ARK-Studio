@@ -13,7 +13,7 @@ import { openModal, toast } from "../components.js";
 import { openSetupReview } from "./setup-resources.js";
 import { newArkSessionId } from "../session-context-model.js";
 import { BUILTIN_PROMPTS, promptLang, libraryPromptText, arkConfigEntry } from "../starter-prompts.js";
-import { offerArkConfig } from "../setup-health-model.js";
+import { offerArkConfig, starterCardHighlight } from "../setup-health-model.js";
 import { libraryEntries, pinnedEntries, entryTitle, entryDesc, entryWhen, prunePins } from "../prompt-library-model.js";
 import { canRunInArk, runPrefill } from "../prompt-run-model.js";
 import { openPromptLibrary } from "./prompt-library.js";
@@ -151,7 +151,7 @@ export function startPanel(ctx, { externalToggle = false, simpleMode = false, on
   let stored = null;
   try { stored = localStorage.getItem(hideKey); } catch { /* storage unavailable */ }
   const hidden = stored === "1";
-  const panel = h("section", { class: `panel start-panel ${hidden ? "collapsed" : ""}`.trim() });
+  const panel = h("section", { class: `panel start-panel ${hidden ? "collapsed" : ""}`.trim(), dataset: { homeBlock: "starter" } });
   if (externalToggle && hidden) panel.hidden = true;
   const status = h("div", { class: "start-status" });
   const connection = connectionStatus(ctx, { compact: true });
@@ -162,6 +162,7 @@ export function startPanel(ctx, { externalToggle = false, simpleMode = false, on
     if (externalToggle) panel.hidden = now;
     try { localStorage.setItem(hideKey, now ? "1" : "0"); } catch { /* storage unavailable */ }
     onToggle?.(now);
+    if (!now && panel.isConnected) panel.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
   };
   const toggle = () => setCollapsed(!panel.classList.contains("collapsed"));
   panel.isCollapsed = () => panel.classList.contains("collapsed");
@@ -231,22 +232,31 @@ export function startPanel(ctx, { externalToggle = false, simpleMode = false, on
   // (Copy, Run in an ARK session, Preview at the end).
   const card = (item, { inLibrary = true } = {}) => {
     const when = entryWhen(item, lang);
+    const hl = starterCardHighlight(item.id, { arkStatus, setupState, isDemo: Boolean(project.demo) });
     const run = canRunInArk({ project, session: ctx.S.session, entry: item })
       ? h("button", { class: "btn sm", type: "button", "data-start-run": item.id, title: t("start.run_title"),
         onclick: () => ctx.openSessionLaunch?.(runPrefill(item, { inLibrary })) }, icon("play", "sm"), t("start.run"))
       : null;
-    return h("div", { class: `start-card start-card-${item.id}`, "data-prompt": item.id },
-      h("div", { class: "start-card-head" },
-        h("span", { class: "start-ic" }, icon(item.icon || "pen", "sm")),
-        h("b", null, entryTitle(item, lang))),
-      when ? h("span", { class: "start-when", "data-start-when": "" }, when) : null,
-      h("p", { class: "start-desc" }, entryDesc(item, lang)),
-      h("div", { class: "start-actions" },
-        h("button", { class: "btn sm primary", type: "button", "data-copy-token": item.id, onclick: () => copyEntry(item) },
-          icon("copy", "sm"), t("start.copy")),
-        run,
-        simpleMode ? null : h("button", { class: "btn sm ghost start-preview-btn", type: "button", "data-start-preview": item.id, onclick: () => previewEntry(item) },
-          t("start.preview"))));
+    return h("div", {
+      class: `start-card start-card-${item.id}${hl ? ` is-highlighted is-highlight-${hl.tone}` : ""}`,
+      "data-prompt": item.id,
+      ...(hl ? { "data-start-highlight": hl.kind } : {}),
+    },
+    h("div", { class: "start-card-head" },
+      h("span", { class: "start-ic" }, icon(item.icon || "pen", "sm")),
+      h("b", null, entryTitle(item, lang)),
+      hl ? h("span", {
+        class: `start-card-badge is-${hl.tone}`,
+        "data-start-badge": hl.kind,
+      }, t(hl.badgeKey)) : null),
+    when ? h("span", { class: "start-when", "data-start-when": "" }, when) : null,
+    h("p", { class: "start-desc" }, entryDesc(item, lang)),
+    h("div", { class: "start-actions" },
+      h("button", { class: "btn sm primary", type: "button", "data-copy-token": item.id, onclick: () => copyEntry(item) },
+        icon("copy", "sm"), t("start.copy")),
+      run,
+      simpleMode ? null : h("button", { class: "btn sm ghost start-preview-btn", type: "button", "data-start-preview": item.id, onclick: () => previewEntry(item) },
+        t("start.preview"))));
   };
   // The ARK config card comes first, only for the people who run ARK (the
   // check answers only local mode and organization admins) and only while
@@ -305,6 +315,7 @@ export function startPanel(ctx, { externalToggle = false, simpleMode = false, on
       setupState = null; // older server or no permission: prompts still work
     }
     renderStatus();
+    renderCards();
   };
   load();
   return panel;

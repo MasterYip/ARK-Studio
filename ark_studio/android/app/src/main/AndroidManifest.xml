@@ -129,6 +129,9 @@
             android:name=".SimpleBookmarksActivity"
             android:exported="false" />
         <activity
+            android:name=".SimpleQueueActivity"
+            android:exported="false" />
+        <activity
             android:name=".AppSettingsActivity"
             android:exported="false" />
         <activity

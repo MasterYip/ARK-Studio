@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cm_open_topic">打开话题…</string>
-    <string name="cm_open_line">打开研究线</string>
     <string name="cm_copy_line_name">复制研究线名称</string>
     <string name="cm_copy_branch_tag">复制分支标签</string>
     <string name="cm_merge_line">合并研究线</string>
@@ -10,8 +9,6 @@
     <string name="cm_copy_group_id">复制评审组 ID</string>
     <string name="cm_open_review_group">打开评审组</string>
     <string name="cm_copy_project_id">复制工程 ID</string>
-    <string name="cm_copied">已复制 %1$s</string>
-    <string name="cm_copied_plain">已复制到剪贴板</string>
     <string name="cm_close_other_tabs">关闭其他标签</string>
     <string name="cm_close_saved_tabs">关闭已保存标签</string>
     <string name="cm_close_all_tabs">关闭全部标签</string>
@@ -23,7 +20,6 @@
     <string name="cm_copy_host_id">复制设备 ID</string>
     <string name="cm_open_resources">打开资源视图</string>
     <string name="cm_open_gpu">打开 GPU 面板</string>
-    <string name="cm_reply">回复</string>
     <string name="cm_copy_text">复制文本</string>
     <string name="cm_select_line">选择以合并查看</string>
     <string name="cm_unselect_line">取消选择</string>

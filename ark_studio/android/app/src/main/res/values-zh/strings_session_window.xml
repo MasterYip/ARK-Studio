@@ -1,5 +1,4 @@
 <resources>
-    <string name="sw_review">审阅</string>
     <string name="sw_working">工作中</string>
     <string name="sw_access">权限模式</string>
     <string name="sw_model">模型和推理</string>
@@ -11,9 +10,7 @@
     <string name="sw_yesterday">昨天</string>
     <string name="sw_command">运行了一条命令</string>
     <string name="sw_queued">排队消息（%1$d）</string>
-    <string name="sw_model_name">模型</string>
     <string name="sw_effort">推理强度</string>
-    <string name="sw_default">默认</string>
     <string name="sw_queue_state">已排入下一轮</string>
     <string name="sw_props">会话属性</string>
     <string name="sw_copy_id">复制会话 ID</string>

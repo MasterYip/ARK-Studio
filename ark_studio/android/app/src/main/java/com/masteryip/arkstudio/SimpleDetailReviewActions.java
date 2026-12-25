@@ -211,8 +211,8 @@ final class SimpleDetailReviewActions {
             boolean accept,
             boolean approval) {
         int titleRes = accept
-                ? (approval ? R.string.simple_action_approve : R.string.simple_action_accept)
-                : R.string.simple_action_send_back;
+                ? (approval ? R.string.needs_approve : R.string.simple_action_accept)
+                : R.string.needs_send_back;
         int hintRes = accept ? R.string.needs_accept_note : R.string.needs_send_back_reason;
 
         List<JSONObject> pendingMembers = new ArrayList<>();
@@ -310,7 +310,7 @@ final class SimpleDetailReviewActions {
         }
         int titleRes = accept
                 ? (approval ? R.string.simple_action_approve_all : R.string.review_accept_all)
-                : R.string.simple_action_send_back;
+                : R.string.needs_send_back;
         int hintTopRes = accept
                 ? (approval ? R.string.simple_action_approve_all_hint : R.string.review_accept_all_hint)
                 : R.string.review_send_back_hint;

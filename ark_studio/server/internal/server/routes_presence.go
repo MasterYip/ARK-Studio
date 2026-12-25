@@ -244,6 +244,9 @@ func (c *reqCtx) presenceAnnounce(body *pyjson.Object) error {
 		t.Unit, t.UID, t.Title = id, uid, title
 	}
 	c.app.Presence.Announce(p.ID(), t, state)
+	if state == "done" {
+		c.autoReleasePresenceDone(p, t.UID, body, t.Actor) // routes_checkout.go (T-0759)
+	}
 	c.ok(c.presencePayload(p.ID()))
 	return nil
 }

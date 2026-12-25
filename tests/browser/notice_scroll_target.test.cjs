@@ -152,6 +152,9 @@ test('notices land on their target: reply Open and review anchors', { skip: !chr
       await context.addInitScript((p) => {
         localStorage.setItem('ark.prefsV2', '1');
         localStorage.setItem('ark.lang', 'zh');
+        localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+        localStorage.setItem('ark.uiMode.v1:local', 'full');
+        localStorage.setItem('ark.messageBoard', JSON.stringify({ viewMode: 'lanes' }));
         for (const [k, v] of Object.entries(p)) localStorage.setItem(k, v);
       }, prefs);
       await context.route('**/slow-img/**', async (route) => {
@@ -218,7 +221,7 @@ test('notices land on their target: reply Open and review anchors', { skip: !chr
 
         // "Review this" anchor to a heading below the late content.
         await page.goto(`${base}/?lang=zh#/research/review`);
-        const anchor = page.locator(`.review-list .needs-row[data-unit-ref="${reviewed}"] .review-anchor[data-anchor="#verdict"]`);
+        const anchor = page.locator(`.review-board .needs-row[data-unit-ref="${reviewed}"] .review-anchor[data-anchor="#verdict"]`);
         await anchor.waitFor({ timeout: 30000 });
         await anchor.click();
         const headSel = '.drawer [data-anchor="verdict"]';

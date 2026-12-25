@@ -32,7 +32,7 @@ func firstQueuedLocked(s *Session) *pyjson.Object {
 // next one from the queue (caller holds m.mu).
 func queuedNextLocked(s *Session) bool {
 	return firstQueuedLocked(s) != nil && !pyjson.Truthy(s.Meta.Value("closed")) &&
-		!pyjson.Truthy(s.Meta.Value("user_ended"))
+		!pyjson.Truthy(s.Meta.Value("user_ended")) && !isBudgetPausedMeta(s.Meta)
 }
 
 // runQueuedTurn sends the first queued message as the next turn of a

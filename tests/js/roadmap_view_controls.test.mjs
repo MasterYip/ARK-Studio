@@ -8,6 +8,8 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import vm from "node:vm";
 import * as roadmapView from "../../ark_studio/web/js/roadmap-view-model.js";
+import * as roadmapModel from "../../ark_studio/web/js/graph-roadmap-model.js";
+import * as laneLabels from "../../ark_studio/web/js/graph-roadmap-lane-labels.js";
 
 class FakeClassList {
   constructor(el) { this.el = el; }
@@ -217,11 +219,16 @@ function fakeLayout(doc) {
     bands: [{ x: 0, from: "2026-12-01", to: "2026-12-01" }],
     lanes: [{ id: "main", name: "Main", question: "Why?", color: "#f00", y: 0, h: 300, now: "now", next: "next", last: { x: 400, y: 100 } }],
     points: [{ id: "p1", lane: "main", date: "2026-12-01", kind: "ok", label, from: [], linked: [], x: 400, y: 100, lines: [label], color: "#f00", branch: 0 }],
+    branches: [{
+      id: "alt", named: true, name: "支线", purpose: "验证几何缩放无最小字号叠字",
+      status: "active", color: "#08f", firstPointId: "p1", pointIds: ["p1"],
+      spanLeft: 120, spanWidth: 240, tagY: 40,
+    }],
     edges: [],
   };
 }
 
-async function fixture({ fullscreenEnabled = true } = {}) {
+async function fixture({ fullscreenEnabled = true, layout = fakeLayout, initialDoc = sampleDoc } = {}) {
   const document = new FakeDocument();
   const window = new FakeWindow();
   document.fullscreenEnabled = fullscreenEnabled;
@@ -258,7 +265,17 @@ async function fixture({ fullscreenEnabled = true } = {}) {
     }
     return el;
   };
-  const clear = (el) => { el.children = []; el.textContent = ""; return el; };
+  const clear = (el) => {
+    const hadScroll = el._scrollLeft !== 0 || el._scrollTop !== 0;
+    el.children = [];
+    el.textContent = "";
+    if (hadScroll) {
+      el._scrollLeft = 0;
+      el._scrollTop = 0;
+      el.emit("scroll");
+    }
+    return el;
+  };
   const svgEl = (tag, attrs = {}, ...children) => {
     const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
     for (const [key, value] of Object.entries(attrs || {})) if (value != null) el.setAttribute(key, String(value));
@@ -269,11 +286,14 @@ async function fixture({ fullscreenEnabled = true } = {}) {
     for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
   }, { context });
   const modules = {
-    "./api.js": synthetic({ api: { roadmap: async () => ({ revision: 1, roadmap: sampleDoc }) } }),
+    "./api.js": synthetic({ api: { roadmap: async () => ({ revision: 1, roadmap: initialDoc }) } }),
     "./dom.js": synthetic({ h, clear }),
-    "./i18n.js": synthetic({ t: (key) => key }),
+    "./i18n.js": synthetic({
+      t: (key, vars) => (vars ? `${key}(${Object.entries(vars).map(([k, v]) => `${k}=${v}`).join(",")})` : key),
+    }),
     "./icons.js": synthetic({ icon: (name) => { const el = document.createElementNS("http://www.w3.org/2000/svg", "svg"); el.setAttribute("data-icon", name); return el; } }),
-    "./graph-roadmap-model.js": synthetic({ layoutRoadmap: fakeLayout, NOW_W: 250 }),
+    "./graph-roadmap-model.js": synthetic({ layoutRoadmap: layout, NOW_W: 250 }),
+    "./graph-roadmap-lane-labels.js": synthetic(laneLabels),
     "./roadmap-view-model.js": synthetic(Object.fromEntries([
       "clampScale", "clampScroll", "dragScroll", "fitWidthScale", "panScroll", "pinchScrollView",
       "pinchWheelFactor", "wheelFactor", "wheelIntent", "wheelPanDelta", "zoomScrollAt",
@@ -299,10 +319,11 @@ async function fixture({ fullscreenEnabled = true } = {}) {
   await new Promise((resolve) => setTimeout(resolve, 0));
   const flushRaf = () => { while (raf.length) raf.shift()(); };
   const tool = (name) => roadmap.panel.querySelectorAll("button").find((el) => el.getAttribute("data-roadmap-tool") === name);
-  return { document, window, roadmap, panel: roadmap.panel, scroll, tool, flushRaf };
+  return { document, window, roadmap, panel: roadmap.panel, scroll, tool, flushRaf, roadmapModule };
 }
 
 const canvasOf = (panel) => panel.find("graph-roadmap-canvas");
+const scaleOf = (canvas) => Number(canvas.dataset.scale);
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 
 test("panel exposes zoom/fit/fullscreen tools and wheel zooms around the cursor", async () => {
@@ -314,13 +335,14 @@ test("panel exposes zoom/fit/fullscreen tools and wheel zooms around the cursor"
   assert.ok(tool("fullscreen").classList.contains("graph-fullscreen-btn"));
   const canvas = canvasOf(panel);
   assert.ok(canvas, "roadmap canvas rendered");
-  assert.equal(canvas.style.zoom, "1");
+  assert.equal(canvas.style.zoom, undefined, "CSS zoom must not be used (triggers WebKit/min-font-size text overlap)");
+  assert.equal(canvas.dataset.scale, "1");
 
   scroll.scrollLeft = 100; scroll.scrollTop = 50;
   const beforeX = (100 + 200) / 1, beforeY = (50 + 150) / 1;
   const wheel = scroll.emit("wheel", { deltaY: -120, deltaX: 0, deltaMode: 0, clientX: 200, clientY: 150 });
   assert.equal(wheel.defaultPrevented, true);
-  const scale = Number(canvas.style.zoom);
+  const scale = scaleOf(canvas);
   assert.ok(scale > 1, "wheel up zooms in");
   near((scroll.scrollLeft + 200) / scale, beforeX);
   near((scroll.scrollTop + 150) / scale, beforeY);
@@ -331,10 +353,10 @@ test("panel exposes zoom/fit/fullscreen tools and wheel zooms around the cursor"
   near(scroll.scrollLeft, left + 10);
   near(scroll.scrollTop, top + 25);
 
-  const beforePinch = Number(canvas.style.zoom);
+  const beforePinch = scaleOf(canvas);
   const pinch = scroll.emit("wheel", { deltaY: -10, deltaX: 0, deltaMode: 0, ctrlKey: true, clientX: 300, clientY: 200 });
   assert.equal(pinch.defaultPrevented, true);
-  assert.ok(Number(canvas.style.zoom) > beforePinch);
+  assert.ok(scaleOf(canvas) > beforePinch);
   roadmap.destroy();
 });
 
@@ -381,24 +403,116 @@ test("zoom buttons and fit/reset work at any zoom", async () => {
   const { roadmap, panel, scroll, tool } = await fixture();
   const canvas = canvasOf(panel);
   tool("zoom-in").emit("click");
-  near(Number(canvas.style.zoom), 1.2);
+  near(scaleOf(canvas), 1.2);
   tool("zoom-out").emit("click");
-  near(Number(canvas.style.zoom), 1);
+  near(scaleOf(canvas), 1);
   tool("zoom-in").emit("click");
-  assert.ok(Number(canvas.style.zoom) > 1);
+  assert.ok(scaleOf(canvas) > 1);
   // Fit uses the unscaled content width (600 plot + 182 lanes = 782) against
   // the 400px viewport; pressing it again returns to 100%.
   tool("fit").emit("click");
   const fit = 400 / 782;
-  near(Number(canvas.style.zoom), fit, 1e-6);
+  near(scaleOf(canvas), fit, 1e-6);
   tool("fit").emit("click");
-  near(Number(canvas.style.zoom), 1);
-  // Scroll state is clamped inside the content bounds.
+  near(scaleOf(canvas), 1);
+  assert.equal(panel.find("graph-roadmap-lanes-inner").style.transform, "");
+  assert.equal(panel.find("graph-roadmap-stage").style.transform, "");
+  // Zooming all the way out to 20% scales lanes, stage (SVG + NOW), and sticky
+  // branch pills via CSS 2D transform: scale(...) instead of CSS zoom (T-0864).
   for (let i = 0; i < 20; i++) tool("zoom-out").emit("click");
-  near(Number(canvas.style.zoom), 0.2);
+  near(scaleOf(canvas), 0.2);
+  assert.equal(canvas.style.zoom, undefined);
+  assert.equal(panel.find("graph-roadmap-lanes-inner").style.transform, "scale(0.2)");
+  assert.equal(panel.find("graph-roadmap-stage").style.transform, "scale(0.2)");
+  assert.equal(panel.find("rm-branch-badge").style.transform, "scale(0.2)");
+  assert.equal(panel.find("graph-roadmap-lanes").style.width, `${182 * 0.2}px`);
+  assert.equal(panel.find("graph-roadmap-plot").style.width, `${600 * 0.2}px`);
+  assert.equal(panel.find("rm-branch-span").style.left, `${120 * 0.2}px`);
+  assert.equal(panel.find("rm-branch-pin").style.left, `${(182 + 8) * 0.2}px`);
   scroll.scrollLeft = 99999; scroll.scrollTop = 99999;
   near(scroll.scrollLeft, 4600);
   near(scroll.scrollTop, 4700);
+  roadmap.destroy();
+});
+
+const sharedLayout = (doc) => {
+  const base = fakeLayout(doc);
+  const lane = base.lanes[0];
+  const early = {
+    ...lane, id: "early", name: "早期研究线", subtitle: "已合入主线", color: "#08f",
+    row: 0, rowCount: 2, shared: true, y: 0, h: 220, contentOffset: 88, labelHeight: 88,
+    labelTop: 0, labelLeft: 40, labelWidth: 120, startX: 52, endX: 140, active: false, nowRelevant: false,
+    now: "已完成", next: "无", last: { x: 400, y: 120 },
+  };
+  const current = {
+    ...lane, id: "current", name: "极限接触杂技与推力控制研究线", subtitle: "完整展示标题与副标题，不截断且左栏对齐", color: "#f00",
+    row: 0, rowCount: 2, shared: true, y: 0, h: 220, contentOffset: 88, labelHeight: 88,
+    labelTop: 0, labelLeft: 220, labelWidth: 260, startX: 232, endX: 500, active: true, nowRelevant: true,
+    now: "now", next: "next", last: { x: 400, y: 120 },
+  };
+  return {
+    ...base,
+    lanes: [early, current],
+    laneRows: [{
+      index: 0, y: 0, h: 220, shared: true, contentOffset: 88, labelHeight: 88,
+      lanes: [early, current], nowLane: current,
+    }],
+    points: base.points.map((p) => ({ ...p, lane: "current" })),
+    branches: [],
+  };
+};
+
+test("shared-row lane labels align flush with the left rail and scale without CSS zoom (T-0857/D-0738, T-0864, T-0888)", async () => {
+  const { roadmap, panel, scroll, tool } = await fixture({ layout: sharedLayout });
+  const canvas = canvasOf(panel);
+  // Shared rows render no fixed lane cards in the left rail; each lane segment
+  // gets a sticky card instead, and only the NOW-relevant lane gets a NOW block.
+  assert.equal(panel.find("graph-roadmap-lanes-inner").children.length, 0);
+  const spans = panel.querySelectorAll(".rm-lane-span");
+  assert.equal(spans.length, 2);
+  assert.equal(panel.querySelectorAll(".rm-lane-card").length, 2);
+  assert.equal(panel.querySelectorAll(".graph-roadmap-now").length, 1);
+  assert.match(panel.find("graph-roadmap-now").text(), /now/);
+  assert.doesNotMatch(panel.find("graph-roadmap-now").text(), /已完成/);
+  // Both shared lanes share one row with cards aligned at left: 0px and width capped at lanesWidth - 1.
+  const cards = panel.querySelectorAll(".rm-lane-card");
+  const pins = panel.querySelectorAll(".rm-lane-pin");
+  assert.equal(cards[0].getAttribute("data-lane-id"), "early");
+  assert.equal(cards[1].getAttribute("data-lane-id"), "current");
+  assert.equal(spans[0].style.width, "120px");
+  assert.equal(spans[0].style.height, "88px");
+  assert.equal(pins[0].style.left, "0px");
+  assert.equal(pins[1].style.left, "0px");
+  assert.equal(cards[0].style.width, "120px", "narrow segment keeps its own width");
+  assert.equal(cards[1].style.width, "181px", "wide segment aligns to lanesWidth - 1");
+  near(Number(canvas.dataset.scale), 1);
+
+  for (let i = 0; i < 20; i++) tool("zoom-out").emit("click");
+  near(scaleOf(canvas), 0.2);
+  assert.equal(canvas.style.zoom, undefined);
+  assert.equal(panel.find("graph-roadmap-lanes-inner").style.transform, "scale(0.2)");
+  assert.equal(panel.find("graph-roadmap-stage").style.transform, "scale(0.2)");
+  assert.equal(pins[0].style.left, "0px");
+  assert.equal(pins[1].style.left, "0px");
+  assert.equal(pins[0].style.width, `${120 * 0.2}px`);
+  assert.equal(pins[1].style.width, `${181 * 0.2}px`);
+  assert.equal(pins[0].style.height, `${88 * 0.2}px`);
+  assert.equal(spans[0].style.left, `${40 * 0.2}px`);
+  assert.equal(spans[0].style.width, `${120 * 0.2}px`);
+  assert.equal(spans[0].style.height, `${88 * 0.2}px`);
+  assert.equal(spans[1].style.left, `${220 * 0.2}px`);
+  assert.equal(cards[0].style.transform, "scale(0.2)");
+  assert.equal(cards[1].style.transform, "scale(0.2)");
+  assert.equal(cards[0].style.width, "120px");
+  assert.equal(cards[1].style.width, "181px");
+  // Works at maximum zoom too.
+  for (let i = 0; i < 30; i++) tool("zoom-in").emit("click");
+  near(scaleOf(canvas), 2.5);
+  assert.equal(pins[0].style.left, "0px");
+  assert.equal(pins[1].style.left, "0px");
+  assert.equal(pins[1].style.height, `${88 * 2.5}px`);
+  assert.equal(cards[0].style.transform, "scale(2.5)");
+  assert.equal(spans[1].style.left, `${220 * 2.5}px`);
   roadmap.destroy();
 });
 
@@ -449,13 +563,13 @@ test("preview document keeps zoom and pan and touch drag/pinch work", async () =
   const { roadmap, panel, scroll } = await fixture();
   const canvas = canvasOf(panel);
   scroll.emit("wheel", { deltaY: -120, deltaX: 0, deltaMode: 0, clientX: 200, clientY: 150 });
-  const zoom = canvas.style.zoom;
+  const zoom = canvas.dataset.scale;
   assert.ok(Number(zoom) > 1);
   scroll.scrollLeft = 120; scroll.scrollTop = 60;
   roadmap.setDocument(previewDoc);
   const previewCanvas = canvasOf(panel);
   assert.notEqual(previewCanvas, canvas, "canvas re-rendered for the preview document");
-  assert.equal(previewCanvas.style.zoom, zoom);
+  assert.equal(previewCanvas.dataset.scale, zoom);
   near(scroll.scrollLeft, 120);
   near(scroll.scrollTop, 60);
   assert.match(panel.find("graph-roadmap-head").text(), /Preview goal/);
@@ -486,12 +600,472 @@ test("preview document keeps zoom and pan and touch drag/pinch work", async () =
   // Two-finger pinch zooms around the fingers.
   t.scroll.emit("wheel", { deltaY: 100, deltaX: 0, deltaMode: 0, clientX: 0, clientY: 0 });
   t.scroll.scrollLeft = 100; t.scroll.scrollTop = 100;
-  const startZoom = Number(tCanvas.style.zoom);
+  const startZoom = scaleOf(tCanvas);
   t.scroll.emit("pointerdown", { pointerType: "touch", button: 0, pointerId: 21, clientX: 100, clientY: 100 });
   t.scroll.emit("pointerdown", { pointerType: "touch", button: 0, pointerId: 22, clientX: 200, clientY: 100 });
   t.scroll.emit("pointermove", { pointerType: "touch", button: 0, pointerId: 22, clientX: 300, clientY: 100 });
-  assert.ok(Number(tCanvas.style.zoom) > startZoom * 1.5, "pinch out zooms in");
+  assert.ok(scaleOf(tCanvas) > startZoom * 1.5, "pinch out zooms in");
   t.scroll.emit("pointerup", { pointerType: "touch", button: 0, pointerId: 21, clientX: 100, clientY: 100 });
   t.scroll.emit("pointerup", { pointerType: "touch", button: 0, pointerId: 22, clientX: 300, clientY: 100 });
   t.roadmap.destroy();
+});
+
+test("WebKit gesture pinch scales below 1 (zoom out) as well as above 1", async () => {
+  const { roadmap, panel, scroll } = await fixture();
+  const canvas = canvasOf(panel);
+  const base = scaleOf(canvas);
+  scroll.emit("gesturestart", { clientX: 200, clientY: 150 });
+  scroll.emit("gesturechange", { scale: 1.5, clientX: 200, clientY: 150 });
+  assert.ok(scaleOf(canvas) > base, "pinch out zooms in");
+  scroll.emit("gesturechange", { scale: 0.7, clientX: 200, clientY: 150 });
+  assert.ok(scaleOf(canvas) < base, "pinch in zooms out below the start scale");
+  scroll.emit("gestureend", {});
+  roadmap.destroy();
+});
+
+test("T-0878: identical setDocument skips rebuild; different doc and null preserve scale, scroll and at", async () => {
+  const { roadmap, panel, scroll, flushRaf } = await fixture();
+  const initialCanvas = canvasOf(panel);
+  scroll.emit("wheel", { deltaY: -120, deltaX: 0, deltaMode: 0, clientX: 200, clientY: 150 });
+  const zoom = initialCanvas.dataset.scale;
+  assert.ok(Number(zoom) > 1);
+  scroll.scrollLeft = 320; scroll.scrollTop = 140;
+  scroll.emit("scroll");
+
+  // Initial-load race: setDocument with a fresh clone of the already-rendered doc
+  // must NOT rebuild the canvas or reset scrollLeft/scrollTop/at.
+  roadmap.setDocument(structuredClone(sampleDoc));
+  assert.equal(canvasOf(panel), initialCanvas, "same doc clone skips canvas rebuild");
+  near(scroll.scrollLeft, 320);
+  near(scroll.scrollTop, 140);
+
+  // Repeated setDocument with another clone while override is active is also a no-op.
+  roadmap.setDocument(structuredClone(sampleDoc));
+  assert.equal(canvasOf(panel), initialCanvas, "repeated identical override skips rebuild");
+  near(scroll.scrollLeft, 320);
+  near(scroll.scrollTop, 140);
+
+  // Switching to a different doc rebuilds the canvas (clearing scroll to 0 mid-render)
+  // while preserving scale, scrollLeft, scrollTop and saved `at`.
+  roadmap.setDocument(structuredClone(previewDoc));
+  const previewCanvas = canvasOf(panel);
+  assert.notEqual(previewCanvas, initialCanvas, "different doc rebuilds canvas");
+  assert.equal(previewCanvas.dataset.scale, zoom);
+  near(scroll.scrollLeft, 320);
+  near(scroll.scrollTop, 140);
+
+  // Returning to stored roadmap via setDocument(null) must NOT jump back to scrollWidth.
+  roadmap.setDocument(null);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const storedCanvas = canvasOf(panel);
+  assert.notEqual(storedCanvas, previewCanvas, "returning to stored roadmap re-renders");
+  assert.equal(storedCanvas.dataset.scale, zoom);
+  near(scroll.scrollLeft, 320);
+  near(scroll.scrollTop, 140);
+
+  // Re-showing restores the preserved `at` (not clobbered to 0 by clear(scroll)).
+  roadmap.show(true);
+  flushRaf();
+  near(scroll.scrollLeft, 320);
+  near(scroll.scrollTop, 140);
+  roadmap.destroy();
+});
+
+test("T-0878: active pointer pan defers background setDocument rebuild until pointerup", async () => {
+  const { roadmap, panel, scroll } = await fixture();
+  const beforeCanvas = canvasOf(panel);
+  scroll.emit("wheel", { deltaY: -120, deltaX: 0, deltaMode: 0, clientX: 200, clientY: 150 });
+  const zoom = beforeCanvas.dataset.scale;
+  scroll.scrollLeft = 400; scroll.scrollTop = 200;
+  scroll.emit("scroll");
+
+  // Begin right-drag pan.
+  scroll.emit("pointerdown", { pointerType: "mouse", button: 2, pointerId: 7, clientX: 100, clientY: 100 });
+  scroll.emit("pointermove", { pointerType: "mouse", button: 2, pointerId: 7, clientX: 160, clientY: 130 });
+  near(scroll.scrollLeft, 340);
+  near(scroll.scrollTop, 170);
+
+  // Background preview update arrives mid-drag: DOM must NOT be torn down yet.
+  roadmap.setDocument(structuredClone(previewDoc));
+  assert.equal(canvasOf(panel), beforeCanvas, "DOM rebuild deferred during active pan");
+  near(scroll.scrollLeft, 340);
+  near(scroll.scrollTop, 170);
+
+  // Continue dragging further before releasing pointer.
+  scroll.emit("pointermove", { pointerType: "mouse", button: 2, pointerId: 7, clientX: 220, clientY: 150 });
+  near(scroll.scrollLeft, 280);
+  near(scroll.scrollTop, 150);
+
+  // Releasing pointer flushes the deferred render at the final panned coordinates.
+  scroll.emit("pointerup", { pointerType: "mouse", button: 2, pointerId: 7, clientX: 220, clientY: 150 });
+  const afterCanvas = canvasOf(panel);
+  assert.notEqual(afterCanvas, beforeCanvas, "deferred rebuild runs after pointerup");
+  assert.equal(afterCanvas.dataset.scale, zoom);
+  assert.match(panel.find("graph-roadmap-head").text(), /Preview goal/);
+  near(scroll.scrollLeft, 280);
+  near(scroll.scrollTop, 150);
+  roadmap.destroy();
+});
+
+test("sticky date header and top-left lane cap render aligned ticks, scale with zoom, and clean up on re-render/empty (T-0884)", async () => {
+  const multiBandLayout = (doc) => {
+    const base = fakeLayout(doc);
+    const wide = doc?.goal === previewDoc.goal;
+    return {
+      ...base,
+      width: wide ? 860 : 720,
+      nowX: wide ? 610 : 470,
+      bands: wide
+        ? [
+          { x: 0, from: "2026-11-01", to: "2026-11-05" },
+          { x: 256, from: "2026-11-08", to: "2026-11-08" },
+          { x: 384, from: "2026-12-01", to: "2026-12-10" },
+        ]
+        : [
+          { x: 0, from: "2026-12-01", to: "2026-12-01" },
+          { x: 128, from: "2026-12-03", to: "2026-12-09" },
+        ],
+    };
+  };
+  const { document, roadmap, panel, tool, roadmapModule } = await fixture({ layout: multiBandLayout });
+  const plot = panel.find("graph-roadmap-plot");
+  const lanes = panel.find("graph-roadmap-lanes");
+  const dates = plot.find("graph-roadmap-dates");
+  const datesInner = dates.find("graph-roadmap-dates-inner");
+  const cap = lanes.find("graph-roadmap-lanes-cap");
+  const svg = plot.querySelector("svg");
+
+  // Sticky header sits inside .graph-roadmap-plot; top-left cap sits inside .graph-roadmap-lanes.
+  assert.ok(dates && dates.parentNode === plot);
+  assert.ok(datesInner && datesInner.parentNode === dates);
+  assert.ok(cap && cap.parentNode === lanes);
+  assert.ok(lanes.find("graph-roadmap-lanes-clip")?.find("graph-roadmap-lanes-inner"));
+  assert.equal(datesInner.style.width, "720px");
+  assert.equal(dates.style.height, "26px");
+  assert.equal(cap.style.height, "26px");
+  assert.equal(datesInner.style.transform, "");
+
+  // SVG keeps vertical grid rules but no longer draws scrolling <text class="rm-date">.
+  assert.equal(svg.querySelectorAll(".rm-date").length, 0);
+  assert.equal(svg.querySelectorAll(".rm-rule").length, 3, "2 band rules + 1 now rule");
+  assert.equal(svg.querySelectorAll(".rm-now-rule").length, 1);
+
+  // Date ticks + Now/Next header match out.bands and out.nowX pixel-for-pixel.
+  const ticks = datesInner.querySelectorAll(".rm-date-tick");
+  assert.equal(ticks.length, 3);
+  assert.equal(ticks[0].style.left, "0px");
+  assert.equal(ticks[0].text(), "12-01");
+  assert.equal(ticks[1].style.left, "128px");
+  assert.equal(ticks[1].text(), "12-03 – 12-09");
+  assert.equal(ticks[2].classList.contains("rm-date-now"), true);
+  assert.equal(ticks[2].style.left, "470px");
+  assert.equal(ticks[2].text(), "graph.roadmap.now_next");
+
+  // Zoom scaling updates sticky header height, cap height, and inner transform together.
+  for (let i = 0; i < 20; i++) tool("zoom-out").emit("click");
+  near(scaleOf(canvasOf(panel)), 0.2);
+  assert.equal(dates.style.height, `${26 * 0.2}px`);
+  assert.equal(cap.style.height, `${26 * 0.2}px`);
+  assert.equal(datesInner.style.transform, "scale(0.2)");
+
+  for (let i = 0; i < 30; i++) tool("zoom-in").emit("click");
+  near(scaleOf(canvasOf(panel)), 2.5);
+  assert.equal(dates.style.height, `${26 * 2.5}px`);
+  assert.equal(cap.style.height, `${26 * 2.5}px`);
+  assert.equal(datesInner.style.transform, "scale(2.5)");
+
+  // Re-rendering with a preview document replaces headers cleanly with no duplicates.
+  roadmap.setDocument(previewDoc);
+  assert.equal(panel.querySelectorAll(".graph-roadmap-dates").length, 1);
+  assert.equal(panel.querySelectorAll(".graph-roadmap-lanes-cap").length, 1);
+  const previewDates = panel.find("graph-roadmap-dates");
+  const previewCap = panel.find("graph-roadmap-lanes-cap");
+  const previewInner = previewDates.find("graph-roadmap-dates-inner");
+  assert.equal(previewDates.style.height, `${26 * 2.5}px`);
+  assert.equal(previewCap.style.height, `${26 * 2.5}px`);
+  assert.equal(previewInner.style.transform, "scale(2.5)");
+  assert.equal(previewInner.style.width, "860px");
+  const previewTicks = previewInner.querySelectorAll(".rm-date-tick");
+  assert.equal(previewTicks.length, 4);
+  assert.equal(previewTicks[0].text(), "11-01 – 11-05");
+  assert.equal(previewTicks[1].style.left, "256px");
+  assert.equal(previewTicks[1].text(), "11-08");
+  assert.equal(previewTicks[3].style.left, "610px");
+  assert.equal(previewTicks[3].classList.contains("rm-date-now"), true);
+
+  // Returning from preview restores the original single header cleanly.
+  roadmap.setDocument(null);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(panel.querySelectorAll(".graph-roadmap-dates").length, 1);
+  assert.equal(panel.querySelectorAll(".graph-roadmap-lanes-cap").length, 1);
+
+  // Main Graph -> Roadmap view (attachRoadmap) renders the same sticky header & cap.
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const attached = roadmapModule.namespace.attachRoadmap({
+    host, layout: "roadmap", opts: { onSelect() {}, onError() {}, onOpenSettings() {}, roadmapScope: "" },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(host.querySelectorAll(".graph-roadmap-dates").length, 1);
+  assert.equal(host.querySelectorAll(".graph-roadmap-lanes-cap").length, 1);
+  attached.destroy();
+  roadmap.destroy();
+
+  // Empty roadmap renders no sticky headers or lane cap.
+  const empty = await fixture({ initialDoc: null });
+  assert.equal(empty.panel.querySelectorAll(".graph-roadmap-dates").length, 0);
+  assert.equal(empty.panel.querySelectorAll(".graph-roadmap-lanes-cap").length, 0);
+  assert.ok(empty.panel.find("graph-roadmap-empty"));
+  empty.roadmap.destroy();
+});
+
+test("graph-roadmap.css keeps date bar and corner cap sticky with theme tokens and non-trapping lane overflow (T-0884)", async () => {
+  const css = await readFile(new URL("../../ark_studio/web/css/graph-roadmap.css", import.meta.url), "utf8");
+  const block = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+    assert.ok(match, `missing CSS rule for ${selector}`);
+    return match[1];
+  };
+  const datesRule = block(".graph-roadmap-dates");
+  assert.match(datesRule, /position:\s*sticky/);
+  assert.match(datesRule, /top:\s*0/);
+  assert.match(datesRule, /z-index:\s*5/);
+  assert.match(datesRule, /background:\s*var\(--bg\)/);
+  assert.match(datesRule, /border-bottom:\s*1px solid var\(--line\)/);
+  assert.match(datesRule, /overflow:\s*hidden/);
+
+  const capRule = block(".graph-roadmap-lanes-cap");
+  assert.match(capRule, /position:\s*sticky/);
+  assert.match(capRule, /top:\s*0/);
+  assert.match(capRule, /z-index:\s*6/);
+  assert.match(capRule, /background:\s*var\(--bg\)/);
+  assert.match(capRule, /border-bottom:\s*1px solid var\(--line\)/);
+
+  const lanesRule = block(".graph-roadmap-lanes");
+  assert.doesNotMatch(lanesRule, /overflow:\s*hidden/, ".graph-roadmap-lanes must not trap sticky top cap");
+  assert.match(block(".graph-roadmap-lanes-clip"), /overflow:\s*hidden/);
+
+  const tickRule = block(".rm-date-tick");
+  assert.match(tickRule, /border-left:\s*1px solid var\(--line\)/);
+  const nowTickRule = block(".rm-date-tick.rm-date-now");
+  assert.match(nowTickRule, /border-left:\s*1px dashed var\(--mute\)/);
+});
+
+test("proposal diff highlights added nodes/lanes in proposed view, removed in current view, and zero classes without diff (T-0886)", async () => {
+  const multiLayout = (doc) => {
+    const lanes = (doc?.lanes || []).map((lane, i) => ({
+      id: lane.id, name: lane.name || lane.id, question: lane.question || "",
+      color: i ? "#08f" : "#f00", y: i * 160, h: 160, now: "now", next: "next",
+      last: { x: 400, y: i * 160 + 80 },
+    }));
+    const points = (doc?.points || []).map((pt, i) => ({
+      id: pt.id, lane: pt.lane || lanes[0]?.id || "main", date: pt.date || "2026-12-01",
+      kind: "ok", label: pt.label || pt.id, from: [], linked: [],
+      x: 120 + i * 140, y: (pt.lane === lanes[1]?.id ? 240 : 80),
+      lines: [pt.label || pt.id], color: "#f00", branch: 0,
+    }));
+    return {
+      width: 600, height: Math.max(160, lanes.length * 160), nowX: 500,
+      bands: [{ x: 0, from: "2026-12-01", to: "2026-12-01" }],
+      lanes, points, branches: [], edges: [],
+    };
+  };
+  const currentDoc = {
+    goal: "Current roadmap",
+    lanes: [{ id: "main", name: "Main" }, { id: "old_lane", name: "Old lane" }],
+    points: [{ id: "p1", lane: "main", label: "Keep" }, { id: "p_removed", lane: "old_lane", label: "Removed step" }],
+  };
+  const proposedDoc = {
+    goal: "Proposed roadmap",
+    lanes: [{ id: "main", name: "Main" }, { id: "new_lane", name: "New lane" }],
+    points: [{ id: "p1", lane: "main", label: "Keep" }, { id: "p_added", lane: "new_lane", label: "Added step" }],
+  };
+  const { roadmap, panel, scroll } = await fixture({ layout: multiLayout });
+
+  // Normal view (without highlight) has zero diff classes or legend swatches.
+  assert.equal(panel.querySelectorAll(".is-diff-added").length, 0);
+  assert.equal(panel.querySelectorAll(".is-diff-removed").length, 0);
+  assert.equal(panel.querySelectorAll(".rm-diff-bg").length, 0);
+  assert.equal(panel.querySelectorAll(".rm-legend-diff").length, 0);
+
+  // Zoom & scroll before switching to proposal views to verify viewport preservation.
+  scroll.emit("wheel", { deltaY: -120, deltaX: 0, deltaMode: 0, clientX: 200, clientY: 150 });
+  const savedScale = canvasOf(panel).dataset.scale;
+  scroll.scrollLeft = 110; scroll.scrollTop = 45;
+
+  // Proposed view: highlights ONLY added points and added lanes with is-diff-added.
+  const addedHl = { addedPointIds: new Set(["p_added"]), addedLaneIds: new Set(["new_lane"]) };
+  roadmap.setDocument(proposedDoc, { highlight: addedHl });
+  const propCanvas = canvasOf(panel);
+  assert.equal(propCanvas.dataset.scale, savedScale);
+  near(scroll.scrollLeft, 110);
+  near(scroll.scrollTop, 45);
+  const propPoints = panel.querySelectorAll(".rm-point");
+  const keepProp = propPoints.find((el) => el.dataset.id === "p1");
+  const addedProp = propPoints.find((el) => el.dataset.id === "p_added");
+  assert.equal(keepProp.classList.contains("is-diff-added"), false);
+  assert.equal(keepProp.querySelectorAll(".rm-diff-bg").length, 0);
+  assert.equal(addedProp.classList.contains("is-diff-added"), true);
+  assert.equal(addedProp.classList.contains("is-diff-removed"), false);
+  assert.equal(addedProp.querySelectorAll(".rm-diff-bg").length, 1);
+  assert.equal(panel.querySelectorAll(".is-diff-removed").length, 0);
+  const propRailCards = panel.find("graph-roadmap-lanes-inner").children;
+  assert.equal(propRailCards[0].classList.contains("is-diff-added"), false);
+  assert.equal(propRailCards[1].classList.contains("is-diff-added"), true);
+  assert.equal(panel.querySelectorAll(".rm-lane.is-diff-added").length, 1);
+  const propLegend = panel.querySelectorAll(".rm-legend-diff");
+  assert.equal(propLegend.length, 1);
+  assert.equal(propLegend[0].getAttribute("data-roadmap-diff-legend"), "added");
+  // Clicking an added step surfaces the diff badge in the detail drawer.
+  addedProp.emit("click");
+  assert.equal(panel.find("rm-diff-badge").getAttribute("data-roadmap-diff-badge"), "added");
+
+  // Re-sending the same document + equivalent highlight signature does not rebuild canvas.
+  roadmap.setDocument(proposedDoc, { highlight: { addedPointIds: new Set(["p_added"]), addedLaneIds: new Set(["new_lane"]) } });
+  assert.equal(canvasOf(panel), propCanvas, "identical doc + highlight signature skips redundant rebuild");
+
+  // Switch to Current view: highlights ONLY removed points and removed lanes with is-diff-removed.
+  roadmap.setDocument(currentDoc, { highlight: { removedPointIds: new Set(["p_removed"]), removedLaneIds: new Set(["old_lane"]) } });
+  const curCanvas = canvasOf(panel);
+  assert.equal(curCanvas.dataset.scale, savedScale);
+  near(scroll.scrollLeft, 110);
+  near(scroll.scrollTop, 45);
+  const curPoints = panel.querySelectorAll(".rm-point");
+  const keepCur = curPoints.find((el) => el.dataset.id === "p1");
+  const removedCur = curPoints.find((el) => el.dataset.id === "p_removed");
+  assert.equal(keepCur.classList.contains("is-diff-removed"), false);
+  assert.equal(removedCur.classList.contains("is-diff-removed"), true);
+  assert.equal(removedCur.classList.contains("is-diff-added"), false);
+  assert.equal(removedCur.querySelectorAll(".rm-diff-bg").length, 1);
+  assert.equal(panel.querySelectorAll(".is-diff-added").length, 0);
+  const curRailCards = panel.find("graph-roadmap-lanes-inner").children;
+  assert.equal(curRailCards[0].classList.contains("is-diff-removed"), false);
+  assert.equal(curRailCards[1].classList.contains("is-diff-removed"), true);
+  assert.equal(panel.querySelectorAll(".rm-lane.is-diff-removed").length, 1);
+  const curLegend = panel.querySelectorAll(".rm-legend-diff");
+  assert.equal(curLegend.length, 1);
+  assert.equal(curLegend[0].getAttribute("data-roadmap-diff-legend"), "removed");
+  removedCur.emit("click");
+  assert.equal(panel.find("rm-diff-badge").getAttribute("data-roadmap-diff-badge"), "removed");
+
+  // No-diff highlight (null) removes all diff classes and legend entries.
+  roadmap.setDocument(currentDoc, { highlight: null });
+  assert.equal(panel.querySelectorAll(".is-diff-added").length, 0);
+  assert.equal(panel.querySelectorAll(".is-diff-removed").length, 0);
+  assert.equal(panel.querySelectorAll(".rm-diff-bg").length, 0);
+  assert.equal(panel.querySelectorAll(".rm-legend-diff").length, 0);
+
+  // Shared-row lanes also receive diff classes on their sticky lane cards.
+  roadmap.destroy();
+  const shared = await fixture({ layout: sharedLayout });
+  shared.roadmap.setDocument(proposedDoc, { highlight: { addedLaneIds: new Set(["current"]) } });
+  const sharedCards = shared.panel.querySelectorAll(".rm-lane-card");
+  assert.equal(sharedCards[0].classList.contains("is-diff-added"), false);
+  assert.equal(sharedCards[1].classList.contains("is-diff-added"), true);
+  shared.roadmap.setDocument(currentDoc, { highlight: { removedLaneIds: new Set(["early"]) } });
+  const sharedCardsCur = shared.panel.querySelectorAll(".rm-lane-card");
+  assert.equal(sharedCardsCur[0].classList.contains("is-diff-removed"), true);
+  assert.equal(sharedCardsCur[1].classList.contains("is-diff-removed"), false);
+  shared.roadmap.setDocument(null);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(shared.panel.querySelectorAll(".is-diff-removed").length, 0);
+  assert.equal(shared.panel.querySelectorAll(".is-diff-added").length, 0);
+  shared.roadmap.destroy();
+});
+
+test("stalled unfinished lanes and side branches render badges, paused tails, and legend while active/completed ones do not", async () => {
+  const stalledDoc = {
+    goal: "Stalled rendering check",
+    updated_at: "2026-12-22T00:00:00Z",
+    lanes: [
+      { id: "stalled-lane", name: "停滞主线", purpose: "很久没动了", now: "停滞", next: "重启" },
+      {
+        id: "active-lane", name: "推进主线", purpose: "主线活跃但含停滞支线", now: "推进中", next: "继续",
+        branches: [
+          { id: "stalled-br", name: "停滞支线", purpose: "未合流且超期" },
+          { id: "active-br", name: "活跃支线", purpose: "近期刚更新" },
+        ],
+      },
+      { id: "done-lane", name: "已合流旧线", purpose: "两个月前完成", now: "完成", next: "" },
+    ],
+    points: [
+      { id: "d1", lane: "done-lane", date: "2026-10-01", kind: "start", label: "Old start", from: [], linked: [] },
+      { id: "d2", lane: "done-lane", date: "2026-10-05", kind: "merge", label: "Old merge", from: ["d1"], linked: ["d1"] },
+      { id: "s1", lane: "stalled-lane", date: "2026-10-02", kind: "start", label: "Stalled start", from: [], linked: [] },
+      { id: "s2", lane: "stalled-lane", date: "2026-12-01", kind: "ok", label: "Stalled last", from: ["s1"], linked: ["s1"] },
+      { id: "a1", lane: "active-lane", date: "2026-10-03", kind: "start", label: "Active start", from: [], linked: [] },
+      { id: "sb1", lane: "active-lane", date: "2026-12-02", kind: "ok", label: "Stalled br", from: ["a1"], linked: ["a1"], branch_id: "stalled-br" },
+      { id: "ab1", lane: "active-lane", date: "2026-12-18", kind: "ok", label: "Active br", from: ["a1"], linked: ["a1"], branch_id: "active-br" },
+      { id: "a2", lane: "active-lane", date: "2026-12-20", kind: "ok", label: "Active last", from: ["a1"], linked: ["a1"] },
+    ],
+  };
+  const { roadmap, panel } = await fixture({
+    layout: () => roadmapModel.layoutRoadmap(stalledDoc),
+  });
+  // Left-rail stalled lane card has .is-stalled and .rm-stalled-badge; active/done do not.
+  const railCards = panel.find("graph-roadmap-lanes-inner").children;
+  const stalledCards = railCards.filter((el) => el.classList.contains("is-stalled"));
+  assert.equal(stalledCards.length, 1);
+  assert.match(stalledCards[0].text(), /停滞主线/);
+  const laneBadge = stalledCards[0].querySelector(".rm-stalled-badge");
+  assert.ok(laneBadge, "stalled lane shows .rm-stalled-badge");
+  assert.equal(laneBadge.text(), "graph.roadmap.stalled_badge");
+  assert.match(laneBadge.getAttribute("title"), /days=21/);
+  assert.match(laneBadge.getAttribute("title"), /date=2026-12-01/);
+  assert.equal(panel.querySelectorAll(".rm-stalled-badge").length, 1, "only the stalled unfinished lane gets a lane stalled badge");
+
+  // SVG: stalled main tail & stalled branch tail have .is-stalled and .rm-stalled-bar;
+  // active main lane keeps .rm-arrow and active branch keeps .rm-branch-tail-arrow.
+  assert.equal(panel.querySelectorAll(".rm-edge.rm-main.is-stalled").length, 1);
+  assert.equal(panel.querySelectorAll(".rm-edge.rm-branch-tail.is-stalled").length, 1);
+  assert.equal(panel.querySelectorAll(".rm-stalled-bar").length, 2);
+  assert.equal(panel.querySelectorAll(".rm-stalled-bar.is-branch").length, 1);
+  assert.equal(panel.querySelectorAll(".rm-arrow").length, 1, "active non-stalled main lane keeps its arrow");
+  assert.equal(panel.querySelectorAll(".rm-branch-tail-arrow").length, 1, "active non-stalled branch keeps its tail arrow");
+
+  // Branch purpose badges: stalled branch gets .is-stalled + .rm-branch-state.is-stalled.
+  const branchBadges = panel.querySelectorAll(".rm-branch-badge");
+  const stalledBranchBadge = branchBadges.find((el) => el.getAttribute("data-branch-id") === "stalled-br");
+  const activeBranchBadge = branchBadges.find((el) => el.getAttribute("data-branch-id") === "active-br");
+  assert.ok(stalledBranchBadge.classList.contains("is-stalled"));
+  assert.equal(stalledBranchBadge.querySelector(".rm-branch-state.is-stalled").text(), "graph.roadmap.stalled_badge");
+  assert.equal(activeBranchBadge.classList.contains("is-stalled"), false);
+  assert.equal(activeBranchBadge.querySelector(".rm-branch-state.is-active").text(), "graph.roadmap.branch_active");
+
+  // Legend renders stalled entry when stalled lines exist.
+  assert.ok(panel.querySelector(".rm-legend-stalled-item"), "legend shows stalled entry");
+  assert.match(panel.find("graph-roadmap-legend").text(), /graph\.roadmap\.stalled_legend/);
+  roadmap.destroy();
+
+  // Baseline fixture without any stalled lane or branch omits the stalled legend and bars.
+  const clean = await fixture();
+  assert.equal(clean.panel.querySelector(".rm-legend-stalled-item"), null);
+  assert.equal(clean.panel.querySelectorAll(".rm-stalled-badge").length, 0);
+  assert.equal(clean.panel.querySelectorAll(".rm-stalled-bar").length, 0);
+  clean.roadmap.destroy();
+});
+
+test("shared-row sticky lane card renders .rm-stalled-badge only for stalled unfinished lanes", async () => {
+  const { roadmap, panel } = await fixture({
+    layout: (doc) => {
+      const out = sharedLayout(doc);
+      out.lanes[0] = { ...out.lanes[0], active: false, stalled: false, stalledDays: 0, lastDate: "2026-10-01" };
+      out.lanes[1] = { ...out.lanes[1], active: true, stalled: true, stalledDays: 19, lastDate: "2026-12-03" };
+      out.laneRows[0].lanes = out.lanes;
+      out.laneRows[0].nowLane = out.lanes[1];
+      return out;
+    },
+  });
+  const cards = panel.querySelectorAll(".rm-lane-card");
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0].classList.contains("is-stalled"), false);
+  assert.equal(cards[0].querySelector(".rm-stalled-badge"), null);
+  assert.equal(cards[1].classList.contains("is-stalled"), true);
+  const badge = cards[1].querySelector(".rm-stalled-badge");
+  assert.ok(badge, "shared-row stalled lane card renders .rm-stalled-badge");
+  assert.equal(badge.text(), "graph.roadmap.stalled_badge");
+  assert.match(badge.getAttribute("title"), /days=19/);
+  assert.match(badge.getAttribute("title"), /date=2026-12-03/);
+  roadmap.destroy();
 });

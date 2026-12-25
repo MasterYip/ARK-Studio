@@ -15,6 +15,12 @@ export const sections = sectionsModel({
   collapsed: { topics: false, lines: false, outline: false },
 });
 
+/** Section layout with Simple-mode awareness (hides Outline and avoids a maximized Outline collapsing Topics/Lines). */
+export function explorerSectionLayout(sectionsState, { simple = false } = {}) {
+  const effective = simple && sectionsState?.max === "outline" ? { ...sectionsState, max: "" } : sectionsState;
+  return sections.sectionLayout(effective).map((item) => ({ ...item, hidden: Boolean(simple && item.id === "outline") }));
+}
+
 /** The view's stored state: the sections and the folded tree rows. */
 export function parseExplorer(text) {
   let raw = null;
@@ -376,12 +382,12 @@ export function foldCommand(rows = [], folded = new Set(), command = {}, { folda
  * copy? } | { separator: true }]`.  `ref` is the row's tag (lineRowRef),
  * `canRename` whether the person may write, `openRefs` the lines open now.
  */
-export function lineMenuItems(row, { ref = "", canRename = false, openRefs = [] } = {}) {
+export function lineMenuItems(row, { ref = "", canRename = false, openRefs = [], allowCombine = true } = {}) {
   const name = String(row?.key || "");
   const tag = String(ref || "");
   const open = Array.isArray(openRefs) ? openRefs : [];
   const shown = open.includes(tag);
-  return [
+  const items = [
     { id: "copy-name", label: "topic.ex.menu.copy_name", icon: "copy", copy: name, hint: name },
     { id: "copy-tag", label: "topic.ex.menu.copy_tag", icon: "copy", copy: tag, hint: tag },
     { separator: true },
@@ -389,6 +395,9 @@ export function lineMenuItems(row, { ref = "", canRename = false, openRefs = [] 
       ...(canRename ? {} : { title: "topic.ex.menu.rename_denied" }) },
     { separator: true },
     { id: "open", label: "topic.ex.menu.open", icon: "external" },
-    { id: "combine", label: "topic.ex.menu.combine", icon: "layers", disabled: !open.length || shown },
   ];
+  if (allowCombine) {
+    items.push({ id: "combine", label: "topic.ex.menu.combine", icon: "layers", disabled: !open.length || shown });
+  }
+  return items;
 }

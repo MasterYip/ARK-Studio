@@ -31,8 +31,10 @@ import { needsConfirm } from "../setup-review-model.js";
 import { preserveLineFoldScroll } from "../line-fold-scroll.js";
 import { homeSupportCard, homeDeadlines } from "../support-panel.js";
 import {
-  agentConnection, checklistCard, checklistItems, checklistRestorable, dismissChecklist, restoreChecklist, tutorialChapters, tutorialTopic,
+  agentConnection, checklistCard, checklistItems, checklistRestorable, dismissChecklist, restoreChecklist,
 } from "../home-model.js";
+import { tutorialBanner } from "./home-banners.js";
+import { trend } from "./home-summary.js";
 import { GraphView } from "../graph.js";
 import { fillProgressively } from "../progressive-list.js";
 import { backdropSample } from "../graph-core.js";
@@ -43,8 +45,11 @@ import { OPEN_AGENT_CONVERSATION } from "../agent-messages.js";
 import { getCurveWindow, runtimeCommandPanel } from "../home-widgets.js";
 import { normalizeCurveWindow } from "../home-widgets-model.js";
 import { applyTokenSeriesToPulse, fetchTokenSeriesWindow } from "../token-series-store.js";
-import { homeFilterQuery } from "../profile.js";
+import { homeFilterQuery, homeLayoutFor, saveHomeFeedLayout } from "../profile.js";
 import { isSimpleMode } from "../ui-mode.js";
+import { applyHomeLayout, openHomeLayoutDialog } from "../home-layout-ui.js";
+import { createHomeWidgetBoard } from "../home-widget-board.js";
+import { HOME_MONITOR_WIDGET_IDS, isWidgetVisible, layoutFeed, orderElements } from "../home-layout-model.js";
 import { currentOnboardingFlow, renderOnboardingWalkthrough, setOnboardingLockAttr, setDemoPreviewAttr } from "./onboarding-walkthrough.js";
 import { saveOnboardingRecord, isProjectSetupConfirmed } from "../onboarding-flow-model.js";
 import { guidanceKey, readGuidance } from "../guidance-model.js";
@@ -80,69 +85,119 @@ export function renderOverview(host, ctx) {
   if (flow?.locked && host.firstElementChild?.__refreshWalkthrough?.({ onUnlock, relocalize: true })) { setOnboardingLockAttr(true); setDemoPreviewAttr(false); return; }
   cleanupPluginSlots(host); clear(host);
   const ov = S.overview || null;
+  const layout = homeLayoutFor();
+  const visible = (id) => isWidgetVisible(layout, id);
   if (simple) {
     if (flow.locked) { setOnboardingLockAttr(true); setDemoPreviewAttr(false); host.appendChild(renderOnboardingWalkthrough(ctx, { onUnlock })); return; }
     setOnboardingLockAttr(false); setDemoPreviewAttr(Boolean(flow.demoPreview));
     const project = S.project || {};
     let syncStarterBtn = null;
-    const starter = startPanel(ctx, { externalToggle: true, simpleMode: true, onToggle: (collapsed) => syncStarterBtn?.(collapsed) });
+    const starter = visible("starter") ? startPanel(ctx, { externalToggle: true, simpleMode: true, onToggle: (collapsed) => syncStarterBtn?.(collapsed) }) : null;
     const pulseKey = `ark.simplePulseOpen.v1:${project.id || "local"}`;
     let pulseOpen = false; try { pulseOpen = localStorage.getItem(pulseKey) === "1"; } catch { /* ignore */ }
-    const pulseEl = pulsePanel(ctx, ov); pulseEl.hidden = !pulseOpen;
+    const pulseEl = visible("pulse") ? pulsePanel(ctx, ov) : null;
+    if (pulseEl) { pulseEl.dataset.homeBlock = "pulse"; pulseEl.hidden = !pulseOpen; }
     let topRow = null;
-    const heroEl = heroCard(ctx, ov, { starterPanel: starter, simpleMode: true, pulseOpen, onBindStarterSync: (fn) => { syncStarterBtn = fn; }, onTogglePulse: (next) => { pulseOpen = Boolean(next); const livePulse = topRow?.querySelector(":scope > .ov-cmd.is-summary") || pulseEl; livePulse.hidden = !pulseOpen; topRow?.classList.toggle("is-single", !pulseOpen); try { localStorage.setItem(pulseKey, pulseOpen ? "1" : "0"); } catch { /* ignore */ } } });
-    topRow = h("div", { class: `ov-top${pulseOpen ? "" : " is-single"}` }, heroEl, pulseEl);
-    const banners = [flow.demoPreview ? demoPreviewBanner(ctx) : null, desktopUpdateBanner(), project.id === TUTORIAL_ID ? tutorialBanner(ctx) : null, ...withHomeSlot("home.top", [], ctx), ...withHomeSlot("home.hero", [topRow], ctx), starter, checklistPanel(ctx, ov)].filter(Boolean);
-    host.appendChild(renderSimpleHome(ctx, ov, { banners, renderLinesView: () => needsPanel(ctx) }));
+    const heroEl = visible("hero") ? heroCard(ctx, ov, { starterPanel: starter, simpleMode: true, pulseOpen, onBindStarterSync: (fn) => { syncStarterBtn = fn; }, onTogglePulse: (next) => { pulseOpen = Boolean(next); const livePulse = topRow?.querySelector(":scope > .ov-cmd.is-summary") || pulseEl; if (livePulse) livePulse.hidden = !pulseOpen; topRow?.classList.toggle("is-single", !pulseOpen); try { localStorage.setItem(pulseKey, pulseOpen ? "1" : "0"); } catch { /* ignore */ } } }) : null;
+    if (heroEl || pulseEl) topRow = h("div", { class: `ov-top${pulseOpen ? "" : " is-single"}`, dataset: { homeContainer: "top" } }, heroEl, pulseEl);
+    const checklist = visible("checklist") ? checklistPanel(ctx, ov) : null;
+    const heroSlot = withHomeSlot("home.hero", topRow ? [topRow] : [], ctx);
+    const simpleBlocks = orderElements([starter, checklist].filter(Boolean), layout, "page");
+    const banners = [flow.demoPreview ? demoPreviewBanner(ctx) : null, desktopUpdateBanner(), project.id === TUTORIAL_ID ? tutorialBanner(ctx) : null, ...withHomeSlot("home.top", [], ctx), ...heroSlot, ...simpleBlocks].filter(Boolean);
+    const simplePage = renderSimpleHome(ctx, ov, {
+      banners,
+      defaultLayout: layoutFeed(layout, "simple"),
+      renderLinesView: () => needsPanel(ctx),
+      onLayoutChange: (mode) => { saveHomeFeedLayout(mode, "simple").catch(() => {}); },
+    });
+    host.appendChild(simplePage);
+    if (simplePage?.dataset) simplePage.dataset.homeContainer = "page";
+    applyHomeLayout(simplePage, layout, "simple");
     if (flow.tourPending) launchPendingTour();
     return;
   }
   setOnboardingLockAttr(false); setDemoPreviewAttr(false);
   const project = S.project || {};
-  const page = h("div", { class: "page home-page ov-page", "data-ui-target": "view.home" });
+  const page = h("div", { class: "page home-page ov-page", "data-ui-target": "view.home", dataset: { homeContainer: "page" } });
   // ARK Studio desktop app, local Home: a newer version (desktop-update.js).
   page.appendChild(desktopUpdateBanner());
   if (project.id === TUTORIAL_ID) page.appendChild(tutorialBanner(ctx));
   let syncStarterBtn = null;
-  const starter = startPanel(ctx, { externalToggle: true, onToggle: (collapsed) => syncStarterBtn?.(collapsed) });
-  const heroEl = heroCard(ctx, ov, {
-    starterPanel: starter,
-    onBindStarterSync: (fn) => { syncStarterBtn = fn; },
-  });
-  const topBarSlot = h("div", { class: "ov-feed-topbar-slot" });
+  let starter = null;
+  const ensureStarter = () => {
+    if (starter) return starter;
+    starter = startPanel(ctx, {
+      externalToggle: true,
+      onToggle: (collapsed) => {
+        syncStarterBtn?.(collapsed);
+        boardController?.relayout?.();
+      },
+    });
+    if (starter) starter.dataset.homeBlock = "starter";
+    return starter;
+  };
+  let boardController = null;
+  const onCustomize = () => { if (boardController) boardController.toggleEdit(); else openHomeLayoutDialog(ctx); };
+  const topBarSlot = h("div", { class: "ov-feed-topbar-slot", dataset: { homeBefore: "feed" } });
   const needsHost = h("div", { class: "ov-needs-host" });
-  const fullFeed = renderSimpleHome(ctx, ov, {
-    scope: "project",
-    embedded: true,
-    topBarSlot,
-    defaultLayout: "reading",
-    layoutStorageKey: "ark.fullFeed.layout.v1",
-    showAskAssistant: false,
-    renderLinesView: () => needsPanel(ctx),
-    onLayoutChange: (mode) => {
-      needsHost.classList.toggle("is-feed-mode", mode !== "lines");
+  let feedBuilt = false;
+  const buildFeed = () => {
+    if (feedBuilt) return needsHost;
+    feedBuilt = true;
+    const fullFeed = renderSimpleHome(ctx, ov, {
+      scope: "project",
+      embedded: true,
+      topBarSlot,
+      defaultLayout: layoutFeed(layout, "full"),
+      layoutStorageKey: "ark.fullFeed.layout.v1",
+      showAskAssistant: false,
+      renderLinesView: () => needsPanel(ctx),
+      onLayoutChange: (mode) => {
+        needsHost.classList.toggle("is-feed-mode", mode !== "lines");
+        boardController?.syncFeedMode?.(mode, "full");
+        saveHomeFeedLayout(mode, "full").catch(() => {});
+      },
+    });
+    needsHost.appendChild(fullFeed);
+    return needsHost;
+  };
+  // Widget builders: called on demand by the board only when a widget is visible
+  // (never gated on the initial layout closure, so adding hidden widgets or
+  // switching presets renders immediately without a reload).
+  const builders = {
+    hero: () => heroCard(ctx, ov, {
+      starterPanel: isWidgetVisible(boardController?.layout?.() || layout, "starter") ? ensureStarter() : null,
+      onBindStarterSync: (fn) => { syncStarterBtn = fn; },
+      onCustomize,
+    }),
+    pulse: () => {
+      const el = pulsePanel(ctx, ov);
+      if (el) el.dataset.homeBlock = "pulse";
+      return el;
     },
-  });
-  needsHost.appendChild(fullFeed);
+    starter: () => ensureStarter(),
+    agents: () => monitorWidgetPanel(ctx, ov, "agents"),
+    gpu: () => monitorWidgetPanel(ctx, ov, "gpu"),
+    devices: () => monitorWidgetPanel(ctx, ov, "devices"),
+    quota_health: () => monitorWidgetPanel(ctx, ov, "quota_health"),
+    cost_budget: () => monitorWidgetPanel(ctx, ov, "cost_budget"),
+    checklist: () => {
+      const el = checklistPanel(ctx, ov);
+      if (el) el.dataset.homeBlock = "checklist";
+      return el;
+    },
+    feed: () => h("div", { class: "hw-feed-widget" }, topBarSlot, buildFeed()),
+    pipeline: () => pipelinePanel(ctx, ov),
+    team: () => teamPanel(ctx, ov),
+    due: () => duePanel(ctx, ov),
+    research: () => researchPanel(ctx, ov),
+    support: () => homeSupportCard(ctx),
+    activity: () => activityPanel(ctx, ov),
+  };
+  boardController = createHomeWidgetBoard(ctx, layout, { buildWidget: (id) => builders[id]?.() ?? null });
   page.append(...[
     ...withHomeSlot("home.top", [], ctx),
-    ...withHomeSlot("home.hero", [h("div", { class: "ov-top" }, heroEl, pulsePanel(ctx, ov))], ctx),
-    starter,
-    monitorDeckPanel(ctx, ov),
-    // New projects: the getting-started steps, under Connect your agent.
-    checklistPanel(ctx, ov),
-    topBarSlot,
-    // What waits for you leads (the message center when home-flags.js is
-    // on), in the same grid and breakpoints as before.
-    h("div", { class: "ov-grid" },
-      needsHost,
-      h("div", { class: "ov-side" },
-        pipelinePanel(ctx, ov),
-        teamPanel(ctx, ov)),
-      duePanel(ctx, ov),
-      researchPanel(ctx, ov),
-      homeSupportCard(ctx),
-      activityPanel(ctx, ov)),
+    ...withHomeSlot("home.hero", [boardController.element], ctx),
   ].filter(Boolean));
   host.appendChild(page);
   const desiredWin = getCurveWindow();
@@ -221,7 +276,7 @@ function checklistPanel(ctx, ov) {
   const next = items.find((item) => !item.done && !item.optional);
   const foldKey = `${checklistKey(ctx)}:collapsed`;
   let collapsed = false; try { collapsed = localStorage.getItem(foldKey) === "1"; } catch { /* ignore */ }
-  const panel = h("section", { class: `panel ov-checklist ${card.done ? "all-done" : ""} ${collapsed ? "is-collapsed" : ""}`.trim(), "aria-label": t("home.start.title"), dataset: { done: card.done ? "1" : "0" } });
+  const panel = h("section", { class: `panel ov-checklist ${card.done ? "all-done" : ""} ${collapsed ? "is-collapsed" : ""}`.trim(), "aria-label": t("home.start.title"), dataset: { done: card.done ? "1" : "0", homeBlock: "checklist" } });
   const toggleBtn = h("button", {
     class: "icon-btn ov-checklist-toggle", type: "button", "data-checklist-toggle": "1",
     "aria-expanded": collapsed ? "false" : "true", title: t(collapsed ? "settings.nav.expand" : "settings.nav.collapse"), "aria-label": t(collapsed ? "settings.nav.expand" : "settings.nav.collapse"),
@@ -256,41 +311,6 @@ function checklistPanel(ctx, ov) {
   return panel;
 }
 
-// ------------------------------------------------------- tutorial banner
-// ARK Studio Demo: the chapters (units tagged tutorial:chapter) one click
-// from Home instead of three levels down in Research > Topics > Story, in
-// the UI language (lang:zh chapters in 中文, the English ones otherwise).
-// A chapter opens in the Read view, where its links to other nodes work;
-// the tutorial topic (tutorial:topic) shows every chapter as one graph.
-function tutorialBanner(ctx) {
-  const chips = h("div", { class: "tutorial-chapters" });
-  const graphLink = h("button", { class: "btn sm ghost tutorial-graph-link", type: "button", hidden: true },
-    icon("graph", "sm"), t("home.tutorial.graph"));
-  const banner = h("section", { class: "panel tutorial-banner", "aria-label": t("home.tutorial.title") },
-    h("div", { class: "tutorial-head" },
-      h("span", { class: "tutorial-copy" },
-        h("b", null, t("home.tutorial.title")),
-        h("span", { class: "muted" }, t("home.tutorial.body"))),
-      graphLink),
-    chips);
-  api.units({ tags: "tutorial:chapter", limit: 40, slim: 1 }).then((data) => {
-    const chapters = tutorialChapters(data?.items || data?.units || [], getLang());
-    if (!chapters.length || !banner.isConnected) return;
-    chips.append(...chapters.map((unit, index) => h("button", {
-      class: "pill tutorial-chip", type: "button", dataset: { unitRef: unit.uid }, title: `${unit.uid} · ${unit.title}`,
-      onclick: () => ctx.openUnit(unit.uid, null, { readOnly: true, revealPane: true }),
-    }, h("b", null, String(index)), " ", String(unit.title || "").split(/[:：]/)[0])));
-  }).catch(() => { /* the banner still names the tutorial */ });
-  api.units({ tags: "tutorial:topic", limit: 10, slim: 1 }).then((data) => {
-    const topic = tutorialTopic(data?.items || data?.units || [], getLang());
-    if (!topic || !banner.isConnected) return;
-    graphLink.hidden = false;
-    graphLink.dataset.topicRef = topic.uid;
-    graphLink.onclick = () => ctx.openTopic(topic.uid);
-  }).catch(() => { /* chapters only */ });
-  return banner;
-}
-
 // Map with exactly these filters (everything else cleared).
 function mapWith(ctx, filters) {
   ctx.navigate("map", null, filters);
@@ -313,7 +333,7 @@ function unavailable() {
 }
 
 // --------------------------------------------------------------------- hero
-function heroCard(ctx, ov, { starterPanel = null, simpleMode = false, pulseOpen = false, onBindStarterSync = null, onTogglePulse = null } = {}) {
+function heroCard(ctx, ov, { starterPanel = null, simpleMode = false, pulseOpen = false, onBindStarterSync = null, onTogglePulse = null, onCustomize = null } = {}) {
   const S = ctx.S; const project = S.project || {}; const stats = S.stats || {};
   let starterBtn = null; let pulseBtn = null;
   if (simpleMode && onTogglePulse) { let open = Boolean(pulseOpen); const syncPulse = () => { pulseBtn.classList.toggle("is-open", open); pulseBtn.setAttribute("aria-expanded", open ? "true" : "false"); const lbl = t(open ? "overview.pulse_hide" : "overview.pulse_show"); pulseBtn.title = lbl; pulseBtn.setAttribute("aria-label", lbl); }; pulseBtn = h("button", { class: "ghost-btn hero-pulse-btn icon-only", type: "button", "data-hero-pulse-toggle": "1", onclick: () => { open = !open; syncPulse(); onTogglePulse(open); } }, icon("activity", "sm")); syncPulse(); }
@@ -336,7 +356,7 @@ function heroCard(ctx, ov, { starterPanel = null, simpleMode = false, pulseOpen 
     syncBtn(starterPanel.isCollapsed?.() ?? false);
     onBindStarterSync?.(syncBtn);
   }
-  return h("section", { class: "hero ov-head" },
+  return h("section", { class: "hero ov-head", dataset: { homeBlock: "hero" } },
     heroGraph(ctx, ov?.graph),
     h("div", { class: "hero-content" },
       h("div", { class: "hero-kicker" },
@@ -364,7 +384,8 @@ function heroCard(ctx, ov, { starterPanel = null, simpleMode = false, pulseOpen 
         starterBtn,
         simpleMode ? null : h("button", { class: "ghost-btn hero-secondary", type: "button", title: t("overview.edit"), "aria-label": t("overview.edit"), onclick: () => editProject(ctx) },
           icon("edit", "sm"), h("span", { class: "hero-btn-label" }, t("overview.edit"))),
-        h("button", { class: "ghost-btn hero-secondary", type: "button", "data-telemetry": "action:create:new", "data-telemetry-variant": "idea", title: t("ideas.capture"), "aria-label": t("ideas.capture"), onclick: () => ctx.openCreate({ type: "idea" }) }, icon("bulb", "sm"), h("span", { class: "hero-btn-label" }, t("ideas.capture"))),
+        h("button", { class: "ghost-btn hero-secondary", type: "button", "data-telemetry": "action:create:new", "data-telemetry-variant": "idea", title: t("dispatch.top_btn_title"), "aria-label": t("ideas.capture"), onclick: () => ctx.openCreate({ type: "idea" }) }, icon("bulb", "sm"), h("span", { class: "hero-btn-label" }, t("ideas.capture"))),
+        simpleMode ? null : h("button", { class: "ghost-btn hero-secondary", type: "button", "data-home-layout-open": "1", title: t("home.layout.button"), "aria-label": t("home.layout.button"), onclick: () => (onCustomize ? onCustomize() : openHomeLayoutDialog(ctx)) }, icon("layers", "sm"), h("span", { class: "hero-btn-label" }, t("home.layout.button"))),
         pulseBtn)));
 }
 
@@ -492,7 +513,16 @@ async function reloadHomePulse(ctx, { window: win, fresh = false, replaceDom = f
   if (!reqProjectId) return;
   const reqSeq = ++pulseReloadSeq;
   const pulseWindow = normalizeCurveWindow(win || getCurveWindow());
-  const replaceMon = (ov) => document.querySelectorAll(".ov-page .ov-cmd.is-monitors").forEach((m) => { const n = monitorDeckPanel(ctx, ov); if (n) m.replaceWith(n); });
+  const replaceMon = (ov) => {
+    const layout = homeLayoutFor();
+    for (const id of HOME_MONITOR_WIDGET_IDS) {
+      if (!isWidgetVisible(layout, id)) continue;
+      document.querySelectorAll(`.ov-page:not(.myboard-page) [data-home-widget="${id}"] [data-home-widget-body]`).forEach((body) => {
+        const n = monitorWidgetPanel(ctx, ov, id, layout);
+        if (n) body.replaceChildren(n);
+      });
+    }
+  };
   try {
     if (win && !fresh && ctx?.S?.overview?.runtime_pulse) {
       const fast = await fetchTokenSeriesWindow(reqProjectId, pulseWindow);
@@ -591,6 +621,22 @@ function syncedRuntimePulse(ctx, ov) {
   };
 }
 
+function runtimePanelOptions(ctx) {
+  return {
+    onOpenSession: (id) => openSessionFromHome(ctx, id),
+    onOpenSessions: () => (ctx.navigateWorkspace ? ctx.navigateWorkspace("execute", "sessions") : ctx.setTaskView?.("sessions")),
+    onOpenUnit: (uid) => ctx.openUnit?.(uid),
+    onOpenGpu: () => ctx.navigateWorkspace?.("execute", "gpu"),
+    onOpenDevices: () => ctx.navigateWorkspace?.("execute", "resources"),
+    onOpenDeviceSettings: () => (ctx.openSettingsAt ? ctx.openSettingsAt("mobile") : ctx.navigateWorkspace?.("execute", "resources")),
+    onOpenReview: (kind) => focusNeedsSection(ctx, kind),
+    onOpenMap: (filters) => (filters ? mapWith(ctx, filters) : ctx.navigate("map")),
+    onLaunchSession: () => ctx.openSessionLaunch?.(),
+    onTokenSeriesUpdated: (ts) => { if (ctx.S?.overview?.runtime_pulse) ctx.S.overview.runtime_pulse = applyTokenSeriesToPulse(ctx.S.overview.runtime_pulse, ts); },
+    onRefreshPulse: (opts) => reloadHomePulse(ctx, opts),
+  };
+}
+
 function pulsePanel(ctx, ov) {
   latestOverviewCtx = ctx;
   if (!ov) {
@@ -605,107 +651,29 @@ function pulsePanel(ctx, ov) {
     compact: false,
     layout: "summary",
     trendEl: trend(ctx, ov),
-    onOpenSession: (id) => openSessionFromHome(ctx, id),
-    onOpenSessions: () => (ctx.navigateWorkspace ? ctx.navigateWorkspace("execute", "sessions") : ctx.setTaskView?.("sessions")),
-    onOpenUnit: (uid) => ctx.openUnit?.(uid),
-    onOpenGpu: () => ctx.navigateWorkspace?.("execute", "gpu"),
-    onOpenDevices: () => ctx.navigateWorkspace?.("execute", "resources"),
-    onOpenDeviceSettings: () => (ctx.openSettingsAt ? ctx.openSettingsAt("mobile") : ctx.navigateWorkspace?.("execute", "resources")),
-    onOpenReview: (kind) => focusNeedsSection(ctx, kind),
-    onOpenMap: (filters) => (filters ? mapWith(ctx, filters) : ctx.navigate("map")),
-    onLaunchSession: () => ctx.openSessionLaunch?.(),
-    onTokenSeriesUpdated: (ts) => { if (ctx.S?.overview?.runtime_pulse) ctx.S.overview.runtime_pulse = applyTokenSeriesToPulse(ctx.S.overview.runtime_pulse, ts); },
-    onRefreshPulse: (opts) => reloadHomePulse(ctx, opts),
+    ...runtimePanelOptions(ctx),
   });
 }
 
-function monitorDeckPanel(ctx, ov) {
-  if (!ov) return null;
+function monitorWidgetPanel(ctx, ov, id, layout = null) {
+  if (!ov || !HOME_MONITOR_WIDGET_IDS.includes(id)) return null;
+  if (layout && !isWidgetVisible(layout, id)) return null;
+  const hidden = new Set(HOME_MONITOR_WIDGET_IDS.filter((other) => other !== id));
   return runtimeCommandPanel(ctx, {
     pulse: syncedRuntimePulse(ctx, ov),
     ov,
     projectId: ctx.S.project?.id || "",
     compact: false,
     layout: "monitors",
-    onOpenSession: (id) => openSessionFromHome(ctx, id),
-    onOpenSessions: () => (ctx.navigateWorkspace ? ctx.navigateWorkspace("execute", "sessions") : ctx.setTaskView?.("sessions")),
-    onOpenUnit: (uid) => ctx.openUnit?.(uid),
-    onOpenGpu: () => ctx.navigateWorkspace?.("execute", "gpu"),
-    onOpenDevices: () => ctx.navigateWorkspace?.("execute", "resources"),
-    onOpenDeviceSettings: () => (ctx.openSettingsAt ? ctx.openSettingsAt("mobile") : ctx.navigateWorkspace?.("execute", "resources")),
-    onOpenReview: (kind) => focusNeedsSection(ctx, kind),
-    onOpenMap: (filters) => (filters ? mapWith(ctx, filters) : ctx.navigate("map")),
-    onLaunchSession: () => ctx.openSessionLaunch?.(),
-    onTokenSeriesUpdated: (ts) => { if (ctx.S?.overview?.runtime_pulse) ctx.S.overview.runtime_pulse = applyTokenSeriesToPulse(ctx.S.overview.runtime_pulse, ts); },
-    onRefreshPulse: (opts) => reloadHomePulse(ctx, opts),
+    mobileDeck: false,
+    hiddenWidgets: hidden,
+    widgetOrder: [id],
+    ...runtimePanelOptions(ctx),
   });
 }
 
-function kpiTile({ key, ic, value, delta, worse, tone = "", sub = "", label = "", onclick }) {
-  let cls = "flat";
-  let text = null;
-  if (delta != null) {
-    if (delta > 0) cls = worse ? "worse" : "up";
-    else if (delta < 0) cls = worse ? "better" : "down";
-    text = h("span", { title: delta === 0 ? t("home.delta_same") : t("home.delta_title", { d: signed(delta) }) },
-      h("b", null, delta === 0 ? "±0" : signed(delta)), h("span", { class: "ov-kpi-dl" }, ` ${t("home.vs_last_week")}`));
-  }
-  const name = label || t(`home.kpi.${key}`);
-  return h("button", {
-    class: `stat ov-kpi ${tone}`.trim(), type: "button", dataset: { kpi: key, count: String(value ?? 0) }, onclick,
-    title: t("home.kpi_title", { label: name }),
-  },
-    h("span", { class: "k ov-kpi-k" }, icon(ic, "sm"), name),
-    h("span", { class: "v ov-kpi-v" }, count(value)),
-    text ? h("span", { class: `d ov-kpi-d ${cls}` }, text) : h("span", { class: "d ov-kpi-d" }, sub));
-}
-
-function signed(n) {
-  return `${n > 0 ? "+" : "−"}${Math.abs(n)}`;
-}
-
-// M7: everything on this card is the same 14 days: the bars, the two
-// totals and the Map filter it opens.
-function trend(ctx, ov) {
-  const days = ov.days || [];
-  const max = Math.max(1, ...days.map((d) => Math.max(d.created, d.completed)));
-  const totalCreated = days.reduce((s, d) => s + d.created, 0);
-  const totalDone = days.reduce((s, d) => s + d.completed, 0);
-  const bars = h("div", {
-    class: "ov-bars", role: "img",
-    "aria-label": t("home.trend_aria", { c: totalCreated, d: totalDone }),
-  }, days.map((d) => h("div", {
-    class: "ov-day", title: t("home.day_tip", { date: fmtDate(d.date), c: d.created, d: d.completed }),
-    dataset: { date: d.date },
-  },
-    h("span", { class: "ov-bar created", style: { height: `${barPct(d.created, max)}%` } }),
-    h("span", { class: "ov-bar done", style: { height: `${barPct(d.completed, max)}%` } }))));
-  const first = days[0]?.date;
-  const last = days[days.length - 1]?.date;
-  return h("button", {
-    class: "ov-trend", type: "button", dataset: { kpi: "trend" },
-    title: t("home.trend_title_14"),
-    onclick: () => mapWith(ctx, { timeMode: "recent", recentDays: 14 }),
-  },
-    h("div", { class: "ov-trend-head" },
-      h("span", { class: "ov-kpi-k" }, t("home.trend")),
-      h("span", { class: "ov-legend" },
-        h("span", { class: "ov-key created" }), t("home.created"),
-        h("b", { dataset: { total: "created" } }, count(totalCreated)),
-        h("span", { class: "ov-key done" }), t("home.completed"),
-        h("b", { dataset: { total: "done" } }, count(totalDone)))),
-    bars,
-    h("div", { class: "ov-axis" }, h("span", null, first ? fmtDate(first) : ""), h("span", null, t("home.today"))));
-}
-
-// One meter segment; empty ones are left out so the 2 px gaps stay even.
 function seg(kind, n, total) {
   return n ? h("span", { class: `seg ${kind}`, style: { width: `${percent(n, total)}%` } }) : null;
-}
-
-function barPct(value, max) {
-  if (!value) return 0;
-  return Math.max(8, Math.round((value / max) * 100));
 }
 
 // ---------------------------------------------------------------- pipeline
@@ -713,7 +681,7 @@ function barPct(value, max) {
 function pipelinePanel(ctx, ov) {
   const stats = ctx.S.stats || {};
   const stages = ov?.stages || stats.stages || [];
-  const panel = h("section", { class: "panel ov-pipeline" },
+  const panel = h("section", { class: "panel ov-pipeline", dataset: { homeBlock: "pipeline" } },
     panelHead(t("overview.stages"), headLink(t("home.open_map"), () => ctx.navigate("map"))));
   const rows = h("div", { class: "ov-stages" });
   for (const stage of stages) {
@@ -744,7 +712,7 @@ function pipelinePanel(ctx, ov) {
 // -------------------------------------------------------------------- team
 // Who is doing what?  Open work per effective assignee.
 function teamPanel(ctx, ov) {
-  const panel = h("section", { class: "panel ov-team" }, panelHead(t("home.team")));
+  const panel = h("section", { class: "panel ov-team", dataset: { homeBlock: "team" } }, panelHead(t("home.team")));
   if (!ov) { panel.appendChild(unavailable()); return panel; }
   const me = String(ov.me || currentUsername() || "").toLowerCase();
   const members = [...(ov.members || [])].sort((a, b) =>
@@ -791,7 +759,7 @@ function teamPanel(ctx, ov) {
 
 // --------------------------------------------------------- due & blocked
 function duePanel(ctx, ov) {
-  const panel = h("section", { class: "panel ov-due home-due" },
+  const panel = h("section", { class: "panel ov-due home-due", dataset: { homeBlock: "due" } },
     panelHead(t("home.due"), headLink(t("home.kpi.overdue"), () => mapWith(ctx, { timeMode: "overdue" }))));
   if (!ov) { panel.appendChild(unavailable()); return panel; }
   const due = ov.due || {};
@@ -846,7 +814,7 @@ function unitRow(ctx, unit, detail) {
 
 // ---------------------------------------------------------------- research
 function researchPanel(ctx, ov) {
-  const panel = h("section", { class: "panel ov-research" },
+  const panel = h("section", { class: "panel ov-research", dataset: { homeBlock: "research" } },
     panelHead(t("home.research"), headLink(t("action.see_all"), () => mapWith(ctx, { types: ["question", "claim", "evidence", "experiment"] }))));
   if (!ov) { panel.appendChild(unavailable()); return panel; }
   const r = ov.research || {};
@@ -899,7 +867,7 @@ function researchPanel(ctx, ov) {
 // ---------------------------------------------------------------- activity
 function activityPanel(ctx, ov) {
   const items = (ov?.activity || ctx.S.activity || []).slice(0, 14);
-  const panel = h("section", { class: "panel ov-activity home-activity" }, panelHead(t("overview.recent")));
+  const panel = h("section", { class: "panel ov-activity home-activity", dataset: { homeBlock: "activity" } }, panelHead(t("overview.recent")));
   if (!items.length) {
     panel.appendChild(h("div", { class: "empty sm" }, t("inspector.no_activity")));
     return panel;
@@ -1234,9 +1202,10 @@ function pruneNeedsRows(projectKey, entries, extraOf = () => null) {
 // Home's summary panel (the pulse card above the feed) after a live update.
 export function refreshHomeSummary(ctx) {
   if (!ctx || ctx.base || !ctx.S?.overview) return;
-  const host = document.querySelector(".ov-top > .ov-cmd.is-summary");
+  const host = document.querySelector('.ov-page:not(.myboard-page) [data-home-widget="pulse"] [data-home-widget-body] > .ov-cmd.is-summary, .ov-page:not(.myboard-page) .ov-top > .ov-cmd.is-summary');
   if (!host) return;
   const next = pulsePanel(ctx, ctx.S.overview);
+  if (next) next.dataset.homeBlock = "pulse";
   if (host.hidden || host.parentElement?.classList.contains("is-single")) next.hidden = true;
   host.replaceWith(next);
 }

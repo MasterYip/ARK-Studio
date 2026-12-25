@@ -152,7 +152,7 @@ final class HomeMonitorDeck extends LinearLayout {
         }
         int runningAgents = !pulse.agents.items.isEmpty()
                 ? HomeBoardCompactFormat.filterRunningAgents(pulse.agents).size() : pulse.agents.running;
-        segHost.addView(phoneTab(TAB_AGENTS, R.string.pulse_tab_agents,
+        segHost.addView(phoneTab(TAB_AGENTS, R.string.pulse_kind_agent,
                 runningAgents,
                 runningAgents > 0 ? Ui.ok(a) : Ui.muted(a)),
                 Ui.lp(0, Ui.WRAP, embedded ? 1.15f : 1f));
@@ -160,7 +160,7 @@ final class HomeMonitorDeck extends LinearLayout {
                 ? Ui.margins(a, 0, Ui.WRAP, 2, 0, 2, 0)
                 : Ui.margins(a, 0, Ui.WRAP, 4, 0, 4, 0);
         gpuLp.weight = 1f;
-        segHost.addView(phoneTab(TAB_GPU, R.string.pulse_tab_gpu,
+        segHost.addView(phoneTab(TAB_GPU, R.string.nav_gpu,
                 pulse.gpu.running,
                 pulse.gpu.running > 0 ? Ui.accent(a) : Ui.muted(a)),
                 gpuLp);
@@ -336,10 +336,10 @@ final class HomeMonitorDeck extends LinearLayout {
         int bg = runCount > 0 ? Ui.okSoft(a) : Ui.codeBg(a);
 
         int[] labels = embedded
-                ? new int[]{R.string.pulse_var_agent_list_short, R.string.pulse_var_token_curve_short, R.string.pulse_var_timeline_short}
+                ? new int[]{R.string.pulse_var_dev_list_short, R.string.pulse_var_token_curve_short, R.string.pulse_var_timeline_short}
                 : new int[]{R.string.pulse_var_agent_list, R.string.pulse_var_token_curve, R.string.pulse_var_timeline};
         String inlineKpi = embedded ? HomeBoardCompactFormat.agentsKpi(ag, pulse.tokenSeries, isZh()) : null;
-        agentKpiView = widgetHeader(host, R.string.pulse_tab_agents, badge, fg, bg,
+        agentKpiView = widgetHeader(host, R.string.pulse_kind_agent, badge, fg, bg,
                 new String[]{"list", "token-curve", "timeline"}, labels, varAgents, next -> {
                     varAgents = next;
                     prefs.edit().putString(KEY_VAR_AGENTS, next).apply();
@@ -577,7 +577,7 @@ final class HomeMonitorDeck extends LinearLayout {
                 ? new int[]{R.string.pulse_var_gpu_list_short, R.string.pulse_var_gpu_curve_short, R.string.pulse_var_gpu_slots_short}
                 : new int[]{R.string.pulse_var_gpu_list, R.string.pulse_var_gpu_curve, R.string.pulse_var_gpu_slots};
         String gpuKpi = embedded ? HomeBoardCompactFormat.gpuKpi(gp, isZh()) : null;
-        widgetHeader(host, R.string.pulse_tab_gpu, badge, fg, bg,
+        widgetHeader(host, R.string.nav_gpu, badge, fg, bg,
                 new String[]{"queue-list", "gpu-curve", "gpu-slots"},
                 gpuLabels,
                 varGpu,
@@ -670,7 +670,7 @@ final class HomeMonitorDeck extends LinearLayout {
                 if (!copyVal.isEmpty()) {
                     sheet.add(com.masteryip.arkstudio.ui.ActionSheet.Item.of("copy", a.getString(R.string.cm_copy_id),
                             R.drawable.ic_web_copy, 2,
-                            com.masteryip.arkstudio.ui.ActionSheet.copyAction(a, "GPU Job", copyVal, a.getString(R.string.cm_copied, copyVal))));
+                            com.masteryip.arkstudio.ui.ActionSheet.copyAction(a, "GPU Job", copyVal, a.getString(R.string.media_copied_ref, copyVal))));
                 }
                 sheet.show();
             });

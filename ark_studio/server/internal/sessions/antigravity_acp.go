@@ -247,7 +247,7 @@ func (m *Manager) agyACPPromptBlocks(s *Session, text string, images []string) [
 // process's first one carries: the session block went into the first message
 // of a new conversation only, and a compaction can drop it.
 func (m *Manager) antigravityACPBegin(s *Session, text string, entries []*pyjson.Object, resumeID, cwdDir string,
-	addDirs []string, model, effort, access, reminder string, retry func()) {
+	addDirs []string, model, effort, access, reminder, fallbackPreamble string, retry func()) {
 	cappedDirs := addDirs
 	if len(cappedDirs) > antigravityMaxAddDirs {
 		cappedDirs = cappedDirs[:antigravityMaxAddDirs]
@@ -274,6 +274,7 @@ func (m *Manager) antigravityACPBegin(s *Session, text string, entries []*pyjson
 		"text_step", int64(0),
 		"active_prompt_id", int64(0),
 		"rules_reminder_from", from,
+		"fallback_preamble", fallbackPreamble,
 		"prompts_sent", int64(0),
 		"tool_steps", pyjson.NewObject(),
 		"tool_names", pyjson.NewObject(),
@@ -374,20 +375,7 @@ func (m *Manager) agyACPStartPrompt(s *Session, text string, images []string, di
 		m.mu.Unlock()
 		return 0, serr("Antigravity ACP session is not ready", 409, "")
 	}
-	// Every prompt after the one that carried the session block repeats the
-	// rules (rulesReminder, preamble.go): Antigravity keeps no copy of them,
-	// and a compaction can drop them from its history.
-	if reminder := s.agyRulesReminder; reminder != "" {
-		on := true
-		if v := s.Meta.Value("rules_reminder"); v != nil {
-			on = pyjson.Truthy(v)
-		}
-		n := intOr(st.Value("prompts_sent"), 0)
-		if on && n >= intOr(st.Value("rules_reminder_from"), 0) && pytext.Strip(text) != "" {
-			text = reminder + "\n\n---\n\n" + text
-		}
-		st.Set("prompts_sent", int64(n+1))
-	}
+	text = decorateAgyACPPromptLocked(s, st, steering, text)
 	prevPromptID := intOr(st.Value("active_prompt_id"), 0)
 	if steering && prevPromptID > 0 {
 		agyACPSupersededLocked(st).Set(strconv.FormatInt(prevPromptID, 10), true)
@@ -690,6 +678,7 @@ func (m *Manager) agyACPResponse(s *Session, obj *pyjson.Object) ([]string, func
 	case "session/new", "session/resume":
 		if failure != "" {
 			if method == "session/resume" {
+				m.markAgyACPResumeFallback(s)
 				m.agyACPOpenSession(s, false)
 				return nil, nil
 			}

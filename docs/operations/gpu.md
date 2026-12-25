@@ -284,6 +284,36 @@ time (`gpu_jobs.wake`, not part of the job record). Jobs that ended before
 this was deployed, or more than 24 hours before the server looked, are not
 announced.
 
+### Unified Queue & Third-Party External Watch (`T-0936` / `D-0784`)
+
+The queue now serves GPU, CPU, direct, and externally submitted third-party
+cluster jobs (Inspire, Slurm, Kubernetes, cloud evaluation, custom webhooks)
+under unified canonical `/api/queue/*` and `/api/agent/v1/queue/*` endpoints
+(with `/api/gpu/*` and `/api/agent/v1/gpu/*` preserved as backwards-compatible
+aliases) and MCP tools `ark_queue_submit` and `ark_queue_watch_external`:
+
+- **`POST /api/agent/v1/queue/jobs/watch`** (or `POST /api/agent/v1/queue/jobs`
+  with `"execution_mode": "external_watch"`): registers an external job without
+  consuming local GPU/CPU/RAM slots and without requiring `gpu_servers.yaml`.
+  Supports `provider`, `external_id`, `external_status`, `status_detail`,
+  `external_ref`, `timeout_minutes: 0` (unlimited, up to `10080` = 7 days),
+  `notify_on: ["started", "status_change", "terminal", "queue_stall:<sec>"]`,
+  and optional pull-mode `server` (`external_script` with `watch_only: true` and
+  per-job `poll_interval_s`).
+- **Least-privilege webhook callback (`POST /api/callbacks/queue/<job_id>`)**:
+  when `enable_callback: true` (default when no `server` is bound), ARK returns
+  a one-time `cbsec_*` bearer token (stored only as SHA-256 hash) bound strictly
+  to that single job. Remote cluster scripts can `curl -sf -X POST` progress and
+  terminal states with zero `$ARKT` exposure; the token is rejected on all other
+  routes and immediately revoked upon terminal state or `unwatch`.
+- **Phase & stall wake-ups (`queue_job_event`)**: non-terminal transitions
+  (`started`, `status_change`, `queue_stall:<sec>`) emit deduplicated
+  `queue_job_event` feed items alongside terminal `gpu_job_done` (filter alias
+  `queue_job_done`), waking the owning ARK session or watcher automatically.
+- **Unwatch vs cancel**: `POST /api/agent/v1/queue/jobs/<id>/cancel` accepts
+  `{"unwatch_only": true}` to stop local monitoring and revoke `cbsec_*` without
+  cancelling the remote cluster job.
+
 ## Security model
 
 - **Opt-in**: `enabled: false` is the default in the schema and in the example;

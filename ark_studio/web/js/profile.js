@@ -33,10 +33,14 @@ import { adoptSessionSteerMode, onSessionSteerModeChange } from "./session-steer
 import {
   currentUsername, displayName, upsertUser, upsertUsers, userAvatar,
 } from "./users.js";
+import { AVATAR_TYPES, prepareAvatar } from "./profile-avatar.js";
+import { isHiddenOrAutofillEvent, isProfileDraftDirty } from "./settings-keep.js";
+import {
+  HOME_FEED_LAYOUTS, defaultHomeLayout, homeLayoutEntry, homeLayoutFromPrefs, homeLayoutMigration,
+  homeLayoutPending, normalizeHomeLayout, readLocalHomeLayout, writeLocalHomeLayout, clearLocalHomeLayout,
+} from "./home-layout-model.js";
+export { prepareAvatar } from "./profile-avatar.js";
 
-const AVATAR_SIZE = 256;
-const AVATAR_MAX_BYTES = 200 * 1024;
-const AVATAR_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const MIN_PASSWORD = 8;
 
 const prefsState = { profile: null, persist: false, applying: 0, pending: {}, timer: 0, media: null };
@@ -164,6 +168,8 @@ function adoptSyncedPrefs(prefs) {
   if (steerUpload) queuePersist(steerUpload);
   const homeFilter = homeFilterMigration(prefs, S.project?.id || "");
   if (homeFilter) queuePersist({ home_filter: homeFilter.value });
+  const homeLayoutUpload = adoptHomeLayout(prefs, storage);
+  if (homeLayoutUpload) queuePersist({ home_layout: homeLayoutUpload });
 }
 
 /**
@@ -319,6 +325,48 @@ export async function saveHomeFilter(projectId, filter) {
   const data = await api.updateMe({ prefs: { home_filter: homeFilterEntry(filter) } });
   prefsState.profile = data.profile;
   return homeFilterFor(projectId);
+}
+
+// --------------------------------------------------- Home layout (T-0865)
+// Account prefs.home_layout (settings/homelayout.go), cached in this browser
+// (ark.homeLayout.v1) and used as the offline / no-account fallback.
+export function homeLayoutFor() {
+  const storage = browserStorage();
+  const local = readLocalHomeLayout(storage);
+  // An offline edit (pending cache) wins over the stale profile copy.
+  if (local && homeLayoutPending(storage)) return local;
+  return homeLayoutFromPrefs(prefsState.profile?.prefs) || local || defaultHomeLayout();
+}
+
+// Adopt the account's layout (cache it) or migrate a pending/legacy local one;
+// returns the prefs.home_layout to upload when there is one to move.
+function adoptHomeLayout(prefs, storage) {
+  const stored = homeLayoutFromPrefs(prefs);
+  if (stored) { writeLocalHomeLayout(storage, stored); return null; }
+  const migration = homeLayoutMigration(prefs, storage);
+  if (migration?.value) { writeLocalHomeLayout(storage, migration.value, { pending: true }); return migration.value; }
+  clearLocalHomeLayout(storage);
+  return null;
+}
+
+export async function saveHomeLayout(layout) {
+  const storage = browserStorage();
+  const next = normalizeHomeLayout(layout);
+  const entry = homeLayoutEntry(next);
+  if (entry) writeLocalHomeLayout(storage, next, { pending: true });
+  else clearLocalHomeLayout(storage);
+  if (!prefsState.persist) return homeLayoutFor();
+  const data = await api.updateMe({ prefs: { home_layout: entry } });
+  prefsState.profile = data.profile;
+  if (entry) writeLocalHomeLayout(storage, homeLayoutFromPrefs(data.profile?.prefs) || next);
+  return homeLayoutFor();
+}
+
+export async function saveHomeFeedLayout(mode, surface = "full") {
+  const current = homeLayoutFor();
+  const key = surface === "simple" ? "simple" : "full";
+  if (!HOME_FEED_LAYOUTS.includes(mode) || current.feed[key] === mode) return current;
+  return saveHomeLayout({ ...current, feed: { ...current.feed, [key]: mode } });
 }
 
 // ----------------------------------------------------------- account menu
@@ -504,60 +552,6 @@ export function accountMenuButton(ctx, { side = false } = {}) {
   return button;
 }
 
-// ------------------------------------------------------------ avatar crop
-function readAsDataUrl(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(reader.error || new Error("read failed"));
-    reader.readAsDataURL(blob);
-  });
-}
-
-function canvasBlob(canvas, type, quality) {
-  return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
-}
-
-/** Square-crop and downscale an image file; resolves {blob, dataUrl}. */
-export async function prepareAvatar(file) {
-  const type = String(file?.type || "").toLowerCase();
-  if (!type.startsWith("image/") || type.includes("svg")) {
-    throw new Error(t("profile.avatar_type_error"));
-  }
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error(t("profile.avatar_read_error")));
-      el.src = url;
-    });
-    const side = Math.min(img.naturalWidth, img.naturalHeight);
-    if (!side) throw new Error(t("profile.avatar_read_error"));
-    const size = Math.min(AVATAR_SIZE, side);
-    const canvas = document.createElement("canvas");
-    canvas.width = size;
-    canvas.height = size;
-    const g = canvas.getContext("2d");
-    g.imageSmoothingQuality = "high";
-    g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side,
-      0, 0, size, size);
-    let blob = null;
-    for (const [format, quality] of [["image/webp", 0.9], ["image/webp", 0.75], ["image/jpeg", 0.85],
-      ["image/jpeg", 0.7], ["image/jpeg", 0.5]]) {
-      const candidate = await canvasBlob(canvas, format, quality);
-      if (candidate && AVATAR_TYPES.includes(candidate.type) && candidate.size <= AVATAR_MAX_BYTES) {
-        blob = candidate;
-        break;
-      }
-    }
-    if (!blob) throw new Error(t("profile.avatar_size_error"));
-    return { blob, dataUrl: await readAsDataUrl(blob) };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
 // --------------------------------------------------------- settings panel
 const EMAIL_RE = /^[^@\s<>"'(),;:\\]+@[^@\s<>"'(),;:\\]+\.[^@\s<>"'(),;:\\]+$/;
 
@@ -705,6 +699,7 @@ export function renderProfilePanels(ctx, { onPasswordDirtyChange = null } = {}) 
       const prepared = await prepareAvatar(file);
       state.draft.avatar = { kind: "image", blob: prepared.blob, dataUrl: prepared.dataUrl, color: draftColor() };
       paintPreview();
+      if (typeof Event === "function") profilePanel.dispatchEvent?.(new Event("change"));
     } catch (err) {
       setError(avatarError, err.message || String(err));
     }
@@ -804,6 +799,7 @@ export function renderProfilePanels(ctx, { onPasswordDirtyChange = null } = {}) 
   });
   // Settings saves the profile from its tab save bar instead of the panel button.
   profilePanel.arkSave = save;
+  profilePanel.arkIsDirty = () => isProfileDraftDirty(state.profile, { name: nameInput.value, bio: bioInput.value, email: emailInput.value, lang: langSelect.value, defaultLang: getLang(), avatar: state.draft?.avatar });
   // Restore every field, the avatar draft and errors from the last loaded profile.
   profilePanel.arkDiscard = () => {
     fileInput.value = "";
@@ -845,9 +841,12 @@ function renderPasswordPanel(ctx, { onDirtyChange = null } = {}) {
     if (confirm.value && next.value !== confirm.value) return t("profile.password_mismatch");
     return "";
   };
-  const syncPasswordDirty = () => onDirtyChange?.(Boolean(current.value || next.value || confirm.value || revokeTokens.checked));
+  const syncPasswordDirty = (event) => {
+    if (event && isHiddenOrAutofillEvent(event, panel)) return;
+    onDirtyChange?.(Boolean(current.value || next.value || confirm.value || revokeTokens.checked));
+  };
   current.addEventListener("input", syncPasswordDirty);
-  for (const input of [next, confirm]) input.addEventListener("input", () => { setError(error, check()); syncPasswordDirty(); });
+  for (const input of [next, confirm]) input.addEventListener("input", (event) => { setError(error, check()); syncPasswordDirty(event); });
   revokeTokens.addEventListener("change", syncPasswordDirty);
   button.addEventListener("click", async () => {
     const problem = !current.value || !next.value || !confirm.value ? t("profile.password_required") : check();

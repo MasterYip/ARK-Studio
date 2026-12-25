@@ -533,6 +533,9 @@ func (m *Manager) SavePersonalAgents(ctx context.Context, username string, body 
 					return nil, invalid("invalid environment variable name: " + name)
 				}
 				text := anyAsStr(envPatch.Value(name))
+				if text != "" && IsForbiddenPersonalAgentEnv(envName) {
+					return nil, &Error{403, "Environment variable " + envName + " is forbidden in personal agent settings.", "PERSONAL_AGENT_ENV_FORBIDDEN"}
+				}
 				if pytext.Len(text) > 4096 {
 					return nil, invalid("credential value is too long")
 				}

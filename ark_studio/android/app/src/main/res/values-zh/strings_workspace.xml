@@ -6,7 +6,6 @@
     <string name="assistant_unified_scope">跨项目统一会话</string>
     <string name="assistant_unified_scope_note">此对话跨项目随账号同步；当前项目仅作为助手工具的默认上下文。</string>
     <string name="assistant_stop">停止输出</string>
-    <string name="assistant_stopping">正在停止…</string>
     <string name="assistant_stopped_badge">■ 已停止输出</string>
     <string name="assistant_steer_badge">中途引导</string>
     <string name="assistant_steer_send">发送中途引导</string>
@@ -22,7 +21,6 @@
     <string name="assistant_context_prefix">上下文 · #%1$s</string>
     <string name="assistant_error_title">助手 API 报错</string>
     <string name="assistant_error_title_code">API 报错 · %1$s</string>
-    <string name="assistant_error_retry">重试</string>
     <string name="assistant_error_copy">复制报错</string>
     <string name="assistant_error_dismiss">关闭</string>
     <string name="assistant_error_copied">已复制报错详情</string>

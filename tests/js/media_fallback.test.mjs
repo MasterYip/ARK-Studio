@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  LINUX_DECODERS_COMMAND, fallbackPanel, handleMediaError, installMediaFallback, isLinuxWebKit, mediaOf,
-  mediaSource, openInSystemPlayer, undecodable,
+  LINUX_DECODERS_COMMAND, fallbackPanel, handleMediaError, installMediaFallback, isLinuxWebKit, isSameOriginUrl,
+  mediaOf, mediaSource, openInSystemPlayer, probeMediaError, undecodable,
 } from "../../ark_studio/web/js/media-fallback.js";
 
 class El {
@@ -24,6 +24,13 @@ class El {
     const p = this.parentElement;
     p.children.splice(p.children.indexOf(this) + 1, 0, el);
     el.parentElement = p;
+  }
+  remove() {
+    const p = this.parentElement;
+    if (!p) return;
+    const i = p.children.indexOf(this);
+    if (i >= 0) p.children.splice(i, 1);
+    this.parentElement = null;
   }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
   click() { for (const fn of this.listeners.click || []) fn({}); }
@@ -150,10 +157,114 @@ test("installed once, capturing (media errors do not bubble), from app.js; both 
   assert.match(app, /installMediaFallback\(\{ t \}\)/);
   for (const lang of ["en", "zh"]) {
     const dict = readFileSync(new URL(`../../ark_studio/web/js/i18n-${lang}.js`, import.meta.url), "utf8");
-    for (const key of ["media.video_unplayable", "media.audio_unplayable", "media.open_system_player", "media.linux_decoders"]) {
+    for (const key of [
+      "media.video_unplayable", "media.audio_unplayable", "media.error_forbidden", "media.error_not_found",
+      "media.open_system_player", "media.linux_decoders",
+    ]) {
       assert.ok(dict.includes(`"${key}":`), `${lang} ${key}`);
     }
   }
   const zh = readFileSync(new URL("../../ark_studio/web/js/i18n-zh.js", import.meta.url), "utf8");
   assert.ok(zh.includes('"media.open_system_player": "在系统播放器中打开"'));
+});
+
+const flushMicrotasks = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("HEAD probe distinguishes HTTP 403 forbidden from codec failure", async () => {
+  const { v } = player({ code: 4, src: "/api/media/1522/raw#t=0.1" });
+  const calls = [];
+  const fetch = async (url, init) => { calls.push([url, init]); return { status: 403 }; };
+  const panel = handleMediaError({ target: v }, { doc: doc(), win: win(appShell()), t, ua: WEBKITGTK, fetch });
+  assert.ok(panel);
+  // Sync fallback is shown immediately before HEAD resolves.
+  assert.equal(panel.find("media-fallback-msg").textContent, "[media.video_unplayable]");
+  await flushMicrotasks();
+  assert.deepEqual(calls, [["http://127.0.0.1:8891/api/media/1522/raw", { method: "HEAD", credentials: "same-origin" }]]);
+  assert.equal(panel.find("media-fallback-msg").textContent, "[media.error_forbidden]");
+  assert.equal(panel.dataset.mediaErrorStatus, "403");
+  assert.equal(panel.find("media-fallback-open"), null);
+  assert.equal(panel.find("media-fallback-hint"), null);
+});
+
+test("HEAD probe distinguishes HTTP 404 missing file from codec failure", async () => {
+  const { v } = player({ code: 4, src: "/api/media/99/raw" });
+  const fetch = async () => ({ status: 404 });
+  const panel = handleMediaError({ target: v }, { doc: doc(), win: win(appShell()), t, ua: WEBKITGTK, fetch });
+  assert.ok(panel);
+  await flushMicrotasks();
+  assert.equal(panel.find("media-fallback-msg").textContent, "[media.error_not_found]");
+  assert.equal(panel.dataset.mediaErrorStatus, "404");
+  assert.equal(panel.find("media-fallback-open"), null);
+  assert.equal(panel.find("media-fallback-hint"), null);
+});
+
+test("HEAD probe keeps codec fallback on HTTP 200 and 206", async () => {
+  for (const status of [200, 206]) {
+    const { v } = player({ code: 4, src: "/api/media/12/raw" });
+    const panel = handleMediaError({ target: v }, {
+      doc: doc(), win: win(appShell()), t, ua: WEBKITGTK, fetch: async () => ({ status }),
+    });
+    assert.ok(panel);
+    await flushMicrotasks();
+    assert.equal(panel.find("media-fallback-msg").textContent, "[media.video_unplayable]");
+    assert.equal(panel.dataset.mediaErrorStatus, undefined);
+    assert.ok(panel.find("media-fallback-open"));
+    assert.ok(panel.find("media-fallback-hint"));
+  }
+});
+
+test("cross-origin URLs skip HEAD probe and keep codec fallback", async () => {
+  assert.equal(isSameOriginUrl("https://example.com/clip.mp4", win()), false);
+  assert.equal(isSameOriginUrl("http://127.0.0.1:8891/api/media/12/raw", win()), true);
+  assert.equal(isSameOriginUrl("blob:http://127.0.0.1:8891/abc", win()), false);
+  const { v } = player({ code: 4, src: "https://example.com/clip.mp4" });
+  let called = false;
+  const panel = handleMediaError({ target: v }, {
+    doc: doc(), win: win(appShell()), t, ua: WINDOWS_APP,
+    fetch: async () => { called = true; return { status: 403 }; },
+  });
+  assert.ok(panel);
+  await flushMicrotasks();
+  assert.equal(called, false);
+  assert.equal(panel.find("media-fallback-msg").textContent, "[media.video_unplayable]");
+  assert.ok(panel.find("media-fallback-open"));
+});
+
+test("HEAD probe guards against stale races when panel is removed or media src changes", async () => {
+  // 1. Panel removed before HEAD resolves.
+  const first = player({ code: 4, src: "/api/media/1/raw" });
+  let resolve1;
+  const panel1 = handleMediaError({ target: first.v }, {
+    doc: doc(), win: win(appShell()), t, ua: WINDOWS_APP,
+    fetch: () => new Promise((r) => { resolve1 = r; }),
+  });
+  panel1.remove();
+  resolve1({ status: 403 });
+  await flushMicrotasks();
+  assert.equal(panel1.find("media-fallback-msg").textContent, "[media.video_unplayable]");
+
+  // 2. Media element reused with a different src before HEAD resolves.
+  const second = player({ code: 4, src: "/api/media/2/raw" });
+  let resolve2;
+  const panel2 = handleMediaError({ target: second.v }, {
+    doc: doc(), win: win(appShell()), t, ua: WINDOWS_APP,
+    fetch: () => new Promise((r) => { resolve2 = r; }),
+  });
+  second.v.setAttribute("src", "/api/media/3/raw");
+  resolve2({ status: 404 });
+  await flushMicrotasks();
+  assert.equal(panel2.find("media-fallback-msg").textContent, "[media.video_unplayable]");
+
+  // 3. Missing or failing fetch is safely ignored, and thumbnail title updates on 403.
+  const thumb = player({ code: 4, controls: false, src: "/api/media/7/raw" });
+  assert.equal(handleMediaError({ target: thumb.v }, {
+    doc: doc(), win: win(), t, ua: WINDOWS_APP, fetch: async () => ({ status: 403 }),
+  }), null);
+  await flushMicrotasks();
+  assert.equal(thumb.v.title, "[media.error_forbidden]");
+
+  const noFetch = player({ code: 4, src: "/api/media/8/raw" });
+  noFetch.v.dataset.mediaFailed = "1";
+  assert.equal(await probeMediaError(noFetch.v, null, { win: win(), t, fetch: null }), null);
+  assert.equal(await probeMediaError(noFetch.v, null, { win: win(), t, fetch: async () => { throw new Error("net"); } }), null);
 });

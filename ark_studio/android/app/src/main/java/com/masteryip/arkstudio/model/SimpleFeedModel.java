@@ -470,7 +470,7 @@ public final class SimpleFeedModel {
             String nextStatus = !status.isEmpty() ? status : rich.status;
             String nextReviewKind = !reviewKind.isEmpty() ? reviewKind : rich.reviewKind;
             String nextAuthor = !authorLabel.isEmpty() ? authorLabel : rich.authorLabel;
-            String nextUpdated = !updatedAt.isEmpty() ? updatedAt : rich.updatedAt;
+            String nextUpdated = pickNewestTimestamp(updatedAt, rich.updatedAt);
             int nextComments = Math.max(commentCount, rich.commentCount);
             int nextRound = Math.max(round, rich.round);
             String nextImportance = !importance.isEmpty() ? importance : rich.importance;

@@ -5,9 +5,7 @@
 
 package com.masteryip.arkstudio;
 
-import android.graphics.Typeface;
 import android.os.Bundle;
-import android.text.TextUtils;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -23,7 +21,6 @@ import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleEventObserver;
 import com.masteryip.arkstudio.model.GpuOwnership;
 import com.masteryip.arkstudio.ui.Fmt;
-import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.Ui;
 
 import org.json.JSONArray;
@@ -50,7 +47,10 @@ final class GpuPage extends ShellActivity.Page {
     private boolean details;
     private final java.util.Map<String, JSONObject> taskNames = new java.util.HashMap<>();
     private boolean occupiedOnly;
-    private int category;
+    private int category, sourceFilter;
+    private boolean gpuListCollapsed;
+    private boolean queueListCollapsed;
+    private boolean endedJobsExpanded;
     private JSONObject latest;
     private final Set<String> expandedJobs = new HashSet<>();
 
@@ -85,7 +85,11 @@ final class GpuPage extends ShellActivity.Page {
     void saveState(Bundle state) {
         super.saveState(state);
         state.putInt("gpuJobCategory", category);
+        state.putInt("gpuJobSource", sourceFilter);
         state.putBoolean("gpuDetails", details);
+        state.putBoolean("gpuListCollapsed", gpuListCollapsed);
+        state.putBoolean("queueListCollapsed", queueListCollapsed);
+        state.putBoolean("endedJobsExpanded", endedJobsExpanded);
         state.putStringArrayList("expandedJobs", new ArrayList<>(expandedJobs));
     }
 
@@ -93,7 +97,11 @@ final class GpuPage extends ShellActivity.Page {
     void restoreState(Bundle state) {
         super.restoreState(state);
         category = state.getInt("gpuJobCategory", 0);
+        sourceFilter = state.getInt("gpuJobSource", 0);
         details = state.getBoolean("gpuDetails");
+        gpuListCollapsed = state.getBoolean("gpuListCollapsed", false);
+        queueListCollapsed = state.getBoolean("queueListCollapsed", false);
+        endedJobsExpanded = state.getBoolean("endedJobsExpanded", false);
         ArrayList<String> ids = state.getStringArrayList("expandedJobs");
         if (ids != null) expandedJobs.addAll(ids);
     }
@@ -105,12 +113,16 @@ final class GpuPage extends ShellActivity.Page {
         scope++;
         enriching = false;
         details = false;
+        gpuListCollapsed = false;
+        queueListCollapsed = false;
+        endedJobsExpanded = false;
         notice.setVisibility(View.GONE);
         refresher.setVisibility(View.VISIBLE);
         taskNames.clear();
         expandedJobs.clear();
         latest = null;
         category = 0;
+        sourceFilter = 0;
         if (a.session != null)
             occupiedOnly = a.getSharedPreferences("gpu_filters", 0).getBoolean(filterKey(), false);
     }
@@ -296,53 +308,85 @@ final class GpuPage extends ShellActivity.Page {
         String checked = value(dash, "checked_at");
         if (!checked.isEmpty())
             content.addView(Ui.small(a, a.getString(R.string.gpu_checked, Fmt.ago(a, checked))));
-        LinearLayout legend = Ui.row(a);
-        legend.setPadding(0, Ui.dp(a, 4), 0, Ui.dp(a, 4));
-        legend.addView(
-                Ui.chip(a, a.getString(R.string.gpu_owned_legend), Ui.accent(a), Ui.accentSoft(a)));
-        content.addView(legend);
-        int occupied = 0;
-        for (JSONObject server : SessionThread.objects(servers))
-            if (GpuDashboardModel.occupied(server, jobs)) occupied++;
-        Button occupancy =
-                Ui.button(
-                        a,
-                        a.getString(
-                                occupiedOnly ? R.string.gpu_show_all : R.string.gpu_occupied_only,
-                                occupied),
-                        false,
-                        false);
-        occupancy.setOnClickListener(
-                v -> {
-                    occupiedOnly = !occupiedOnly;
-                    a.getSharedPreferences("gpu_filters", 0)
-                            .edit()
-                            .putBoolean(filterKey(), occupiedOnly)
-                            .apply();
-                    if (latest != null) render(latest);
-                });
-        content.addView(occupancy);
-        int shown = 0;
-        for (int i = 0; servers != null && i < servers.length(); i++) {
-            JSONObject server = servers.optJSONObject(i);
-            if (server == null || (occupiedOnly && !GpuDashboardModel.occupied(server, jobs)))
-                continue;
-            content.addView(serverCard(server, jobs));
-            shown++;
+        int totalServers = 0;
+        int onlineServers = 0;
+        int totalGpus = 0;
+        for (JSONObject srv : SessionThread.objects(servers)) {
+            totalServers++;
+            if (srv.optBoolean("ok")) {
+                onlineServers++;
+                JSONArray gpus = srv.optJSONArray("gpus");
+                if (gpus != null) totalGpus += gpus.length();
+            }
         }
-        if (shown == 0)
-            content.addView(
-                    Ui.small(
+        String gpuSummary =
+                totalServers == 0
+                        ? a.getString(R.string.gpu_no_servers)
+                        : a.getString(
+                                R.string.gpu_servers_summary,
+                                onlineServers,
+                                totalServers,
+                                totalGpus);
+        content.addView(
+                GpuQueueUi.buildCollapsibleSectionHeader(
+                        a,
+                        a.getString(R.string.gpu_servers_heading),
+                        gpuSummary,
+                        gpuListCollapsed,
+                        () -> {
+                            gpuListCollapsed = !gpuListCollapsed;
+                            if (latest != null) render(latest);
+                        }),
+                Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 6, 0, 6));
+        if (!gpuListCollapsed) {
+            LinearLayout legend = Ui.row(a);
+            legend.setPadding(0, Ui.dp(a, 4), 0, Ui.dp(a, 4));
+            legend.addView(
+                    Ui.chip(a, a.getString(R.string.gpu_owned_legend), Ui.accent(a), Ui.accentSoft(a)));
+            content.addView(legend);
+            int occupied = 0;
+            for (JSONObject server : SessionThread.objects(servers))
+                if (GpuDashboardModel.occupied(server, jobs)) occupied++;
+            Button occupancy =
+                    Ui.button(
                             a,
                             a.getString(
-                                    occupiedOnly
-                                            ? R.string.gpu_no_occupancy
-                                            : R.string.gpu_no_servers)));
-        if ((servers == null || servers.length() == 0) && dash.has("registration")) {
-            Button setup = Ui.button(a, a.getString(R.string.shell_resources), false, false);
-            setup.setOnClickListener(
-                    Async.startClick(a, WorkspaceToolsActivity.intent(a, "#/execute/resources")));
-            content.addView(setup);
+                                    occupiedOnly ? R.string.gpu_show_all : R.string.gpu_occupied_only,
+                                    occupied),
+                            false,
+                            false);
+            occupancy.setOnClickListener(
+                    v -> {
+                        occupiedOnly = !occupiedOnly;
+                        a.getSharedPreferences("gpu_filters", 0)
+                                .edit()
+                                .putBoolean(filterKey(), occupiedOnly)
+                                .apply();
+                        if (latest != null) render(latest);
+                    });
+            content.addView(occupancy);
+            int shown = 0;
+            for (int i = 0; servers != null && i < servers.length(); i++) {
+                JSONObject server = servers.optJSONObject(i);
+                if (server == null || (occupiedOnly && !GpuDashboardModel.occupied(server, jobs)))
+                    continue;
+                content.addView(serverCard(server, jobs));
+                shown++;
+            }
+            if (shown == 0)
+                content.addView(
+                        Ui.small(
+                                a,
+                                a.getString(
+                                        occupiedOnly
+                                                ? R.string.gpu_no_occupancy
+                                                : R.string.gpu_no_servers)));
+            if ((servers == null || servers.length() == 0) && dash.has("registration")) {
+                Button setup = Ui.button(a, a.getString(R.string.shell_resources), false, false);
+                setup.setOnClickListener(
+                        Async.startClick(a, WorkspaceToolsActivity.intent(a, "#/execute/resources")));
+                content.addView(setup);
+            }
         }
         if (!details) {
             Button queue = Ui.button(a, a.getString(R.string.gpu_queue), false, false);
@@ -350,46 +394,57 @@ final class GpuPage extends ShellActivity.Page {
             content.addView(queue);
             return;
         }
-        content.addView(Ui.heading(a, a.getString(R.string.gpu_queue)));
-        int[] labels = {
-            R.string.gpu_all_jobs,
-            R.string.gpu_waiting_jobs,
-            R.string.gpu_active_jobs,
-            R.string.gpu_ended_jobs
-        };
-        int[] counts = new int[labels.length];
-        for (JSONObject job : SessionThread.objects(jobs)) {
-            counts[0]++;
-            counts[GpuDashboardModel.category(job)]++;
+        boolean hasExt = GpuDashboardModel.hasExternalJobs(jobs);
+        if (!hasExt) sourceFilter = GpuDashboardModel.SOURCE_ALL;
+        content.addView(
+                GpuQueueUi.buildCollapsibleSectionHeader(
+                        a,
+                        a.getString(R.string.gpu_queue),
+                        GpuQueueUi.jobCountsSummary(a, jobs, sourceFilter),
+                        queueListCollapsed,
+                        () -> {
+                            queueListCollapsed = !queueListCollapsed;
+                            if (latest != null) render(latest);
+                        }),
+                Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 10, 0, 6));
+        if (!queueListCollapsed) {
+            int[] labels = {R.string.gpu_all_jobs, R.string.gpu_waiting_jobs, R.string.gpu_active_jobs, R.string.gpu_ended_jobs};
+            int[] counts = new int[labels.length];
+            for (JSONObject job : SessionThread.objects(jobs)) {
+                if (!GpuDashboardModel.matchesSource(job, sourceFilter)) continue;
+                counts[0]++;
+                counts[GpuDashboardModel.category(job)]++;
+            }
+            Button filter = Ui.button(a, a.getString(labels[category]) + " · " + counts[category], false, false);
+            filter.setOnClickListener(v -> {
+                String[] options = new String[labels.length];
+                for (int i = 0; i < labels.length; i++) options[i] = a.getString(labels[i]) + " · " + counts[i];
+                ActionSheet.choose(a, R.string.gpu_queue, options, category, i -> { category = i; render(latest); });
+            });
+            if (hasExt) {
+                LinearLayout filterRow = Ui.row(a);
+                filterRow.addView(filter, Ui.margins(a, 0, Ui.WRAP, 0, 0, 6, 0));
+                ((LinearLayout.LayoutParams) filter.getLayoutParams()).weight = 1f;
+                Button srcBtn = GpuQueueUi.sourceFilterButton(a, jobs, sourceFilter, i -> { sourceFilter = i; render(latest); });
+                filterRow.addView(srcBtn, Ui.lp(0, Ui.WRAP, 1f));
+                content.addView(filterRow);
+            } else {
+                content.addView(filter);
+            }
+            GpuQueueUi.appendQueueJobs(
+                    a,
+                    content,
+                    jobs,
+                    sourceFilter,
+                    category,
+                    expandedJobs,
+                    endedJobsExpanded,
+                    () -> {
+                        endedJobsExpanded = !endedJobsExpanded;
+                        if (latest != null) render(latest);
+                    },
+                    false);
         }
-        Button filter =
-                Ui.button(
-                        a, a.getString(labels[category]) + " · " + counts[category], false, false);
-        filter.setOnClickListener(
-                v -> {
-                    String[] options = new String[labels.length];
-                    for (int i = 0; i < labels.length; i++)
-                        options[i] = a.getString(labels[i]) + " · " + counts[i];
-                    ActionSheet.choose(
-                            a,
-                            R.string.gpu_queue,
-                            options,
-                            category,
-                            i -> {
-                                category = i;
-                                render(latest);
-                            });
-                });
-        content.addView(filter);
-        int queued = 0;
-        for (int i = 0; jobs != null && i < jobs.length(); i++) {
-            JSONObject job = jobs.optJSONObject(i);
-            if (job == null || (category != 0 && category != GpuDashboardModel.category(job)))
-                continue;
-            content.addView(jobRow(job));
-            queued++;
-        }
-        if (queued == 0) content.addView(Ui.small(a, a.getString(R.string.gpu_queue_empty)));
         TextView note = Ui.small(a, a.getString(R.string.gpu_read_only_note));
         note.setPadding(0, Ui.dp(a, 12), 0, 0);
         content.addView(note);
@@ -666,122 +721,6 @@ final class GpuPage extends ShellActivity.Page {
                 return Ui.warn(a);
             default:
                 return Ui.danger(a);
-        }
-    }
-
-    private View jobRow(JSONObject job) {
-        LinearLayout card = Ui.card(a);
-        String status = job.optString("status");
-        LinearLayout row = Ui.row(a);
-        row.addView(
-                Ui.chip(
-                        a,
-                        Labels.of(a, status),
-                        Ui.statusColor(a, status),
-                        Ui.statusSoft(a, status)));
-        String id = value(job, "id");
-        String name = value(job, "job");
-        String label = name.isEmpty() ? id : name;
-        row.addView(Ui.label(a, label, 14, Ui.text(a), true), Ui.lp(0, Ui.WRAP, 1));
-        card.addView(row);
-
-        ArrayList<String> meta = new ArrayList<>();
-        String server = value(job, "server");
-        if (!server.isEmpty()) meta.add(server);
-        JSONArray indices = job.optJSONArray("gpu_indices");
-        if (indices != null && indices.length() > 0) {
-            ArrayList<String> gpus = new ArrayList<>();
-            for (int i = 0; i < indices.length(); i++) gpus.add(indices.optString(i));
-            meta.add("GPU " + TextUtils.join(", ", gpus));
-        }
-        String owner = value(job, "owner");
-        if (!owner.isEmpty()) meta.add(owner);
-        String task = value(job, "task");
-        if (!task.isEmpty()) meta.add(task);
-        if (!meta.isEmpty()) card.addView(Ui.small(a, TextUtils.join(" · ", meta)));
-
-        String session = value(job, "session");
-        if (!session.isEmpty()) {
-            Ui.clickable(card, Async.startClick(a, RunActivity.intent(a, session, label)));
-        }
-        if (id.isEmpty()) return card;
-        Button toggle = Ui.button(a, "", false, false);
-        card.addView(toggle, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
-        LinearLayout details = Ui.column(a);
-        card.addView(details);
-        bindJobDetails(job, toggle, details);
-        toggle.setOnClickListener(
-                v -> {
-                    if (!expandedJobs.remove(id)) expandedJobs.add(id);
-                    bindJobDetails(job, toggle, details);
-                });
-        return card;
-    }
-
-    private void bindJobDetails(JSONObject job, Button toggle, LinearLayout details) {
-        String id = value(job, "id");
-        boolean expanded = expandedJobs.contains(id);
-        toggle.setText(expanded ? R.string.review_collapse : R.string.gpu_job_details);
-        details.removeAllViews();
-        details.setVisibility(expanded ? View.VISIBLE : View.GONE);
-        if (!expanded) return;
-        details.addView(Ui.small(a, id));
-        for (String key :
-                new String[] {
-                    "created_at",
-                    "started_at",
-                    "ended_at",
-                    "pid",
-                    "cwd",
-                    "command",
-                    "gpu_count",
-                    "timeout_minutes",
-                    "min_free_memory_mb",
-                    "max_utilization_pct"
-                }) {
-            String value = value(job, key);
-            if (!value.isEmpty()) {
-                TextView fact = Ui.small(a, key + " · " + value);
-                fact.setTextIsSelectable(true);
-                details.addView(fact);
-            }
-        }
-        if (!job.isNull("exit_code")) {
-            details.addView(
-                    Ui.small(a, a.getString(R.string.gpu_exit_code, job.optString("exit_code"))));
-        }
-        String error = value(job, "error");
-        if (!error.isEmpty()) details.addView(Ui.label(a, error, 14, Ui.danger(a), false));
-        details.addView(Ui.heading(a, a.getString(R.string.gpu_recent_output)));
-        String tail = value(job, "log_tail");
-        TextView output = Ui.small(a, tail.isEmpty() ? a.getString(R.string.gpu_no_output) : tail);
-        if (!tail.isEmpty()) {
-            output.setTypeface(Typeface.MONOSPACE);
-            output.setTextIsSelectable(true);
-        }
-        details.addView(output);
-        String log = GpuDashboardModel.output(job);
-        if (!log.isEmpty()) {
-            Button logs = Ui.button(a, a.getString(R.string.gpu_view_log), false, false);
-            logs.setOnClickListener(v -> new SessionDialogs(a).message(id, log));
-            details.addView(logs);
-        }
-        String task = value(job, "task");
-        if (task.matches("(?:[A-Z]{1,6}-)?[0-9]+")) {
-            Button open = Ui.button(a, a.getString(R.string.gpu_open_task, task), false, false);
-            open.setOnClickListener(
-                    Async.startClick(a, 
-                                    task.startsWith("T-")
-                                            ? TaskActivity.intent(a, task)
-                                            : NodeActivity.intent(a, task)));
-            details.addView(open, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
-        }
-        String session = value(job, "session");
-        if (!session.isEmpty()) {
-            Button open = Ui.button(a, a.getString(R.string.gpu_open_session), false, false);
-            open.setOnClickListener(
-                    Async.startClick(a, RunActivity.intent(a, session, value(job, "job"))));
-            details.addView(open, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
         }
     }
 

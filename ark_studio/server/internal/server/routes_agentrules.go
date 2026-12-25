@@ -236,12 +236,25 @@ func (c *reqCtx) sessionRules(p *project.Project, actor string) *agentrules.Comp
 
 // sessionCoreRules are the core rules a session ARK launches is told
 // (sessions/preamble.go): the project's and the launching person's
-// composed rules, English lines.
+// composed rules tailored for ARK-launched sessions (T-0941: trims ~3.5 KB
+// of irrelevant external-watcher C8/C10 boilerplate).
 func (c *reqCtx) sessionCoreRules(p *project.Project, actor string) string {
-	comp := c.sessionRules(p, actor)
-	if comp == nil {
+	if p == nil {
 		return ""
 	}
+	cat, err := agentrules.Default()
+	if err != nil {
+		return ""
+	}
+	proj, err := agentrules.Load(agentrules.ProjectFile(p.Path))
+	if err != nil {
+		return ""
+	}
+	pers, err := agentrules.Load(agentrules.PersonalFile(assistcfg.PrivateDir(), actor))
+	if err != nil {
+		return ""
+	}
+	comp := cat.ComposeForSession(proj, pers, agentrules.ComposeOptions{LaunchContext: "ark_launched"})
 	return strings.Join(comp.Lines.EN, "\n")
 }
 

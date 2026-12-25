@@ -160,7 +160,9 @@ func (c *reqCtx) cachedRead(p *project.Project, build func() (*pyjson.Object, er
 // cachedReadHeaders is cachedRead with route headers (a revision-keyed ETag).
 func (c *reqCtx) cachedReadHeaders(p *project.Project, headers headerList, build func() (*pyjson.Object, error)) error {
 	arrived := time.Now()
-	current := func() string { return p.Store.CacheKey() + "|" + clock.Today() }
+	current := func() string {
+		return p.Store.CacheKey() + "|" + clock.Today() + "|" + c.checkoutCacheTag(p) + "|" + costCacheTag()
+	}
 	key := p.Path + "|" + c.r.Method + "|" + c.target
 	if strings.Contains(c.target, "assignee") {
 		key += "|" + c.actor()

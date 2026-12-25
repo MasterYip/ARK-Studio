@@ -37,6 +37,7 @@ import {
 } from "../graph-display.js";
 import { GRAPH_SETTING_TABS, graphTabStrip, graphDisplayRows, graphDisplayPanel } from "../graph-display-panel.js";
 import { foldSection } from "../fold-section.js";
+import { isHiddenOrAutofillEvent } from "../settings-keep.js";
 import { settingsViewKey } from "../settings-sync-model.js";
 import { renderSkillsPanel } from "../skills-panel.js";
 import { renderProvidersPanel, renderWorktreesPanel } from "../providers-panel.js";
@@ -71,6 +72,7 @@ import {
 import { refreshNeeds } from "../needs-ui.js";
 import { appearanceOverrides, APPEARANCE_CHANGED } from "../appearance-overrides.js";
 import { homeFilterPanel } from "../home-filter-ui.js";
+import { homeLayoutPanel } from "../home-layout-ui.js";
 import {
   SETTINGS_TABS, DEFAULT_SETTINGS_TAB, GRAPH_SECTION, resolveSettingsTab, settingsLink, settingsTabScope,
   visibleScopes, visibleSections, isTabVisibleInMode, isSectionVisibleInMode, defaultView, searchTerms, matchesSearch,
@@ -84,6 +86,8 @@ import { personalModelAccountsPanel, personalModelAccountsApi } from "../persona
 import { notifyModelAccountsChanged } from "../model-account-manager.js";
 import { markerSettingsPanel } from "./settings-markers.js";
 import { linesPanel, schedulesPanel } from "./settings-lines.js";
+import { costBudgetsPanel, webhooksPanel } from "./pm-wave2-panels.js";
+import { publicSharesPanel, templatesPanel, mcpOAuthPanel } from "./pm-wave3-panels.js";
 import { appearancePanel } from "../appearance-panel.js";
 import { styleEditorPanel } from "../style-editor-panel.js";
 import { agentMessagesEnabled, setAgentMessagesEnabled } from "../agent-messages.js";
@@ -286,6 +290,7 @@ const SECTION_UI_TARGETS = {
   profile: "settings.personal.profile",
   account: "settings.personal.account",
   display: "settings.personal.appearance",
+  homeLayout: "settings.personal.home_layout",
   uiTheme: "settings.personal.theme",
   graph: "settings.personal.graphs",
   notifications: "settings.personal.notifications",
@@ -301,6 +306,10 @@ const SECTION_UI_TARGETS = {
   members: "settings.project.members",
   lines: "settings.project.lines",
   schedules: "settings.project.schedules",
+  budgets: "settings.project.budgets",
+  webhooks: "settings.project.webhooks",
+  publicShares: "settings.project.public_shares",
+  templates: "settings.project.templates",
   data: "settings.project.data",
   trash: "settings.project.trash",
   admin: "settings.admin.accounts",
@@ -347,21 +356,22 @@ export function renderSettings(host, ctx) {
     "aria-label": t("settings.unsaved") },
     h("i", { class: "status-dot idle" }), saveBarText, saveBarDiscard, saveBarSave);
   /** `save()` resolves false on failure; `discard()` restores the saved values. */
-  function registerSave(id, { section, label, save, discard, root = null }) {
+  function registerSave(id, { section, label, save, discard, root = null, isDirty = null }) {
     if (typeof discard !== "function") throw new Error(`save source ${id} needs a discard`);
     saveSources.set(id, { id, section, label, save, discard, dirty: false });
-    if (root) trackDirty(id, root);
+    if (root) trackDirty(id, root, isDirty);
   }
   function setInlineDirty(id, section, value = true) {
     if (syncing.active) return;
     inlineDirty.set(id, { section, dirty: Boolean(value) });
     if (shellReady) syncSaveBar();
   }
-  function trackDirty(id, root) {
+  function trackDirty(id, root, isDirty = null) {
     const mark = (event) => {
       if (event.target?.closest?.("[data-no-dirty]")) return;
       if (event.target?.disabled) return;
-      setDirty(id);
+      if (isHiddenOrAutofillEvent(event, root)) return;
+      setDirty(id, typeof isDirty === "function" ? isDirty() : true);
     };
     root.addEventListener("input", mark);
     root.addEventListener("change", mark);
@@ -3127,10 +3137,12 @@ export function renderSettings(host, ctx) {
   const profileCard = profilePanels.find((panel) => panel.arkSave);
   if (profileCard) {
     profileCard.querySelector("[data-profile-save]")?.remove();
+    const profileDirty = () => (typeof profileCard.arkIsDirty === "function" ? profileCard.arkIsDirty() : true);
     registerSave("profile", { section: "profile", label: t("profile.title"),
-      save: () => profileCard.arkSave(), discard: () => profileCard.arkDiscard(), root: profileCard });
+      save: () => profileCard.arkSave(), discard: () => profileCard.arkDiscard(), root: profileCard, isDirty: profileDirty });
     profileCard.querySelector(".profile-avatar-controls")?.addEventListener("click", (event) => {
-      if (event.target.closest(".profile-swatches button, button")) setDirty("profile");
+      if (isHiddenOrAutofillEvent(event, profileCard)) return;
+      if (event.target.closest(".profile-swatches button, button")) setDirty("profile", profileDirty());
     });
   }
   // ------------------------------------------------------------ experiments
@@ -3309,6 +3321,7 @@ export function renderSettings(host, ctx) {
       askSwitch,
     })],
     uiTheme: [styleEditorPanel(ctx, { registerSave, setDirty }).panel],
+    homeLayout: [homeLayoutPanel(ctx)],
     homeFilter: [homeFilterPanel(ctx)],
     graph: [graphLayout],
     shortcuts: [editorPrefsPanel, shortcutPanel, shortcutGuidePanel, tagShortcutPanel],
@@ -3318,7 +3331,7 @@ export function renderSettings(host, ctx) {
     notifications: [sessionNoticesPanel(ctx)],
     othersReviews: [othersReviewsPanel(ctx)],
     myProjects: [projectsListPanel(ctx)],
-    agentAccess: [agentTokensPanel(ctx), inboxTokensPanel()],
+    agentAccess: [agentTokensPanel(ctx), mcpOAuthPanel(ctx), inboxTokensPanel()],
     mobile: [mobilePanel],
     // Project (the "Just me" view of a page holds this person's values)
     markers: projectOnly([markerSettingsPanel(ctx, { registerSave, setDirty,
@@ -3327,6 +3340,10 @@ export function renderSettings(host, ctx) {
       onDirtyChange: (dirty) => setInlineDirty("lines", "lines", dirty),
     })]),
     schedules: projectOnly([schedulesPanel(ctx)]),
+    budgets: projectOnly([costBudgetsPanel(ctx)]),
+    webhooks: projectOnly([webhooksPanel(ctx)]),
+    publicShares: projectOnly([publicSharesPanel(ctx)]),
+    templates: projectOnly([templatesPanel(ctx)]),
     projectAgents: projectOnly([projectAgentsPanel]),
     projectModelAccounts: projectOnly([projectModelAccountsPanel()]),
     agentRules: projectOnly([agentRulesPanel(ctx, "project", {
@@ -3400,6 +3417,9 @@ export function renderSettings(host, ctx) {
     graphs: { label: t("settings.tab.graphs"), icon: "graph", hint: t("settings.tab.graphs_hint") },
     lines: { label: t("settings.tab.lines"), icon: "route", hint: t("lines.tab_hint") },
     schedules: { label: t("schedule.title"), icon: "clock", hint: t("schedule.tab_hint") },
+    budgets: { label: t("cost.panel.title"), icon: "activity", hint: t("cost.panel.tab_hint") },
+    webhooks: { label: t("webhooks.title"), icon: "git", hint: t("webhooks.tab_hint") },
+    sharing: { label: t("pshare.tab"), icon: "link", hint: t("pshare.tab_hint") },
     agents: { label: t("settings.tab.agents"), icon: "cpu", hint: t("settings.tab.agents_hint") },
     projectInfo: { label: t("settings.tab.project_info"), icon: "info", hint: t("settings.tab.project_info_hint") },
     data: { label: t("settings.tab.data"), icon: "database", hint: t("settings.tab.data_group_hint") },

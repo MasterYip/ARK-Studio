@@ -90,6 +90,34 @@ public class WebActivity extends BaseActivity {
         }
     }
 
+    /** {@code web/js/pdf-preview.js} (T-0993) and our WebView PDF fallback call this to open PDFs natively. */
+    private final class PdfBridge {
+        @JavascriptInterface
+        public boolean open(String url, String title) {
+            if (url == null || url.trim().isEmpty()) return false;
+            com.masteryip.arkstudio.model.PdfRouting.WebPdfTarget target =
+                    com.masteryip.arkstudio.model.PdfRouting.resolveWebPdfTarget(
+                            session == null ? "" : session.serverUrl,
+                            url,
+                            title,
+                            session == null ? "" : session.projectId);
+            if (target == null) return false;
+            runOnUiThread(() -> openWebPdfTarget(target));
+            return true;
+        }
+    }
+
+    private void openWebPdfTarget(com.masteryip.arkstudio.model.PdfRouting.WebPdfTarget target) {
+        if (target == null || isFinishing() || isDestroyed()) return;
+        if (target.sameOrigin) {
+            startActivity(AttachmentActivity.intent(
+                    this, target.relativePath, target.title, target.projectId, target.filename, "pdf"));
+            return;
+        }
+        MediaDownload.openWith(
+                this, target.absoluteUrl, target.filename.isEmpty() ? target.title : target.filename, "pdf");
+    }
+
     /** Bars and the frame behind the page follow the site's theme. */
     private void applyWebTheme(String theme, String background) {
         if (isFinishing() || root == null) return;
@@ -183,6 +211,7 @@ public class WebActivity extends BaseActivity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true);
         web.addJavascriptInterface(new ThemeBridge(), "ARKAndroidTheme");
+        web.addJavascriptInterface(new PdfBridge(), "ARKAndroidPdf");
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -208,6 +237,9 @@ public class WebActivity extends BaseActivity {
             public void onPageFinished(WebView view, String url) {
                 progress.setVisibility(View.GONE);
                 view.evaluateJavascript(WebTheme.PROBE_JS, null);
+                if (url != null && PairingLink.sameOrigin(session.serverUrl, url)) {
+                    view.evaluateJavascript(com.masteryip.arkstudio.model.PdfRouting.WEB_PDF_FALLBACK_JS, null);
+                }
                 // A page served through ARK's service worker skips onReceivedHttpError, so a
                 // Cloudflare error page (stale tunnel address) is recognised by its content.
                 probeCloudflare(view);
@@ -287,6 +319,16 @@ public class WebActivity extends BaseActivity {
             }
         });
         web.setDownloadListener((url, agent, disposition, mime, length) -> {
+            if (com.masteryip.arkstudio.model.PdfRouting.isPdfDownload(url, mime, disposition)) {
+                String guessed = URLUtil.guessFileName(url, disposition, mime);
+                com.masteryip.arkstudio.model.PdfRouting.WebPdfTarget target =
+                        com.masteryip.arkstudio.model.PdfRouting.resolveWebPdfTarget(
+                                session.serverUrl, url, guessed, session.projectId);
+                if (target != null) {
+                    openWebPdfTarget(target);
+                    return;
+                }
+            }
             if (!PairingLink.sameOrigin(session.serverUrl, url)) {
                 Links.external(this, url);
                 return;
@@ -359,11 +401,29 @@ public class WebActivity extends BaseActivity {
     private boolean intercept(Uri uri, boolean mainFrame) {
         if (uri == null) return true;
         String url = uri.toString();
+        if (mainFrame && com.masteryip.arkstudio.model.PdfRouting.isPdfDownload(url, "", "")) {
+            com.masteryip.arkstudio.model.PdfRouting.WebPdfTarget target =
+                    com.masteryip.arkstudio.model.PdfRouting.resolveWebPdfTarget(
+                            session.serverUrl, url, "", session.projectId);
+            if (target != null) {
+                openWebPdfTarget(target);
+                return true;
+            }
+        }
         return ExternalLinks.handle(this, url, LinkPolicy.decide(url, mainFrame, session.serverUrl));
     }
 
-    /** target=_blank and window.open(): ARK pages load here, the rest leaves. */
+    /** target=_blank and window.open(): ARK pages load here, PDFs open natively, the rest leaves. */
     private void openPopupUrl(String url) {
+        if (com.masteryip.arkstudio.model.PdfRouting.isPdfDownload(url, "", "")) {
+            com.masteryip.arkstudio.model.PdfRouting.WebPdfTarget target =
+                    com.masteryip.arkstudio.model.PdfRouting.resolveWebPdfTarget(
+                            session.serverUrl, url, "", session.projectId);
+            if (target != null) {
+                openWebPdfTarget(target);
+                return;
+            }
+        }
         if (!ExternalLinks.handle(this, url, LinkPolicy.decide(url, true, session.serverUrl))) web.loadUrl(url);
     }
 
@@ -436,6 +496,7 @@ public class WebActivity extends BaseActivity {
             try {
                 web.stopLoading();
                 web.removeJavascriptInterface("ARKAndroidTheme");
+                web.removeJavascriptInterface("ARKAndroidPdf");
                 web.setWebChromeClient(null);
                 web.setWebViewClient(new WebViewClient());
                 web.setDownloadListener(null);

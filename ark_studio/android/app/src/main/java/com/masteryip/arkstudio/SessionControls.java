@@ -104,7 +104,7 @@ final class SessionControls {
         menu(sheet, R.string.web_files, 0, com.masteryip.arkstudio.ui.Async.start(a, WorkspaceFilesActivity.forRun(a, id)));
         menu(sheet, R.string.session_switch, 1, () -> dialogs.sessions(null));
         menu(sheet, R.string.session_history, 1, dialogs::history);
-        menu(sheet, R.string.session_agent, 1, () -> agents(transcript));
+        menu(sheet, R.string.run_subagents, 1, () -> agents(transcript));
         menu(sheet, R.string.session_queue, 1, () -> queue(run));
         menu(sheet, R.string.session_approvals, 1, () -> approvals(run));
         menu(sheet, a.rawMode() ? R.string.run_chat_view : R.string.run_raw, 1, a::toggleRaw);

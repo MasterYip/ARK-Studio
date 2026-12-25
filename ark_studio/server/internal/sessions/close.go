@@ -127,7 +127,7 @@ func (m *Manager) IsManuallyStopped(s *Session) bool {
 
 // NudgeExcluded reports a session ARK must not wake, patrol, or resume on its own.
 func (m *Manager) NudgeExcluded(s *Session) bool {
-	return m.IsManuallyStopped(s)
+	return m.IsManuallyStopped(s) || m.IsBudgetPaused(s)
 }
 
 // EndAndArchive ends the session, then takes it off the list; its folder

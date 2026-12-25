@@ -1,5 +1,4 @@
 <resources>
-    <string name="assistant_status">状态</string>
     <string name="assistant_clear_history">清空历史</string>
     <string name="assistant_clear_confirm">清空你在此项目中的助手历史？其他成员的历史不受影响，项目节点也不会被删除。</string>
     <string name="assistant_tools">工具</string>
@@ -17,25 +16,17 @@
     <string name="assistant_tool_dispatch">生成派发契约</string>
     <string name="assistant_reasoning">思考过程</string>
     <string name="assistant_tool_steps">%1$d 个工具步骤</string>
-    <string name="assistant_ready">就绪</string>
-    <string name="assistant_offline">离线</string>
     <string name="assistant_local_harness">本地 ARK Harness</string>
     <string name="assistant_local_note">无需模型或 API key。本地 Harness 使用确定性的项目工具。</string>
-    <string name="assistant_settings">设置</string>
     <string name="assistant_personal_config_required_hint">当前项目未配置助手/编码智能体，请在此填写你自己的凭据；它只属于你的账号。</string>
-    <string name="assistant_phase_thinking">思考中</string>
-    <string name="assistant_phase_writing">正在输出</string>
     <string name="assistant_tool_running">正在调用 · %1$s</string>
     <string name="assistant_tool_running_target">正在调用 · %1$s %2$s</string>
     <string name="assistant_tool_step_badge">第 %1$d 步</string>
     <string name="assistant_tool_failed_n">%1$d 项失败</string>
-    <string name="assistant_tool_status_running">运行中</string>
-    <string name="assistant_tool_status_failed">失败</string>
     <string name="assistant_list_sep">、</string>
     <string name="assistant_tn_create_unit">创建单元</string>
     <string name="assistant_tn_update_unit">更新单元</string>
     <string name="assistant_tn_link_units">关联单元</string>
-    <string name="assistant_tn_search_units">搜索</string>
     <string name="assistant_tn_dispatch_task">派发任务</string>
     <string name="assistant_tn_get_unit">读取单元</string>
     <string name="assistant_tn_list_units">列出单元</string>

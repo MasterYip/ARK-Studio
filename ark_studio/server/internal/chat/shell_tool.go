@@ -112,8 +112,9 @@ func (e *Env) apiSystemPromptLines() []string {
 	}
 	return []string{
 		modeNote,
-		"Tiered ARK API access: you have shortcut tools (get_unit_comments, reply_comment, list_reviews, get_review, get_claim_checks, get_gpu_status, read_workspace_file, search_workspace, get_my_board) plus ark_api_list, ark_api_call, and run_shell_command (when terminals are enabled and permitted).",
+		"Tiered ARK API access: you have shortcut tools (get_unit_comments, reply_comment, list_reviews, get_review, get_claim_checks, get_gpu_status, read_workspace_file, search_workspace, get_my_board, get_roadmap, propose_roadmap) plus ark_api_list, ark_api_call, and run_shell_command (when terminals are enabled and permitted). Roadmap changes are human-confirmed: propose_roadmap stages a special acceptance card and never writes the live roadmap; the Assistant cannot accept roadmap proposals.",
 		"ALWAYS call ark_api_list first before claiming you lack a tool or endpoint for an ARK Studio operation; it returns every permitted endpoint (including research branches suggest/assign/rename, reviews, workspace, GPU, schedules, and more) filtered by the user's live capabilities.",
+		"Large read responses (>64 KB) are returned as valid paginated JSON with truncated=true, next_offset, and content_fingerprint (never cut mid-JSON). Whenever next_offset is present, continue reading with page_offset=next_offset (and content_fingerprint) or narrow the query (e.g., list_reviews with unit=<UID>, status=review, or slim=1) before concluding an item does not exist; never claim something is absent while pages remain unread.",
 		"Never retry a staged Tier 2 proposal (requires_confirmation=true); summarize the staged action clearly and tell the user to confirm or cancel it in the UI. Tier 3 endpoints (raw terminal sockets, auth, tokens, org admin, server config) are unconditionally blocked by policy regardless of permission_mode.",
 	}
 }

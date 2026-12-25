@@ -108,6 +108,8 @@ test('phone Runs: the desktop design for touch', { skip: !chromium || !SERVER, t
           localStorage.setItem('ark.prefsV2', '1');
           localStorage.setItem('ark.lang', lang);
           localStorage.setItem('ark.welcome.v1:local', '1');
+          localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+          localStorage.setItem('ark.uiMode.v1:local', 'full');
         }, lang);
         const page = await context.newPage();
         const errors = [];
@@ -175,7 +177,7 @@ test('phone Runs: the desktop design for touch', { skip: !chromium || !SERVER, t
         await rail.waitFor({ state: 'detached', timeout: 5000 });
         // Long press on the title opens the session menu.
         await longPress(page, '.sw-phone-title');
-        await page.locator('.graph-menu-item', { hasText: zh ? '在新标签页中分叉' : 'Fork in new tab' }).waitFor({ timeout: 5000 });
+        await page.locator('.graph-menu-item', { hasText: zh ? '分叉为新会话' : 'Fork into a new session' }).waitFor({ timeout: 5000 });
         await page.keyboard.press('Escape');
         if (errors.length) console.log('PAGEERRORS', tag, JSON.stringify(errors));
         assert.deepEqual(errors, [], tag);

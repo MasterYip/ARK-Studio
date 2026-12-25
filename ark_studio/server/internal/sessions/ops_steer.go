@@ -312,6 +312,11 @@ func (m *Manager) SteerWithOptions(h *Hooks, id, text string, context any, opts 
 	if n := utf8.RuneCountInString(payload); n > maxPrompt {
 		return nil, tooLong("the steer text plus attached context", n)
 	}
+	if !opts.Queue {
+		if err := m.checkPreTurnBudget(s, "", "steer"); err != nil {
+			return nil, err
+		}
+	}
 	hold := opts.User && !opts.Now && !opts.Queue && m.steerHold(s) // the account holds steers (steer_turn.go)
 	m.mu.Lock()
 	followup := pyjson.Truthy(s.Meta.Value("followup"))
@@ -590,8 +595,12 @@ func (m *Manager) SendInput(h *Hooks, id, text string, context any) (*pyjson.Obj
 	if !m.IsActive(s) {
 		return nil, serr("session is not running", 409, "")
 	}
+	if err := m.checkPreTurnBudget(s, "", "input"); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	followup := pyjson.Truthy(s.Meta.Value("followup"))
+	resetComplianceNudgesLocked(s, text)
 	m.mu.Unlock()
 	if !followup {
 		return nil, serr("this platform does not accept follow-up input", 409, "")

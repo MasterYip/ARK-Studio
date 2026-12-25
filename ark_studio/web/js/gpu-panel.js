@@ -5,7 +5,7 @@ import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { gpuRegistrationNote, openSetupResources } from "./gpu-note.js";
 import { api, cachedThenFresh } from "./api.js";
-import { gpuOwnership, occupiedView, loadOccupiedOnly, saveOccupiedOnly, serverTelemetryMode, jobBadges } from "./gpu-model.js";
+import { gpuOwnership, occupiedView, loadOccupiedOnly, saveOccupiedOnly, serverTelemetryMode, jobBadges, filterQueueJobs } from "./gpu-model.js";
 import { openServer, connectionStore } from "./resource-open.js";
 import { canCap } from "./capabilities.js";
 
@@ -59,6 +59,7 @@ export function gpuResourcesPanel(ctx, S, tasks) {
       t("tasks.gpu.legend")),
     body);
   let busy = false;
+  let queueFilter = "all";
   // SSH connections: the project's shared machine records and the viewer's
   // own entries (resource-open.js), the same ones the Resources graph uses.
   const connections = host ? host.connections : connectionStore();
@@ -275,53 +276,99 @@ export function gpuResourcesPanel(ctx, S, tasks) {
       grid.appendChild(card);
     }
     if (view.shown.length) body.appendChild(grid);
-    if (data.queue_enabled) {
-      const activeAll = [...active, ...queued];
+    const activeAll = [...active, ...queued];
+    if (data.queue_enabled || activeAll.length > 0) {
+      const hasExternal = activeAll.some((job) => job.execution_mode === "external_watch");
+      const filterDefs = [
+        ["all", "tasks.gpu.filter_all"], // i18n-ignore: filter key
+        ["local", "tasks.gpu.filter_local"], // i18n-ignore: filter key
+        ["external", "tasks.gpu.filter_external"], // i18n-ignore: filter key
+      ];
+      const filterRow = hasExternal ? h("div", { class: "row tight" },
+        ...filterDefs.map(([fk, labelKey]) => h("button", {
+          type: "button",
+          class: `ghost-btn sm ${queueFilter === fk ? "on" : ""}`.trim(),
+          "data-queue-filter": fk,
+          onclick: () => { queueFilter = fk; render(data); },
+        }, t(labelKey)))) : null;
       body.appendChild(h("div", { class: "task-gpu-queue-head" },
-        h("h4", null, t("tasks.gpu.queue")),
-        h("span", { class: "pill" }, t("tasks.gpu.queue_counts", { running: active.length, queued: queued.length }))));
-      if (!activeAll.length) {
+        h("div", { class: "row tight" },
+          h("h4", null, t("tasks.gpu.queue")),
+          h("span", { class: "pill" }, t("tasks.gpu.queue_counts", { running: active.length, queued: queued.length }))),
+        filterRow));
+      const shownJobs = hasExternal ? filterQueueJobs(activeAll, queueFilter) : activeAll;
+      if (!shownJobs.length) {
         body.appendChild(h("div", { class: "empty sm" }, t("tasks.gpu.no_jobs")));
       } else {
         const list = h("div", { class: "stack" });
-        for (const job of activeAll) {
+        for (const job of shownJobs) {
           const task = taskFor(job);
           const done = task && ["done", "abandoned", "archived"].includes(task.status);
           const badges = jobBadges(job);
+          const isExternalWatch = job.execution_mode === "external_watch";
+          const sinceTime = job.status === "running"
+            ? (job.started_at ? t("tasks.gpu.running_for", { time: relativeTime(job.started_at) }) : "")
+            : (job.created_at ? t("tasks.gpu.queued_for", { time: relativeTime(job.created_at) }) : "");
           const metaParts = [
-            job.server || t("tasks.gpu.job_queued"),
+            job.server || (isExternalWatch ? "" : t("tasks.gpu.job_queued")),
             job.gpu_indices?.length ? `GPU ${job.gpu_indices.join(",")}` : "",
             Number(job.cpu_cores) > 0 ? `${job.cpu_cores} CPU` : "",
             Number(job.min_free_ram_mb) > 0 ? `${Math.round(Number(job.min_free_ram_mb) / 1024 * 10) / 10}G RAM` : "", // i18n-ignore: unit abbreviation
-            job.external_id ? `#${job.external_id}${job.external_state ? ` (${job.external_state})` : ""}` : "",
+            job.external_id ? `#${job.external_id}${job.external_state ? ` (${job.external_state})` : ""}` : (job.external_state || ""),
+            sinceTime,
             Array.isArray(job.waiting_on) && job.waiting_on.length
               ? t("tasks.gpu.waiting_on_n", { n: job.waiting_on.length }) : "",
             job.owner || t("tasks.gpu.job_agent"),
             job.pid ? `pid ${job.pid}` : "", // i18n-ignore: pid
           ].filter(Boolean);
-          list.appendChild(h("div", { class: "task-gpu-job" },
+          const sess = ctx.S.session || {};
+          const me = String(sess.user || "").toLowerCase();
+          const owner = String(job.owner || "").toLowerCase();
+          const canCancel = Boolean(sess.authenticated
+            && (sess.local || sess.is_admin || sess.role === "owner" || canCap(sess, "manage_project") || (me && owner && me === owner))
+            && ["queued", "starting", "running"].includes(job.status)); // i18n-ignore: API values
+          const actionBtns = [];
+          if (canCancel) {
+            if (isExternalWatch) {
+              actionBtns.push(h("button", {
+                class: "ghost-btn sm", type: "button",
+                title: t("tasks.gpu.unwatch_hint"),
+                "data-queue-unwatch": job.id,
+                onclick: async () => {
+                  try { await api.gpuCancel(job.id, { unwatch_only: true }); await refresh(false); }
+                  catch (err) { ctx.toast?.(err.message, "err"); }
+                },
+              }, icon("x", "sm"), t("tasks.gpu.unwatch")));
+              if (job.server) {
+                actionBtns.push(h("button", {
+                  class: "ghost-btn sm danger", type: "button",
+                  onclick: async () => {
+                    try { await api.gpuCancel(job.id, { unwatch_only: false }); await refresh(true); }
+                    catch (err) { ctx.toast?.(err.message, "err"); }
+                  },
+                }, icon("ban", "sm"), t("tasks.gpu.cancel_remote")));
+              }
+            } else {
+              actionBtns.push(h("button", {
+                class: "ghost-btn sm danger", type: "button",
+                onclick: async () => {
+                  try { await api.gpuCancel(job.id); await refresh(true); }
+                  catch (err) { ctx.toast?.(err.message, "err"); }
+                },
+              }, icon("ban", "sm"), t("action.cancel")));
+            }
+          }
+          list.appendChild(h("div", { class: "task-gpu-job", "data-queue-job": job.id, "data-execution-mode": job.execution_mode || "managed" },
             h("div", null,
               h("div", { class: "task-gpu-job-title" },
                 h("b", null, task?.title || job.task || job.job),
-                ...badges.map((b) => h("span", { class: "pill task-gpu-job-badge" }, t(b.labelKey)))),
-              h("div", { class: "physics-hint" }, metaParts.join(" · "))),
+                ...badges.map((b) => h("span", { class: `pill task-gpu-job-badge ${b.kind === "provider" ? "accent" : ""}`.trim() }, b.rawLabel || t(b.labelKey)))),
+              h("div", { class: "physics-hint" }, metaParts.join(" · ")),
+              job.status_detail ? h("div", { class: "physics-hint task-gpu-job-detail" }, job.status_detail) : null),
             h("div", { class: "row tight" },
               h("span", { class: `pill ${job.status === "running" ? "ok" : "warn"}` }, gpuJobStatus(job.status)),
               done ? h("span", { class: "pill warn" }, t("tasks.gpu.task_done")) : null,
-              (() => {
-                const sess = ctx.S.session || {};
-                const me = String(sess.user || "").toLowerCase();
-                const owner = String(job.owner || "").toLowerCase();
-                const canCancel = Boolean(sess.local || sess.is_admin || sess.role === "owner" || canCap(sess, "manage_project") || (me && owner && me === owner));
-                return sess.authenticated && canCancel && ["queued", "starting", "running"].includes(job.status); // i18n-ignore: API values
-              })()
-                ? h("button", {
-                  class: "ghost-btn sm danger", type: "button",
-                  onclick: async () => {
-                    try { await api.gpuCancel(job.id); await refresh(true); }
-                    catch (err) { ctx.toast?.(err.message, "err"); }
-                  },
-                }, icon("ban", "sm"), t("action.cancel")) : null)));
+              ...actionBtns)));
         }
         body.appendChild(list);
       }

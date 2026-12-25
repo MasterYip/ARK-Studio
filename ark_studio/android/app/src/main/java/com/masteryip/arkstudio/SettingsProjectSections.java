@@ -126,7 +126,7 @@ final class SettingsProjectSections {
                     SettingsUi.actionButton(
                             a,
                             gHead,
-                            a.getString(R.string.setp_remove),
+                            a.getString(R.string.ni_remove),
                             false,
                             true,
                             () -> {
@@ -324,7 +324,7 @@ final class SettingsProjectSections {
                                 });
         if (markers.length() > 1) {
             b.setNeutralButton(
-                    R.string.setp_remove,
+                    R.string.ni_remove,
                     (d, w) -> {
                         markers.remove(idx);
                         refresh.run();
@@ -482,7 +482,7 @@ final class SettingsProjectSections {
                                     a,
                                     a.getString(R.string.setp_data_export_title),
                                     a.getString(R.string.setp_data_export_lead));
-                    SettingsUi.factRow(a, exportCard, a.getString(R.string.prefs_project), a.session.projectName);
+                    SettingsUi.factRow(a, exportCard, a.getString(R.string.sp_project), a.session.projectName);
                     SettingsUi.factRow(a, exportCard, "ID", a.session.projectId);
                     LinearLayout expActions = Ui.row(a);
                     SettingsUi.actionButton(
@@ -1155,12 +1155,12 @@ final class SettingsProjectSections {
                 SettingsUi.actionButton(
                         a,
                         actions,
-                        a.getString(R.string.setp_remove),
+                        a.getString(R.string.ni_remove),
                         false,
                         true,
                         SettingsUi.confirmApi(
                                 a,
-                                R.string.setp_remove,
+                                R.string.ni_remove,
                                 name,
                                 "POST",
                                 "/api/skills/setup/remove",

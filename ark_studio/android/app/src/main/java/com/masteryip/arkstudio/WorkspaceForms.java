@@ -83,9 +83,9 @@ final class WorkspaceForms implements View.OnClickListener, CompoundButton.OnChe
         }
         fields.addView(type);
 
-        title = Ui.input(a, a.getString(R.string.field_title), 1);
+        title = Ui.input(a, a.getString(R.string.share_title_label), 1);
         body = Ui.multiline(a, a.getString(
-                isIdea ? R.string.simple_add_idea_sub : quick ? R.string.simple_add_task_sub : R.string.field_body));
+                isIdea ? R.string.simple_add_idea_sub : quick ? R.string.simple_add_task_sub : R.string.body));
         tags = Ui.input(a, a.getString(R.string.field_tags), 1);
         fields.addView(title);
         fields.addView(body);
@@ -163,7 +163,7 @@ final class WorkspaceForms implements View.OnClickListener, CompoundButton.OnChe
 
     private void submit() {
         String name = title.getText().toString().trim();
-        if (name.isEmpty()) { title.setError(a.getString(R.string.field_title)); return; }
+        if (name.isEmpty()) { title.setError(a.getString(R.string.share_title_label)); return; }
         int pos = Math.max(0, Math.min(TYPES.length - 1, type.getSelectedItemPosition()));
         String text = body.getText().toString(), selected = TYPES[pos];
         boolean handOff = dispatchBox != null && dispatchBox.isChecked();

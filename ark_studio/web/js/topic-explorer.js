@@ -21,8 +21,10 @@ import { outlineMove, outlineDrop, dropPosition, foldChord } from "./topic-model
 import { canCap } from "./capabilities.js";
 import { openNewTopic } from "./topic-actions.js";
 import { shellActive, isViewDisplayed } from "./workbench.js";
+import { isSimpleMode, UI_MODE_CHANGED } from "./ui-mode.js";
+import { mapScopeToTopicRef, toggleMapScope } from "./map-scope-ui.js";
 import {
-  EXPLORER_KEY, parseExplorer, sections as model,
+  EXPLORER_KEY, parseExplorer, sections as model, explorerSectionLayout,
   topicTree, lineTree, visibleRows, searchRows, ancestorKeys, outlineRows, foldCommand,
   lineRowRef, lineAssociations, rowActive, lineRowMeta, lineMenuItems,
   isCombinedRef, lineRefs, combinedRef, toggleLineSelection, rangeLineSelection, selectionBase, rowSelected,
@@ -44,15 +46,11 @@ export function topicTitle(topic) {
 }
 
 function loadOutlineFold(uid) {
-  try {
-    const saved = JSON.parse(localStorage.getItem(`${OUTLINE_FOLD_KEY}:${uid}`) || "null");
-    if (Array.isArray(saved)) return new Set(saved);
-  } catch { /* storage unavailable */ }
+  try { const s = JSON.parse(localStorage.getItem(`${OUTLINE_FOLD_KEY}:${uid}`) || "null"); if (Array.isArray(s)) return new Set(s); } catch { /* ignore */ }
   return new Set();
 }
-
 function saveOutlineFold(uid, folded) {
-  try { localStorage.setItem(`${OUTLINE_FOLD_KEY}:${uid}`, JSON.stringify([...folded])); } catch { /* storage unavailable */ }
+  try { localStorage.setItem(`${OUTLINE_FOLD_KEY}:${uid}`, JSON.stringify([...folded])); } catch { /* ignore */ }
 }
 
 let instance = null;
@@ -119,16 +117,20 @@ function createExplorer(ctx) {
     wrap);
   const backdrop = h("div", { class: "topic-ex-backdrop", "aria-hidden": "true", onclick: () => toggleDrawer(false) });
 
-  // Navigation: on the topic page the page swaps the topic in place;
-  // elsewhere a click opens Research › Topics.
+  const isSimple = () => isSimpleMode(S.session?.user);
+  const branchPrefix = () => S.project?.settings?.branches?.prefix || "branch";
   const page = () => (ctx.topicPage?.mounted?.() ? ctx.topicPage : null);
   const afterPick = () => { if (isClassic()) toggleDrawer(false); };
+  const pickScope = (ref) => {
+    const next = toggleMapScope(S.mapScope, ref, branchPrefix());
+    if (ctx.setMapScope) ctx.setMapScope(next, { ensureMap: true }); else ctx.openTopic?.(ref);
+    afterPick();
+  };
   const hooks = {
     titleOf: topicTitle,
-    openTopic: (topic) => { if (page()?.openPicked) page().openPicked(topic); else ctx.openTopic(topic.uid); afterPick(); },
-    openLine: (row) => { if (page()?.openLine) page().openLine(row); else ctx.openTopic(row.ref); afterPick(); },
-    // Several lines: the drawer stays open while picking.
-    openLines: (refs) => { if (page()?.openLines) page().openLines(refs); else ctx.openTopic(combinedRef(refs)); },
+    openTopic: (topic) => { if (isSimple()) return pickScope(topic.uid); if (page()?.openPicked) page().openPicked(topic); else ctx.openTopic(topic.uid); afterPick(); },
+    openLine: (row) => { if (isSimple()) return pickScope(row.ref); if (page()?.openLine) page().openLine(row); else ctx.openTopic(row.ref); afterPick(); },
+    openLines: (refs) => { if (isSimple()) { if (refs?.[0]) pickScope(refs[0]); return; } if (page()?.openLines) page().openLines(refs); else ctx.openTopic(combinedRef(refs)); },
     newTopic: () => openNewTopic(ctx),
     lineSettings: () => ctx.openSettingsAt?.("lines"),
     drill: (unit) => outline?.drill?.(unit),
@@ -189,7 +191,8 @@ function createExplorer(ctx) {
       line.setPointerCapture?.(event.pointerId);
       wrap.classList.add("resizing");
       const move = (ev) => {
-        const sizes = model.resizeAt(state.sections, id, heights, ev.clientY - start);
+        const secState = isSimple() ? { ...state.sections, max: state.sections.max === "outline" ? "" : state.sections.max, collapsed: { ...state.sections.collapsed, outline: true } } : state.sections;
+        const sizes = model.resizeAt(secState, id, heights, ev.clientY - start);
         if (!sizes) return;
         last = sizes;
         state = { ...state, sections: { ...state.sections, sizes } };
@@ -210,21 +213,25 @@ function createExplorer(ctx) {
   }
 
   function paintSections() {
-    for (const item of model.sectionLayout(state.sections)) {
+    const simple = isSimple();
+    for (const item of explorerSectionLayout(state.sections, { simple })) {
       const section = wrap.querySelector(`:scope > [data-sec="${item.id}"]`);
       if (!section) continue;
-      section.classList.toggle("open", item.open);
-      section.classList.toggle("collapsed", !item.open);
-      section.style.flex = item.open ? `${item.weight} 1 0px` : "0 0 auto";
-      section.querySelector(":scope > .ed-sec-head .ed-sec-toggle")?.setAttribute("aria-expanded", item.open ? "true" : "false");
+      const open = !item.hidden && item.open;
+      section.hidden = item.hidden; section.classList.toggle("hidden", item.hidden);
+      section.classList.toggle("open", open); section.classList.toggle("collapsed", !item.hidden && !item.open);
+      section.style.flex = open ? `${item.weight} 1 0px` : "0 0 auto";
+      section.querySelector(":scope > .ed-sec-head .ed-sec-toggle")?.setAttribute("aria-expanded", open ? "true" : "false");
       const max = section.querySelector(":scope > .ed-sec-head .ed-sec-max");
-      const on = state.sections.max === item.id;
+      const on = !item.hidden && state.sections.max === item.id;
       const label = t(on ? "editor.section.restore" : "editor.section.maximize");
-      max.title = label;
-      max.setAttribute("aria-label", label);
-      max.setAttribute("aria-pressed", on ? "true" : "false");
+      max.title = label; max.setAttribute("aria-label", label); max.setAttribute("aria-pressed", on ? "true" : "false");
       max.replaceChildren(icon(on ? "minimize" : "maximize", "sm"));
-      section.querySelector(":scope > .ed-sec-body").hidden = !item.open;
+      section.querySelector(":scope > .ed-sec-body").hidden = !open;
+    }
+    for (const sel of ['[data-topic-new="1"]', '[data-settings-lines="1"]']) {
+      const btn = wrap.querySelector(sel);
+      if (btn) { btn.hidden = simple; btn.classList.toggle("hidden", simple); }
     }
   }
 
@@ -354,9 +361,8 @@ function createExplorer(ctx) {
       return;
     }
     section?.classList.remove("empty");
-    // Desktop: the highlighted rows show the selection, no header that
-    // would push the list down. Touch picking keeps its bar to end it.
-    if (touchSelect) host.append(selectionBar());
+    const simple = isSimple();
+    if (!simple && touchSelect) host.append(selectionBar());
     const searching = Boolean(query.trim());
     const rows = searching ? searchRows(all, query, (row) => row.key) : visibleRows(all, folded.lines);
     shownLineRefs = rows.map((row) => lineRowRef(row, lines));
@@ -368,11 +374,12 @@ function createExplorer(ctx) {
       const ref = lineRowRef(row, lines);
       const open = searching || !folded.lines.has(row.key);
       const topic = line?.topic || null;
-      const picked = multi.length > 0 && rowSelected(row, multi, lines);
+      const picked = !simple && multi.length > 0 && rowSelected(row, multi, lines);
       const meta = lineRowMeta(row);
+      const baseTitle = line ? `${line.tag || ref} · ${t("topic.members_n", { n: line.units })}` : ref;
       const item = treeRow({
         depth: row.depth, hasChildren: row.children > 0, open, picked,
-        on: multi.length ? picked : rowActive("lines", row, activeRef, lines),
+        on: !simple && multi.length ? picked : rowActive("lines", row, activeRef, lines),
         onFold: () => toggleFold("lines", row.key),
         onClick: (event) => {
           if (item.dataset.longPressed) { delete item.dataset.longPressed; return; }
@@ -387,16 +394,15 @@ function createExplorer(ctx) {
             { lineTopic: topic.uid }) : null,
           meta.badge ? branchBadge({ status: meta.badge }) : null,
         ],
-        // The rolled-up last activity; it gives way first when the row is narrow.
         after: meta.last ? h("span", { class: "topic-ex-last", title: t("topic.ex.last_activity", { at: fmtDateTime(meta.last) }), dataset: { lineLast: meta.last } },
           h("span", null, relativeTime(meta.last))) : null,
         data: { key: row.key, lineRow: row.key, lineRef: ref },
-        title: `${line ? `${line.tag || ref} · ${t("topic.members_n", { n: line.units })}` : ref}\n${hint}`,
+        title: simple ? baseTitle : `${baseTitle}\n${hint}`,
       });
       lineMenu(item, row, ref);
       longPress(item, () => {
-        touchSelect = true;
-        anchor = ref;
+        if (isSimple()) return;
+        touchSelect = true; anchor = ref;
         applySelection(toggleLineSelection(selectionBase(multi, activeRef), ref));
       });
       host.append(item);
@@ -423,7 +429,7 @@ function createExplorer(ctx) {
         open: () => pickLine({ ...row, ref }, null),
         combine: () => { anchor = ref; applySelection(toggleLineSelection(selectionBase(multi, activeRef), ref)); },
       };
-      const items = lineMenuItems(row, { ref, canRename, openRefs }).map((entry) => (entry.separator ? entry : {
+      const items = lineMenuItems(row, { ref, canRename, openRefs, allowCombine: !isSimple() }).map((entry) => (entry.separator ? entry : {
         ...entry, label: t(entry.label), title: entry.title ? t(entry.title) : undefined, onClick: run[entry.id],
       }));
       openContextMenu({ x: event.clientX, y: event.clientY, items, returnFocus: item });
@@ -446,11 +452,10 @@ function createExplorer(ctx) {
       }, icon("x", "sm")));
   }
 
-  // A line row's click: plain opens the line, Ctrl/Cmd adds or removes it
-  // from the selection, Shift adds the range from the last picked row.
-  // While a long press has started picking, a tap toggles too.
+  // Line row click: in Simple mode switches map scope directly; in Full mode supports Ctrl/Shift/touch multi-select.
   function pickLine(row, event) {
     const ref = row.ref;
+    if (isSimple()) { multi = []; touchSelect = false; anchor = ref; hooks.openLine(row); return; }
     if (event?.shiftKey) {
       const from = anchor || lineRefs(activeRef)[0] || "";
       applySelection(rangeLineSelection(shownLineRefs, from, ref, selectionBase(multi, activeRef)));
@@ -461,12 +466,8 @@ function createExplorer(ctx) {
       applySelection(toggleLineSelection(selectionBase(multi, activeRef), ref));
       return;
     }
-    // A plain click ends a multi-selection: repaint, or the picked rows keep
-    // their blue edge (setActive sees no change once multi is cleared here).
     const hadPicked = multi.length > 0 || touchSelect;
-    multi = [];
-    touchSelect = false;
-    anchor = ref;
+    multi = []; touchSelect = false; anchor = ref;
     if (hadPicked) paintLines();
     hooks.openLine(row);
   }
@@ -752,12 +753,9 @@ function createExplorer(ctx) {
         if (kind === "topics") paintTopics(); else paintLines();
       }
     }
-    el.querySelector(".topic-ex-row.on")?.scrollIntoView({ block: "nearest" });
+    el.querySelector(".topic-ex-row.on")?.scrollIntoView?.({ block: "nearest" });
   }
 
-  // The lists, when the topic page did not bring them (another page, a
-  // project switch).
-  // `fresh`: a change from elsewhere; read past the cache.
   async function load({ force = false, fresh = false } = {}) {
     const project = S.project?.id || "";
     if (!project || (!force && loaded === project)) return;
@@ -773,25 +771,23 @@ function createExplorer(ctx) {
     return loading;
   }
 
-  // After every route: outside the topic page nothing is open, and the
-  // outline shows its empty state.
   function sync() {
-    if (!page()) {
-      outline = null;
-      activeRef = "";
-      drawerOpen = false;
-      markActive();
-      paintOutline();
+    const simple = isSimple();
+    if (simple || !page()) {
+      outline = null; drawerOpen = false;
+      if (simple) { multi = []; touchSelect = false; activeRef = mapScopeToTopicRef(S.mapScope, branchPrefix()); }
+      else activeRef = "";
+      markActive(); paintOutline();
     }
-    applyShown();
+    paintSections(); applyShown();
     if (shown()) load();
   }
   window.addEventListener("ark:selection", sync);
   window.addEventListener("popstate", () => requestAnimationFrame(sync));
+  window.addEventListener(UI_MODE_CHANGED, () => { sync(); paintLines(); });
   window.addEventListener("ark:project-switched", () => {
-    loaded = "";
-    topics = [];
-    lines = [];
+    loaded = ""; topics = []; lines = [];
+    if (isSimple()) activeRef = mapScopeToTopicRef(S.mapScope, branchPrefix());
     paintAll();
     if (shown()) load();
   });
@@ -800,9 +796,7 @@ function createExplorer(ctx) {
     topics = nextTopics || [];
     lines = nextLines || [];
     if (S.project?.id) loaded = S.project.id;
-    paintTopics();
-    paintLines();
-    revealActive();
+    paintTopics(); paintLines(); revealActive();
   }
 
   function markActive() {
@@ -814,24 +808,16 @@ function createExplorer(ctx) {
     }
   }
 
-  paintSections();
-  paintAll();
+  if (isSimple()) activeRef = mapScopeToTopicRef(S.mapScope, branchPrefix());
+  paintSections(); paintAll();
 
   return {
-    el, backdrop, drawerButton,
-    shown,
-    toggleDrawer,
-    applyShown,
-    load,
-    sync,
-    // The workbench showed the view.
-    shownInView() { applyShown(); load(); },
+    el, backdrop, drawerButton, shown, toggleDrawer, applyShown, load, sync,
+    shownInView() { if (isSimple()) activeRef = mapScopeToTopicRef(S.mapScope, branchPrefix()); paintSections(); markActive(); applyShown(); load(); },
     setTopics,
     setActive(ref) {
       activeRef = ref || "";
-      // A combined view lights up each of its lines; anything else ends the
-      // selection (after a long press picking goes on with one line open).
-      const picked = isCombinedRef(activeRef) || touchSelect ? lineRefs(activeRef) : [];
+      const picked = !isSimple() && (isCombinedRef(activeRef) || touchSelect) ? lineRefs(activeRef) : [];
       const changed = picked.join(" ") !== multi.join(" ");
       multi = picked;
       if (!multi.length) touchSelect = false;

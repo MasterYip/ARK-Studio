@@ -272,19 +272,31 @@ func TestCrossProjectWakeRespectsPermissionRevocationArchiveManualStopAndTTL(t *
 	}
 	mustOK(t, gpuCall(t, app, "POST", "/api/project/unarchive", nil, ownerInA), "unarchive projA")
 
-	// 3. TTL expiry (> 7 days since touched_at) -> entry pruned, must NOT wake sAna.
-	staleAt := time.Now().UTC().Add(-(nudgeProjectTTL + time.Hour)).Format(time.RFC3339)
-	app.Sessions.SetMeta(sAna, nudgeProjectsKey, pyjson.NewObject(
-		projA, pyjson.NewObject("epoch", "any", "after", int64(0), "touched_at", staleAt),
-	))
-	if got := n.Tick(ctx); len(got) != 0 {
-		t.Fatalf("expired cross-project watch woke session: %v", got)
+	// 3. No inactivity time-window cap (D-0759 / T-0894): even when touched_at
+	// is 30+ days old, the cross-project watch entry stays active and still
+	// wakes sAna when read permission is intact and projA is unarchived.
+	oldEpoch, oldTop, err := app.NudgeDeps().Top(ctx, projA)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if m, _ := app.Sessions.MetaValue(sAna, nudgeProjectsKey).(*pyjson.Object); m != nil && m.Has(projA) {
-		t.Fatalf("expired entry %s was not pruned from nudge_projects", projA)
+	staleAt := time.Now().UTC().Add(-35 * 24 * time.Hour).Format(time.RFC3339)
+	app.Sessions.SetMeta(sAna, nudgeProjectsKey, pyjson.NewObject(
+		projA, pyjson.NewObject("epoch", oldEpoch, "after", oldTop, "touched_at", staleAt),
+	))
+	mustOK(t, gpuCall(t, app, "POST", "/api/units/"+uid+"/comments", map[string]any{
+		"body": "Follow-up after 35 days",
+	}, ownerInA), "comment after 35 days")
+	if got := n.Tick(ctx); len(got) != 1 || got[0] != sAna.ID {
+		t.Fatalf("old cross-project watch (35d) failed to wake session: %v", got)
+	}
+	waitUntil(t, "sAna receives 35d cross-project comment", func() bool {
+		return strings.Contains(stdoutOf(t, app, sAna.ID), "Follow-up after 35 days")
+	})
+	if m, _ := app.Sessions.MetaValue(sAna, nudgeProjectsKey).(*pyjson.Object); m == nil || !m.Has(projA) {
+		t.Fatalf("cross-project watch %s was unexpectedly pruned", projA)
 	}
 
-	// 4. Re-register watch, then manually stop sAna -> NudgeExcluded keeps it silent.
+	// 4. Manually stop sAna -> NudgeExcluded still keeps it silent.
 	_, top, err := app.NudgeDeps().Top(ctx, projA)
 	if err != nil {
 		t.Fatal(err)

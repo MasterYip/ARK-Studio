@@ -175,6 +175,171 @@ public class RoadmapModelTest {
         assertEquals("", RoadmapModel.shortDate(null));
     }
 
+    @Test
+    public void daysBetweenDatesComputesWholeUtcCalendarDaysAndRejectsInvalidInputs() {
+        assertEquals(14, RoadmapStalled.DEFAULT_ROADMAP_STALLED_DAYS);
+        assertEquals(14, RoadmapStalled.daysBetweenDates("2026-12-01", "2026-12-15"));
+        assertEquals(21, RoadmapStalled.daysBetweenDates("2026-12-01T08:30:00Z", "2026-12-22T23:59:59Z"));
+        assertEquals(-14, RoadmapStalled.daysBetweenDates("2026-12-15", "2026-12-01"));
+        assertEquals(0, RoadmapStalled.daysBetweenDates("2026-12-01", "2026-12-01"));
+        assertEquals(0, RoadmapStalled.daysBetweenDates("not-a-date", "2026-12-15"));
+        assertEquals(0, RoadmapStalled.daysBetweenDates("2026-02-30", "2026-03-01"));
+        assertEquals(0, RoadmapStalled.daysBetweenDates("", "2026-12-15"));
+    }
+
+    @Test
+    public void stalledMarksOnlyUnfinishedLanesAndBranchesIdleAtLeast14Days() throws Exception {
+        JSONObject raw = new JSONObject()
+                .put("ok", true)
+                .put("revision", 9)
+                .put("updated_at", "2026-12-22T00:00:00Z")
+                .put("roadmap", new JSONObject()
+                        .put("goal", "Stalled detection parity")
+                        .put("lanes", new JSONArray()
+                                .put(new JSONObject().put("id", "stalled-main").put("name", "停滞主线").put("purpose", "长期未推进").put("now", "等待评测").put("next", "补实验"))
+                                .put(new JSONObject()
+                                        .put("id", "active-main").put("name", "活跃主线").put("purpose", "持续推进但含停滞支线")
+                                        .put("branches", new JSONArray()
+                                                .put(new JSONObject().put("id", "stale-branch").put("name", "停滞支线").put("purpose", "14天以上无更新"))
+                                                .put(new JSONObject().put("id", "fresh-branch").put("name", "活跃支线").put("purpose", "近期有进展"))
+                                                .put(new JSONObject().put("id", "merged-branch").put("name", "已合流旧支线").put("stalled", true))
+                                                .put(new JSONObject().put("id", "dropped-branch").put("name", "已放弃旧支线").put("stalled", true))))
+                                .put(new JSONObject().put("id", "done-merged").put("name", "已合流旧主线").put("stalled", true))
+                                .put(new JSONObject().put("id", "done-failed").put("name", "已终止旧主线").put("stalled", true)))
+                        .put("points", new JSONArray()
+                                // Completed old lanes must never be stalled even with explicit stalled=true.
+                                .put(pt("dm1", "done-merged", "2026-10-10", "start", new String[]{}))
+                                .put(pt("dm2", "done-merged", "2026-10-20", "merge", new String[]{"dm1"}))
+                                .put(pt("df1", "done-failed", "2026-10-12", "start", new String[]{}))
+                                .put(pt("df2", "done-failed", "2026-10-22", "fail", new String[]{"df1"}))
+                                // Unfinished main lane idle 20 days.
+                                .put(pt("sm1", "stalled-main", "2026-11-20", "start", new String[]{}))
+                                .put(pt("sm2", "stalled-main", "2026-12-02", "ok", new String[]{"sm1"}))
+                                // Active main lane with 4 side branches (branch_id-only, no numeric branch).
+                                .put(pt("am1", "active-main", "2026-10-01", "start", new String[]{}))
+                                .put(pt("mb1", "active-main", "2026-10-15", "ok", new String[]{"am1"}).put("branch_id", "merged-branch"))
+                                .put(pt("db1", "active-main", "2026-10-16", "fail", new String[]{"am1"}).put("branch_id", "dropped-branch"))
+                                .put(pt("am2", "active-main", "2026-10-25", "merge", new String[]{"am1", "mb1"}))
+                                .put(pt("sb1", "active-main", "2026-12-01", "ok", new String[]{"am2"}).put("branch_id", "stale-branch"))
+                                .put(pt("sb2", "active-main", "2026-12-05", "ok", new String[]{"sb1"}).put("branch_id", "stale-branch"))
+                                .put(pt("fb1", "active-main", "2026-12-15", "ok", new String[]{"am2"}).put("branch_id", "fresh-branch"))
+                                .put(pt("am3", "active-main", "2026-12-20", "ok", new String[]{"am2"}))));
+
+        RoadmapModel.RoadmapDocument doc = RoadmapModel.parseResponse(raw);
+        assertNotNull(doc);
+        assertEquals("2026-12-22T00:00:00Z", doc.updatedAt);
+
+        RoadmapModel.PortraitLayout out = RoadmapModel.layoutPortrait(doc, "", "2026-12-22", 14);
+        assertEquals("2026-12-22", out.referenceDate);
+        assertTrue(out.hasStalled);
+        assertTrue(out.hasActiveBranchTail);
+
+        RoadmapModel.LaneState stalledMain = out.laneStates.get("stalled-main");
+        RoadmapModel.LaneState activeMain = out.laneStates.get("active-main");
+        RoadmapModel.LaneState doneMerged = out.laneStates.get("done-merged");
+        RoadmapModel.LaneState doneFailed = out.laneStates.get("done-failed");
+
+        assertTrue(stalledMain.active);
+        assertTrue(stalledMain.stalled);
+        assertEquals(20, stalledMain.stalledDays);
+        assertEquals("2026-12-02", stalledMain.lastDate);
+
+        assertTrue(activeMain.active);
+        assertFalse(activeMain.stalled);
+        assertEquals(0, activeMain.stalledDays);
+        assertEquals("2026-12-20", activeMain.lastDate);
+
+        assertFalse(doneMerged.active);
+        assertFalse(doneMerged.stalled);
+        assertEquals(0, doneMerged.stalledDays);
+
+        assertFalse(doneFailed.active);
+        assertFalse(doneFailed.stalled);
+        assertEquals(0, doneFailed.stalledDays);
+
+        // Finished lanes produce no tails; active main lanes (2) + active branches (2) = 4 tail segments.
+        assertEquals(2, out.tails.size());
+        assertEquals(4, out.tailSegments.size());
+
+        RoadmapModel.BranchState staleBr = findBranch(out.branches, "stale-branch");
+        RoadmapModel.BranchState freshBr = findBranch(out.branches, "fresh-branch");
+        RoadmapModel.BranchState mergedBr = findBranch(out.branches, "merged-branch");
+        RoadmapModel.BranchState droppedBr = findBranch(out.branches, "dropped-branch");
+        assertNotNull(staleBr);
+        assertEquals("active", staleBr.status);
+        assertTrue(staleBr.stalled);
+        assertEquals(17, staleBr.stalledDays);
+        assertEquals("2026-12-05", staleBr.lastDate);
+        assertTrue("branch_id-only branches must receive track >= 1", staleBr.track >= 1);
+
+        assertNotNull(freshBr);
+        assertEquals("active", freshBr.status);
+        assertFalse(freshBr.stalled);
+        assertEquals(0, freshBr.stalledDays);
+
+        assertNotNull(mergedBr);
+        assertEquals("merged", mergedBr.status);
+        assertFalse(mergedBr.stalled);
+
+        assertNotNull(droppedBr);
+        assertEquals("dropped", droppedBr.status);
+        assertFalse(droppedBr.stalled);
+
+        // Filtering to a single lane preserves identical stalled calculation and assigns branch tracks.
+        RoadmapModel.PortraitLayout singleStalled = RoadmapModel.layoutPortrait(doc, "stalled-main", "2026-12-22", 14);
+        assertTrue(singleStalled.hasStalled);
+        assertTrue(singleStalled.laneStates.get("stalled-main").stalled);
+        assertEquals(20, singleStalled.laneStates.get("stalled-main").stalledDays);
+
+        RoadmapModel.PortraitLayout singleDone = RoadmapModel.layoutPortrait(doc, "done-merged", "2026-12-22", 14);
+        assertFalse(singleDone.hasStalled);
+        assertEquals(0, singleDone.tailSegments.size());
+    }
+
+    @Test
+    public void referenceDateUsesMaxOfUpdatedAtAndLatestPointDate() throws Exception {
+        // Historical fixture without updated_at: both lanes within 5 days of latest point -> not stalled.
+        JSONObject histRaw = new JSONObject()
+                .put("ok", true)
+                .put("revision", 1)
+                .put("roadmap", new JSONObject()
+                        .put("goal", "Historical snapshot")
+                        .put("lanes", new JSONArray()
+                                .put(new JSONObject().put("id", "a").put("name", "Line A"))
+                                .put(new JSONObject().put("id", "b").put("name", "Line B")))
+                        .put("points", new JSONArray()
+                                .put(pt("a1", "a", "2025-01-01", "start", new String[]{}))
+                                .put(pt("b1", "b", "2025-01-06", "start", new String[]{}))));
+        RoadmapModel.PortraitLayout hist = RoadmapModel.layoutPortrait(RoadmapModel.parseResponse(histRaw), "");
+        assertEquals("2025-01-06", hist.referenceDate);
+        assertFalse(hist.hasStalled);
+        assertFalse(hist.laneStates.get("a").stalled);
+        assertFalse(hist.laneStates.get("b").stalled);
+
+        // Live roadmap with updated_at 24 days after lane A marks lane A stalled, lane B active.
+        histRaw.put("updated_at", "2025-01-25T10:00:00Z");
+        histRaw.getJSONObject("roadmap").getJSONArray("points").getJSONObject(1).put("date", "2025-01-18");
+        RoadmapModel.PortraitLayout live = RoadmapModel.layoutPortrait(RoadmapModel.parseResponse(histRaw), "");
+        assertEquals("2025-01-25", live.referenceDate);
+        assertTrue(live.hasStalled);
+        assertTrue(live.laneStates.get("a").stalled);
+        assertEquals(24, live.laneStates.get("a").stalledDays);
+        assertFalse(live.laneStates.get("b").stalled);
+    }
+
+    private static JSONObject pt(String id, String lane, String date, String kind, String[] from) throws Exception {
+        JSONArray arr = new JSONArray();
+        for (String f : from) arr.put(f);
+        return new JSONObject()
+                .put("id", id).put("lane", lane).put("date", date).put("kind", kind)
+                .put("label", "Step " + id).put("from", arr).put("linked", arr);
+    }
+
+    private static RoadmapModel.BranchState findBranch(List<RoadmapModel.BranchState> list, String id) {
+        for (RoadmapModel.BranchState b : list) if (id.equals(b.id)) return b;
+        return null;
+    }
+
     private static JSONObject sampleRoadmapResponse() throws Exception {
         JSONArray lanes = new JSONArray()
                 .put(new JSONObject()

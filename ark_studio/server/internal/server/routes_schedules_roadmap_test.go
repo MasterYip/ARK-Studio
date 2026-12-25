@@ -6,9 +6,11 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"arkstudio/go/internal/chat"
 	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/schedules"
 )
 
@@ -306,5 +308,191 @@ func TestScheduleRoadmapPreviewRejectsBadRun(t *testing.T) {
 	}
 	if r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "accept_roadmap", "run": "sr_missing"}, owner); r.code != 404 || !strings.Contains(r.raw, "not found") {
 		t.Fatalf("missing run accept: %d %s", r.code, r.raw)
+	}
+}
+
+// T-0878: repeated GET /api/project/schedules and roadmap_preview reads with
+// an existing pending scheduled proposal must not touch the store or bump
+// Store.Revision (which previously triggered an SSE revision storm).
+func TestScheduleRoadmapReadDoesNotBumpRevision(t *testing.T) {
+	app, projectID := authDesktopApp(t)
+	owner := withProject(sessionCookie(app, "owner"), projectID)
+	useProjectKey(t, app, owner, "project-test-value")
+	seedUID := createScheduleTestUnit(t, app, owner, map[string]any{"type": "task", "title": "Seed milestone"})
+	doc := roadmapTestDoc("Deliver v2.6", "core", "核心能力", "p1", "完成里程碑", seedUID)
+	proposals := []any{pyjson.NewObject("op", "save_roadmap", "args",
+		pyjson.NewObject("base_revision", int64(0), "roadmap", doc))}
+	_, runID, _ := runRoadmapSuggestSchedule(t, app, owner, proposals)
+
+	// Settle any one-time legacy backfill on the first read.
+	if r := gpuCall(t, app, "GET", schedulesPath, nil, owner); r.code != 200 {
+		t.Fatalf("initial schedules get: %d %s", r.code, r.raw)
+	}
+	p := app.nudgeProject(context.Background(), projectID)
+	revBefore, err := p.Store.Revision(context.Background())
+	if err != nil {
+		t.Fatalf("store revision before: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		if r := gpuCall(t, app, "GET", schedulesPath, nil, owner); r.code != 200 {
+			t.Fatalf("schedules get #%d: %d %s", i, r.code, r.raw)
+		}
+		if r := gpuCall(t, app, "GET", schedulesPath+"?action=roadmap_preview&run="+runID, nil, owner); r.code != 200 {
+			t.Fatalf("roadmap_preview #%d: %d %s", i, r.code, r.raw)
+		}
+		revAfter, err := p.Store.Revision(context.Background())
+		if err != nil {
+			t.Fatalf("store revision after #%d: %v", i, err)
+		}
+		if revAfter != revBefore {
+			t.Fatalf("roadmap schedule read #%d bumped store revision: %q -> %q", i, revBefore, revAfter)
+		}
+	}
+}
+
+func findBoardReviewCard(t *testing.T, board map[string]any, projectID, uid string) map[string]any {
+	t.Helper()
+	projects, _ := board["projects"].([]any)
+	for _, rawP := range projects {
+		p, _ := rawP.(map[string]any)
+		if p == nil || p["id"] != projectID {
+			continue
+		}
+		groups, _ := p["groups"].(map[string]any)
+		reviews, _ := groups["review"].([]any)
+		for _, rawIt := range reviews {
+			it, _ := rawIt.(map[string]any)
+			if it != nil && it["uid"] == uid {
+				return it
+			}
+		}
+	}
+	return nil
+}
+
+// T-0987: in-place roadmap schedule update refreshes the open review round so
+// /api/me/board returns new:true with an advanced since and /api/needs/new
+// re-includes u:<UID>; apply-mode roadmap schedules inherit WrapUpPrompt /
+// MinProposals=1 and assign the schedule owner so Home assignee filters match.
+func TestScheduleRoadmapInPlaceUpdateRefreshesBoardAndApplyModeWrapUp(t *testing.T) {
+	app, projectID := authDesktopApp(t)
+	owner := withProject(sessionCookie(app, "owner"), projectID)
+	useProjectKey(t, app, owner, "project-test-value")
+	seedUID := createScheduleTestUnit(t, app, owner, map[string]any{"type": "task", "title": "Seed milestone"})
+
+	t1 := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	clock.SetReplay(&t1)
+	t.Cleanup(func() { clock.SetReplay(nil) })
+
+	var capturedReq chat.ScheduledRequest
+	currentGoal := "Roadmap v1"
+	stubScheduleRunner(t, func(env *chat.Env, req chat.ScheduledRequest) (*chat.ScheduledResult, error) {
+		capturedReq = req
+		doc := roadmapTestDoc(currentGoal, "core", "核心能力", "p1", "完成里程碑", seedUID)
+		return &chat.ScheduledResult{
+			Message: "建议更新路线图：" + currentGoal,
+			Steps:   2,
+			Tokens:  600,
+			Proposals: []any{pyjson.NewObject("op", "save_roadmap", "args",
+				pyjson.NewObject("base_revision", int64(0), "roadmap", doc))},
+		}, nil
+	})
+
+	tpl, _ := schedules.TemplateByID(schedules.RoadmapTemplate)
+	save := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "save", "task": map[string]any{
+		"name": tpl.Name, "prompt": tpl.Prompt, "template": tpl.ID, "mode": "apply", "enabled": true,
+		"schedule": map[string]any{"kind": "weekly", "at": "09:00", "weekday": 1},
+	}}, owner)
+	if save.code != 200 {
+		t.Fatalf("save apply-mode roadmap task: %d %s", save.code, save.raw)
+	}
+	taskID := save.body["tasks"].([]any)[0].(map[string]any)["id"].(string)
+
+	// Run #1: stages review card with assignee=owner and apply-mode wrap-up prompt.
+	if r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "run", "id": taskID}, owner); r.code != 200 {
+		t.Fatalf("run #1: %d %s", r.code, r.raw)
+	}
+	waitRun(t, app, owner, taskID)
+	if capturedReq.Suggest {
+		t.Fatalf("expected apply mode request (Suggest=false), got %+v", capturedReq)
+	}
+	if capturedReq.WrapUpPrompt == "" || capturedReq.MinProposals != 1 {
+		t.Fatalf("apply-mode roadmap schedule must set WrapUpPrompt & MinProposals=1, got %+v", capturedReq)
+	}
+	runs1 := gpuCall(t, app, "GET", schedulesPath, nil, owner).body["runs"].([]any)
+	reviewUID := runs1[0].(map[string]any)["review"].(string)
+	if reviewUID == "" {
+		t.Fatalf("missing review unit on run #1: %v", runs1[0])
+	}
+
+	board1 := gpuCall(t, app, "GET", "/api/me/board?fresh=1", nil, owner)
+	if board1.code != 200 {
+		t.Fatalf("board #1: %d %s", board1.code, board1.raw)
+	}
+	card1 := findBoardReviewCard(t, board1.body, projectID, reviewUID)
+	if card1 == nil {
+		t.Fatalf("roadmap review card %s missing from /api/me/board: %s", reviewUID, board1.raw)
+	}
+	if card1["new"] != true {
+		t.Fatalf("expected new=true on run #1, got %v", card1)
+	}
+	if card1["assignee"] != "owner" {
+		t.Fatalf("expected scheduled roadmap proposal assignee=owner, got %v", card1["assignee"])
+	}
+	since1, _ := card1["since"].(string)
+	if since1 == "" {
+		t.Fatalf("expected non-empty since on run #1, got %v", card1)
+	}
+
+	// Mark card opened -> /api/me/board reports new=false.
+	seenKey := "u:" + reviewUID
+	if r := gpuCall(t, app, "POST", "/api/needs/seen", map[string]any{
+		"items": []string{seenKey}, "opened": []string{seenKey},
+	}, owner); r.code != 200 {
+		t.Fatalf("post /api/needs/seen: %d %s", r.code, r.raw)
+	}
+	boardOpened := gpuCall(t, app, "GET", "/api/me/board?fresh=1", nil, owner)
+	cardOpened := findBoardReviewCard(t, boardOpened.body, projectID, reviewUID)
+	if cardOpened == nil || cardOpened["new"] != false {
+		t.Fatalf("expected new=false after marking opened, got %v", cardOpened)
+	}
+
+	// Advance clock and run #2 -> in-place update must refresh review round so new=true & since advances!
+	t2 := t1.Add(5 * time.Minute)
+	clock.SetReplay(&t2)
+	currentGoal = "Roadmap v2"
+	if r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "run", "id": taskID}, owner); r.code != 200 {
+		t.Fatalf("run #2: %d %s", r.code, r.raw)
+	}
+	waitRun(t, app, owner, taskID)
+
+	board2 := gpuCall(t, app, "GET", "/api/me/board?fresh=1", nil, owner)
+	if board2.code != 200 {
+		t.Fatalf("board #2: %d %s", board2.code, board2.raw)
+	}
+	card2 := findBoardReviewCard(t, board2.body, projectID, reviewUID)
+	if card2 == nil {
+		t.Fatalf("in-place updated roadmap review card %s missing from /api/me/board: %s", reviewUID, board2.raw)
+	}
+	if card2["new"] != true {
+		t.Fatalf("expected new=true after in-place roadmap update, got %v", card2)
+	}
+	since2, _ := card2["since"].(string)
+	if since2 <= since1 {
+		t.Fatalf("expected since to advance after in-place update: since1=%q since2=%q", since1, since2)
+	}
+	needsNew := gpuCall(t, app, "GET", "/api/needs/new", nil, owner)
+	if needsNew.code != 200 {
+		t.Fatalf("get /api/needs/new: %d %s", needsNew.code, needsNew.raw)
+	}
+	foundNewKey := false
+	for _, raw := range needsNew.body["new_keys"].([]any) {
+		if raw == seenKey {
+			foundNewKey = true
+			break
+		}
+	}
+	if !foundNewKey {
+		t.Fatalf("expected /api/needs/new to re-include %s after in-place roadmap update, got %s", seenKey, needsNew.raw)
 	}
 }

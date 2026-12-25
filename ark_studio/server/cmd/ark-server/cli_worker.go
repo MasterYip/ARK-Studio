@@ -18,48 +18,66 @@ import (
 	"arkstudio/go/internal/remoteworker"
 )
 
-// workerCommand runs the local zero-AI-CLI workstation bridge (`ark-server worker`),
-// dialing outbound over HTTPS/WSS to an ARK Server so server-hosted agents can
-// operate natively on a sub-second bidirectional mirror and trigger non-blocking
-// local jobs (T-0247 / D-0104).
+// deviceTunnelCommand connects this host to an ARK Server as a general-purpose
+// SSH-equivalent external device (`ark-server tunnel`, T-0929). By default it
+// runs in zero-mirror "device" mode exposing exec, on-demand fs, detached jobs,
+// and GPU/hardware telemetry; passing --mirror-dir enables optional mirroring.
+func deviceTunnelCommand(argv []string, out, errOut io.Writer) int {
+	return runWorkerOrTunnel("tunnel", remoteworker.ModeDevice, argv, out, errOut)
+}
+
+// workerCommand runs the local workstation/compute bridge (`ark-server worker`),
+// kept fully backward-compatible while also supporting --mode device & --project.
 func workerCommand(argv []string, out, errOut io.Writer) int {
-	fs := flag.NewFlagSet("worker", flag.ContinueOnError)
+	return runWorkerOrTunnel("worker", remoteworker.ModeWorkspace, argv, out, errOut)
+}
+
+func runWorkerOrTunnel(cmdName, defaultMode string, argv []string, out, errOut io.Writer) int {
+	fs := flag.NewFlagSet(cmdName, flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	serverURL := fs.String("server", os.Getenv("ARK_URL"), "ARK server HTTPS URL (e.g. https://ark.example.com)")
 	token := fs.String("token", firstEnv("ARK_TOKEN", "ARK_AGENT_TOKEN"), "Personal ARK agent token (arka_...) or env ARK_TOKEN")
-	dir := fs.String("dir", "", "Local workspace directory to mirror and expose (default '.' in workspace/hybrid mode)")
-	name := fs.String("name", "", "Display name for this computer or compute node (default: hostname)")
-	id := fs.String("id", "", "Optional stable worker ID")
-	mode := fs.String("mode", remoteworker.ModeWorkspace, "Worker mode: workspace | compute | hybrid")
-	scope := fs.String("scope", remoteworker.ScopePersonal, "Resource sharing scope: personal | project | org")
-	workRoots := fs.String("work-roots", "", "Comma-separated whitelisted working directories for compute jobs")
+	dir := fs.String("dir", "", "Optional local workspace directory to mirror (default '.' in workspace/hybrid mode)")
+	mirrorDir := fs.String("mirror-dir", "", "Alias for --dir: enable optional bidirectional folder mirroring")
+	name := fs.String("name", "", "Display name for this device (default: hostname)")
+	id := fs.String("id", "", "Optional stable device/worker ID")
+	mode := fs.String("mode", defaultMode, "Tunnel mode: device | workspace | compute | hybrid")
+	scope := fs.String("scope", remoteworker.ScopePersonal, "Device sharing scope: personal | project | org")
+	projectID := fs.String("project", os.Getenv("ARK_PROJECT"), "Optional ARK project ID when --scope project")
+	workRoots := fs.String("work-roots", "", "Comma-separated allowed root directories (default: $HOME in device mode)")
 	gpuAllow := fs.String("gpu-allow", "", "Comma-separated GPU indices to expose (empty = all detected GPUs)")
-	labels := fs.String("labels", "", "Comma-separated compute node labels (e.g. rtx4090,office,cuda12)")
-	stateDir := fs.String("state-dir", "", "Directory for detached compute job state & logs (default: ~/.ark-worker)")
-	telemetrySec := fs.Int("telemetry-sec", 10, "Telemetry heartbeat interval in seconds for compute/hybrid mode")
+	labels := fs.String("labels", "", "Comma-separated device labels (e.g. rtx4090,office,linux)")
+	stateDir := fs.String("state-dir", "", "Directory for detached job state & logs (default: ~/.ark-worker)")
+	telemetrySec := fs.Int("telemetry-sec", 10, "Telemetry heartbeat interval in seconds")
 	allowEnvSetup := fs.Bool("allow-env-setup", false, "Allow server-triggered declarative environment setup (env.ensure)")
-	noExec := fs.Bool("no-exec", false, "Disable remote command execution on this worker")
-	readOnly := fs.Bool("read-only", false, "Mirror local files to server without applying server edits back")
+	noExec := fs.Bool("no-exec", false, "Disable remote command execution on this device")
+	readOnly := fs.Bool("read-only", false, "Disallow remote file writes on this device")
 	insecure := fs.Bool("insecure", false, "Skip TLS certificate verification (for self-signed staging servers)")
-	intervalMS := fs.Int("sync-ms", 250, "Delta sync poll interval in milliseconds")
+	intervalMS := fs.Int("sync-ms", 250, "Delta sync poll interval in milliseconds (mirror modes only)")
 	if err := fs.Parse(argv); err != nil {
 		return 2
 	}
 	if strings.TrimSpace(*serverURL) == "" {
-		fmt.Fprintln(errOut, "ark-server worker: --server (or ARK_URL) is required")
+		fmt.Fprintf(errOut, "ark-server %s: --server (or ARK_URL) is required\n", cmdName)
 		return 2
 	}
 	modeVal := strings.ToLower(strings.TrimSpace(*mode))
 	if modeVal == "" {
-		modeVal = remoteworker.ModeWorkspace
+		modeVal = defaultMode
 	}
-	dirVal := strings.TrimSpace(*dir)
-	if dirVal == "" && modeVal != remoteworker.ModeCompute {
+	dirVal := strings.TrimSpace(*mirrorDir)
+	if dirVal == "" {
+		dirVal = strings.TrimSpace(*dir)
+	}
+	if dirVal != "" && modeVal == remoteworker.ModeDevice {
+		modeVal = remoteworker.ModeHybrid
+	}
+	if dirVal == "" && modeVal != remoteworker.ModeCompute && modeVal != remoteworker.ModeDevice {
 		dirVal = "."
 	}
 	gpuIdx, err := parseCSVInts(*gpuAllow)
 	if err != nil {
-		fmt.Fprintf(errOut, "ark-server worker: invalid --gpu-allow: %v\n", err)
+		fmt.Fprintf(errOut, "ark-server %s: invalid --gpu-allow: %v\n", cmdName, err)
 		return 2
 	}
 	var tlsCfg *tls.Config
@@ -74,6 +92,7 @@ func workerCommand(argv []string, out, errOut io.Writer) int {
 		Name:              *name,
 		Mode:              modeVal,
 		Scope:             *scope,
+		ProjectID:         strings.TrimSpace(*projectID),
 		WorkRoots:         parseCSVStrings(*workRoots),
 		GPUAllow:          gpuIdx,
 		Labels:            parseCSVStrings(*labels),
@@ -86,25 +105,25 @@ func workerCommand(argv []string, out, errOut io.Writer) int {
 		TLSConfig:         tlsCfg,
 		Version:           version,
 		Logf: func(format string, args ...any) {
-			fmt.Fprintf(out, "[ark-worker] "+format+"\n", args...)
+			fmt.Fprintf(out, "[ark-%s] "+format+"\n", append([]any{cmdName}, args...)...)
 		},
 	})
 	if err != nil {
-		fmt.Fprintf(errOut, "ark-server worker: %v\n", err)
+		fmt.Fprintf(errOut, "ark-server %s: %v\n", cmdName, err)
 		return 1
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if modeVal == remoteworker.ModeCompute {
-		fmt.Fprintf(out, "[ark-worker] connecting compute tunnel -> %s (id=%s, scope=%s, exec=%v, env-setup=%v)\n",
-			*serverURL, client.WorkerID(), *scope, !*noExec, *allowEnvSetup)
+	if modeVal == remoteworker.ModeCompute || modeVal == remoteworker.ModeDevice {
+		fmt.Fprintf(out, "[ark-%s] connecting device tunnel -> %s (id=%s, mode=%s, scope=%s, exec=%v, ro=%v)\n",
+			cmdName, *serverURL, client.WorkerID(), modeVal, *scope, !*noExec, *readOnly)
 	} else {
-		fmt.Fprintf(out, "[ark-worker] connecting %s -> %s (mode=%s, exec=%v, read-only=%v)\n",
-			dirVal, *serverURL, modeVal, !*noExec, *readOnly)
+		fmt.Fprintf(out, "[ark-%s] connecting %s -> %s (mode=%s, exec=%v, read-only=%v)\n",
+			cmdName, dirVal, *serverURL, modeVal, !*noExec, *readOnly)
 	}
 	if err := client.Run(ctx); err != nil && ctx.Err() == nil {
-		fmt.Fprintf(errOut, "ark-server worker: %v\n", err)
+		fmt.Fprintf(errOut, "ark-server %s: %v\n", cmdName, err)
 		return 1
 	}
 	return 0

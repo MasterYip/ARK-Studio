@@ -16,6 +16,7 @@ import android.view.View;
 import android.widget.*;
 
 import com.masteryip.arkstudio.model.MapScopeFoldState;
+import com.masteryip.arkstudio.model.ResearchTreeLayout;
 import com.masteryip.arkstudio.ui.*;
 
 import org.json.JSONObject;
@@ -158,44 +159,77 @@ final class TopicWorkspace {
                             }));
         }
         host.addView(actions);
-        int hidden = Integer.MAX_VALUE, shown = 0;
-        for (Row row : compactLineTree(a.branches, !query.isEmpty())) {
+        List<Row> allRows = compactLineTree(a.branches, !query.isEmpty());
+        int[] allDepths = new int[allRows.size()];
+        for (int i = 0; i < allRows.size(); i++) allDepths[i] = allRows.get(i).depth;
+        int[] descCounts = ResearchTreeLayout.computeDescendantCounts(allDepths);
+        int[] directCounts = ResearchTreeLayout.computeDirectChildCounts(allDepths);
+        boolean searching = !query.isEmpty();
+        List<Row> visRows = new ArrayList<>();
+        List<ResearchTreeLayout.VisibleInput> visInputs = new ArrayList<>();
+        int hidden = Integer.MAX_VALUE;
+        for (int i = 0; i < allRows.size(); i++) {
+            Row row = allRows.get(i);
             if (row.depth <= hidden) hidden = Integer.MAX_VALUE;
-            if (!query.isEmpty()
+            if (searching
                     && !(row.key + " " + row.label).toLowerCase(Locale.ROOT).contains(query))
                 continue;
-            if (query.isEmpty() && row.depth > hidden) continue;
-            if (folded.contains(row.key)) hidden = row.depth;
-            shown++;
+            if (!searching && row.depth > hidden) continue;
+            boolean isFolded = row.children && folded.contains(row.key);
+            if (isFolded) hidden = row.depth;
+            visRows.add(row);
+            visInputs.add(new ResearchTreeLayout.VisibleInput(i, row.depth, row.children, isFolded));
+        }
+        List<ResearchTreeLayout.RowSpec> specs =
+                ResearchTreeLayout.buildVisibleSpecs(visInputs, descCounts, directCounts, searching);
+        int shown = visRows.size();
+        for (int i = 0; i < visRows.size(); i++) {
+            Row row = visRows.get(i);
+            ResearchTreeLayout.RowSpec spec = specs.get(i);
+            if (spec.isGroupStart) {
+                host.addView(Ui.divider(a), Ui.margins(a, Ui.MATCH, Ui.dp(a, 1), 0, 2, 0, 2));
+            }
+            boolean active = picked.contains(row.key) || row.key.equals(a.ref);
             LinearLayout entry = Ui.row(a);
             entry.setGravity(Gravity.CENTER_VERTICAL);
-            entry.setPadding(Ui.dp(a, Math.min(row.depth, 5) * 10), 0, 0, 0);
-            if (row.children) {
-                Button fold =
-                        control(
-                                a,
-                                folded.contains(row.key) ? "▸" : "▾",
-                                false,
-                                () -> {
-                                    if (!folded.remove(row.key)) folded.add(row.key);
-                                    refresh.run();
-                                });
-                fold.setContentDescription(a.getString(R.string.rs_toggle, row.label));
-                entry.addView(fold, Ui.lp(Ui.dp(a, 36), Ui.WRAP));
-            }
+            entry.setMinimumHeight(Ui.dp(a, ResearchTreeLayout.minRowHeightDp(spec.visualDepth)));
+            entry.setPadding(0, 0, Ui.dp(a, 4), 0);
+            Runnable onFold =
+                    spec.hasChildren
+                            ? () -> {
+                                if (!folded.remove(row.key)) folded.add(row.key);
+                                refresh.run();
+                            }
+                            : null;
+            ResearchTreeGuideView guide =
+                    new ResearchTreeGuideView(
+                            a, spec, active, onFold, a.getString(R.string.rs_toggle, row.label));
+            entry.addView(guide, Ui.lp(guide.railWidthPx(), Ui.MATCH));
             Runnable toggle =
                     () -> {
                         if (!picked.remove(row.key)) picked.add(row.key);
                         folded.add(selectMode);
                         refresh.run();
                     };
-            boolean active = picked.contains(row.key) || row.key.equals(a.ref);
             LinearLayout labels = Ui.column(a);
             labels.setGravity(Gravity.CENTER_VERTICAL);
-            labels.setMinimumHeight(Ui.dp(a, 44));
+            int vPad = Ui.dp(a, ResearchTreeLayout.verticalPaddingDp(spec.visualDepth));
+            labels.setPadding(Ui.dp(a, 4), vPad, Ui.dp(a, 4), vPad);
             LinearLayout titleRow = Ui.row(a);
             titleRow.setGravity(Gravity.CENTER_VERTICAL);
-            TextView lineLabel = Ui.oneLine(Ui.label(a, row.label, 14, active ? Ui.accent(a) : Ui.text(a), active));
+            String displayLabel = searching ? row.key.replaceFirst("^[^:]+:", "") : row.label;
+            int titleColor = ResearchTreeGuideView.titleColor(a, spec.visualDepth, active);
+            TextView lineLabel =
+                    Ui.oneLine(
+                            Ui.label(
+                                    a,
+                                    displayLabel,
+                                    ResearchTreeLayout.titleSizeSp(spec.visualDepth),
+                                    titleColor,
+                                    active));
+            if (!active && ResearchTreeLayout.isTitleMediumWeight(spec.visualDepth)) {
+                lineLabel.setTypeface(Ui.medium(a));
+            }
             lineLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
             titleRow.addView(lineLabel, Ui.lp(Ui.WRAP, Ui.WRAP));
             String state = lineStatus(row, a.branches);
@@ -204,10 +238,14 @@ final class TopicWorkspace {
                 titleRow.addView(badge, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
             }
             labels.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
-            String sub = a.getString(R.string.rs_members_n, lineMemberCount(row, a.branches));
+            StringBuilder subBuf = new StringBuilder();
+            if (spec.descendantCount > 0) {
+                subBuf.append(a.getString(R.string.rs_sublines_n, spec.descendantCount)).append(" · ");
+            }
+            subBuf.append(a.getString(R.string.rs_members_n, lineMemberCount(row, a.branches)));
             String lineAgo = com.masteryip.arkstudio.ui.Fmt.ago(a, lineLastActivity(row, a.branches));
-            if (!lineAgo.isEmpty()) sub += " · " + lineAgo;
-            labels.addView(Ui.oneLine(Ui.small(a, sub)));
+            if (!lineAgo.isEmpty()) subBuf.append(" · ").append(lineAgo);
+            labels.addView(Ui.oneLine(Ui.small(a, subBuf.toString())));
             Ui.clickable(
                     labels,
                     v -> {
@@ -245,7 +283,6 @@ final class TopicWorkspace {
                 entry.addView(mark);
             }
             host.addView(entry);
-            host.addView(Ui.divider(a));
         }
         if (shown == 0) host.addView(Ui.small(a, a.getString(R.string.tp_no_lines)));
     }
@@ -335,43 +372,68 @@ final class TopicWorkspace {
                                                     m == null ? 0 : m.optInt("depth")));
                                 }
                             }
+                            int[] entryDepths = new int[entries.size()];
+                            for (int i = 0; i < entries.size(); i++) entryDepths[i] = entries.get(i).depth;
+                            int[] entryDesc = ResearchTreeLayout.computeDescendantCounts(entryDepths);
+                            int[] entryDirect = ResearchTreeLayout.computeDirectChildCounts(entryDepths);
+                            List<Row> visEntries = new ArrayList<>();
+                            List<ResearchTreeLayout.VisibleInput> visInputs = new ArrayList<>();
                             int hidden = Integer.MAX_VALUE;
                             final int scope = group;
-                            for (Row entry : entries) {
+                            for (int i = 0; i < entries.size(); i++) {
+                                Row entry = entries.get(i);
                                 if (entry.depth <= hidden) hidden = Integer.MAX_VALUE;
                                 if (!q.isEmpty()
                                         && !(entry.key + " " + entry.label)
                                                 .toLowerCase(Locale.ROOT)
                                                 .contains(q)) continue;
                                 if (q.isEmpty() && entry.depth > hidden) continue;
+                                boolean isFolded =
+                                        entry.children && MapScopeFoldState.isFolded(closed, entry.key, searching);
+                                if (isFolded) hidden = entry.depth;
+                                visEntries.add(entry);
+                                visInputs.add(new ResearchTreeLayout.VisibleInput(i, entry.depth, entry.children, isFolded));
+                            }
+                            List<ResearchTreeLayout.RowSpec> specs =
+                                    ResearchTreeLayout.buildVisibleSpecs(visInputs, entryDesc, entryDirect, searching);
+                            for (int i = 0; i < visEntries.size(); i++) {
+                                Row entry = visEntries.get(i);
+                                ResearchTreeLayout.RowSpec spec = specs.get(i);
+                                if (spec.isGroupStart) {
+                                    list.addView(Ui.divider(a), Ui.margins(a, Ui.MATCH, Ui.dp(a, 1), 0, 2, 0, 2));
+                                }
+                                boolean active = entry.key.equals(a.ref);
                                 LinearLayout row = Ui.row(a);
                                 row.setGravity(Gravity.CENTER_VERTICAL);
-                                row.setPadding(Ui.dp(a, Math.min(entry.depth, 6) * 11), 0, 0, 0);
-                                if (entry.children) {
-                                    boolean folded = MapScopeFoldState.isFolded(closed, entry.key, searching);
-                                    row.addView(
-                                            control(
-                                                    a,
-                                                    folded ? "▸" : "▾",
-                                                    false,
-                                                    () -> {
-                                                        MapScopeFoldState.toggle(closed, entry.key);
-                                                        persistClosed.run();
-                                                        run();
-                                                    }));
-                                    if (folded) hidden = entry.depth;
-                                }
+                                row.setMinimumHeight(Ui.dp(a, ResearchTreeLayout.minRowHeightDp(spec.visualDepth)));
+                                Runnable onFold =
+                                        spec.hasChildren
+                                                ? () -> {
+                                                    MapScopeFoldState.toggle(closed, entry.key);
+                                                    persistClosed.run();
+                                                    run();
+                                                }
+                                                : null;
+                                ResearchTreeGuideView guide =
+                                        new ResearchTreeGuideView(
+                                                a, spec, active, onFold, a.getString(R.string.rs_toggle, entry.label));
+                                row.addView(guide, Ui.lp(guide.railWidthPx(), Ui.MATCH));
                                 LinearLayout labelCol = Ui.column(a);
                                 labelCol.setGravity(Gravity.CENTER_VERTICAL);
-                                labelCol.setMinimumHeight(Ui.dp(a, 40));
+                                int vPad = Ui.dp(a, ResearchTreeLayout.verticalPaddingDp(spec.visualDepth));
+                                labelCol.setPadding(Ui.dp(a, 4), vPad, Ui.dp(a, 4), vPad);
                                 LinearLayout titleRow = Ui.row(a);
                                 titleRow.setGravity(Gravity.CENTER_VERTICAL);
+                                int titleColor = ResearchTreeGuideView.titleColor(a, spec.visualDepth, active);
                                 TextView label = Ui.oneLine(Ui.label(
                                         a,
                                         entry.label,
-                                        14,
-                                        entry.key.equals(a.ref) ? Ui.accent(a) : Ui.text(a),
-                                        entry.key.equals(a.ref)));
+                                        ResearchTreeLayout.titleSizeSp(spec.visualDepth),
+                                        titleColor,
+                                        active));
+                                if (!active && ResearchTreeLayout.isTitleMediumWeight(spec.visualDepth)) {
+                                    label.setTypeface(Ui.medium(a));
+                                }
                                 label.setEllipsize(android.text.TextUtils.TruncateAt.END);
                                 titleRow.addView(label, Ui.lp(Ui.WRAP, Ui.WRAP));
                                 if (scope == 0 && entry.data != null) {

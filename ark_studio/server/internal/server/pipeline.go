@@ -87,10 +87,18 @@ func (c *reqCtx) authSession() (*auth.Session, error) {
 
 // guardPublicAuth is Handler._guard_public_auth.
 func (c *reqCtx) guardPublicAuth() error {
+	// Single-job scoped webhook callbacks authenticate exclusively via their
+	// per-job Bearer cbsec_* token inside queueCallbackPost (never cookies/$ARKT).
+	if c.r.Method == "POST" && isQueueCallbackPath(c.path) {
+		return nil
+	}
 	if ds := c.assistantDispatch; ds != nil {
 		if c.app.Auth() == nil {
 			c.user = ds.user
 			c.forcedProject = ds.forcedProject
+			if ds.token != nil {
+				c.token = ds.token
+			}
 			return nil
 		}
 		if ds.token != nil {
@@ -179,7 +187,7 @@ func (c *reqCtx) guardPublicAuth() error {
 	// The Android update manifest is as public as the APKs (app_manifest.go).
 	// /sw.js is also public (zero secrets, Cache-Control: no-store) so browsers
 	// with an expired session can still update a stale service worker and self-heal.
-	if publicAuthPaths[c.path] || loginAssets[c.path] || c.path == appManifestPath || c.path == "/sw.js" || c.path == installScriptPath || c.path == installBinaryPath || session != nil || ms != nil {
+	if publicAuthPaths[c.path] || loginAssets[c.path] || publicShareAssets[c.path] || c.path == appManifestPath || c.path == "/sw.js" || c.path == installScriptPath || c.path == installBinaryPath || session != nil || ms != nil {
 		return nil
 	}
 	if ts := c.taskReadSession(); ts != nil && strings.HasPrefix(c.path, "/api/task-agent/") {
@@ -201,6 +209,9 @@ func (c *reqCtx) guardProjectScope() error {
 	if !strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/api/task-agent/") {
 		return nil
 	}
+	if c.r.Method == "POST" && isQueueCallbackPath(path) {
+		return nil
+	}
 	if globalAPIPaths[path] || isGlobalGPUAdminPath(path) || isPersonalModelAccountsPath(path) || isPersonalAutoApprovalPath(path) ||
 		path == assistantConfigModelsPath || path == serverSettingsAssistantModelsPath {
 		return nil
@@ -211,9 +222,10 @@ func (c *reqCtx) guardProjectScope() error {
 	if path == desktopLinkPath || path == mobile.DesktopProjectsPath || path == notificationsPath || path == meBoardPath || path == runtimeTokenSeriesPath {
 		return nil
 	}
-	// Remote workers are global/per-user (not project-scoped); routes_workers.go
-	// enforces account / personal-token / loopback server-agent auth itself.
-	if path == agentWorkersPath || strings.HasPrefix(path, agentWorkersPath+"/") || path == workersPath || strings.HasPrefix(path, workersPath+"/") {
+	// Remote workers & external tunnel devices are global/scoped (not project-gated);
+	// routes_workers.go & routes_devices.go enforce auth and write-scope guards themselves.
+	if path == agentWorkersPath || strings.HasPrefix(path, agentWorkersPath+"/") || path == workersPath || strings.HasPrefix(path, workersPath+"/") ||
+		path == agentDevicesPath || strings.HasPrefix(path, agentDevicesPath+"/") || path == devicesPath || strings.HasPrefix(path, devicesPath+"/") {
 		return nil
 	}
 	// Cross-project agent session listing checks per-project read access itself.

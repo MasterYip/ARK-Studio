@@ -7,7 +7,7 @@
 import { h, clear, relativeTime, fmtDateTime, richText, typesetMath } from "../dom.js";
 import { updateCardCommentButtonInCard } from "./simple-home-comments.js"; import { isImeComposing, trackImeComposition } from "../ime-guard.js"; import { optionMarkdownNodes } from "../inline-md.js";
 import { t, hasKey, getLang } from "../i18n.js";
-import { icon } from "../icons.js"; import { isRoadmapProposalItem, openRoadmapProposalCard, roadmapProposalCardActions } from "../roadmap-proposal.js"; import { buildDecisionQuickCapsules } from "../concept-help.js";
+import { icon } from "../icons.js"; import { isRoadmapProposalItem, openRoadmapProposalCard, roadmapProposalCardActions } from "../roadmap-proposal.js"; import { buildDecisionQuickCapsules } from "../concept-help.js"; import { simpleFeedOptions, simpleModeActive } from "../simple-mode-ui.js";
 import { api, apiFor, projectApi, projectRequest, authenticatedUrl, syncState } from "../api.js";
 import { toast } from "../components.js";
 import { openContextMenu } from "../context-menu.js";
@@ -15,7 +15,7 @@ import { displayName, userAvatar, agentAvatar } from "../users.js";
 import { assigneeChip } from "../assignee.js";
 import { keepDraft, dropDraft } from "../drafts.js";
 import { attachImagePaste } from "../image-paste.js";
-import { mediaFilename, openMediaLightbox } from "../image-viewer.js"; import { mediaSource } from "../editor-media.js";
+import { mediaFilename, mediaLightboxKind, openMediaLightbox } from "../image-viewer.js"; import { mediaSource } from "../editor-media.js";
 import { saveDownloadAs } from "../download-link.js";
 import { attachImageContextMenu } from "../image-copy.js";
 import { attachVideoPreview } from "../video-preview.js";
@@ -221,9 +221,11 @@ export function renderSimpleHome(ctx, ov, {
   let lastMasonryItems = [];
   let externalOnlyUnread = false;
   let externalSelectedProjects = null; // null = all, string[] = filtered project IDs
+  const feedUi = simpleFeedOptions(simpleModeActive(ctx));
+  const allowLinesLayout = Boolean(renderLinesView) && feedUi.showLinesLayout;
   const layoutOpts = { storageKey: layoutStorageKey, defaultLayout };
   let layout = loadSimpleFeedLayout(undefined, layoutOpts);
-  if (!renderLinesView && layout === "lines") layout = "reading";
+  if (!allowLinesLayout && layout === "lines") layout = "reading";
   onLayoutChange?.(layout);
   let mountedLinesEl = null;
   let searchQuery = "";
@@ -428,27 +430,20 @@ export function renderSimpleHome(ctx, ov, {
   };
 
   const applyLinesSearchFilter = () => {
-    if (!mountedLinesEl || !mountedLinesEl.isConnected) return;
+    const root = mountedLinesEl?.isConnected ? mountedLinesEl : feedHost?.querySelector?.(".needs-panel");
+    if (!root) return;
+    mountedLinesEl = root;
     const needle = String(searchQuery || "").trim().toLowerCase();
-    const rows = mountedLinesEl.querySelectorAll(".needs-row, .needs-card, .hc-row, .mb-card, .needs-entry");
-    for (const row of rows) {
-      if (!needle) {
-        row.hidden = false;
-        continue;
-      }
+    for (const row of root.querySelectorAll(".hc-item, .needs-row, .needs-card, .hc-row, .mb-card, .needs-entry")) {
+      if (row.closest?.(".hc-item") && row.closest(".hc-item") !== row) continue;
+      if (!needle) { row.hidden = false; continue; }
       const text = `${row.dataset?.unitRef || ""} ${row.textContent || ""}`;
       row.hidden = !(text.toLowerCase().includes(needle) || fuzzyTextScore(text, needle) >= 0.42);
     }
-    const groups = [...mountedLinesEl.querySelectorAll(".line-tree-node, .needs-group, .hc-group")].reverse();
-    for (const group of groups) {
-      if (!needle) {
-        group.hidden = false;
-        continue;
-      }
-      const groupRows = group.querySelectorAll(".needs-row, .needs-card, .hc-row, .mb-card, .needs-entry");
-      if (!groupRows.length) continue;
-      const anyVisible = [...groupRows].some((r) => !r.hidden);
-      group.hidden = !anyVisible;
+    for (const group of [...root.querySelectorAll(".line-tree-node, .needs-group, .hc-group")].reverse()) {
+      if (!needle) { group.hidden = false; continue; }
+      const groupRows = group.querySelectorAll(".hc-item, .needs-row, .needs-card, .hc-row, .mb-card, .needs-entry");
+      if (groupRows.length) group.hidden = ![...groupRows].some((r) => !r.hidden);
     }
   };
 
@@ -1031,7 +1026,7 @@ export function renderSimpleHome(ctx, ov, {
     icon("search", "sm"),
     searchInput,
     clearBtn,
-    aiToggleBtn);
+    feedUi.showAiSearch ? aiToggleBtn : null);
 
   const topBar = h("div", { class: "sf-topbar" },
     searchBox,
@@ -1379,7 +1374,7 @@ export function renderSimpleHome(ctx, ov, {
           ? { id: "needs-read", label: t("needs.mark_read"), icon: "check", onClick: () => toggleFeedItemRead(item, true) }
           : { id: "needs-unread", label: t("needs.mark_unread"), icon: "eye", onClick: () => toggleFeedItemRead(item, false) });
       }
-      const reduceItem = reduceSimilarMenuItem(ctx, item, {
+      const reduceItem = feedUi.showReduceSimilar ? reduceSimilarMenuItem(ctx, item, {
         onPreferenceSaved: () => refreshAutoApprovalRecords(),
         onApproved: async () => {
           const pCtx = targetCtxFor(item);
@@ -1393,7 +1388,7 @@ export function renderSimpleHome(ctx, ov, {
           dropItemLocal(item);
           refreshNeeds(pCtx);
         },
-      });
+      }) : null;
       if (reduceItem) extras.push(reduceItem);
       return extras;
     };
@@ -1410,7 +1405,7 @@ export function renderSimpleHome(ctx, ov, {
     if (!mediaList?.length) return;
     const lbItems = mediaList.map((m) => ({
       ...m,
-      kind: m.isVideo ? "video" : m.isImage ? "image" : m.isAudio ? "audio" : "file",
+      kind: m.isVideo ? "video" : m.isImage ? "image" : m.isAudio ? "audio" : (m.isPdf ? "pdf" : mediaLightboxKind(m)),
       is_image: Boolean(m.isImage),
       raw_url: m.raw_url || m.url,
       caption: m.caption || item.title || item.uid || "",
@@ -1709,7 +1704,7 @@ export function renderSimpleHome(ctx, ov, {
     const commentTitle = commentCnt > 0 ? t("simple_feed.comments_n", { n: commentCnt }) : t("simple_feed.modal.tab_comments");
     const mediaCnt = itemMediaCount(item);
     const attachTitle = mediaCnt > 0 ? t("simple_feed.attachments_n", { n: mediaCnt }) : t("simple_feed.modal.tab_attachments");
-    const commentBtn = h("button", {
+    const commentBtn = (commentCnt > 0 || !feedUi.hideEmptyComments) ? h("button", {
       type: "button",
       class: `sf-util-btn${compact ? " is-compact" : ""}${commentCnt > 0 ? "" : " is-empty"}`,
       dataset: { sfAction: "open-comments" },
@@ -1721,7 +1716,7 @@ export function renderSimpleHome(ctx, ov, {
         if (onOpenModal) onOpenModal("comments");
         else commentUnit(pCtx, rawUnitFor(item));
       },
-    }, icon("message", icoSize), commentCnt > 0 ? h("span", { class: "sf-util-cnt" }, String(commentCnt)) : null);
+    }, icon("message", icoSize), commentCnt > 0 ? h("span", { class: "sf-util-cnt" }, String(commentCnt)) : null) : null;
 
     const starBtn = createMarkerStarButton({
       ctx: pCtx,
@@ -1733,7 +1728,7 @@ export function renderSimpleHome(ctx, ov, {
       iconSize: icoSize,
     });
 
-    const attachBtn = onOpenModal ? h("button", {
+    const attachBtn = (onOpenModal && (mediaCnt > 0 || !feedUi.hideEmptyAttachments)) ? h("button", {
       type: "button",
       class: `sf-util-btn${compact ? " is-compact" : ""}${mediaCnt > 0 ? "" : " is-empty"}`,
       dataset: { sfAction: "open-attachments" },
@@ -1800,7 +1795,7 @@ export function renderSimpleHome(ctx, ov, {
             toggleInlineReply(cardEl, item);
           }
         }, { primary: true, iconName: "message", action: "reply" }),
-        item.replyKey ? mkBtn(t("needs.replies.mark_read"), () => markReplyRead(item), { iconName: "check", action: "mark-read" }) : null,
+        item.replyKey && feedUi.showMarkReadBtn ? mkBtn(t("needs.replies.mark_read"), () => markReplyRead(item), { iconName: "check", action: "mark-read" }) : null,
         !compact && item.replyKind === "agent_reply" ? mkBtn(t("conv.open"), () => openItem(item), { action: "open" }) : null,
       ].filter(Boolean);
     }
@@ -2297,7 +2292,7 @@ export function renderSimpleHome(ctx, ov, {
     }
 
     clear(layoutToggle);
-    const availableLayouts = renderLinesView ? SIMPLE_FEED_LAYOUTS : ["reading", "waterfall"];
+    const availableLayouts = allowLinesLayout ? SIMPLE_FEED_LAYOUTS : ["reading", "waterfall"];
     const layoutIcon = { reading: "list", waterfall: "overview", lines: "layers" };
     for (const mode of availableLayouts) {
       const active = layout === mode;
@@ -3106,8 +3101,8 @@ export function renderSimpleHome(ctx, ov, {
               onclick: (e) => { e.stopPropagation(); openCommentsAttachmentsModal(item, { initialTab: "attachments" }); },
             }, icon("file", "xs"), h("span", { class: "sf-meta-link-lbl" }, t("simple_feed.attachments_n", { n: itemMediaCount(item) }))) : null,
             item.updatedAt ? h("span", { class: "muted", title: fmtDateTime(item.updatedAt) }, relativeTime(item.updatedAt)) : null),
-          actionsRow)),
-      cover ? renderMediaThumb(item, coverList, cover, 0, Math.max(0, coverList.length - 1), "sf-hot-thumb") : null);
+          actionsRow)));
+    if (cover) card.append(renderMediaThumb(item, coverList, cover, 0, Math.max(0, coverList.length - 1), "sf-hot-thumb"));
     return card;
   };
 
@@ -3759,9 +3754,8 @@ export function renderSimpleHome(ctx, ov, {
         }).catch(() => { if (wfOptHost.isConnected) wfOptHost.remove(); });
       }
     }
-    wfBody.append(
-      wfComposer?.el || null,
-      h("div", { class: "sf-wf-actions" }, ...wfActions, wfUtilsEl));
+    if (wfComposer?.el) wfBody.append(wfComposer.el);
+    wfBody.append(h("div", { class: "sf-wf-actions" }, ...wfActions, wfUtilsEl));
     card.append(wfTop, coverEl, wfBody);
     return card;
   };
@@ -4366,7 +4360,7 @@ export function renderSimpleHome(ctx, ov, {
   ensureStickyListeners();
 
   syncTopBarHost();
-  const feedShell = h("section", { class: "sf-feed-shell" }, feedRegion);
+  const feedShell = h("section", { class: "sf-feed-shell", dataset: { homeBlock: "feed" } }, feedRegion);
   page.append(feedShell);
   queueMicrotask(() => { if (page.isConnected) syncStickyObserver(); });
   page.reload = loadFeed;

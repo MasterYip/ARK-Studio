@@ -71,12 +71,37 @@ pub(crate) fn base_builder<'a>(app: &'a AppHandle, label: &'a str, url: WebviewU
     builder
 }
 
-/// WebKitGTK: Settings › Proxy for the windows' shared network settings,
-/// and GPU rendering (webkit.rs).
+/// Platform webview settings applied after creation (before first navigation):
+/// WebKitGTK proxy & GPU rendering on Linux, and WebView2 pinch-zoom gesture
+/// delivery on Windows.
 pub(crate) fn apply_webview_settings(app: &AppHandle, w: &WebviewWindow) {
     let s = settings_snapshot(app);
     proxy::apply_webview(w, &s.proxy);
     webkit::apply(w, webkit::current(&s.webkit_accel, s.webkit_learned()).accel);
+    #[cfg(windows)]
+    enable_webview2_pinch_zoom(w);
+}
+
+/// wry sets both `IsZoomControlEnabled(false)` and `IsPinchZoomEnabled(false)`
+/// when `zoom_hotkeys_enabled` is false (default). Re-enable pinch-zoom alone
+/// on WebView2 so Windows precision-touchpad two-finger pinch gestures reach
+/// the page (`wheel` with `ctrlKey: true`) for image/graph/roadmap viewers,
+/// while keeping `IsZoomControlEnabled(false)` so `shell.js` stays the sole
+/// owner of page zoom (`Ctrl+=/-/0` and unhandled `Ctrl+wheel`). Takes effect
+/// on the next navigation (windows start at `about:blank`).
+#[cfg(windows)]
+fn enable_webview2_pinch_zoom(w: &WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings5;
+    use windows_core::Interface;
+    let _ = w.with_webview(|pw| unsafe {
+        if let Ok(webview) = pw.controller().CoreWebView2() {
+            if let Ok(settings) = webview.Settings() {
+                if let Ok(settings5) = settings.cast::<ICoreWebView2Settings5>() {
+                    let _ = settings5.SetIsPinchZoomEnabled(true);
+                }
+            }
+        }
+    });
 }
 
 pub(crate) fn settings_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {

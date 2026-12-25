@@ -24,7 +24,9 @@ import {
 } from "./model-accounts-model.js";
 import {
   projectDefaultChoices, unboundServerAccounts, projectModelAccountsSectionVisibility,
+  canImportPersonalAccounts,
 } from "./model-accounts-project-model.js";
+import { openImportPersonalModal } from "./model-accounts-import-modal.js";
 import {
   serverPoolAdapter, projectOwnedPoolAdapter, notifyModelAccountsChanged, runAccountAction,
   menuButton, kindChip, defaultBadge, scopeBadge, cooldownMeta, quotaError,
@@ -565,6 +567,10 @@ export function projectModelAccountsPanel() {
     const addOwnedBtn = canEdit ? h("button", {
       class: "btn sm", type: "button", "data-project-owned-add": "", onclick: () => openOwnedForm(""),
     }, icon("plus", "sm"), t("model_accounts.project_owned.add")) : null;
+    const importPersonalBtn = canImportPersonalAccounts(data) ? h("button", {
+      class: "btn sm ghost", type: "button", "data-project-owned-import-personal": "",
+      onclick: () => openImportPersonalModal(data, reload),
+    }, icon("download", "sm"), t("model_accounts.import_personal.button")) : null;
     const ownedGroups = groupAccountsByHarness(owned, harnesses);
     const ownedBody = ownedGroups.length
       ? ownedGroups.map(({ harness, accounts: rows }) => h("div", { class: "harness-accounts", "data-project-owned-harness": harness },
@@ -597,7 +603,8 @@ export function projectModelAccountsPanel() {
       h("div", { class: "project-pool-head" },
         h("h4", null, t("model_accounts.project_owned.title")),
         h("span", { class: "harness-accounts-count" }, t("model_accounts.section_count", { n: owned.length })),
-        addOwnedBtn),
+        addOwnedBtn,
+        importPersonalBtn),
       h("p", { class: "settings-lead" }, t("model_accounts.project_owned.lead")),
       ...ownedBody));
 

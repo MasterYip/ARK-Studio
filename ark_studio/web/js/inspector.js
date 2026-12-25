@@ -4,11 +4,11 @@ import { h, clear, fmtDate, fmtDateTime, relativeTime, typeColor, statusColor, r
 import { crossProjectSection } from "./project-move.js";
 import { t, typeLabel, statusLabel, impLabel, relLabel, originLabel, logLabel, nsLabel } from "./i18n.js";
 import { icon, markerIconEl } from "./icons.js";
-import { createImageViewer, mediaFilename, openImageLightbox, openMediaLightbox } from "./image-viewer.js";
+import { createImageViewer, mediaFilename, mediaLightboxKind, openImageLightbox, openMediaLightbox } from "./image-viewer.js";
 import { isSameOriginDownloadUrl, saveDownloadAs } from "./download-link.js";
 import { attachImageContextMenu } from "./image-copy.js";
 import { collapsibleReadBodySection, inspectorRichBody } from "./inspector-body.js";
-import { buildAutoResearchStrip } from "./auto-research-ui.js";
+import { buildAutoResearchStrip } from "./auto-research-ui.js"; import { inspectorDispatchBtn } from "./quick-dispatch.js";
 import { attachVideoPreview } from "./video-preview.js";
 import { fileExtensionInfo } from "./media-ext.js";
 import { api, mediaUrl } from "./api.js";
@@ -22,7 +22,7 @@ import { NEEDS_CHANGED, acceptUnit, reviewPanel, sendBackUnit, markNeedsSeen, ma
 import { markAssignedRead, markRepliesRead, needsUnitKey, openedKeys } from "./needs-model.js";
 import { canDecideReview, reviewAcceptLabelKey } from "./review-model.js";
 import { openContextMenu } from "./context-menu.js";
-import { unitMenuItems } from "./unit-menu.js";
+import { openUnitInEditor, unitMenuItems } from "./unit-menu.js";
 import { registerUnitPreviewFactory } from "./unit-references.js";
 import { openAddToTopic, topicSettings } from "./topic-actions.js";
 import { placeFloating } from "./floating-position.js";
@@ -597,7 +597,7 @@ function renderInspector(ctx, unit, {
       openMediaLightbox({
         items: carouselItems.map((m) => ({
           ...m,
-          kind: isVideoItem(m) ? "video" : isImageItem(m) ? "image" : "file",
+          kind: isVideoItem(m) ? "video" : isImageItem(m) ? "image" : mediaLightboxKind(m),
           is_image: isImageItem(m),
           caption: m.caption || m.kind || unit.title || "",
         })),
@@ -965,21 +965,14 @@ function renderInspector(ctx, unit, {
     });
     drawer.appendChild(floatResizer);
   }
-  const pinBtn = h("button", {
-    class: `icon-btn ${docked ? "on" : ""}`.trim(),
-    title: docked ? t("inspector.unpin") : t("inspector.pin"),
-    onclick: async () => {
-      if (preview) {
-        onClose?.();
-        await ctx.openUnit(unit.uid, anchor, { revealPane: true });
-        return;
-      }
-      ctx.S.inspectorPane = !docked;
-      localStorage.setItem("ark.inspectorPane", ctx.S.inspectorPane ? "1" : "0");
-      await openInspector(ctx, unit.uid, ctx.S.drawerAnchor, { forceFloating: false, revealPane: !docked });
-      ctx.renderTopbar?.();
-    },
-  }, icon("pin", "sm"));
+  const openEditorBtn = (ctx?.openInEditor && unit?.uid) ? h("button", {
+    class: "icon-btn inspector-open-editor",
+    type: "button",
+    "data-inspector-open-editor": "1",
+    title: t("editor.open_in_editor"),
+    "aria-label": t("editor.open_in_editor"),
+    onclick: () => { if (preview) onClose?.(); openUnitInEditor(ctx, unit); },
+  }, icon("edit", "sm")) : null;
   const enterEdit = () => {
     if (preview) {
       const rect = drawer.getBoundingClientRect();
@@ -1090,10 +1083,9 @@ function renderInspector(ctx, unit, {
       h("span", { class: "status-pill", style: { "--status-color": statusColor(unit.status) } }, h("i"), statusLabel(unit.status))),
     h("div", { class: "drawer-actions" },
     ...pluginTitleActions,
-    jumpCommentsBtn,
+    inspectorDispatchBtn(ctx, unit, preview), openEditorBtn, jumpCommentsBtn,
     splitCommentsBtn,
     readOnly ? null : modeButton,
-    layer ? null : pinBtn,
     // ⋯: Edit, History, Open in Editor/Map, plus standard unit actions (same as right-clicking the header).
     h("button", {
       class: "icon-btn inspector-more", type: "button", title: t("inspector.more"), "aria-label": t("inspector.more"), "aria-haspopup": "menu",

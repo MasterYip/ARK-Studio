@@ -3,6 +3,7 @@
 package sessions
 
 import (
+	"errors"
 	"regexp"
 	"strconv"
 	"strings"
@@ -381,6 +382,10 @@ func (m *Manager) resendSteer(s *Session, item *pyjson.Object) (*pyjson.Object, 
 			item.Delete("resent_at")
 			m.saveLocked(s)
 			m.mu.Unlock()
+			var se *Error
+			if errors.As(err, &se) && se.Status == 402 {
+				return nil, err
+			}
 			return nil, serr("could not send the message: "+err.Error(), 409, "")
 		}
 	}

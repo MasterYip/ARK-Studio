@@ -283,6 +283,7 @@ export function mindGraphOptions(ctx) {
     onContextMenu: (nodes) => ctx.openBulkEdit?.(nodes),
     onOpenTopic: (node) => ctx.openTopic?.(node.uid || node.id),
     nodeMenuExtras: (nodes, node) => topicMenuItems(ctx, nodes, node),
+    shareMenuItem: (node) => ctx.shareUnitMenuItem?.(node) || null,
     onOpenEditor: ctx.openUnitInEditor ? (node) => ctx.openUnitInEditor(node) : undefined,
     onMediaEditor: ctx.openInEditor
       ? (item, node) => ctx.openInEditor(mediaSource(item, node))

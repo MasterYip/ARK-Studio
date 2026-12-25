@@ -94,7 +94,7 @@ final class HomeCommandStrip extends LinearLayout {
                 bg = Ui.okSoft(c);
                 break;
             default:
-                labelRes = R.string.pulse_health_idle;
+                labelRes = R.string.run_idle;
                 fg = Ui.muted(c);
                 bg = Ui.codeBg(c);
                 break;
@@ -199,7 +199,7 @@ final class HomeCommandStrip extends LinearLayout {
         int cols = HomeBoardCompactFormat.needsColumns(
                 compact, a.getResources().getConfiguration().screenWidthDp);
         PillSpec[] specs = {
-                new PillSpec("approval", R.string.pulse_kind_approval, R.drawable.ic_pulse_check,
+                new PillSpec("approval", R.string.notify_tag_approval, R.drawable.ic_pulse_check,
                         nb.approvalUnread, nb.approval),
                 new PillSpec("acceptance", R.string.pulse_kind_acceptance, R.drawable.ic_web_layers,
                         nb.acceptanceUnread, nb.acceptance),
@@ -207,7 +207,7 @@ final class HomeCommandStrip extends LinearLayout {
                         nb.decisionUnread, nb.decision),
                 new PillSpec("replies", R.string.pulse_kind_replies, R.drawable.ic_web_message,
                         nb.repliesUnread, nb.repliesTotal),
-                new PillSpec("assigned", R.string.pulse_kind_assigned, R.drawable.ic_web_user,
+                new PillSpec("assigned", R.string.notify_tag_assigned, R.drawable.ic_web_user,
                         nb.assignedUnread, nb.assigned),
                 new PillSpec("session", R.string.pulse_kind_agent, R.drawable.ic_web_play,
                         nb.agentUnread, nb.agent),

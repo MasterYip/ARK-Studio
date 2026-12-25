@@ -20,7 +20,7 @@ test("settings are grouped into four scopes", () => {
   assert.deepEqual(SETTINGS_SCOPES, ["personal", "project", "admin", "device"]);
   assert.deepEqual(ids("home"), ["common"]);
   assert.deepEqual(ids("personal"), ["profile", "personalAgents", "display", "graphs", "notifications", "input", "projects", "tokens", "mobile"]);
-  assert.deepEqual(ids("project"), ["projectInfo", "lines", "schedules", "agents", "data", "trash", "members", "resources"]);
+  assert.deepEqual(ids("project"), ["projectInfo", "lines", "schedules", "budgets", "webhooks", "sharing", "agents", "data", "trash", "members", "resources"]);
   assert.deepEqual(ids("admin"), ["admin", "storage", "health", "providers", "gpu", "remoteAccess"]);
   assert.deepEqual(ids("device"), ["app", "browser", "plugins"]);
   assert.deepEqual(ids("about"), ["about"]);
@@ -41,11 +41,11 @@ test("each setting sits in the scope it applies to", () => {
     // Personal: the account on this server.
     profile: "personal", account: "personal", environment: "personal",
     personalAgents: "personal", sessionDefaults: "personal", assistant: "personal", autoApproval: "personal", personalAgentRules: "personal",
-    display: "personal", homeFilter: "personal",
+    display: "personal", homeLayout: "personal", homeFilter: "personal",
     uiTheme: "personal", graph: "personal", notifications: "personal", othersReviews: "personal", agentAccess: "personal",
     mobile: "personal", myProjects: "personal", shortcuts: "personal", guidance: "personal", experimental: "personal",
     // Project, including the "Just me" view of shared settings.
-    markers: "project", lines: "project", schedules: "project", projectAgents: "project", projectModelAccounts: "project",
+    markers: "project", lines: "project", schedules: "project", budgets: "project", webhooks: "project", publicShares: "project", templates: "project", projectAgents: "project", projectModelAccounts: "project",
     agentRules: "project", projectAssistant: "project", projectAutoApprovalPolicy: "project", skills: "project", worktrees: "project",
     projectInfo: "project", data: "project", sessionUploads: "project", blackbox: "project", archiveProject: "project", deleteProject: "project",
     trash: "project", members: "project", setupResources: "project", personalResources: "project",
@@ -226,8 +226,11 @@ test("which scopes a session sees", () => {
   const displayTab = SETTINGS_TABS.find((t) => t.id === "display");
   assert.deepEqual(
     visibleSections(displayTab.sections, { local: true }, { simpleMode: true }),
-    ["display", "uiTheme"],
+    ["display", "homeLayout", "uiTheme"],
   );
+  assert.ok(!SIMPLE_HIDDEN_SECTION_IDS.has("homeLayout"), "Home layout is visible in Simple Mode");
+  assert.equal(isSectionVisibleInMode("homeLayout", true), true);
+  assert.equal(resolveSettingsTab("homeLayout").tab, "display");
 });
 
 test("project settings a person cannot change are hidden", () => {

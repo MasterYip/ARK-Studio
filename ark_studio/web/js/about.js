@@ -220,7 +220,7 @@ export function appSettingsPanel() {
   if (desktopWorker) {
     workerBox.append(createLocalWorkerSettingsPanel({ api, copyText, toast, bridge: desktopWorker }));
   }
-  panel.append(
+  panel.append(...[
     h("h3", { class: "settings-app-title" }, t("app.title_long")),
     h("p", { class: "settings-lead" }, t("app.lead")),
     aboutUpdateBlock(),
@@ -228,7 +228,8 @@ export function appSettingsPanel() {
     h("h3", { class: "about-update-title" }, t("app.servers")),
     servers,
     h("h3", { class: "about-update-title" }, t("app.more")),
-    links);
+    links,
+  ].filter(Boolean));
   servers.append(h("p", { class: "muted small" }, t("app.servers_hint")));
   appUpdateHub().then(async (found) => {
     if (!found) return;

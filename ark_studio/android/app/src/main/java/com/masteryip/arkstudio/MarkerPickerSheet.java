@@ -215,7 +215,7 @@ final class MarkerPickerSheet {
         header.addView(spacer, Ui.lp(0, 1, 1f));
 
         TextView clearBtn = Ui.oneLine(Ui.mediumLabel(a,
-                a.getString(R.string.simple_marker_clear_all), 12f, Ui.danger(a)));
+                a.getString(R.string.simple_scope_clear_all), 12f, Ui.danger(a)));
         clearBtn.setPadding(Ui.dp(a, 8), Ui.dp(a, 4), Ui.dp(a, 8), Ui.dp(a, 4));
         clearBtn.setVisibility(View.GONE);
         header.addView(clearBtn, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 4, 0));

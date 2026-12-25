@@ -193,9 +193,13 @@ final class SessionAttachments {
                                         a.getString(R.string.session_image_limit));
                         }
                     }
-                    a.getContentResolver()
-                            .takePersistableUriPermission(
-                                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    try {
+                        a.getContentResolver()
+                                .takePersistableUriPermission(
+                                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    } catch (SecurityException ignored) {
+                        // Temporary read grants from non-persistable pickers stay valid for this session.
+                    }
                     return new JSONObject()
                             .put("uri", uri.toString())
                             .put("name", name)

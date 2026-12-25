@@ -107,7 +107,7 @@ final class AssistantMessageViews {
         LinearLayout actionsRow = Ui.row(a);
         actionsRow.setGravity(Gravity.CENTER_VERTICAL);
         if (!a.session.isReadOnly() || err.retryReload) {
-            TextView retryChip = Ui.label(a, a.getString(R.string.assistant_error_retry),
+            TextView retryChip = Ui.label(a, a.getString(R.string.retry),
                     12f, Ui.semOnError(a), true);
             retryChip.setBackground(Ui.rounded(Ui.semErrorSolid(a), 0, a, 999));
             retryChip.setPadding(dp(a, 11), dp(a, 4), dp(a, 11), dp(a, 4));
@@ -387,6 +387,19 @@ final class AssistantMessageViews {
                 TextView tv = Ui.oneLine(Ui.label(a, lbl, 11f, Ui.text(a), false));
                 tv.setMaxWidth(dp(a, 160));
                 chip.addView(tv, Ui.lp(Ui.WRAP, Ui.WRAP));
+                if (!item.rawUrl.isEmpty()) {
+                    final String fullUrl = Links.absolute(a, item.rawUrl);
+                    final String ext = com.masteryip.arkstudio.model.PdfRouting.extractExtensionHint(
+                            item.name, item.name, item.rawUrl, item.mime);
+                    final String resolvedKind = com.masteryip.arkstudio.model.MediaFormat.isPdfHint(
+                            item.mime, item.name, ext) ? "pdf" : item.kind;
+                    final String projScope = a.activeMediaProjectId();
+                    Runnable openDoc = () -> FeedReadStateResolver.openNonMediaAttachment(
+                            a, fullUrl, item.name, item.name, resolvedKind, ext, projScope);
+                    Ui.clickable(chip, com.masteryip.arkstudio.ui.Async.click(openDoc));
+                    MediaMenu.attach(a, chip, fullUrl, item.name, resolvedKind,
+                            MediaDownload.extractMediaRef(fullUrl), true, openDoc, null, projScope);
+                }
                 row.addView(chip, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
             }
         }

@@ -262,7 +262,7 @@ public final class EditorActivity extends BaseActivity {
                         return true;
                     });
             row.addView(field, Ui.lp(0, Ui.WRAP, 1));
-            action(row, getString(R.string.node_search_go), false, find);
+            action(row, getString(R.string.simple_search_btn), false, find);
             content.addView(row);
             LinearLayout files = strip();
             if (!tabs.dir.isEmpty())
@@ -352,7 +352,7 @@ public final class EditorActivity extends BaseActivity {
                 R.drawable.ic_web_trash, 1, () -> closeTabs(k -> true)));
         sheet.add(ActionSheet.Item.of("copy", getString(b.unit ? R.string.ni_copy : R.string.run_copy_path),
                 R.drawable.ic_web_copy, 2,
-                ActionSheet.copyAction(this, b.unit ? "UID" : "Path", b.key, getString(R.string.cm_copied, b.key))));
+                ActionSheet.copyAction(this, b.unit ? "UID" : "Path", b.key, getString(R.string.media_copied_ref, b.key))));
         if (b.unit) {
             sheet.add(ActionSheet.Item.of("details", getString(R.string.map_open_details),
                     R.drawable.ic_web_overview, 2,
@@ -411,7 +411,7 @@ public final class EditorActivity extends BaseActivity {
         }
         sheet.add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
                 R.drawable.ic_web_copy, 2,
-                ActionSheet.copyAction(this, "Path", path, getString(R.string.cm_copied, path))));
+                ActionSheet.copyAction(this, "Path", path, getString(R.string.media_copied_ref, path))));
         sheet.show();
     }
 
@@ -762,7 +762,7 @@ public final class EditorActivity extends BaseActivity {
     }
 
     private void create(boolean directory) {
-        EditText field = Ui.input(this, getString(R.string.field_title), 1);
+        EditText field = Ui.input(this, getString(R.string.share_title_label), 1);
         new ArkDialogs.Platform(this)
                 .setTitle(directory ? R.string.oe_new_dir : R.string.oe_new_file)
                 .setView(field)

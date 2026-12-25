@@ -29,6 +29,7 @@ import { openContextMenu } from "./context-menu.js";
 import { cachedSessionPresets, loadSessionPresets, onSessionPresetsChanged, presetLabel, switchedOffNote } from "./session-presets.js";
 import { accessChoices, composerProviders } from "./launch-dialog-model.js";
 import { defaultSessionAccess } from "./profile.js";
+import { buildSessionTypeHelpIcon } from "./concept-help.js"; import { simpleModeActive, simpleSessionUiOptions } from "./simple-mode-ui.js";
 import { closeDeleteItems } from "./session-menu.js";
 import { readImages, releaseImages, imageTray, bindImageInput, imagePicker, turnImages } from "./session-images.js";
 import {
@@ -1140,6 +1141,7 @@ export function createSessionSidebar(ctx) {
     }
     try {
       await attachSessionContext(session.id, { kind: "unit", uid: candidate.uid }, { project: sessionProjectId(session) });
+      paintComposer(true);
     } catch (err) {
       ctx.toast?.(err.message, "err");
     }
@@ -1153,6 +1155,7 @@ export function createSessionSidebar(ctx) {
       return;
     }
     removeSessionContext(session.id, item.id);
+    paintComposer(true);
   }
 
   function paintPicker() {
@@ -1387,7 +1390,7 @@ export function createSessionSidebar(ctx) {
           title: permissionModeDescription(modeValue),
         }, permissionModeLabel(modeValue))));
         const activeWorkerId = cur.worker_explicit ? (cur.worker_id || "") : (session.remote_worker?.id || "");
-        const workerSel = (workers.length || activeWorkerId) ? h("select", {
+        const workerSel = ((workers.length || activeWorkerId) && simpleSessionUiOptions(simpleModeActive(ctx), session).showWorkerConfig) ? h("select", {
           class: "sw-select ssb-worker-select",
           "aria-label": t("tasks.launcher.worker_select"),
           onchange: (event) => {
@@ -1696,7 +1699,7 @@ export function createSessionSidebar(ctx) {
 
       configHost.append(h("div", { class: "sw-composer-config ssb-config ssb-worker-drawer", "data-ssb-worker-drawer": "" },
         h("div", { class: "sw-config-head" },
-          h("span", { class: "sw-config-title" }, icon("link", "sm"), t("session.sidebar.worker_drawer_title")),
+          h("span", { class: "sw-config-title" }, icon("link", "sm"), t("session.sidebar.worker_drawer_title"), buildSessionTypeHelpIcon()),
           h("span", { class: "spacer" }),
           h("button", {
             class: "link", type: "button",

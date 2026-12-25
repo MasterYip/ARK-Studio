@@ -69,7 +69,10 @@ stop, and on the right where each question stands and what comes next.
 - The picture never outgrows 7 rows and 40 points. The map's filters do not
   change it.
 
-Agents write it ([Roadmap API](../agents/agent-interface.md#roadmap)); it is
+Scheduled tasks, the Assistant and coding agents propose changes
+([Roadmap API](../agents/agent-interface.md#roadmap)); every proposal becomes
+a human-confirmed acceptance card that a person previews and accepts on
+**Map › Roadmap** before the live roadmap changes. The picture itself is
 read-only in the app.
 
 ## Timeline graph

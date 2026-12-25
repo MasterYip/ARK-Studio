@@ -49,9 +49,9 @@ final class SettingsGraphSection {
     };
     private static final String[] CLUSTER_BY = {"type", "line", "status", "importance"};
     private static final int[] CLUSTER_BY_LABELS = {
-        R.string.setp_cluster_by_type,
+        R.string.graph_type,
         R.string.setp_cluster_by_line,
-        R.string.setp_cluster_by_status,
+        R.string.run_status,
         R.string.setp_cluster_by_importance
     };
     private static final String[] ARROW_HEADS = {
@@ -379,7 +379,7 @@ final class SettingsGraphSection {
                 SettingsUi.actionButton(
                         a,
                         actions,
-                        a.getString(R.string.setp_reset),
+                        a.getString(R.string.simple_scope_reset),
                         false,
                         true,
                         () -> saveAppearanceGroup("graph", null));
@@ -615,7 +615,7 @@ final class SettingsGraphSection {
                 SettingsUi.actionButton(
                         a,
                         actions,
-                        a.getString(R.string.setp_reset),
+                        a.getString(R.string.simple_scope_reset),
                         false,
                         true,
                         () -> saveAppearanceGroup("arrows", null));
@@ -740,7 +740,7 @@ final class SettingsGraphSection {
         if (existing != null && existing.length() > 0) {
             choices.add(
                     new SessionDialogs.Choice(
-                            a.getString(R.string.setp_reset),
+                            a.getString(R.string.simple_scope_reset),
                             () -> {
                                 rels.remove(rel);
                                 onDone.run();
@@ -864,6 +864,7 @@ final class SettingsGraphSection {
                     0.01,
                     editable,
                     SettingsUi.putDouble(tabValues, "marker_arc"));
+            SettingsGraphNodeSize.render(a, card, mine, proj, tabValues, editable);
         } else if ("mind".equals(subtab)) {
             String align = resolveStr(mine, proj, "align", "left");
             final TextView[] alignValRef = new TextView[1];
@@ -1012,7 +1013,7 @@ final class SettingsGraphSection {
                 SettingsUi.actionButton(
                         a,
                         actions,
-                        a.getString(R.string.setp_reset),
+                        a.getString(R.string.simple_scope_reset),
                         false,
                         true,
                         () -> saveGraphDisplayTab(mineAll, subtab, null));

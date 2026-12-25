@@ -43,6 +43,7 @@ type Batch struct {
 	Items []*pyjson.Object
 	Epoch string
 	Top   int64
+	More  bool // true when the activity feed still has more rows after Top
 }
 
 // Deps connects the nudger to the server.
@@ -80,6 +81,14 @@ type Notice struct {
 // bgEvery spaces background notices of one session.
 const bgEvery = time.Minute
 
+// Bounded catch-up limits when a long-idle session wakes up behind many
+// unrelated activity rows (T-0894): drain up to 25 pages (5,000 rows) per tick
+// without blocking indefinitely or flooding one message.
+const (
+	maxCatchupPages = 25
+	maxCatchupItems = 200
+)
+
 type cursor struct {
 	epoch string
 	after int64
@@ -91,13 +100,14 @@ type cursorKey struct {
 }
 
 // Nudger keeps one feed cursor per session (plus per-project cursors for
-// cross-project watches in Session.ExtraProjects).
+// cross-project watches in Session.ExtraProjects) and bounds transient Send retries.
 type Nudger struct {
 	D           Deps
 	mu          sync.Mutex
 	cursor      map[string]cursor
 	extraCursor map[cursorKey]cursor
 	lastBg      map[string]time.Time
+	retries     map[string]*retryState
 }
 
 // Tick looks once at every session; it returns the sessions nudged.
@@ -152,15 +162,15 @@ func (n *Nudger) Tick(ctx context.Context) []string {
 					n.set(s.ID, cursor{epoch, top})
 				}
 			case deliverable:
-				b, err := n.D.Since(ctx, s, c.after)
-				if err != nil {
+				res, nextCur, epochReset, okFetch := n.fetchSince(ctx, s, c, n.D.Since)
+				if !okFetch {
 					break
 				}
-				if b.Epoch != c.epoch { // history replaced: start again at now
-					n.set(s.ID, cursor{b.Epoch, b.Top})
+				if epochReset { // history replaced: start again at now
+					n.set(s.ID, nextCur)
 					break
 				}
-				items, next, fetched = b.Items, cursor{c.epoch, b.Top}, true
+				items, next, fetched = res, nextCur, true
 			}
 			// Background work of the session that finished while it rests
 			// (the CLI did not wake itself): one message, at most every bgEvery.
@@ -178,9 +188,24 @@ func (n *Nudger) Tick(ctx context.Context) []string {
 				if n.D.ProjectName != nil {
 					name = n.D.ProjectName(s.ProjectID)
 				}
-				if err := n.D.Send(s, Compose(s, name, items, notices)); err != nil {
-					homeSendFailed = true // try again next tick
+				if n.retries == nil {
+					n.retries = map[string]*retryState{}
+				}
+				rs := n.retries[s.ID]
+				if rs != nil && rs.lastAfter == next.after && rs.failures > MaxTransientRetry && time.Now().Before(rs.coolUntil) {
+					homeSendFailed = true
+				} else if err := n.D.Send(s, Compose(s, name, items, notices)); err != nil {
+					homeSendFailed = true // bounded transient retry (max 2 retries before cooldown)
+					if rs == nil || rs.lastAfter != next.after {
+						rs = &retryState{lastAfter: next.after}
+						n.retries[s.ID] = rs
+					}
+					rs.failures++
+					if rs.failures > MaxTransientRetry {
+						rs.coolUntil = time.Now().Add(5 * time.Minute)
+					}
 				} else {
+					delete(n.retries, s.ID)
 					if fetched {
 						n.set(s.ID, next)
 					}
@@ -242,16 +267,17 @@ func (n *Nudger) tickExtraProjects(ctx context.Context, s Session, resting bool)
 		if s.Watching || !resting {
 			continue
 		}
-		b, err := n.D.SinceProject(ctx, s, pid, ec.after)
-		if err != nil {
+		items, next, epochReset, okFetch := n.fetchSince(ctx, s, ec, func(ctx context.Context, s Session, after int64) (Batch, error) {
+			return n.D.SinceProject(ctx, s, pid, after)
+		})
+		if !okFetch {
 			continue
 		}
-		if b.Epoch != ec.epoch {
-			n.setExtra(key, cursor{b.Epoch, b.Top})
+		if epochReset {
+			n.setExtra(key, next)
 			continue
 		}
-		next := cursor{ec.epoch, b.Top}
-		if len(b.Items) == 0 {
+		if len(items) == 0 {
 			n.setExtra(key, next)
 			continue
 		}
@@ -260,13 +286,46 @@ func (n *Nudger) tickExtraProjects(ctx context.Context, s Session, resting bool)
 			targetName = n.D.ProjectName(pid)
 			homeName = n.D.ProjectName(s.ProjectID)
 		}
-		if err := n.D.Send(s, ComposeProject(s, pid, targetName, homeName, b.Items, nil)); err != nil {
+		if err := n.D.Send(s, ComposeProject(s, pid, targetName, homeName, items, nil)); err != nil {
 			return false // retry next tick without advancing cursor
 		}
 		n.setExtra(key, next)
 		return true // at most one wake-up turn per session per tick
 	}
 	return false
+}
+
+// fetchSince drains up to maxCatchupPages consecutive pages when a session's
+// cursor trails behind many unrelated activity rows, stopping early on epoch
+// reset, error, end of feed, or once maxCatchupItems matching updates accrue.
+func (n *Nudger) fetchSince(
+	ctx context.Context,
+	s Session,
+	start cursor,
+	fn func(ctx context.Context, s Session, after int64) (Batch, error),
+) (items []*pyjson.Object, next cursor, epochReset bool, ok bool) {
+	cur := start
+	for page := 0; page < maxCatchupPages; page++ {
+		b, err := fn(ctx, s, cur.after)
+		if err != nil {
+			if page == 0 {
+				return nil, cur, false, false
+			}
+			return items, cur, false, true
+		}
+		if b.Epoch != cur.epoch {
+			return nil, cursor{b.Epoch, b.Top}, true, true
+		}
+		if len(b.Items) > 0 {
+			items = append(items, b.Items...)
+		}
+		progressed := b.Top > cur.after
+		cur = cursor{cur.epoch, b.Top}
+		if !b.More || !progressed || len(items) >= maxCatchupItems {
+			break
+		}
+	}
+	return items, cur, false, true
 }
 
 // set moves a session's cursor and saves it when it changed (caller holds n.mu).
@@ -331,11 +390,14 @@ func ComposeProject(s Session, targetProjectID, targetProjectName, homeProjectNa
 		targetProjectID = s.ProjectID
 	}
 	crossProject := targetProjectID != "" && s.ProjectID != "" && targetProjectID != s.ProjectID
-	var people, jobs []*pyjson.Object
+	var people, jobs, jobEvents []*pyjson.Object
 	for _, it := range items {
-		if pyjson.Str(it.Value("kind")) == "gpu_job_done" {
+		switch pyjson.Str(it.Value("kind")) {
+		case "gpu_job_done":
 			jobs = append(jobs, it)
-		} else {
+		case "queue_job_event":
+			jobEvents = append(jobEvents, it)
+		default:
 			people = append(people, it)
 		}
 	}
@@ -364,6 +426,9 @@ func ComposeProject(s Session, targetProjectID, targetProjectName, homeProjectNa
 	}
 	if len(jobs) > 0 {
 		parts = append(parts, fmt.Sprintf("%d GPU job(s) you queued ended", len(jobs)))
+	}
+	if len(jobEvents) > 0 {
+		parts = append(parts, fmt.Sprintf("%d queue job update(s)", len(jobEvents)))
 	}
 	if len(notices) > 0 {
 		parts = append(parts, fmt.Sprintf("%d background task(s) of this session finished", len(notices)))
@@ -397,6 +462,17 @@ func ComposeProject(s Session, targetProjectID, targetProjectName, homeProjectNa
 		writeTail(&b, strValue(it.Value("log_tail")))
 		if link := strValue(it.Value("link")); link != "" {
 			fmt.Fprintf(&b, "  full log: GET %s\n", link)
+		}
+	}
+	for i, it := range jobEvents {
+		if i == maxListed {
+			fmt.Fprintf(&b, "- and %d more queue job update(s): GET /api/agent/v1/queue/jobs\n", len(jobEvents)-maxListed)
+			break
+		}
+		fmt.Fprintf(&b, "- %s\n", pyjson.Str(it.Value("summary")))
+		writeTail(&b, strValue(it.Value("log_tail")))
+		if link := strValue(it.Value("link")); link != "" {
+			fmt.Fprintf(&b, "  details: GET %s\n", link)
 		}
 	}
 	for i, nt := range notices {

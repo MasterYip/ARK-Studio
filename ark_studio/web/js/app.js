@@ -6,7 +6,7 @@ import {
   startEarlyGet, adoptBootRequests, prefetchProject, dropProjectPrefetch, checkConnectivity, syncState,
 } from "./api.js";
 import { homeIsBoard } from "./home-flags.js";
-import { rememberRouteSubtab, savedWorkspaceSubtab } from "./workspace-subtab-cache.js";
+import { rememberRouteSubtab, savedWorkspaceSubtab, rememberMapView, recallMapView } from "./workspace-subtab-cache.js";
 import { WORKSPACES, WORKSPACE_TABS, workspaceForTab, EXECUTE_VIEWS, EXECUTE_VIEW_ALIASES } from "./workspace-routes.js";
 import "./mention-picker.js"; // @ member picker in comment, reply and note boxes
 import { liveSync } from "./live-sync.js";
@@ -49,6 +49,7 @@ import {
 } from "./views/simple-home.js";
 import { saveFiltersAsTopic, openNewTopic } from "./topic-actions.js";
 import { topicsExplorer } from "./topic-explorer.js";
+import { mapScopeToTopicRef, topicRefToMapScope } from "./map-scope-ui.js";
 import { ruleFromFilters } from "./topic-model.js";
 // Research, Map and the Editor load on demand (first visit elsewhere does not
 // download them; idle prefetch fetches them after the first screen).
@@ -57,7 +58,7 @@ import { renderEditor, editorExplorerVisible, setExplorerVisible, EXPLORER_CHANG
   workspaceFilesChanged, focusEditorSearch } from "./editor-entry.js";
 import { keyFromRoute } from "./editor-model.js";
 import { assignedCount, assignedEntries, needsCount, unreadReplies, unseenCount } from "./needs-model.js";
-import { installUnitContextMenu, openUnitInEditor } from "./unit-menu.js";
+import { installUnitContextMenu, openUnitInEditor } from "./unit-menu.js"; import { unitShareMenuItem } from "./unit-share-ui.js";
 import { projectMoveCommands } from "./project-move.js";
 import { focusLocated, isLocateShortcut, setLocateContext, syncRevealNotice } from "./locate-map.js";
 import { revealList } from "./locate-map-model.js";
@@ -122,7 +123,7 @@ import { installDesktopShell } from "./desktop-shell.js";
 import { installTextZoom } from "./text-zoom.js";
 import { withDesktopGroups, applyDesktopQuery, confirmLinkDesktop } from "./desktop-hub.js";
 import { advancedEnabled, ADVANCED_CHANGED } from "./advanced.js";
-import { UI_MODE_CHANGED, applyUiModeAttr, getUiMode, setUiMode, visibleWorkspaces, workspaceLabelKey } from "./ui-mode.js";
+import { UI_MODE_CHANGED, applyUiModeAttr, getUiMode, isSimpleMode, setUiMode, visibleWorkspaces, workspaceLabelKey } from "./ui-mode.js"; import { filterMobileMenuItems, filterPaletteCommands } from "./simple-mode-ui.js";
 import { initUsageTelemetry } from "./usage-telemetry.js";
 import { liveProjectPicker, initProjectPrefs, withKnownActivity, PROJECTS_LISTED, projectPrefs, PROJECT_PREFS_CHANGED } from "./project-picker.js";
 import { contextMenuOpen, openContextMenu } from "./context-menu.js";
@@ -294,6 +295,7 @@ function navigateWorkspace(workspace, detail = null, opts = null) {
     return;
   }
   setTab(tab, sub);
+  if (tab === "map") S.view = recallMapView(S.project?.id);
   if (taskView) S.taskView = EXECUTE_VIEWS.includes(taskView) ? taskView : "board";
   if (review) S.reviewView = review;
   S.workspace = workspace;
@@ -407,9 +409,21 @@ const ctx = {
     S.mapReveal = [];
     applyFiltersIncremental({ silent: true, repaintRail: false });
   },
-  // A topic opens in Research > Topics; #/research/topic/<uid> deep-links it.
+  setMapScope: (nextScope, { ensureMap = true } = {}) => {
+    const prefix = S.project?.settings?.branches?.prefix || "branch";
+    const scope = nextScope ? topicRefToMapScope(nextScope, prefix) : "";
+    S.mapScope = scope;
+    S.mapScopeProject = S.project?.id || "";
+    if (isSimpleMode(S.session?.user)) topicsExplorer(ctx).setActive(mapScopeToTopicRef(scope, prefix));
+    if (S.tab === "map") { renderCurrentOnly(); return; }
+    if (!ensureMap) return;
+    document.getElementById("overlay-root")?.querySelectorAll(".modal-backdrop").forEach((el) => el.remove());
+    navigateWorkspace("map");
+  },
+  // A topic opens in Research > Topics; in Simple mode it filters the Map scope to avoid page leakage.
   openTopic: (ref, { keepTrail = false } = {}) => {
     if (!ref) return;
+    if (isSimpleMode(S.session?.user)) { ctx.setMapScope(ref, { ensureMap: true }); return; }
     // Already on the Topics page: swap the topic in place.
     if (S.tab === "plan" && ctx.topicPage?.mounted()) {
       ctx.topicPage.openRef(ref, { keepTrail });
@@ -452,14 +466,14 @@ const ctx = {
       }
     }
   },
-  openDispatch: (unit) => openDispatchModal(ctx, unit),
+  openDispatch: (unit) => openDispatchModal(ctx, unit), startQuickSession: (unit) => loadTasks().then((view) => view.startTaskSession(ctx, unit)).catch((err) => toast(err.message, "err")),
   dispatchTaskSession: (unit, anchor) => loadTasks().then((view) => view.dispatchTaskSession(ctx, unit, anchor)).catch((err) => toast(err.message, "err")),
   openSessionLaunch: (prefill, history) => (guardDemoPreview(ctx, { action: "launch_session" }) ? loadTasks().then((view) => view.openLaunchSession(ctx, prefill, history)).catch((err) => toast(err.message, "err")) : Promise.resolve()),
   openSettingsAt: (id) => openSettingsAt(id),
   openProject: () => openProjectModal(ctx, "open"),
   openPalette: () => openPalette(),
-  openExport,
-  setView: (view) => { S.view = view; renderRoute({ keepScroll: true }); },
+  openExport, shareUnitMenuItem: (unit) => unitShareMenuItem(ctx, unit),
+  setView: (view) => { S.view = view; if (S.tab === "map") rememberMapView(S.project?.id, view); renderRoute({ keepScroll: true }); },
   setTaskView: (view) => {
     if (view === "files") { openProjectFiles(); return; }
     S.taskView = EXECUTE_VIEWS.includes(view) ? view : "board";
@@ -745,7 +759,7 @@ function editingRemoteTarget({ manual = false } = {}) {
   }
   if (document.querySelector('.ai-composer[aria-busy="true"]')
       || [...document.querySelectorAll('.ai-composer-input')].some((input) => input.value.trim())) return true;
-  if (document.querySelector(".modal-backdrop, .palette-backdrop, .iv-overlay, .guidance-layer")) return true;
+  if (document.querySelector(".modal-backdrop, .palette-backdrop, .iv-overlay, .guidance-layer, .hw-board.is-editing, .hw-widget.is-dragging, .hw-widget.is-resizing")) return true;
   // Node details (docked or floating) live outside the page and survive its
   // repaint (inspector.js keeps their drafts); only the popover inside a
   // fullscreen graph would go with the graph.
@@ -830,6 +844,13 @@ async function refreshFromRemote({ manual = false } = {}) {
       const rail = document.querySelector(".rail");
       if (rail) renderFilterRail(rail, ctx);
       syncTopbar();
+    } else if (S.tab === "map" && S.view === "roadmap" && document.querySelector(".roadmap-panel")) {
+      // Map > Roadmap keeps its own zoom/pan state and refreshes in place via
+      // ark:revision in graph-roadmap.js and roadmap-proposal.js.
+      const rail = document.querySelector(".rail");
+      if (rail) renderFilterRail(rail, ctx);
+      syncTopbar();
+      if (manual) window.dispatchEvent(new Event("ark:revision"));
     } else if (S.tab === "overview" && hasMountedReadingOrWaterfallFeed()) {
       if (!manual) {
         // Reading/waterfall feed on Home: never rebuild the page or shift scroll
@@ -1619,7 +1640,7 @@ async function bootWorkbench() {
   });
   document.addEventListener("pointerdown", (event) => {
     if (!S.drawerOpen || S.inspectorPane) return;
-    if (event.target.closest?.(".drawer, .bm-picker-pop, .ctx-menu, .modal, .modal-backdrop, .palette-backdrop")) return;
+    if (event.target.closest?.(".drawer, .bm-picker-pop, .ctx-menu, .modal, .modal-backdrop, .palette-backdrop, [data-session-sidebar]")) return;
     closeInspector(ctx);
   }, true);
   window.addEventListener("resize", () => { /* graph ResizeObserver handles layout */ });
@@ -1693,12 +1714,11 @@ function renderNoProjectState() {
 }
 
 function applyViewQuery() {
+  if (S.tab === "map") S.view = /[?&](roadmap=1|proposal=|view=roadmap)/.test(location.hash) ? "roadmap" : recallMapView(S.project?.id);
   const value = new URLSearchParams(location.search).get("view");
   if (value && ["list", "graph", "split", "outline", "timeline", "gantt", "roadmap", "board", "sessions", "gpu", "resources", "agents", "library"].includes(value)) {
     S.view = value;
-    if (S.tab === "tasks" && ["sessions", "gpu", "resources", "board", "timeline", "agents", "library"].includes(value)) {
-      S.taskView = value;
-    }
+    if (S.tab === "tasks" && ["sessions", "gpu", "resources", "board", "timeline", "agents", "library"].includes(value)) S.taskView = value;
   }
 }
 
@@ -2164,8 +2184,12 @@ const mindNodeStore = createMindNodeStore({
 setMindNodeStore(mindNodeStore);
 window.addEventListener("pagehide", () => mindNodeStore.flush());
 // A fresher account profile (profile.js refreshAccountPrefs) may carry other
-// Mind card widths and pins than the cached one: the next graph data uses it.
-window.addEventListener(PROFILE_REFRESHED, () => mindNodeStore.reset());
+// Mind card widths and pins, or another device's Home layout: adopt them.
+window.addEventListener(PROFILE_REFRESHED, () => {
+  mindNodeStore.reset();
+  // Only after Home rendered: the boot profile refresh must not race the first route.
+  if ((S.tab === "overview" && document.querySelector(".ov-page")) || (S.tab === "myboard" && document.querySelector(".mb-simple-wrap"))) renderRoute({ keepScroll: true });
+});
 
 // Project style/palette, graph physics, line ends and display settings, with personal overrides on top.
 function applyEffectiveAppearance() {
@@ -2366,7 +2390,7 @@ async function locateInMap(ref) {
     return;
   }
   if (S.tab === "map") ctx.setView("graph");
-  else navigate("map");
+  else navigate("map", null, null, { view: "graph" });
 }
 
 function revealUnitInView(ref) {
@@ -2400,10 +2424,8 @@ function navigate(tab, sub = null, filters = null, opts = null) {
       && confirmLeaveDirtySettings(() => navigate(tab, sub, filters, { ...(opts || {}), force: true }))) return;
   if (tab === "plan" && !PLAN_SUBS.includes(sub)) sub = S.sub || "story";
   setTab(tab, sub);
-  if (filters) {
-    S.filters = { ...emptyFilters(), ...filters };
-    persistFilters();
-  }
+  if (tab === "map") S.view = opts?.view || (filters ? "graph" : (/[?&](roadmap=1|proposal=|view=roadmap)/.test(opts?.hash || location.hash) ? "roadmap" : recallMapView(S.project?.id)));
+  if (filters) { S.filters = { ...emptyFilters(), ...filters }; persistFilters(); }
   S.workspace = workspaceForTab(tab);
   const hash = opts && typeof opts === "object" && opts.hash ? String(opts.hash) : workspaceHashForRoute(tab, sub);
   if (location.hash !== hash) {
@@ -2733,7 +2755,7 @@ async function loadRouteData({ fresh = false } = {}) {
     // must never replace a topic's curated subgraph when filters change.
     return { units: [], total: 0, graphIndex: null, facets: {} };
   }
-  if (S.tab === "chat" || S.tab === "editor" || S.tab === "myboard" || S.tab === "plugin") {
+  if (S.tab === "chat" || S.tab === "editor" || S.tab === "myboard" || S.tab === "plugin" || (S.tab === "map" && S.view === "roadmap")) {
     return { units: [], total: 0 };
   }
   if (S.tab === "review") {
@@ -3039,7 +3061,7 @@ function paintGraphData(data, { preserveCamera = true, animate = false, warm = !
       remote,
     });
   }
-  syncRevealNotice(ctx);
+  document.querySelectorAll(".toolbar .count[data-map-count]").forEach((el) => { el.textContent = `${data.total ?? data.nodes?.length ?? 0} ${t("overview.stats.total")}`; }); syncRevealNotice(ctx);
   return targets.length;
 }
 
@@ -3315,8 +3337,9 @@ function projectMenuSheet(act, close) {
 
 function mobileMenuSheet(act) {
   const pwa = pwaSnapshot();
-  const items = [...MOBILE_PRIMARY_TABS, ...MOBILE_SECONDARY_TABS]
-    .filter((item) => item.id !== "distribution" || advancedEnabled() || S.tab === "distribution");
+  const simpleMobile = getUiMode(S.session?.user) === "simple";
+  const items = filterMobileMenuItems([...MOBILE_PRIMARY_TABS, ...MOBILE_SECONDARY_TABS]
+    .filter((item) => item.id !== "distribution" || advancedEnabled() || S.tab === "distribution"), simpleMobile);
   return h("div", { class: "mobile-menu-sheet", role: "dialog", "aria-label": t("app.mobile.nav_label") },
     h("div", { class: "mobile-menu-grab" }),
     h("div", { class: "mobile-menu-title" }, icon("overview", "sm"), t("app.mobile.menu_title")),
@@ -3341,8 +3364,8 @@ function mobileMenuSheet(act) {
         class: "btn ghost",
         onclick: act(() => settingsKeep.ask(() => changeLanguage(getLang() === "zh" ? "en" : "zh"))),
       }, icon("globe", "sm"), getLang() === "zh" ? "English" : "中文"), // i18n-ignore: language names shown in their own language
-      h("button", { class: "btn ghost", onclick: act(() => openExport()) }, icon("download", "sm"), t("action.export")),
-      S.tab === "tasks" ? h("button", {
+      simpleMobile ? null : h("button", { class: "btn ghost", onclick: act(() => openExport()) }, icon("download", "sm"), t("action.export")),
+      S.tab === "tasks" && !simpleMobile ? h("button", {
         class: "btn ghost",
         onclick: act(() => ctx.setTaskView("board")),
       }, icon("tasks", "sm"), t("tasks.related_board")) : null,
@@ -3421,7 +3444,7 @@ function workspaceSubtabs(workspace) {
     // message center (home-flags.js) Runs comes first and the Board (task
     // columns) second.
     const board = ["board", t("view.board")], runs = ["runs", t("app.subtab.runs")];
-    const views = [...(homeIsBoard() ? [runs, board] : [board, runs]), ["gpu", "GPU"], ["resources", t("resources.tab")]];
+    const views = [...(homeIsBoard() ? [runs, board] : [board, runs]), ["gpu", t("app.subtab.queue")], ["resources", t("resources.tab")]];
     for (const [id, label] of views) {
       add(label, active === (EXECUTE_VIEW_ALIASES[id] || id),
         () => navigateWorkspace("execute", id), { "data-workspace-view": id });
@@ -3491,7 +3514,7 @@ function makeSubnavScroller(scroller) {
 
 // The Editor has no top-bar sub-tabs: its open files live in its own tab bar.
 function topbarWorkspaceSubnav(workspace) {
-  const items = workspaceSubtabs(workspace);
+  const items = getUiMode(S.session?.user) === "simple" ? [] : workspaceSubtabs(workspace);
   if (!items.length) return null;
   const scroller = makeSubnavScroller(h("div", { class: "top-subnav-scroll" }, ...items.map((item) => subtabButton(item))));
   return h("div", {
@@ -3504,7 +3527,7 @@ function topbarWorkspaceSubnav(workspace) {
 // sub-nav is hidden there); workspaces without sub-tabs keep a plain title.
 function renderMobileNavTitle(host) {
   const workspace = workspaceForTab(S.tab);
-  const items = workspaceSubtabs(workspace);
+  const items = getUiMode(S.session?.user) === "simple" ? [] : workspaceSubtabs(workspace);
   const key = items.length ? `${workspace}|${items.map((item) => `${item.label}:${item.active ? 1 : 0}`).join(",")}` : `title|${mobileNavTitle()}`;
   if (host.dataset.key === key) return;
   host.dataset.key = key;
@@ -3667,7 +3690,7 @@ function renderTopbar() {
   // layout presets (workbench only).
   const layoutToggles = h("div", { class: "layout-toggles" },
     layoutToggle("panel-left"), layoutToggle("panel-right"), layoutToggle("panel-bottom"),
-    h("button", {
+    uiMode === "simple" ? null : h("button", {
       class: "icon-btn top-ctl layout-toggle layout-presets-btn", type: "button", title: t("workbench.preset.menu"),
       "aria-label": t("workbench.preset.menu"), "aria-haspopup": "menu",
       onclick: (event) => openLayoutMenu(event.currentTarget),
@@ -3938,9 +3961,9 @@ function setupWorkbench() {
       topicsView.shownInView();
     },
   }, {
-    applies: (state) => state.tab !== "settings",
+    applies: (state) => (isFullWorkbench() ? state.tab !== "settings" : state.tab === "map"),
     actions: () => [
-      { icon: "plus", title: t("topic.new"), onClick: () => openNewTopic(ctx) },
+      ...(isFullWorkbench() ? [{ icon: "plus", title: t("topic.new"), onClick: () => openNewTopic(ctx) }] : []),
       { icon: "refresh", title: t("action.refresh"), onClick: () => topicsView.load({ force: true }) },
     ],
   });
@@ -4398,7 +4421,7 @@ window.addEventListener("ark:open-palette", () => openPalette());
 
 function openPalette() {
   if (paletteEl) return;
-  const commands = [
+  const commands = filterPaletteCommands([
     { id: "overview", label: t("palette.cmd.overview"), cat: t("palette.commands"), run: () => navigate("overview") },
     { id: "ideas", label: t("palette.cmd.ideas"), cat: t("palette.commands"), run: () => navigate("ideas") },
     { id: "sync", label: t("sync.now"), cat: t("palette.commands"), run: () => requestSync() },
@@ -4426,7 +4449,7 @@ function openPalette() {
     ...editorPaletteCommands(),
     ...needsPaletteCommands(),
     ...pluginPaletteCommands(),
-  ];
+  ], getUiMode(S.session?.user) === "simple");
   let items = commands.map((c) => ({ type: "command", ...c }));
   let active = 0;
   const input = h("input", { placeholder: t("palette.placeholder"), autofocus: true });

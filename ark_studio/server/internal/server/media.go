@@ -19,6 +19,7 @@ import (
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/compat/pyurl"
 	"arkstudio/go/internal/project"
+	"arkstudio/go/internal/setup"
 )
 
 const goos = runtime.GOOS
@@ -72,31 +73,14 @@ func (c *reqCtx) resolveMedia(p *project.Project, idText string) (string, string
 }
 
 // resolveMediaURL is the file (and its type) of a media row's url: inside
-// the project folder or a --media-root; an http(s) URL answers a redirect.
+// the project folder, a --media-root, or a confirmed setup resource root;
+// an http(s) URL answers a redirect.
 func (c *reqCtx) resolveMediaURL(p *project.Project, url string) (string, string, error) {
 	if httpURLRe.MatchString(url) {
 		return "", "", apiErr(302, url, "")
 	}
-	var path string
-	if strings.HasPrefix(strings.ToLower(url), "file://") {
-		raw := pyurl.Unquote(pyurl.Parse(url).Path)
-		if driveRe.MatchString(raw) {
-			raw = raw[1:]
-		}
-		path = raw
-	} else {
-		path = url
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(p.Path, path)
-		}
-	}
-	path = project.Resolve(expandHome(path))
-	allowed := append([]string{p.Path}, c.app.mediaRoots()...)
-	inside := false
-	for _, root := range allowed {
-		inside = inside || within(path, root)
-	}
-	if !inside {
+	path := resolveLocalMediaPath(p, url)
+	if !c.isAllowedMediaPath(p, path) {
 		return "", "", apiErr(403, "Local media outside the project folder is not served. "+
 			"Start the server with --media-root to allow it.", "")
 	}
@@ -104,6 +88,79 @@ func (c *reqCtx) resolveMediaURL(p *project.Project, url string) (string, string
 		return "", "", apiErr(404, "Media file not found: "+filepath.Base(path), "")
 	}
 	return path, guessType(filepath.Base(path)), nil
+}
+
+func resolveLocalMediaPath(p *project.Project, url string) string {
+	var path string
+	if strings.HasPrefix(strings.ToLower(url), "file://") {
+		raw := pyurl.Unquote(pyurl.Parse(url).Path)
+		if driveRe.MatchString(raw) {
+			raw = raw[1:]
+		}
+		path = expandHome(raw)
+	} else {
+		path = url
+		if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`) {
+			path = expandHome(path)
+		} else if !filepath.IsAbs(path) {
+			path = filepath.Join(p.Path, path)
+		}
+	}
+	return project.Resolve(expandHome(path))
+}
+
+func (c *reqCtx) confirmedSetupMediaRoots(p *project.Project) []string {
+	if p == nil || p.Path == "" {
+		return nil
+	}
+	raw := (&setup.Env{Project: p.Path}).ConfirmedMediaRoots("")
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	seen := map[string]bool{}
+	for _, r := range raw {
+		resolved := project.Resolve(expandHome(r))
+		if resolved == "" || resolved == filepath.Dir(resolved) || seen[resolved] {
+			continue
+		}
+		seen[resolved] = true
+		out = append(out, resolved)
+	}
+	return out
+}
+
+func (c *reqCtx) allowedMediaRoots(p *project.Project) []string {
+	allowed := append([]string{project.Resolve(p.Path)}, c.app.mediaRoots()...)
+	return append(allowed, c.confirmedSetupMediaRoots(p)...)
+}
+
+func (c *reqCtx) isAllowedMediaPath(p *project.Project, resolvedPath string) bool {
+	for _, root := range c.allowedMediaRoots(p) {
+		if within(resolvedPath, root) {
+			return true
+		}
+	}
+	return false
+}
+
+// localMediaAttachWarning warns agents when attaching a local filesystem path
+// outside the project folder, --media-root, and confirmed setup roots.
+func (c *reqCtx) localMediaAttachWarning(p *project.Project, url string) string {
+	u := strings.TrimSpace(url)
+	if u == "" || httpURLRe.MatchString(u) {
+		return ""
+	}
+	isFileURL := strings.HasPrefix(strings.ToLower(u), "file://")
+	if !isFileURL && strings.Contains(u, "://") {
+		return ""
+	}
+	resolved := resolveLocalMediaPath(p, u)
+	if c.isAllowedMediaPath(p, resolved) {
+		return ""
+	}
+	return "Local media path is outside the project folder and confirmed setup roots, so /api/media/{id}/raw will return HTTP 403. " +
+		"Upload the file into the project via /api/media/upload (or /api/agent/v1/media/upload/stream) or confirm its setup task_space/storage/repository root first."
 }
 
 func (a *App) mediaRoots() []string {

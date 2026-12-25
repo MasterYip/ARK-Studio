@@ -635,7 +635,7 @@ public final class SimpleSearchActivity extends BaseActivity {
                 aiSearchEnabled ? 0xFFA78BFA : ZhihuReviewCardView.zhihuMuted(this), 15));
         pill.addView(star, Ui.margins(this, dp(16), dp(16), 0, 0, 5, 0));
 
-        TextView lbl = Ui.oneLine(Ui.mediumLabel(this, getString(R.string.simple_search_ai_label), 13f,
+        TextView lbl = Ui.oneLine(Ui.mediumLabel(this, getString(R.string.simple_search_tab_ai), 13f,
                 aiSearchEnabled ? ZhihuReviewCardView.zhihuTitle(this) : ZhihuReviewCardView.zhihuMuted(this)));
         pill.addView(lbl, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
 

@@ -376,8 +376,10 @@ final class ForceSurface extends WebView {
                     .put("lang", conf.getLocales().get(0).getLanguage())
                     .put("dark", (conf.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
                     .put("user", owner.session == null ? "" : owner.session.user)
-                    .put("project", owner.session == null ? "" : owner.session.projectId)
                     .put("readOnly", payload.optBoolean("readOnly") || (owner.session != null && owner.session.isReadOnly()));
+            if (!payload.has("project") || payload.optString("project", "").trim().isEmpty()) {
+                payload.put("project", owner.session == null ? "" : owner.session.projectId);
+            }
         } catch (JSONException invalid) { throw new IllegalStateException(invalid); }
         pending = payload;
         flush();

@@ -8,7 +8,7 @@
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
-import { GRAPH_DISPLAY_TABS } from "./graph-display.js";
+import { FORCE_NODE_SIZE_PRESETS, GRAPH_DISPLAY_TABS } from "./graph-display.js";
 
 // Graph-type tabs in order; "general" applies to every graph.
 export const GRAPH_SETTING_TABS = ["general", "force", "mind", "local"];
@@ -78,10 +78,10 @@ export function graphTabStrip({ panes, active = storedGraphTab(), onSelect = nul
 }
 
 function formatValue(tab, field, value) {
-  if (field.kind === "number" && field.key === "marker_gap") return `${Number(value).toFixed(2)}×`;
+  if (field.kind === "number" && (field.key === "marker_gap" || field.key === "node_size_contrast")) return `${Number(value).toFixed(2)}×`;
   if (field.kind === "number" && field.key === "marker_arc") return `${Number(value).toFixed(2)} rad`; // i18n-ignore: unit
+  if (field.key === "node_size_min" || field.key === "node_size_max" || field.key === "image_size") return `${value} px`; // i18n-ignore: unit
   if (field.kind === "number") return `${Math.round(Number(value) * 100)}%`;
-  if (field.key === "image_size") return `${value} px`; // i18n-ignore: unit
   return String(value);
 }
 
@@ -138,10 +138,28 @@ export function graphDisplayRows({ tab, value, onChange, source = null, onReset 
       }
       if (reset) reset.hidden = source(field.key) !== "personal";
     };
-    rows.push({ el, sync, control });
+    rows.push({ key: field.key, el, sync, control });
+  }
+  const elements = [];
+  for (const row of rows) {
+    if (tab === "force" && row.key === "node_size_metric") {
+      const presetBtns = Object.entries(FORCE_NODE_SIZE_PRESETS).map(([id, preset]) => h("button", {
+        class: "btn sm ghost", type: "button", "data-node-size-preset": id,
+        onclick: () => {
+          for (const [k, v] of Object.entries(preset)) onChange(k, v);
+          for (const item of rows) item.sync();
+        },
+      }, t(`settings.graphs.force.preset_${id}`)));
+      elements.push(h("div", { class: "shortcut-row settings-graph-row", "data-graph-setting": "force.node_size_presets" },
+        h("div", null,
+          h("div", { class: "physics-name" }, t("settings.graphs.force.node_size_presets")),
+          h("div", { class: "physics-hint" }, t("settings.graphs.force.node_size_presets_hint"))),
+        h("div", { class: "row tight" }, ...presetBtns)));
+    }
+    elements.push(row.el);
   }
   return {
-    elements: rows.map((row) => row.el),
+    elements,
     inputs: rows.map((row) => row.control),
     sync: () => { for (const row of rows) row.sync(); },
   };

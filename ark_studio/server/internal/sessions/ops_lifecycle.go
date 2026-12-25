@@ -31,8 +31,10 @@ type ContinueOptions struct {
 	// remote workstation mirror on the next turn (T-0262). When WorkerExplicit
 	// is false the session keeps its current remote worker (if any); when true
 	// and WorkerID is "", any attached remote worker is detached.
-	WorkerID       string
-	WorkerExplicit bool
+	WorkerID          string
+	WorkerExplicit    bool
+	PreferredDevices  []string
+	PreferredExplicit bool
 }
 
 func isNoneOrEmpty(v any) bool { return v == nil || v == "" }
@@ -49,6 +51,9 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 		return nil, serr("another continuation is in progress", 409, "")
 	}
 	defer s.continueMu.Unlock()
+	if err := m.checkPreTurnBudget(s, actor, "continue"); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	if actor == "" {
 		actor = strOr(s.Meta.Value("actor"))
@@ -409,6 +414,9 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 			meta.Delete("remote_worker")
 			meta.Set("session_type", "standard").Set("cwd", ".")
 		}
+	}
+	if o.PreferredExplicit {
+		SetPreferredDevices(meta, o.PreferredDevices)
 	}
 	turn := intOr(meta.Value("turn"), 1) + 1
 	meta.Set("platform", preset.Value("id")).Set("platform_label", preset.Value("label")).Set("actor", actor).

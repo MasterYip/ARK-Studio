@@ -69,6 +69,8 @@ test('paired phone: toasts on screen, Settings without refused calls', { skip: !
           localStorage.setItem('ark.prefsV2', '1');
           localStorage.setItem('ark.lang', l);
           localStorage.setItem('ark.welcome.v1:local', '1');
+          localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+          localStorage.setItem('ark.uiMode.v1:local', 'full');
           localStorage.setItem('ark.mobile.token', token);
           window.__toasts = [];
           new MutationObserver((records) => {

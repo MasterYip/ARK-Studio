@@ -5,4 +5,18 @@
     <string name="gpu_no_output">No recent output in this snapshot.</string>
     <string name="gpu_open_task">Open %1$s</string>
     <string name="gpu_open_session">Open linked session</string>
+    <string name="gpu_badge_external_watch">External watch</string>
+    <string name="gpu_filter_source">Job source</string>
+    <string name="gpu_filter_source_local">Local / GPU</string>
+    <string name="gpu_filter_source_external">External</string>
+    <string name="gpu_external_telemetry_note">Managed by external scheduler — live GPU/CPU telemetry unavailable.</string>
+    <string name="gpu_servers_summary">%1$d/%2$d online · %3$d GPUs</string>
+    <string name="gpu_servers_heading">GPU</string>
+    <string name="gpu_section_expand">Expand</string>
+    <string name="gpu_section_collapse">Collapse</string>
+    <string name="gpu_completed_jobs_header">Completed jobs · %1$d</string>
+    <string name="gpu_no_active_jobs">No active or queued jobs.</string>
+    <string name="gpu_count_running">%1$d running</string>
+    <string name="gpu_count_queued">%1$d queued</string>
+    <string name="gpu_count_completed">%1$d completed</string>
 </resources>

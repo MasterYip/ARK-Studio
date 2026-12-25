@@ -278,6 +278,7 @@ export function createLocalGraphPanel(ctx) {
       },
       onSelect: onNodeSelect,
       onOpenEditor: openInEditor,
+      shareMenuItem: (node) => ctx.shareUnitMenuItem?.(node) || null,
     });
     host.append(pop);
     return graph;

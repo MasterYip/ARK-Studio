@@ -21,7 +21,7 @@ const PLAN_PARAM = "move_plan";
 export function projectSplitMenuItem(ctx, unit) {
   const uid = String(unit?.uid || unit?.id || "");
   if (!uid || !S.project?.id || S.project.demo) return null;
-  return { label: t("project_move.split_menu"), icon: "folder", onClick: () => openProjectSplit(ctx, { uid }) };
+  return { id: "project-split", label: t("project_move.split_menu"), icon: "folder", onClick: () => openProjectSplit(ctx, { uid }) };
 }
 
 // Command palette entries.

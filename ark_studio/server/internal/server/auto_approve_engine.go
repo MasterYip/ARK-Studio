@@ -131,6 +131,9 @@ func (a *App) onUnitNeedsReview(p *project.Project, unit *pyjson.Object, submitt
 	if a == nil || a.AutoApprove == nil || p == nil || unit == nil {
 		return
 	}
+	if unitRoadmapProposal(unit) != nil {
+		return
+	}
 	uid := optStr(unit, "uid")
 	if uid == "" {
 		return
@@ -323,6 +326,7 @@ func (a *App) buildUnitCandidate(ctx context.Context, p *project.Project, ref st
 		Actor:              actor,
 		HasFailedClaims:    hasFailedClaims,
 		HasUnresolvedHuman: hasUnresolved,
+		IsRoadmapProposal:  unitRoadmapProposal(u) != nil,
 		ConsecutiveAuto:    cfg.ConsecutiveAuto,
 		MaxConsecutiveAuto: cfg.MaxConsecutiveAuto,
 	}

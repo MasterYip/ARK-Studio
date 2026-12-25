@@ -11,3 +11,17 @@
 .setupres-concept-host .concept-capsules-row{margin-top:0}
 .sf-decision-options .concept-capsules-row{margin-top:0;padding-top:0;border-top:none}
 .inspector-decision-capsules{margin:0 0 8px}
+
+/* T-0977: Compact hover info icon and fixed comparison popover for Session type */
+.launch-type-label-row{display:inline-flex;align-items:center;gap:5px}
+.concept-info-btn{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;border:none;border-radius:999px;background:transparent;color:var(--mute,var(--sub));cursor:pointer;flex:none;vertical-align:middle;transition:color .12s ease,background .12s ease}
+.concept-info-btn svg{width:13px;height:13px;display:block}
+.concept-info-btn:hover,.concept-info-btn:focus-visible,.concept-info-btn[aria-expanded="true"]{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);outline:none}
+.concept-info-popover{position:fixed;z-index:2010;width:min(380px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:11px 13px;border-radius:10px;border:1px solid var(--line);background:var(--card,var(--panel));color:var(--ink);box-shadow:0 12px 32px rgba(0,0,0,.28);font-size:var(--fs-xs);line-height:1.5;text-align:left}
+.concept-info-popover-head{margin-bottom:5px;font-size:var(--fs-sm);font-weight:var(--fw-semibold,600);color:var(--ink)}
+.concept-info-popover-summary{margin:0 0 8px;color:var(--sub)}
+.concept-info-popover-list{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:7px}
+.concept-info-popover-list li{padding:7px 9px;border-radius:7px;background:color-mix(in srgb,var(--ink) 4%,transparent);border:1px solid var(--line-soft,transparent)}
+.concept-info-item-head{display:flex;align-items:center;gap:6px;margin-bottom:2px;color:var(--ink)}
+.concept-info-popover-list p{margin:0;color:var(--sub)}
+.concept-info-popover-tip{margin:0;padding-top:6px;border-top:1px solid var(--line-soft,var(--line));color:var(--sub);font-size:var(--fs-2xs,var(--fs-xs))}

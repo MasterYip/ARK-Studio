@@ -42,16 +42,19 @@ test("inspector.js imports showView and calls showView('details', true) when opt
   );
 });
 
-test("clicking the pin button on a floating inspector passes revealPane: !docked", () => {
-  const start = inspectorSrc.indexOf("const pinBtn = h(");
+test("T-0974: Inspector header removes pin/share buttons and exposes icon-only Open in Editor button", () => {
+  assert.ok(!inspectorSrc.includes("const pinBtn = h("), "pinBtn must be removed from inspector.js");
+  assert.ok(!inspectorSrc.includes("inspectorUnitShareBtn"), "share button must be removed from inspector.js topbar");
+  const start = inspectorSrc.indexOf("const openEditorBtn =");
   const end = inspectorSrc.indexOf("const enterEdit =", start);
-  assert.ok(start >= 0 && end > start, "pinBtn block found");
-  const pinBlock = inspectorSrc.slice(start, end);
-  assert.match(
-    pinBlock,
-    /openInspector\(\s*ctx\s*,\s*unit\.uid\s*,\s*ctx\.S\.drawerAnchor\s*,\s*\{\s*forceFloating:\s*false\s*,\s*revealPane:\s*!docked\s*\}\s*\)/,
-    "pinBtn onclick must pass { forceFloating: false, revealPane: !docked } to openInspector",
-  );
+  assert.ok(start >= 0 && end > start, "openEditorBtn block found");
+  const btnBlock = inspectorSrc.slice(start, end);
+  assert.match(btnBlock, /"data-inspector-open-editor":\s*"1"/);
+  assert.match(btnBlock, /class:\s*"icon-btn inspector-open-editor"/);
+  assert.match(btnBlock, /title:\s*t\("editor\.open_in_editor"\)/);
+  assert.match(btnBlock, /openUnitInEditor\(ctx,\s*unit\)/);
+  assert.match(btnBlock, /icon\("edit",\s*"sm"\)\)\s*:\s*null;/);
+  assert.match(inspectorSrc, /inspectorDispatchBtn\(ctx,\s*unit,\s*preview\),\s*openEditorBtn,\s*jumpCommentsBtn/);
 });
 
 test("activateView(layout, 'details') opens a closed right sidebar and activates details over localgraph or sessions", () => {

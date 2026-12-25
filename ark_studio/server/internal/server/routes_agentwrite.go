@@ -94,6 +94,10 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 		return err
 	}
 	if path == agentSchedulesPath { // Go only (routes_schedules.go)
+		action := pyjson.Str(body.Value("action"))
+		if action == "accept_roadmap" || action == "apply_roadmap" {
+			return apiErr(403, "Roadmap changes must be accepted by a person in the ARK app (Map > Roadmap); agent calls cannot accept them.", "AGENT_TOKEN_FORBIDDEN")
+		}
 		return c.schedulesPost(body)
 	}
 	if path == agentProjectMediaUploadPath { // Go only (projectmedia.go)
@@ -163,8 +167,16 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 	case "/api/agent/v1/media/upload":
 		return reply(c.embedMedia(body, actor))
 	case "/api/agent/v1/media":
-		return reply(s.AddMedia(c.ctx, body.Value("unit"), body.Value("url"), orDefault(body.Value("kind"), "link"),
-			orDefault(body.Value("caption"), ""), actor))
+		out, err := s.AddMedia(c.ctx, body.Value("unit"), body.Value("url"), orDefault(body.Value("kind"), "link"),
+			orDefault(body.Value("caption"), ""), actor)
+		if err != nil {
+			return err
+		}
+		if warn := c.localMediaAttachWarning(p, pyjson.Str(out.Value("url"))); warn != "" {
+			out.Set("warnings", []any{warn})
+		}
+		c.ok(out)
+		return nil
 	}
 	if m := reAgentCommentsW.FindStringSubmatch(path); m != nil {
 		kind := body.Value("kind")
@@ -198,7 +210,13 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 		}
 		return c.agentCommentsReply(s, m[1], comment)
 	}
+	if handled, err := c.agentCheckoutPost(p, path, body, actor); handled { // Go only (routes_checkout.go, T-0759)
+		return err
+	}
 	if m := reAgentUnitW.FindStringSubmatch(path); m != nil {
+		if blocked, err := c.enforceCheckoutWriteGuard(p, m[1], body, actor); blocked {
+			return err
+		}
 		ownerWarn := c.ownershipWarningForWrite(p, m[1])
 		unit, err := s.UpdateUnit(c.ctx, m[1], body, actor, c.who(p))
 		if err != nil {

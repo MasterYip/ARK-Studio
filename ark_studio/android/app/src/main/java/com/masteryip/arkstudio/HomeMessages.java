@@ -189,7 +189,7 @@ final class HomeMessages {
                                 R.drawable.ic_web_message, 1,
                                 () -> AgentConversationActivity.open(a, item)));
                     } else if (!a.session.isReadOnly()) {
-                        sheet.add(ActionSheet.Item.of("reply", a.getString(R.string.cm_reply),
+                        sheet.add(ActionSheet.Item.of("reply", a.getString(R.string.notify_tag_reply),
                                 R.drawable.ic_web_reply, 1,
                                 () -> replyDialog(a, item, name, refresh)));
                     }
@@ -197,14 +197,14 @@ final class HomeMessages {
                         sheet.add(ActionSheet.Item.of("open_unit", a.getString(R.string.ni_details),
                                 R.drawable.ic_web_overview, 1,
                                 ReviewUi.openUnitRun(a, uid, item.optString("type"))));
-                        sheet.add(ActionSheet.Item.of("node_actions", a.getString(R.string.ni_actions),
+                        sheet.add(ActionSheet.Item.of("node_actions", a.getString(R.string.graph_menu),
                                 R.drawable.ic_web_more, 1,
                                 () -> NodeMenu.show(a, card, item, true)));
                     }
                     if (!replyBody.isEmpty()) {
                         sheet.add(ActionSheet.Item.of("copy_text", a.getString(R.string.cm_copy_text),
                                 R.drawable.ic_web_copy, 2,
-                                ActionSheet.copyAction(a, "Reply", replyBody, a.getString(R.string.cm_copied_plain))));
+                                ActionSheet.copyAction(a, "Reply", replyBody, a.getString(R.string.setp_copied))));
                     }
                     sheet.show();
                 });
@@ -249,7 +249,7 @@ final class HomeMessages {
                 }
                 if (!a.session.isReadOnly()) {
                     sessionActions.add(new ReviewUi.Action(R.drawable.ic_web_send,
-                            a.getString(R.string.needs_continue), false,
+                            a.getString(R.string.continue_run), false,
                             v -> continueSessionDialog(a, id, name, refresh)));
                 }
                 if (!"read_only".equals(a.session.permission)) {

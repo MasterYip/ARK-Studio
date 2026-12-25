@@ -3,11 +3,8 @@
     <string name="ni_details">Open details</string>
     <string name="ni_locate">Locate on map</string>
     <string name="ni_bundle_node">This node</string>
-    <string name="ni_bundle_neighbors">Include connected nodes</string>
     <string name="ni_copy">Copy node ID</string>
     <string name="ni_trash">Move to trash</string>
-    <string name="ni_trash_question">Move %1$s to the project trash?</string>
-    <string name="ni_actions">Node actions</string>
     <string name="ni_media_url">URL</string>
     <string name="ni_media_kind">Kind (image, video, link…)</string>
     <string name="ni_media_caption">Caption</string>
@@ -32,7 +29,6 @@
     <string name="ni_confirm_revision">Update the current title or body of %1$s using %2$s?</string>
     <string name="ni_add_topic">Add to topic</string>
     <string name="ni_new_topic">Create topic with this node</string>
-    <string name="ni_source">Source</string>
     <string name="ni_topic_title">Topic title</string>
     <string name="ni_topic_search">Search topics</string>
     <string name="ni_save_draft">Save your changes to this node before restoring a version or applying a change.</string>
@@ -45,7 +41,6 @@
     <string name="ni_other_projects">Other projects</string>
     <string name="ni_media_formats">Upload a JPG, PNG, GIF, SVG or WebP image up to 12 MB. For other files, add a URL.</string>
     <string name="ni_fact_type">Type</string>
-    <string name="ni_fact_status">Status</string>
     <string name="ni_fact_importance">Importance</string>
     <string name="ni_fact_assignee">Assignee</string>
     <string name="ni_fact_start">Start</string>
@@ -56,17 +51,14 @@
     <string name="ni_outgoing">Outgoing</string>
     <string name="ni_incoming">Incoming</string>
     <string name="ni_no_links">None</string>
-    <string name="ni_comment_reply">Reply</string>
     <string name="ni_comment_reply_to">Reply to %1$s</string>
     <string name="ni_comment_resolve">Resolve</string>
-    <string name="ni_comment_reopen">Reopen</string>
-    <string name="ni_comment_resolved">Resolved</string>
     <string name="ni_comment_open_n">%1$d open</string>
     <string name="ni_comment_show_more">Show more</string>
     <string name="ni_comment_show_less">Show less</string>
-    <string name="ni_comment_agent">Agent</string>
     <string name="ni_comment_empty">No comments yet.</string>
     <string name="ni_fullscreen">Fullscreen</string>
     <string name="ni_exit_fullscreen">Exit fullscreen</string>
-    <string name="ni_copied_uid">Copied %1$s</string>
+    <string name="ni_bundle_neighbors">Include connected nodes</string>
+    <string name="ni_trash_question">Move %1$s to the project trash?</string>
 </resources>

@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="servers_heading">服务器</string>
     <string name="servers_subtitle">连接局域网或云端 ARK 服务器</string>
     <string name="no_servers_title">还没有服务器</string>
     <string name="no_servers_body">在电脑上打开 ARK 设置 → 手机，扫描配对二维码；或使用 ARK 账号登录。</string>
@@ -58,7 +57,6 @@
     <string name="signed_out_revoked">本设备已退出或被吊销，请重新登录。</string>
     <string name="switch_server">切换服务器</string>
     <string name="switch_account">切换账号</string>
-    <string name="account_switcher_title">切换账号</string>
     <string name="account_switcher_current">当前</string>
     <string name="account_switcher_add_password">密码登录其他账号</string>
     <string name="account_switcher_add_qr">扫码 / 服务器页添加账号</string>
@@ -94,7 +92,6 @@
     <string name="count_ideas">想法</string>
     <string name="count_overdue">已逾期</string>
     <string name="count_links">链接</string>
-    <string name="count_media">媒体</string>
     <string name="recent_activity">最近动态</string>
     <string name="no_activity">暂无动态。</string>
 
@@ -106,7 +103,6 @@
     <string name="status_done">已完成</string>
     <string name="status_stalled">已停滞</string>
     <string name="status_quiet">少有活动</string>
-    <string name="status_archived">已归档</string>
     <string name="column_empty">“%1$s”中没有任务。</string>
     <string name="task">任务</string>
     <string name="change_status">修改状态</string>
@@ -197,7 +193,6 @@
     <string name="notify_blocked">Android 已禁止本应用发送通知，请在系统设置中允许。</string>
     <string name="notify_what">通知内容</string>
     <string name="notify_quiet">免打扰时段</string>
-    <string name="notify_quiet_toggle">免打扰时段</string>
     <string name="notify_quiet_from">开始</string>
     <string name="notify_quiet_to">结束</string>
     <string name="notify_quiet_detail">免打扰时段内照常收到通知，但没有声音和振动。</string>
@@ -206,7 +201,6 @@
     <string name="notify_system_settings">系统通知设置</string>
     <string name="notify_optin_title">开启通知</string>
     <string name="notify_optin_body">ARK Studio 约每 15 分钟以及打开应用时检查你的服务器（不使用推送服务），在你能打开的所有项目中提醒：新的待审阅、待决策事项和智能体会话的审批请求、分配给你的节点，以及出错停止的会话。进度更新和你自己的操作不会提醒。接下来 Android 会请求通知权限。</string>
-    <string name="notify_optin_go">继续</string>
     <string name="notify_denied_title">通知已被禁止</string>
     <string name="notify_denied_body">Android 不会再询问这项权限。请在系统设置中允许 ARK Studio 发送通知。</string>
     <string name="notify_ch_review">待审阅</string>
@@ -221,7 +215,6 @@
     <string name="notify_session_error">出错停止</string>
     <string name="notify_tag_review">验收</string>
     <string name="notify_tag_review_group">验收组</string>
-    <string name="notify_tag_decision">决策</string>
     <string name="notify_tag_approval">审批</string>
     <string name="notify_tag_session_error">报错</string>
     <string name="notify_tag_session_done">待回复</string>
@@ -242,7 +235,6 @@
     <string name="notify_sum_done">%1$d 个会话已完成</string>
     <string name="notify_ch_assigned">分配给你</string>
     <string name="notify_ch_assigned_desc">别人分配给你的节点</string>
-    <string name="notify_kind_assigned">分配给你</string>
     <string name="notify_sum_assigned">分配给你 %1$d 项</string>
     <string name="notify_sum_sep">" · "</string>
     <string name="account">账号</string>
@@ -261,7 +253,6 @@
     <string name="error_ssl_detail">无法验证服务器证书。</string>
 
     <string name="share_label">保存到 ARK</string>
-    <string name="share_title">保存到 ARK</string>
     <string name="share_read_only">本手机为只读登录，无法创建节点。</string>
     <string name="type_idea">想法</string>
     <string name="type_note">笔记</string>
@@ -274,7 +265,6 @@
     <string name="share_image_unreadable">无法读取分享的图片。</string>
     <string name="share_image_too_large">超过 12 MB 的图片无法附加。</string>
 
-    <string name="label_idea">想法</string>
     <string name="label_question">问题</string>
     <string name="label_claim">论断</string>
     <string name="label_evidence">证据</string>
@@ -284,7 +274,6 @@
     <string name="label_experiment">实验</string>
     <string name="label_topic">专题</string>
     <string name="label_run">运行</string>
-    <string name="label_task">任务</string>
     <string name="label_milestone">里程碑</string>
     <string name="label_artifact">产物</string>
     <string name="label_resource">资源</string>
@@ -294,7 +283,6 @@
     <string name="label_outreach">推广</string>
     <string name="label_decision">决策</string>
     <string name="label_source">来源</string>
-    <string name="label_note">笔记</string>
     <string name="label_abandoned">已放弃</string>
     <string name="label_queued">排队中</string>
     <string name="label_completed">已完成</string>
@@ -371,7 +359,6 @@
     <string name="needs_send_back">退回</string>
     <string name="needs_comment">批注</string>
     <string name="needs_add_comment">添加批注</string>
-    <string name="needs_open">打开</string>
     <string name="needs_decide">标记已决定</string>
     <string name="needs_accept_title">接受 %1$s</string>
     <string name="needs_send_back_title">退回 %1$s</string>
@@ -491,22 +478,17 @@
     <string name="pulse_health_healthy">健康推进</string>
     <string name="pulse_health_attention">待关注</string>
     <string name="pulse_health_alert">告警</string>
-    <string name="pulse_health_idle">空闲</string>
     <string name="pulse_summary_unread">%1$d 未读 · 共 %2$d</string>
     <string name="pulse_summary_total">共 %1$d 项待处理</string>
     <string name="pulse_summary_clear">全部已处理</string>
     <string name="pulse_mode_action">待办条</string>
     <string name="pulse_mode_grid">指标格</string>
-    <string name="pulse_kind_approval">审批</string>
     <string name="pulse_kind_acceptance">验收</string>
     <string name="pulse_kind_decision">决策</string>
     <string name="pulse_kind_replies">回复</string>
-    <string name="pulse_kind_assigned">指派</string>
     <string name="pulse_kind_agent">智能体</string>
     <string name="pulse_rhythm_show">14 天节奏</string>
     <string name="pulse_rhythm_hide">收起节奏</string>
-    <string name="pulse_tab_agents">智能体</string>
-    <string name="pulse_tab_gpu">GPU</string>
     <string name="pulse_tab_devices">设备</string>
     <string name="pulse_var_agent_list">实时列表</string>
     <string name="pulse_var_token_curve">Token 曲线</string>
@@ -516,7 +498,6 @@
     <string name="pulse_var_gpu_slots">卡槽热图</string>
     <string name="pulse_var_dev_list">在线状态</string>
     <string name="pulse_var_dev_grid">概览</string>
-    <string name="pulse_var_agent_list_short">列表</string>
     <string name="pulse_var_token_curve_short">曲线</string>
     <string name="pulse_var_timeline_short">泳道</string>
     <string name="pulse_var_gpu_list_short">任务</string>
@@ -555,9 +536,6 @@
     <string name="needs_cleared">已清除</string>
     <string name="needs_approve">批准</string>
     <string name="needs_approved">已批准</string>
-    <string name="needs_continue">继续</string>
-    <string name="needs_stage_approval">审批</string>
-    <string name="needs_stage_acceptance">验收</string>
     <string name="myboard_enter_project">进入项目</string>
     <string name="myboard_projects_count">%1$d 个项目</string>
     <string name="myboard_fold">折叠</string>
@@ -578,7 +556,6 @@
     <string name="ui_mode_feed_layout">动态页布局</string>
     <string name="ui_mode_layout_waterfall">小红书瀑布流</string>
     <string name="ui_mode_layout_zhihu">知乎阅读流</string>
-    <string name="simple_nav_feed">首页</string>
     <string name="simple_nav_map">地图</string>
     <string name="simple_map_full">完整地图</string>
     <string name="simple_map_all_lines">全部研究线</string>
@@ -602,12 +579,8 @@
     <string name="simple_search_btn">搜索</string>
     <string name="simple_tab_all">推荐</string>
     <string name="simple_tab_hot">热榜</string>
-    <string name="simple_tab_approval">审批</string>
-    <string name="simple_tab_acceptance">验收</string>
-    <string name="simple_tab_decision">决策</string>
     <string name="simple_tab_assigned">分配给你</string>
     <string name="simple_topic_meta_pending">%1$d 条待处理</string>
-    <string name="simple_ticker_unread">未读</string>
     <string name="simple_hot_comments">+%1$d 批注</string>
     <string name="simple_hot_heat">%1$d 热度</string>
     <string name="simple_hot_tag_hot">热</string>
@@ -621,23 +594,19 @@
     <string name="detail_topic_pill_all">专题\n%1$s</string>
     <string name="detail_topic_choose">打开专题</string>
     <string name="detail_line_choose">打开研究线</string>
-    <string name="simple_media_new_badge">新</string>
     <string name="simple_video_tag">VIDEO</string>
     <string name="simple_play_video">▶ 播放视频</string>
-    <string name="simple_comment_sort_default">默认</string>
     <string name="simple_comment_sort_latest">最新</string>
     <string name="simple_comment_copy">复制评论内容</string>
     <string name="simple_comment_copied">已复制评论内容</string>
     <string name="simple_comment_mark_resolved">标记已解决</string>
     <string name="simple_comment_mark_reopen">重新打开</string>
-    <string name="simple_comment_reply">回复</string>
     <string name="simple_comment_reply_to">回复 @%1$s</string>
     <string name="simple_comment_reply_inline">%1$s 回复 %2$s</string>
     <string name="simple_comment_expand_resolved_replies">展开 %1$d 条回复</string>
     <string name="simple_comment_resolved_badge">已解决</string>
     <string name="simple_comment_collapse_replies">收起回复</string>
     <string name="simple_comment_expand_body">展开全文</string>
-    <string name="simple_comment_collapse_body">收起</string>
     <string name="simple_comment_resolve">解决</string>
     <string name="simple_comment_reopen">重开</string>
     <string name="simple_add_title">快速开始</string>
@@ -655,7 +624,6 @@
     <string name="simple_kind_acceptance">待验收</string>
     <string name="simple_kind_approval">待审批</string>
     <string name="simple_kind_decision">待决策</string>
-    <string name="simple_kind_assigned">分配给你</string>
     <string name="simple_kind_question">AI 提问</string>
     <string name="simple_kind_reply">评论回复</string>
     <string name="simple_kind_mention">\@我的</string>
@@ -679,9 +647,6 @@
     <string name="simple_review_focus_title">审阅焦点</string>
     <string name="simple_comments_title">批注与讨论</string>
     <string name="simple_action_accept">验收</string>
-    <string name="simple_action_approve">批准</string>
-    <string name="simple_action_send_back">退回</string>
-    <string name="simple_action_decide">决策</string>
     <string name="simple_action_comment">%1$d</string>
     <string name="simple_action_comment_pill">写批注…</string>
     <string name="simple_action_comment_hint">写下批注或审阅意见…</string>
@@ -694,9 +659,6 @@
     <string name="simple_open_author_dialog">进入与 %1$s 的对话</string>
     <string name="simple_author_chat_pill">对话 ›</string>
     <string name="simple_unread_badge">未读</string>
-    <string name="simple_action_reply">回复</string>
-    <string name="simple_action_approve_short">批准</string>
-    <string name="simple_action_accept_short">验收</string>
     <string name="simple_action_send_back_short">退回</string>
     <string name="simple_action_decide_short">拍板</string>
     <string name="simple_approved_toast">已批准 %1$s</string>
@@ -734,12 +696,7 @@
     <string name="widget_board_desc">实时展示待办、智能体、GPU 与设备状态，自适应 1×4 / 2×2 / 4×2 / 4×4 等任意尺寸</string>
     <string name="widget_kpi_needs">待处理</string>
     <string name="widget_kpi_needs_short">待办</string>
-    <string name="widget_kpi_agents">智能体</string>
     <string name="widget_kpi_agents_short">智能体</string>
-    <string name="widget_kpi_agents_running">运行中</string>
-    <string name="widget_kpi_gpu">GPU</string>
-    <string name="widget_kpi_gpu_short">GPU</string>
-    <string name="widget_kpi_devices">设备</string>
     <string name="widget_kpi_devices_short">设备</string>
     <string name="widget_agents_idle">当前暂无运行中的智能体</string>
     <string name="widget_tap_sign_in">点击登录 ARK Studio</string>
@@ -754,7 +711,6 @@
     <string name="widget_new_suffix">新</string>
     <string name="widget_wait_suffix">待</string>
     <string name="widget_run_suffix">跑</string>
-    <string name="widget_kpi_agents_running_short">运行</string>
     <string name="widget_mod_curve">1h 曲线</string>
     <string name="widget_mod_swimlane">分段泳道</string>
     <string name="widget_mod_sessions">活跃会话</string>
@@ -774,7 +730,6 @@
     <string name="widget_gpu_free_word">空闲</string>
     <string name="widget_devs_online_short">%1$s在线</string>
     <string name="widget_dev_jobs">%1$d任务</string>
-    <string name="widget_dev_idle">空闲</string>
     <string name="widget_chip_approval">审 %1$d</string>
     <string name="widget_chip_acceptance">验 %1$d</string>
     <string name="widget_chip_decision">决 %1$d</string>
@@ -788,7 +743,6 @@
     <string name="widget_health_idle">● 空闲</string>
     <string name="widget_kind_acceptance">验收</string>
     <string name="widget_kind_approval">审批</string>
-    <string name="widget_kind_decision">决策</string>
     <string name="widget_kind_reply">待复</string>
     <string name="widget_kpi_gpu_free">GPU 空闲</string>
     <string name="widget_kpi_devices_online">设备在线</string>
@@ -797,7 +751,6 @@
     <string name="widget_gpu_empty">暂无 GPU 节点</string>
     <string name="widget_devs_empty">暂无在线设备</string>
     <string name="widget_curve_now">现在</string>
-    <string name="widget_unread_pill">新</string>
     <string name="widget_v5_lbl_sess">会话</string>
     <string name="widget_v5_lbl_nodes">节点</string>
     <string name="widget_v5_lbl_dev">设备</string>
@@ -827,13 +780,10 @@
     <string name="simple_scope_clear_all">清空全部</string>
     <string name="simple_scope_projects_all_summary">全部 %1$d 个工程</string>
     <string name="simple_scope_projects_selected_summary">已选 %1$d / %2$d 个工程</string>
-    <string name="simple_scope_expand">展开</string>
-    <string name="simple_scope_collapse">收起</string>
     <string name="simple_scope_reset">重置</string>
     <string name="simple_scope_assignees">负责人筛选</string>
     <string name="simple_scope_all_assignees">全部负责人</string>
     <string name="simple_scope_selected_assignees">已选 %1$d 人</string>
-    <string name="simple_scope_unassigned">未指派</string>
     <string name="simple_scope_assignee_count">%1$d 项</string>
     <string name="simple_search_all_nodes_banner">全部节点搜索 · %1$d 条结果</string>
     <string name="simple_search_all_nodes_loading">正在全部节点中搜索…</string>
@@ -862,9 +812,7 @@
     <string name="simple_msg_empty_waiting">暂无等待回答的会话</string>
     <string name="simple_msg_empty_errors">暂无出错的会话</string>
     <string name="simple_msg_sessions_header">会话 · %1$d 运行中 / 共 %2$d</string>
-    <string name="simple_msg_badge_unread">未读</string>
     <string name="simple_msg_badge_read">已读</string>
-    <string name="simple_msg_badge_waiting">等待回答</string>
     <string name="simple_msg_badge_error">出错</string>
     <string name="simple_msg_subagents_n">%1$d 个智能体</string>
     <string name="simple_msg_bg_tasks_n">%1$d 个后台任务</string>
@@ -880,7 +828,6 @@
     <string name="simple_feed_scope_all">全部节点</string>
     <string name="simple_action_mark">标记</string>
     <string name="simple_marker_picker_title">收藏到收藏夹</string>
-    <string name="simple_marker_clear_all">清空全部</string>
     <string name="simple_marker_picker_hint">点选即可收藏或移出，支持同时加入多个收藏夹。</string>
     <string name="simple_marker_selected_n">已加入 %1$d 个收藏夹/标记</string>
     <string name="simple_marker_my_folders">我的收藏夹</string>
@@ -897,7 +844,6 @@
     <string name="simple_marker_err_colon">收藏夹名称不能包含冒号（:）</string>
     <string name="simple_marker_err_too_long">收藏夹名称最多 32 个字符</string>
     <string name="simple_marker_err_builtin">不能与内置标记 ID 同名</string>
-    <string name="simple_search_ai_label">AI 搜索</string>
     <string name="simple_search_tab_all">综合</string>
     <string name="simple_search_tab_ai">AI 搜索</string>
     <string name="simple_search_tab_nodes">节点</string>
@@ -907,7 +853,6 @@
     <string name="simple_search_history_title">搜索历史</string>
     <string name="simple_search_history_clear">清空</string>
     <string name="simple_search_ai_thinking">正在检索并生成…</string>
-    <string name="simple_search_ai_phase_thinking">正在检索并生成…</string>
     <string name="simple_search_ai_phase_searching">正在检索相关节点…</string>
     <string name="simple_search_ai_phase_answering">正在生成回答…</string>
     <string name="simple_search_ai_phase_working">正在处理检索结果…</string>
@@ -915,13 +860,10 @@
     <string name="simple_search_ai_tools_running">%1$s · 已检索 %2$d 项</string>
     <string name="simple_search_ai_tools_expand">展开详情</string>
     <string name="simple_search_ai_tools_collapse">收起详情</string>
-    <string name="simple_search_ai_stop">停止</string>
-    <string name="simple_search_ai_retry">重试</string>
     <string name="simple_search_ai_stopped">已停止生成。</string>
     <string name="simple_search_ai_error">AI 搜索请求失败</string>
     <string name="simple_search_ai_header">AI 搜索 · 助手总结</string>
     <string name="simple_search_ai_expand">展开完整回答</string>
-    <string name="simple_search_ai_collapse">收起</string>
     <string name="simple_search_ai_followup">继续向助手提问 ›</string>
     <string name="simple_search_ai_trigger_banner">用 AI 助手深度总结「%1$s」 ›</string>
     <string name="simple_search_results_section">搜索结果</string>
@@ -966,6 +908,9 @@
     <string name="pdf_jump_title">跳转到指定页</string>
     <string name="pdf_jump_hint">输入页码（1–%1$d）</string>
     <string name="pdf_zoom_reset">%1$d%% · 重置</string>
-    <string name="tablet_split_placeholder">选择内容或会话</string>
-    <string name="tablet_split_placeholder_hint">左侧保留列表，右侧显示详情或会话。</string>
+    <string name="pdf_password_protected">此 PDF 受密码保护，暂不支持内置预览，请使用其他应用打开。</string>
+    <string name="pdf_render_failed">无法在应用内渲染此 PDF，可重试或使用其他应用打开。</string>
+    <string name="pdf_too_large_hint">此 PDF 超过 64 MB，暂不支持内置预览，请下载或使用其他应用打开。</string>
+    <string name="tablet_split_divider_desc">拖动调整分栏比例，双击恢复对半分</string>
+    <string name="tablet_split_ratio_reset">分栏比例已恢复为各占一半</string>
 </resources>

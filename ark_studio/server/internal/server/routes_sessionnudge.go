@@ -22,14 +22,47 @@ import (
 	"arkstudio/go/internal/store"
 )
 
-// nudgeResumeWindow: a finished session is woken only this long after its
-// last activity (older ones are started again by a person).
-const nudgeResumeWindow = 24 * time.Hour
-
 // nudgeCursorKey: session meta key with the nudger's feed cursor
 // {epoch, after}, so a server restart does not drop updates held back
 // while a turn ran.
 const nudgeCursorKey = "nudge_cursor"
+
+// seedSessionNudgeCursor initializes a newly launched session's home-project
+// nudge cursor at the current activity head so even a very short one-shot run
+// that finishes before the first nudger tick never skips subsequent send-backs
+// (T-0894).
+func (a *App) seedSessionNudgeCursor(ctx context.Context, s *sessions.Session) {
+	if a == nil || a.Sessions == nil || s == nil {
+		return
+	}
+	if a.Sessions.MetaValue(s, nudgeCursorKey) != nil {
+		return
+	}
+	pid := a.Sessions.ProjectID(s)
+	if pid == "" {
+		return
+	}
+	p := a.nudgeProject(ctx, pid)
+	if p == nil {
+		return
+	}
+	epoch, top, err := p.Store.ActivityHead(ctx)
+	if err != nil || epoch == "" {
+		return
+	}
+	a.saveNudgeProjectCursor(s.ID, pid, epoch, top)
+}
+
+// startProjectSession launches a session and seeds its initial home-project
+// nudge cursor so short runs never miss subsequent send-backs (T-0894).
+func (c *reqCtx) startProjectSession(h *sessions.Hooks, body *pyjson.Object) (*sessions.Session, error) {
+	s, err := c.app.Sessions.Start(h, body, c.hostBaseURL(), c.actor())
+	if err != nil {
+		return nil, err
+	}
+	c.app.seedSessionNudgeCursor(c.ctx, s)
+	return s, nil
+}
 
 func (a *App) nudgeProject(ctx context.Context, id string) *project.Project {
 	c := &reqCtx{app: a, ctx: ctx}
@@ -46,7 +79,7 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 		Sessions: func() []sessionnudge.Session {
 			var out []sessionnudge.Session
 			for _, s := range a.Sessions.All() {
-				meta, status := a.Sessions.MetaSnapshot(s)
+				_, status := a.Sessions.MetaSnapshot(s)
 				if a.Sessions.NudgeExcluded(s) {
 					continue // ended or closed by a person: ARK leaves it alone
 				}
@@ -56,9 +89,8 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 				stopped := false
 				switch status {
 				case "idle", "running":
-				case "stopped": // finished one-shot runs, recent and natively resumable
-					last, err := time.Parse(time.RFC3339, pyjson.Str(meta.Value("last_activity_at")))
-					stopped = err == nil && time.Since(last) < nudgeResumeWindow && a.Sessions.Resumable(s)
+				case "stopped", "errored": // finished or errored runs that are natively resumable (no time window cap, D-0759 / T-0894)
+					stopped = a.Sessions.Resumable(s)
 					if !stopped {
 						continue
 					}
@@ -206,7 +238,7 @@ func (a *App) nudgeSinceProject(ctx context.Context, s sessionnudge.Session, pro
 	if err := withAttachments(ctx, p.Store, items); err != nil { // projectmedia.go (D-0062)
 		return sessionnudge.Batch{}, err
 	}
-	return sessionnudge.Batch{Items: items, Epoch: batch.Epoch, Top: batch.Top}, nil
+	return sessionnudge.Batch{Items: items, Epoch: batch.Epoch, Top: batch.Top, More: batch.More}, nil
 }
 
 // bgNoticeGrace: a background task that finished while its session rests
@@ -214,11 +246,12 @@ func (a *App) nudgeSinceProject(ctx context.Context, s sessionnudge.Session, pro
 var bgNoticeGrace = 15 * time.Second
 
 // addGPULogTails adds the stored log tail (the last lines of a failed job)
-// to gpu_job_done items, for the message to the session.
+// to gpu_job_done and queue_job_event items, for the message to the session.
 func (a *App) addGPULogTails(items []*pyjson.Object) {
 	var q *gpu.Queue
 	for _, it := range items {
-		if pyjson.Str(it.Value("kind")) != agentwatch.KindGPUJobDone {
+		kind := pyjson.Str(it.Value("kind"))
+		if kind != agentwatch.KindGPUJobDone && kind != agentwatch.KindQueueJobEvent {
 			continue
 		}
 		if q == nil {

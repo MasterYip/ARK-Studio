@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -26,7 +27,7 @@ import (
 	"arkstudio/go/internal/remoteworker"
 )
 
-var version = "2.0-worker"
+var version = "2.1-tunnel"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -42,11 +43,21 @@ func parseFlags(args []string, getenv func(string) string, stderr io.Writer) (re
 	fs.SetOutput(stderr)
 	serverURL := fs.String("server", getenv("ARK_URL"), "ARK server HTTPS URL (e.g. https://ark.example.com)")
 	token := fs.String("token", firstEnvFrom(getenv, "ARK_TOKEN", "ARK_AGENT_TOKEN"), "Personal ARK agent token (arka_...) or env ARK_TOKEN")
-	dir := fs.String("dir", ".", "Local workspace directory to mirror and expose")
-	name := fs.String("name", "", "Display name for this computer (default: hostname)")
-	id := fs.String("id", "", "Optional stable worker ID")
-	noExec := fs.Bool("no-exec", false, "Disable remote non-blocking command execution on this computer")
-	readOnly := fs.Bool("read-only", false, "Mirror local files to server without applying server edits back")
+	dir := fs.String("dir", "", "Optional local workspace directory to mirror")
+	mirrorDir := fs.String("mirror-dir", "", "Alias for --dir: enable optional bidirectional folder mirroring")
+	name := fs.String("name", "", "Display name for this device (default: hostname)")
+	id := fs.String("id", "", "Optional stable device/worker ID")
+	mode := fs.String("mode", "", "Tunnel mode: device (default when --dir omitted) | workspace | compute | hybrid")
+	scope := fs.String("scope", remoteworker.ScopePersonal, "Device sharing scope: personal | project | org")
+	projectID := fs.String("project", getenv("ARK_PROJECT"), "Optional ARK project ID when --scope project")
+	workRoots := fs.String("work-roots", "", "Comma-separated allowed root directories (default: $HOME in device mode)")
+	gpuAllow := fs.String("gpu-allow", "", "Comma-separated GPU indices to expose")
+	labels := fs.String("labels", "", "Comma-separated device labels")
+	stateDir := fs.String("state-dir", "", "Directory for detached job state & logs (default: ~/.ark-worker)")
+	telemetrySec := fs.Int("telemetry-sec", 10, "Telemetry heartbeat interval in seconds")
+	allowEnvSetup := fs.Bool("allow-env-setup", false, "Allow server-triggered declarative environment setup (env.ensure)")
+	noExec := fs.Bool("no-exec", false, "Disable remote command execution on this device")
+	readOnly := fs.Bool("read-only", false, "Disallow remote file writes on this device")
 	insecure := fs.Bool("insecure", false, "Skip TLS certificate verification (for self-signed staging servers)")
 	intervalMS := fs.Int("sync-ms", 250, "Delta sync poll interval in milliseconds")
 	showVersion := fs.Bool("version", false, "Print version and exit")
@@ -56,22 +67,60 @@ func parseFlags(args []string, getenv func(string) string, stderr io.Writer) (re
 	if *showVersion {
 		return remoteworker.ClientConfig{}, true, nil
 	}
+	dirVal := strings.TrimSpace(*mirrorDir)
+	if dirVal == "" {
+		dirVal = strings.TrimSpace(*dir)
+	}
+	modeVal := strings.ToLower(strings.TrimSpace(*mode))
+	if modeVal == "" {
+		modeVal = remoteworker.ModeWorkspace
+	}
+	if dirVal == "" && modeVal != remoteworker.ModeDevice && modeVal != remoteworker.ModeCompute {
+		dirVal = "."
+	}
+	var gpuIdx []int
+	for _, part := range splitCSV(*gpuAllow) {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return remoteworker.ClientConfig{}, false, fmt.Errorf("invalid --gpu-allow %q", part)
+		}
+		gpuIdx = append(gpuIdx, n)
+	}
 	var tlsCfg *tls.Config
 	if *insecure {
 		tlsCfg = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
 	}
 	return remoteworker.ClientConfig{
-		ServerURL:    *serverURL,
-		Token:        *token,
-		Dir:          *dir,
-		WorkerID:     *id,
-		Name:         *name,
-		AllowExec:    !*noExec,
-		ReadOnly:     *readOnly,
-		SyncInterval: time.Duration(max(50, *intervalMS)) * time.Millisecond,
-		TLSConfig:    tlsCfg,
-		Version:      version,
+		ServerURL:         *serverURL,
+		Token:             *token,
+		Dir:               dirVal,
+		WorkerID:          *id,
+		Name:              *name,
+		Mode:              modeVal,
+		Scope:             *scope,
+		ProjectID:         strings.TrimSpace(*projectID),
+		WorkRoots:         splitCSV(*workRoots),
+		GPUAllow:          gpuIdx,
+		Labels:            splitCSV(*labels),
+		StateDir:          *stateDir,
+		AllowExec:         !*noExec,
+		AllowEnvSetup:     *allowEnvSetup,
+		ReadOnly:          *readOnly,
+		SyncInterval:      time.Duration(max(50, *intervalMS)) * time.Millisecond,
+		TelemetryInterval: time.Duration(max(2, *telemetrySec)) * time.Second,
+		TLSConfig:         tlsCfg,
+		Version:           version,
 	}, false, nil
+}
+
+func splitCSV(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {

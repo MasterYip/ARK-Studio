@@ -6,6 +6,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   validPrefix, suggestionRows, applyBatches, scheduleLabel, taskFromForm, formFor, runStatus, runSuggestionState, projectKeyState, enableToggle, taskBlocked, parseTokenLimit, MAX_SCHEDULE_TOKENS,
+  TARGET_KINDS, needsProjectKey, roadmapProposalSourceKind, roadmapProposalCopyKeys,
+  roadmapProposalDiff, roadmapHighlightForView,
+  ROADMAP_SCHEDULE_TEMPLATES, configuredRoadmapTasks, pickPrimaryRoadmapTask,
+  isAnyRoadmapTaskRunning, findLatestRoadmapRun,
 } from "../../ark_studio/web/js/schedules-model.js";
 import { resolveSettingsTab, settingsTabScope } from "../../ark_studio/web/js/settings-tabs.js";
 
@@ -125,20 +129,253 @@ test("the On switch is disabled without a project Assistant key", () => {
   assert.equal(taskBlocked({ enabled: true }), false);
 });
 
+test("coding-session heartbeat targets bypass project Assistant key and preserve guardrails", () => {
+  assert.deepEqual(TARGET_KINDS, ["assistant", "session"]);
+  assert.equal(needsProjectKey("assistant"), true);
+  assert.equal(needsProjectKey("session"), false);
+  assert.deepEqual(enableToggle({ ready: false, reason: "no_env" }, true, "session"), { disabled: false, checked: true, hint: "" });
+  assert.deepEqual(enableToggle({ ready: false, reason: "no_env" }, false, "session"), { disabled: false, checked: false, hint: "" });
+  assert.equal(taskBlocked({ enabled: true, target_kind: "session", blocked: "no_project_key" }), false);
+  assert.equal(runStatus({ last_status: "skipped" }), "skipped");
+  assert.equal(runStatus({ last_status: "queued" }), "queued");
+  assert.equal(runSuggestionState({ mode: "suggest", status: "skipped" }).kind, "none");
+  assert.equal(runSuggestionState({ mode: "suggest", status: "queued" }).kind, "none");
+  const f = formFor({
+    id: "roadmap-heartbeat", name: "Roadmap heartbeat", prompt: "check",
+    target_kind: "session", platform: "codex", session_id: "s_1", task_ref: "T-0758",
+    skip_when_idle: true, max_daily_runs: 4, max_daily_usd: 2.5, coalesce_window_sec: 30,
+    schedule: { kind: "hours", every: 12 },
+  }, 480);
+  const { task, errors } = taskFromForm(f);
+  assert.deepEqual(errors, []);
+  assert.equal(task.target_kind, "session");
+  assert.equal(task.platform, "codex");
+  assert.equal(task.session_id, "s_1");
+  assert.equal(task.task_ref, "T-0758");
+  assert.equal(task.skip_when_idle, true);
+  assert.equal(task.max_daily_runs, 4);
+  assert.equal(task.max_daily_usd, 2.5);
+  assert.equal(task.coalesce_window_sec, 30);
+});
+
 test("the schedules panel wires the switch and the way to Assistant (project)", async () => {
   const { readFile } = await import("node:fs/promises");
   const src = await readFile(new URL("../../ark_studio/web/js/views/settings-lines.js", import.meta.url), "utf8");
-  assert.match(src, /enableToggle\(projectKey, form\.enabled\)/);
+  assert.match(src, /enableToggle\(projectKey, form\.enabled, form\.target_kind\)/);
   assert.match(src, /disabled: toggle\.disabled \? true : undefined/);
   assert.match(src, /openSettingsAt\?\.\(PROJECT_ASSISTANT_SECTION\)/);
   assert.match(src, /PROJECT_ASSISTANT_SECTION = "projectAssistant"/);
   assert.deepEqual(resolveSettingsTab("projectAssistant"), { tab: "agents", section: "projectAssistant", view: "" });
+  assert.equal(settingsTabScope("budgets"), "project");
+  assert.equal(settingsTabScope("webhooks"), "project");
   for (const lang of ["en", "zh"]) {
     const dict = await readFile(new URL(`../../ark_studio/web/js/i18n-${lang}.js`, import.meta.url), "utf8");
-    for (const key of ["schedule.status.blocked", "schedule.saved_by", "schedule.needs_key.no_env", "schedule.needs_key.not_allowed",
-      "schedule.needs_key.unset", "schedule.needs_key.admin", "schedule.open_project_assistant"]) {
+    for (const key of ["schedule.status.blocked", "schedule.status.skipped", "schedule.status.queued", "schedule.saved_by",
+      "schedule.needs_key.no_env", "schedule.needs_key.not_allowed", "schedule.needs_key.unset", "schedule.needs_key.admin",
+      "schedule.open_project_assistant", "schedule.target.session", "schedule.guard.skip_idle"]) {
       assert.ok(dict.includes(`"${key}":`), `${lang}: ${key}`);
     }
     assert.ok(!dict.includes('"schedule.runs_as":'), lang);
   }
+});
+
+test("roadmapProposalSourceKind and copy keys classify schedule, agent, assistant and legacy payloads", () => {
+  assert.equal(roadmapProposalSourceKind({ source_kind: "schedule", task: "st_1" }), "schedule");
+  assert.equal(roadmapProposalSourceKind({ source_kind: "agent", task: "s_abc" }), "agent");
+  assert.equal(roadmapProposalSourceKind({ source_kind: "assistant", task: "owner" }), "assistant");
+  assert.equal(roadmapProposalSourceKind({ source_kind: " AGENT " }), "agent");
+  // Legacy fallback without source_kind.
+  assert.equal(roadmapProposalSourceKind({ task: "s_20261221abc" }), "agent");
+  assert.equal(roadmapProposalSourceKind({ task: "st_roadmap" }), "schedule");
+  assert.equal(roadmapProposalSourceKind({}), "schedule");
+  assert.equal(roadmapProposalSourceKind(null), "schedule");
+
+  assert.deepEqual(roadmapProposalCopyKeys({ source_kind: "schedule" }), {
+    sourceKind: "schedule",
+    subtitle: "schedule.roadmap_review_subtitle",
+    staleWarning: "schedule.roadmap_stale_warning",
+    rerunHint: "schedule.roadmap_rerun_hint",
+    retired: "schedule.roadmap_retired",
+  });
+  assert.deepEqual(roadmapProposalCopyKeys({ source_kind: "agent" }), {
+    sourceKind: "agent",
+    subtitle: "schedule.roadmap_review_subtitle_agent",
+    staleWarning: "schedule.roadmap_stale_warning_agent",
+    rerunHint: "schedule.roadmap_rerun_hint_agent",
+    retired: "schedule.roadmap_retired_agent",
+  });
+  assert.deepEqual(roadmapProposalCopyKeys({ source_kind: "assistant" }), {
+    sourceKind: "assistant",
+    subtitle: "schedule.roadmap_review_subtitle_assistant",
+    staleWarning: "schedule.roadmap_stale_warning_assistant",
+    rerunHint: "schedule.roadmap_rerun_hint_assistant",
+    retired: "schedule.roadmap_retired_assistant",
+  });
+});
+
+test("roadmapProposalDiff and roadmapHighlightForView isolate added vs removed points and lanes per view", () => {
+  const both = {
+    current: {
+      roadmap: {
+        goal: "Old",
+        lanes: [{ id: "l1", name: "Main" }, { id: "l_old", name: "Old lane" }],
+        points: [{ id: "p1", lane: "l1" }, { id: "p_old", lane: "l_old" }],
+      },
+    },
+    proposed: {
+      roadmap: {
+        goal: "New",
+        lanes: [{ id: "l1", name: "Main" }, { id: "l_new", name: "New lane" }],
+        points: [{ id: "p1", lane: "l1" }, { id: "p_new", lane: "l_new" }],
+      },
+    },
+  };
+  const diff = roadmapProposalDiff(both);
+  assert.equal(diff.hasChanges, true);
+  assert.deepEqual([...diff.addedPointIds], ["p_new"]);
+  assert.deepEqual([...diff.removedPointIds], ["p_old"]);
+  assert.deepEqual([...diff.addedLaneIds], ["l_new"]);
+  assert.deepEqual([...diff.removedLaneIds], ["l_old"]);
+
+  const propHl = roadmapHighlightForView(both, "proposed");
+  assert.deepEqual([...propHl.addedPointIds], ["p_new"]);
+  assert.deepEqual([...propHl.addedLaneIds], ["l_new"]);
+  assert.equal(propHl.removedPointIds, undefined);
+
+  const curHl = roadmapHighlightForView(both, "current");
+  assert.deepEqual([...curHl.removedPointIds], ["p_old"]);
+  assert.deepEqual([...curHl.removedLaneIds], ["l_old"]);
+  assert.equal(curHl.addedPointIds, undefined);
+
+  // Add-only proposal: proposed highlights additions, current has no removals.
+  const addOnly = {
+    current: { roadmap: { goal: "G", lanes: [{ id: "l1" }], points: [{ id: "p1" }] } },
+    proposed: { roadmap: { goal: "G", lanes: [{ id: "l1" }], points: [{ id: "p1" }, { id: "p2" }] } },
+  };
+  assert.deepEqual([...roadmapHighlightForView(addOnly, "proposed").addedPointIds], ["p2"]);
+  assert.equal(roadmapHighlightForView(addOnly, "current"), null);
+
+  // Remove-only proposal: current highlights removals, proposed has no additions.
+  const removeOnly = {
+    current: { roadmap: { goal: "G", lanes: [{ id: "l1" }], points: [{ id: "p1" }, { id: "p2" }] } },
+    proposed: { roadmap: { goal: "G", lanes: [{ id: "l1" }], points: [{ id: "p1" }] } },
+  };
+  assert.deepEqual([...roadmapHighlightForView(removeOnly, "current").removedPointIds], ["p2"]);
+  assert.equal(roadmapHighlightForView(removeOnly, "proposed"), null);
+
+  // Identical points and lanes (even with goal wording change): no highlights.
+  const noDiff = {
+    current: { roadmap: { goal: "Old goal", lanes: [{ id: "l1" }], points: [{ id: "p1" }] } },
+    proposed: { roadmap: { goal: "New goal", lanes: [{ id: "l1" }], points: [{ id: "p1" }] } },
+  };
+  assert.equal(roadmapProposalDiff(noDiff).hasChanges, false);
+  assert.equal(roadmapHighlightForView(noDiff, "current"), null);
+  assert.equal(roadmapHighlightForView(noDiff, "proposed"), null);
+
+  // Missing current roadmap (first-time proposal): all proposed items are added.
+  const fresh = {
+    current: { roadmap: null },
+    proposed: { roadmap: { goal: "G", lanes: [{ id: "l1" }], points: [{ id: "p1" }] } },
+  };
+  assert.deepEqual([...roadmapHighlightForView(fresh, "proposed").addedPointIds], ["p1"]);
+  assert.deepEqual([...roadmapHighlightForView(fresh, "proposed").addedLaneIds], ["l1"]);
+  assert.equal(roadmapHighlightForView(fresh, "current"), null);
+
+  // Fallback key when points lack explicit id.
+  const noId = {
+    current: { roadmap: { goal: "G", lanes: [{ id: "l1" }], points: [{ lane: "l1", date: "2026-12-01", label: "Keep" }, { lane: "l1", date: "2026-12-02", label: "Drop" }] } },
+    proposed: { roadmap: { goal: "G", lanes: [{ id: "l1" }], points: [{ lane: "l1", date: "2026-12-01", label: "Keep" }, { lane: "l1", date: "2026-12-03", label: "Add" }] } },
+  };
+  assert.deepEqual([...roadmapProposalDiff(noId).addedPointIds], ["l1|2026-12-03|Add"]);
+  assert.deepEqual([...roadmapProposalDiff(noId).removedPointIds], ["l1|2026-12-02|Drop"]);
+  assert.equal(roadmapProposalDiff(null).hasChanges, false);
+  assert.equal(roadmapHighlightForView({}, "proposed"), null);
+});
+
+test("configuredRoadmapTasks matches templates case-insensitively, sorts stably, detects running, and gates project key", () => {
+  assert.deepEqual(ROADMAP_SCHEDULE_TEMPLATES, ["roadmap", "roadmap-heartbeat", "line-roadmaps"]);
+  assert.deepEqual(configuredRoadmapTasks(null), []);
+  assert.deepEqual(configuredRoadmapTasks({ tasks: [{ id: "st_1", template: "branch-tags", enabled: true }] }), []);
+  assert.equal(pickPrimaryRoadmapTask({ tasks: [] }), null);
+
+  // Template matching (trimmed & lowercased), disabled-but-runnable when key is ready, and stable sort.
+  const readyPayload = {
+    project_key: { ready: true, reason: "", env: "DEEPSEEK_API_KEY" },
+    tasks: [
+      { id: "st_off1", name: "Off roadmap", template: " ROADMAP ", enabled: false, target_kind: "assistant" },
+      { id: "st_other", name: "Orphans", template: "orphans", enabled: true },
+      { id: "st_off2", name: "Off legacy", template: "Line-Roadmaps", enabled: false, target_kind: "assistant" },
+      { id: "st_on1", name: "Heartbeat", template: " Roadmap-Heartbeat ", enabled: true, target_kind: "session" },
+      { id: "st_on2", name: "Main roadmap", template: "roadmap", enabled: true, target_kind: "assistant" },
+    ],
+    runs: [],
+  };
+  const readyList = configuredRoadmapTasks(readyPayload);
+  assert.deepEqual(readyList.map((item) => item.id), ["st_on1", "st_on2", "st_off1", "st_off2"]);
+  assert.deepEqual(readyList.map((item) => item.template), ["roadmap-heartbeat", "roadmap", "roadmap", "line-roadmaps"]);
+  assert.deepEqual(readyList.map((item) => item.canRun), [true, true, true, true]);
+  assert.equal(pickPrimaryRoadmapTask(readyPayload).id, "st_on1");
+
+  // Missing project key: enabled+runnable (session) sorts before enabled+blocked (assistant), then disabled.
+  const missingKeyPayload = {
+    project_key: { ready: false, reason: "unset", env: "DEEPSEEK_API_KEY" },
+    tasks: [
+      { id: "st_off_asst", name: "Off assistant", template: "roadmap", enabled: false, target_kind: "assistant" },
+      { id: "st_on_asst", name: "On assistant", template: "roadmap", enabled: true, target_kind: "assistant" },
+      { id: "st_off_sess", name: "Off session", template: "roadmap-heartbeat", enabled: false, target_kind: "session" },
+      { id: "st_on_sess", name: "On session", template: "roadmap-heartbeat", enabled: true, target_kind: "session" },
+    ],
+    runs: [],
+  };
+  const gated = configuredRoadmapTasks(missingKeyPayload);
+  assert.deepEqual(gated.map((item) => item.id), ["st_on_sess", "st_on_asst", "st_off_asst", "st_off_sess"]);
+  assert.equal(gated[0].canRun, true);
+  assert.equal(gated[0].targetKind, "session");
+  assert.equal(gated[0].blockedReason, "");
+  assert.equal(gated[0].blockedHint, "");
+  assert.equal(gated[1].canRun, false);
+  assert.equal(gated[1].blockedReason, "unset");
+  assert.equal(gated[1].blockedHint, "schedule.needs_key.unset");
+  assert.equal(gated[1].blockedEnv, "DEEPSEEK_API_KEY");
+  assert.equal(gated[2].canRun, false);
+  assert.equal(gated[3].canRun, true, "disabled session heartbeat task still bypasses project key");
+
+  // Running detection: task.running_since, task.state.running_since (Go payload), and schedules.runs.
+  const runningByTop = configuredRoadmapTasks({
+    tasks: [{ id: "st_a", template: "roadmap", enabled: true, running_since: "2026-12-24T09:00:00Z" }],
+  });
+  assert.equal(runningByTop[0].running, true);
+  assert.equal(isAnyRoadmapTaskRunning(runningByTop), true);
+
+  const runningByState = configuredRoadmapTasks({
+    tasks: [{ id: "st_b", template: "roadmap", enabled: true, state: { running_since: "2026-12-24T09:00:00Z" } }],
+  });
+  assert.equal(runningByState[0].running, true);
+
+  const runningByRuns = configuredRoadmapTasks({
+    tasks: [{ id: "st_c", template: "roadmap", enabled: true, state: {} }],
+    runs: [{ id: "sr_9", task: "st_c", status: "running", started_at: "2026-12-24T09:05:00Z" }],
+  });
+  assert.equal(runningByRuns[0].running, true);
+  assert.equal(isAnyRoadmapTaskRunning({ tasks: [{ id: "st_c", template: "roadmap", enabled: true }], runs: [{ id: "sr_9", task: "st_c", status: "running" }] }), true);
+  assert.equal(isAnyRoadmapTaskRunning(readyList), false);
+});
+
+test("findLatestRoadmapRun selects newest timestamp even when older pending proposal is prepended", () => {
+  const payload = {
+    tasks: [
+      { id: "st_rm", template: "roadmap", enabled: true },
+      { id: "st_other", template: "orphans", enabled: true },
+    ],
+    runs: [
+      // Synthetic pending proposal prepended first by server (older started_at).
+      { id: "sr_old_pending", task: "st_rm", status: "ok", started_at: "2026-12-20T08:00:00Z", can_apply_roadmap: true },
+      { id: "sr_other_newest", task: "st_other", status: "ok", started_at: "2026-12-24T12:00:00Z" },
+      { id: "sr_new_run", task: "st_rm", status: "failed", error: "timeout", started_at: "2026-12-24T10:00:00Z" },
+    ],
+  };
+  assert.equal(findLatestRoadmapRun(payload, "st_rm").id, "sr_new_run");
+  assert.equal(findLatestRoadmapRun(payload).id, "sr_new_run");
+  assert.equal(findLatestRoadmapRun(payload, "st_missing"), null);
+  assert.equal(findLatestRoadmapRun({ tasks: [], runs: [] }), null);
 });

@@ -12,11 +12,12 @@ import (
 
 // TokenBucket is one time slice of token activity for a session.
 type TokenBucket struct {
-	Input     int64
-	Output    int64
-	CacheRead int64
-	Total     int64
-	Events    int64
+	Input      int64
+	Output     int64
+	CacheRead  int64
+	CacheWrite int64
+	Total      int64
+	Events     int64
 }
 
 const (
@@ -29,14 +30,15 @@ const (
 )
 
 type tokenSample struct {
-	at        time.Time
-	model     string
-	in        int64
-	out       int64
-	cacheRead int64
-	total     int64
-	events    int64
-	reported  bool // true = explicit usage / sub-agent usage delta; false = byte-estimate fallback
+	at         time.Time
+	model      string
+	in         int64
+	out        int64
+	cacheRead  int64
+	cacheWrite int64
+	total      int64
+	events     int64
+	reported   bool // true = explicit usage / sub-agent usage delta; false = byte-estimate fallback
 }
 
 type claudeMsgUsage struct {
@@ -241,6 +243,9 @@ func (c *sessionTokenCache) addUsageObj(at time.Time, u *pyjson.Object) bool {
 		cacheTok, _ = pyIntValue(u.Value("cached_input_tokens"))
 	}
 	cacheCreateTok, _ := pyIntValue(u.Value("cache_creation_input_tokens"))
+	if cacheCreateTok == 0 {
+		cacheCreateTok, _ = pyIntValue(u.Value("cache_write_input_tokens"))
+	}
 	totTok, _ := pyIntValue(u.Value("total_tokens"))
 	if totTok == 0 {
 		totTok = inTok + outTok + cacheReadTok + cacheCreateTok
@@ -253,6 +258,9 @@ func (c *sessionTokenCache) addUsageObj(at time.Time, u *pyjson.Object) bool {
 		outTok = totTok - inTok
 	}
 	c.addSample(at, inTok, outTok, cacheTok, totTok, true)
+	if cacheCreateTok > 0 && len(c.samples) > 0 {
+		c.samples[len(c.samples)-1].cacheWrite += cacheCreateTok
+	}
 	return true
 }
 

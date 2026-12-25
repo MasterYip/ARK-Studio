@@ -7,19 +7,19 @@ package server
 //
 //	GET  /api/project/roadmap     read access; ?scope=topic:<uid> or line:<line>
 //	GET  /api/agent/v1/roadmap    the same, for agents
-//	POST /api/agent/v1/roadmap    {base_revision, roadmap, scope}: write access
+//	POST /api/agent/v1/roadmap    {base_revision, roadmap, scope}: write access;
+//	                              stages a human-confirmed proposal card (T-0866)
 //
 // Without scope it is the project's roadmap.  A topic or line without one of
 // its own reads the part of the project's that comes from its units (own
 // false, store.ScopedRoadmap).
 //
-// A write replaces the document, so it names the revision it was based on:
-// 409 ROADMAP_CHANGED when someone else wrote in between.  A roadmap larger
-// than the project's budget (limits) is saved and answered with warnings.
+// A proposal names the revision it was based on: 409 ROADMAP_CHANGED when the
+// live roadmap moved.  It is validated and staged for human acceptance on
+// Map > Roadmap, answering warnings when larger than the budget; the live
+// roadmap is never changed by this endpoint.
 
 import (
-	"errors"
-
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/store"
@@ -59,7 +59,9 @@ func (c *reqCtx) roadmapReply(p *project.Project) error {
 }
 
 // agentRoadmapPost answers POST /api/agent/v1/roadmap (the caller checked the
-// agent's write access).
+// agent's write access).  T-0866: it validates and stages a human-confirmed
+// roadmap proposal card; the live roadmap is not changed until a person
+// accepts the card on Map > Roadmap.
 func (c *reqCtx) agentRoadmapPost(s *store.Store, body *pyjson.Object, actor string) error {
 	doc, ok := body.Value("roadmap").(*pyjson.Object)
 	if !ok {
@@ -70,16 +72,30 @@ func (c *reqCtx) agentRoadmapPost(s *store.Store, body *pyjson.Object, actor str
 		return apiErr(400, "base_revision is required: the revision from GET "+agentRoadmapPath+" (0 when there is no roadmap yet)", "")
 	}
 	scope, _ := body.Value("scope").(string)
-	saved, err := s.SaveScopedRoadmap(c.ctx, scope, doc, base, actor)
-	if errors.Is(err, store.ErrRoadmapStale) {
-		return apiErr(409, err.Error(), "ROADMAP_CHANGED")
-	}
+	p, err := c.currentProject()
 	if err != nil {
 		return err
 	}
-	out := pyjson.NewObject("revision", saved.Revision, "scope", saved.Scope)
-	if len(saved.Warnings) > 0 {
-		out.Set("warnings", roadmapWarnings(saved.Warnings))
+	if p == nil {
+		return apiErr(409, "No project is available.", "")
+	}
+	sourceID, sourceName := c.agentRoadmapSource()
+	res, err := stageRoadmapProposal(c.ctx, p, roadmapProposalStageRequest{
+		SourceKind: store.RoadmapSourceAgent, SourceID: sourceID, SourceName: sourceName,
+		Scope: scope, BaseRevision: base, Doc: doc,
+		Summary:   roadmapSummaryForScope(scope, base, doc),
+		Proposals: []any{roadmapProposalOp(scope, base, doc)},
+		Actor:     actor, Who: c.who(p),
+	})
+	if err != nil {
+		return err
+	}
+	invalidateBoardCache()
+	c.app.onUnitNeedsReview(p, res.Unit, c.actor())
+	out := pyjson.NewObject("proposed", true, "run", res.Proposal.ID, "review_unit", res.Proposal.ReviewUnit,
+		"scope", res.Proposal.Scope, "base_revision", res.Proposal.BaseRevision)
+	if len(res.Warnings) > 0 {
+		out.Set("warnings", roadmapWarnings(res.Warnings))
 	}
 	c.ok(out)
 	return nil

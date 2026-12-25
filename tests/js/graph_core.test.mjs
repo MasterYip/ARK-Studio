@@ -213,3 +213,187 @@ test("stepForce keeps coordinates finite and clamped within world bounds", async
     assert.ok(Number.isFinite(node.vx) && Number.isFinite(node.vy));
   }
 });
+
+test("T-0926: syncGraphDegrees and configurable forceNodeBaseRadius / forceNodeRadius", async () => {
+  const { syncGraphDegrees, nodeSizeMetricValue, forceNodeBaseRadius, forceNodeRadius } = (await loadGraphCore(vm.createContext({}))).namespace;
+  const nodes = [
+    { id: "hub", importance: "p0" },
+    { id: "mid", importance: "p1" },
+    { id: "leaf", importance: "p3" },
+  ];
+  const edges = [
+    { source: "mid", target: "hub" },
+    { source: "leaf", target: "hub" },
+    { source: "hub", target: "mid" },
+  ];
+  const stats = syncGraphDegrees(nodes, edges);
+  assert.deepEqual([nodes[0].degree, nodes[0].inDegree, nodes[0].outDegree], [3, 2, 1]);
+  assert.deepEqual([nodes[1].degree, nodes[1].inDegree, nodes[1].outDegree], [2, 1, 1]);
+  assert.deepEqual([nodes[2].degree, nodes[2].inDegree, nodes[2].outDegree], [1, 0, 1]);
+  assert.deepEqual([stats.degree, stats.in_degree, stats.out_degree], [3, 2, 1]);
+
+  // Legacy default parity: default opts matches omitting opts.
+  const defaults = { nodeSizeMetric: "degree", nodeSizeScale: "sqrt", nodeSizeMin: 7, nodeSizeMax: 28, nodeSizeContrast: 1, sizeStats: stats };
+  for (const n of nodes) {
+    assert.equal(forceNodeRadius(n, 1, false, defaults), forceNodeRadius(n, 1, false));
+    assert.equal(forceNodeRadius(n, 1, true, defaults), forceNodeRadius(n, 1, true));
+  }
+
+  // Uniform mode makes every node equal to minR.
+  const uniformOpts = { nodeSizeMetric: "uniform", nodeSizeScale: "sqrt", nodeSizeMin: 9, nodeSizeMax: 48, nodeSizeContrast: 1, sizeStats: stats };
+  assert.deepEqual(nodes.map((n) => forceNodeBaseRadius(n, uniformOpts)), [9, 9, 9]);
+
+  // Metrics & scales respect ordering and [min, max] bounds.
+  for (const metric of ["degree", "in_degree", "importance"]) {
+    assert.ok(nodeSizeMetricValue(nodes[0], metric) > nodeSizeMetricValue(nodes[2], metric), metric);
+    for (const scale of ["sqrt", "linear", "log", "power"]) {
+      const opts = { nodeSizeMetric: metric, nodeSizeScale: scale, nodeSizeMin: 4, nodeSizeMax: 56, nodeSizeContrast: 1.4, sizeStats: stats };
+      const rHub = forceNodeBaseRadius(nodes[0], opts);
+      const rLeaf = forceNodeBaseRadius(nodes[2], opts);
+      assert.ok(rHub >= 4 && rHub <= 56 && rLeaf >= 4 && rLeaf <= 56, `${metric}/${scale} in bounds`);
+      assert.ok(rHub > rLeaf, `${metric}/${scale}: hub (${rHub}) > leaf (${rLeaf})`);
+    }
+  }
+
+  // High-contrast hubs preset separates a 40-edge hub from a 1-edge leaf more strongly than default.
+  const bigHub = { id: "big", degree: 40, inDegree: 30, outDegree: 10, importance: "p0" };
+  const smallLeaf = { id: "small", degree: 1, inDegree: 0, outDegree: 1, importance: "p3" };
+  const bigStats = { degree: 40, in_degree: 30, out_degree: 10, importance: 16, uniform: 1 };
+  const defaultSpan = forceNodeRadius(bigHub, 1, false, { ...defaults, sizeStats: bigStats })
+    - forceNodeRadius(smallLeaf, 1, false, { ...defaults, sizeStats: bigStats });
+  const hubsOpts = { nodeSizeMetric: "degree", nodeSizeScale: "linear", nodeSizeMin: 4, nodeSizeMax: 56, nodeSizeContrast: 1.35, sizeStats: bigStats };
+  const hubsSpan = forceNodeRadius(bigHub, 1, false, hubsOpts) - forceNodeRadius(smallLeaf, 1, false, hubsOpts);
+  assert.ok(hubsSpan > defaultSpan * 2, `hubs span (${hubsSpan}) should exceed 2x default (${defaultSpan})`);
+});
+
+test("T-0960: 2D high-contrast hub with 36 small neighbors settles with zero overlap and clean decay", async () => {
+  const {
+    stepForce, forceSettleStep, syncGraphDegrees, nodeCollisionRadius,
+    GRAPH_DEFAULTS, FORCE_SETTLE, FORCE_COLLISION_DEFAULTS,
+  } = (await loadGraphCore(vm.createContext({}))).namespace;
+  const nodes = [{ id: "hub", x: 0, y: 0, vx: 0, vy: 0 }];
+  const edges = [];
+  for (let i = 0; i < 36; i++) {
+    const a = i * 2.399963;
+    nodes.push({ id: `leaf-${i}`, x: Math.cos(a) * 6, y: Math.sin(a) * 6, vx: 0, vy: 0 });
+    edges.push({ source: "hub", target: `leaf-${i}`, relation: "part_of" });
+  }
+  const stats = syncGraphDegrees(nodes, edges);
+  const sizeOpts = {
+    nodeSizeMetric: "degree", nodeSizeScale: "linear", nodeSizeMin: 4, nodeSizeMax: 56, nodeSizeContrast: 1.35, sizeStats: stats,
+  };
+  const rHub = nodeCollisionRadius(nodes[0], sizeOpts);
+  const rLeaf = nodeCollisionRadius(nodes[1], sizeOpts);
+  assert.equal(rHub, 56 + FORCE_COLLISION_DEFAULTS.pad);
+  assert.ok(rHub > rLeaf * 4, `hub collision radius (${rHub}) >> leaf (${rLeaf})`);
+
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const settle = { ticks: 0, quiet: 0 };
+  let alpha = 1, verdict = "run", firstKE = 0, lastKE = 0, lastMotion = { mean: 0, max: 0 };
+  const tailMax = [];
+  for (let tick = 0; tick < 400 && verdict === "run"; tick++) {
+    const cool = alpha < FORCE_SETTLE.coolFrom ? alpha / FORCE_SETTLE.coolFrom : 1;
+    lastMotion = stepForce(nodes, edges, byId, GRAPH_DEFAULTS, null, null, undefined, 1, { cool, sizeOpts });
+    alpha *= 0.985;
+    verdict = forceSettleStep(settle, lastMotion, 1, alpha, false);
+    const ke = nodes.reduce((sum, n) => sum + 0.5 * (n.vx * n.vx + n.vy * n.vy), 0);
+    if (tick === 0) firstKE = ke;
+    lastKE = ke;
+    tailMax.push(lastMotion.max);
+    if (tailMax.length > 20) tailMax.shift();
+  }
+  assert.equal(verdict, "settled", `should settle cleanly (ticks=${settle.ticks}, lastMax=${lastMotion.max})`);
+  assert.ok(lastKE < firstKE * 1e-3, `kinetic energy decayed (${firstKE.toFixed(2)} -> ${lastKE.toFixed(4)})`);
+  assert.ok(tailMax.every((m) => m < FORCE_SETTLE.max), `zero jitter in final 20 ticks: max=${Math.max(...tailMax)}`);
+  // Inverse-mass weighting keeps the heavy hub stable near its starting point.
+  assert.ok(Math.hypot(nodes[0].x, nodes[0].y) < 10, `hub stayed stable (${Math.hypot(nodes[0].x, nodes[0].y).toFixed(2)}px)`);
+
+  // Every pairwise center distance must satisfy d >= r_i + r_j (zero overlap).
+  const radii = nodes.map((n) => nodeCollisionRadius(n, sizeOpts));
+  for (let i = 0; i < nodes.length; i++) {
+    for (let j = i + 1; j < nodes.length; j++) {
+      const d = Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y);
+      assert.ok(d >= radii[i] + radii[j] - 1e-6, `pair (${nodes[i].id},${nodes[j].id}) d=${d.toFixed(4)} < ${radii[i] + radii[j]}`);
+    }
+  }
+});
+
+test("T-0960: collision respects pinned/dragged nodes, exact d===0 determinism, and surface-aware link distance", async () => {
+  const {
+    stepForce, applyExactCollision, nodeCollisionRadius, GRAPH_DEFAULTS,
+  } = (await loadGraphCore(vm.createContext({}))).namespace;
+  const sizeOpts = {
+    nodeSizeMetric: "degree", nodeSizeScale: "linear", nodeSizeMin: 4, nodeSizeMax: 56, nodeSizeContrast: 1.35,
+    sizeStats: { degree: 40, in_degree: 40, out_degree: 40, importance: 16, uniform: 1 },
+  };
+  // Pinned/dragged hub stays fixed while overlapping small leaf glides outside.
+  const pinnedHub = { id: "hub", degree: 40, x: 10, y: -20, vx: 0, vy: 0, fixed: true };
+  const leaf = { id: "leaf", degree: 1, x: 10, y: -20, vx: 0, vy: 0 }; // exact d === 0
+  const rSum = nodeCollisionRadius(pinnedHub, sizeOpts) + nodeCollisionRadius(leaf, sizeOpts);
+  applyExactCollision([pinnedHub, leaf], { sizeOpts });
+  assert.deepEqual([pinnedHub.x, pinnedHub.y], [10, -20], "pinned hub must not move");
+  assert.ok(Number.isFinite(leaf.x) && Number.isFinite(leaf.y), "d===0 produces finite coordinates");
+  assert.ok(Math.hypot(leaf.x - pinnedHub.x, leaf.y - pinnedHub.y) >= rSum - 1e-6, "leaf separated cleanly outside hub");
+
+  // Determinism on exact d === 0 pile.
+  const runPile = () => {
+    const pile = Array.from({ length: 12 }, (_, i) => ({ id: i, degree: i === 0 ? 40 : 1, x: 0, y: 0, vx: 0, vy: 0 }));
+    for (let k = 0; k < 10; k++) applyExactCollision(pile, { sizeOpts });
+    return pile.map((n) => [n.x, n.y]);
+  };
+  const a = runPile(), b = runPile();
+  assert.deepEqual(a, b, "coincident separation must be deterministic");
+  assert.ok(a.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y)));
+
+  // Surface-to-surface link resting distance: even with distance=0 and repulsion=0,
+  // a linked hub-leaf pair settles outside r_hub + r_leaf with zero spring-vs-collision fighting.
+  const hub2 = { id: "h", degree: 40, x: 0, y: 0, vx: 0, vy: 0, fixed: true };
+  const leaf2 = { id: "l", degree: 1, x: 25, y: 0, vx: 0, vy: 0 };
+  const byId = new Map([[hub2.id, hub2], [leaf2.id, leaf2]]);
+  const edges = [{ source: "h", target: "l", relation: "part_of" }];
+  const cfg = { ...GRAPH_DEFAULTS, repulsion: 0, distance: 0, gravity: 0, damping: 0.3 };
+  let motion;
+  for (let t = 0; t < 120; t++) motion = stepForce([hub2, leaf2], edges, byId, cfg, null, null, undefined, 1, { sizeOpts });
+  const finalD = Math.hypot(leaf2.x - hub2.x, leaf2.y - hub2.y);
+  assert.ok(finalD >= rSum, `surface-aware link settles outside collision shell (${finalD.toFixed(2)} >= ${rSum})`);
+  assert.ok(motion.max < 1e-3, `zero spring-vs-collision oscillation (max=${motion.max})`);
+});
+
+test("T-0960: draw order renders large hubs before small nodes and selected/hovered on top; hit-test reverses order", async () => {
+  const { orderForceNodesForDraw, hitTestForceNodes } = (await loadGraphCore(vm.createContext({}))).namespace;
+  const hub = { id: "hub", degree: 40, x: 0, y: 0 };
+  const mid = { id: "mid", degree: 10, x: 5, y: 0 };
+  const smallA = { id: "smallA", degree: 1, x: 8, y: 0 };
+  const smallB = { id: "smallB", degree: 1, x: 8, y: 0 };
+  const sizeOpts = {
+    nodeSizeMetric: "degree", nodeSizeScale: "linear", nodeSizeMin: 4, nodeSizeMax: 56, nodeSizeContrast: 1.35,
+    sizeStats: { degree: 40, in_degree: 40, out_degree: 40, importance: 16, uniform: 1 },
+  };
+  const nodes = [smallA, hub, smallB, mid];
+
+  // Normal state: largest radius drawn first, smallest last (ties preserve original array order).
+  const normal = orderForceNodesForDraw(nodes, { sizeOpts });
+  assert.deepEqual(Array.from(normal, (n) => n.id), ["hub", "mid", "smallA", "smallB"]);
+
+  // Selected and hovered nodes promoted to the top (hovered above primary selected above multi-selected).
+  const layered = orderForceNodesForDraw(nodes, {
+    sizeOpts, selectedIds: new Set(["hub", "mid"]), selectedId: "mid", hoverId: "hub",
+  });
+  assert.deepEqual(Array.from(layered, (n) => n.id), ["smallA", "smallB", "mid", "hub"]);
+
+  const selectedOnly = orderForceNodesForDraw(nodes, {
+    sizeOpts, selectedIds: new Set(["hub", "mid"]), selectedId: "hub",
+  });
+  assert.deepEqual(Array.from(selectedOnly, (n) => n.id), ["smallA", "smallB", "mid", "hub"]);
+
+  // Hit-testing at the overlap center picks topmost/smallest node over the large hub.
+  const tr = { x: 100, y: 100, z: 1 };
+  assert.equal(hitTestForceNodes(nodes, 108, 100, tr, { sizeOpts })?.id, "smallB");
+  assert.equal(hitTestForceNodes([smallA, hub], 108, 100, tr, { sizeOpts })?.id, "smallA");
+  // Clicking only inside the giant hub's outer perimeter (outside smallA) still hits the hub (> 28px!).
+  assert.equal(hitTestForceNodes([smallA, hub], 145, 100, tr, { sizeOpts })?.id, "hub");
+  // Hovering/selecting a node prioritizes it at the top of hit-testing (exact reverse draw order).
+  assert.equal(hitTestForceNodes(nodes, 108, 100, tr, { sizeOpts, selectedIds: new Set(["mid"]), selectedId: "mid" })?.id, "mid");
+  assert.equal(hitTestForceNodes(nodes, 108, 100, tr, { sizeOpts, selectedIds: new Set(["mid"]), selectedId: "mid", hoverId: "hub" })?.id, "hub");
+  assert.equal(hitTestForceNodes(nodes, 500, 500, tr, { sizeOpts }), null);
+});

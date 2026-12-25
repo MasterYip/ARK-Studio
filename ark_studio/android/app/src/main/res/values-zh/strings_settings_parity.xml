@@ -29,25 +29,21 @@
     <string name="setp_tab_about_hint">版本信息、相关链接、开源协议与支持机构。</string>
 
     <!-- Shared actions & labels -->
-    <string name="setp_reset">重置</string>
     <string name="setp_reset_defaults">恢复默认</string>
     <string name="setp_personal_override">个人设置</string>
     <string name="setp_project_default">继承 / 默认</string>
     <string name="setp_desktop_only_title">需在电脑端管理</string>
     <string name="setp_copied">已复制到剪贴板</string>
     <string name="setp_saved">已保存</string>
-    <string name="setp_read_only">只读</string>
     <string name="setp_enabled">已启用</string>
     <string name="setp_add">添加</string>
     <string name="setp_edit">编辑</string>
-    <string name="setp_remove">移除</string>
     <string name="setp_copy">复制</string>
     <string name="setp_open_web">在网页模式中打开</string>
     <string name="setp_status_ok">就绪</string>
     <string name="setp_status_warn">需关注</string>
 
     <!-- Profile, Account & Environment -->
-    <string name="setp_account_title">账号</string>
     <string name="setp_account_org">所属组织</string>
     <string name="setp_account_project_perm">项目权限</string>
     <string name="setp_account_server">服务器</string>
@@ -102,10 +98,8 @@
     <string name="setp_sem_preview_label">语义色实时预览</string>
     <string name="setp_sem_preview_unread">未读 3</string>
     <string name="setp_sem_preview_seen">已读 5</string>
-    <string name="setp_sem_preview_running">运行中</string>
     <string name="setp_sem_preview_ok">已通过</string>
     <string name="setp_sem_preview_warn">待决策</string>
-    <string name="setp_sem_preview_error">出错</string>
     <string name="setp_palette_invalid_hex">请输入 6 位十六进制颜色，例如 #2563eb。</string>
     <string name="setp_home_filter_lead">设置主页图谱默认加载哪些节点。</string>
 
@@ -121,9 +115,7 @@
     <string name="setp_graphs_cluster_attract">同组吸引强度：%1$s</string>
     <string name="setp_graphs_cluster_repel">跨组排斥强度：%1$s</string>
     <string name="setp_graphs_cluster_by">分组依据</string>
-    <string name="setp_cluster_by_type">节点类型</string>
     <string name="setp_cluster_by_line">工作线</string>
-    <string name="setp_cluster_by_status">状态</string>
     <string name="setp_cluster_by_importance">重要程度</string>
     <string name="setp_arrows_title">连线端点与箭头</string>
     <string name="setp_arrows_lead">默认箭头样式、位置、大小与按关系类型覆写。</string>
@@ -158,6 +150,31 @@
     <string name="setp_gd_marker_scale">标记缩放：%1$s</string>
     <string name="setp_gd_marker_gap">标记间距：%1$s</string>
     <string name="setp_gd_marker_arc">标记弧度间隔：%1$s</string>
+    <string name="setp_gd_ns_presets">节点大小预设</string>
+    <string name="setp_gd_ns_presets_hint">一键切换常用视觉层次，再按需微调下方指标与曲线。</string>
+    <string name="setp_gd_ns_metric">节点大小计算指标</string>
+    <string name="setp_gd_ns_scale">节点大小映射函数</string>
+    <string name="setp_gd_ns_min">节点最小半径：%1$s</string>
+    <string name="setp_gd_ns_max">节点最大半径：%1$s</string>
+    <string name="setp_gd_ns_contrast">映射对比强度：%1$s</string>
+    <string-array name="setp_gd_ns_presets_items">
+        <item>均衡默认</item>
+        <item>枢纽强对比</item>
+        <item>统一紧凑</item>
+    </string-array>
+    <string-array name="setp_gd_ns_metric_items">
+        <item>总连接数（入度 + 出度）</item>
+        <item>入度（被引用 / 被指向数）</item>
+        <item>出度（向外关联 / 派发数）</item>
+        <item>节点重要度（P0–P3）</item>
+        <item>固定统一大小</item>
+    </string-array>
+    <string-array name="setp_gd_ns_scale_items">
+        <item>平方根（面积近似正比，均衡）</item>
+        <item>线性（强悬殊，突出大枢纽）</item>
+        <item>对数（平滑压缩超大枢纽）</item>
+        <item>幂函数（由对比强度作指数 γ）</item>
+    </string-array>
     <string name="setp_gd_mind_align">分支对齐方式</string>
     <string name="setp_gd_align_left">左对齐</string>
     <string name="setp_gd_align_center">居中</string>
@@ -194,9 +211,7 @@
 
     <!-- Projects list -->
     <string name="setp_projects_open_now">当前打开</string>
-    <string name="setp_projects_archived">已归档</string>
     <string name="setp_projects_members_count">%1$d 位成员</string>
-    <string name="setp_projects_export">导出</string>
 
     <!-- Agent Access / Tokens -->
     <string name="setp_tokens_agent_title">个人 Agent 令牌</string>
@@ -211,7 +226,6 @@
     <string name="setp_tokens_label">令牌备注</string>
     <string name="setp_tokens_revoke">吊销</string>
     <string name="setp_tokens_empty">暂无已创建的令牌。</string>
-    <string name="setp_tokens_created_once">请立即复制保存此令牌，关闭后将不再显示。</string>
 
     <!-- Mobile / Phone -->
     <string name="setp_mobile_session_title">本机会话状态</string>
@@ -250,9 +264,6 @@
     <string name="setp_ma_bind_server">绑定服务器账号</string>
     <string name="setp_ma_unlink">解绑</string>
     <string name="setp_ma_no_default">无项目默认</string>
-    <string name="setp_ma_pool_server">服务器</string>
-    <string name="setp_ma_pool_project">项目</string>
-    <string name="setp_ma_pool_personal">个人</string>
     <string name="setp_ma_active">%1$s（%2$s）</string>
     <string name="setp_ma_overrides">%1$s（%2$s）覆盖 %3$s（%4$s）</string>
     <string name="setp_agents_env_vars">凭证环境变量名</string>
@@ -333,7 +344,6 @@
     <string name="setp_storage_free">可用空间</string>
     <string name="setp_storage_fallback">已配置目录不可用，已回退至内置目录。</string>
     <string name="setp_storage_folders">项目目录列表</string>
-    <string name="setp_storage_projects_count">%1$d 个项目</string>
     <string name="setp_storage_all_projects">此服务器上的全部项目</string>
     <string name="setp_health_live">实时服务健康状态</string>
     <string name="setp_health_checks_title">依赖与工具检查</string>
@@ -384,4 +394,5 @@
     <string name="prefs_auto_approval">助手自动审批</string>
     <string name="prefs_project_auto_approval_policy">项目自动审批总开关</string>
     <string name="aa_reduce_similar">减少类似推送（自动审批）</string>
+    <string name="setp_tokens_created_once">请立即复制保存此令牌，关闭后将不再显示。</string>
 </resources>

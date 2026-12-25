@@ -116,6 +116,7 @@ export function serverTelemetryMode(server) {
 
 /** True when an active job on a server represents non-GPU / direct / external occupancy. */
 function isNonGPUOccupiedJob(server, job) {
+  if (String(job?.execution_mode || "") === "external_watch") return false;
   const mode = serverTelemetryMode(server);
   if (mode !== "rich") return true;
   if (!(server?.gpus || []).length) return true;
@@ -139,11 +140,41 @@ export function serverOccupied(server, jobs) {
   return (server?.gpus || []).some((gpu) => gpuOwnership(gpu, system.processes || [], mine).jobs.length > 0);
 }
 
-/** Concise resource/mode tags for a queue job row. */
+/** Format a third-party provider slug into a concise badge label. */
+export function formatProviderLabel(provider) {
+  const p = String(provider || "").trim();
+  if (!p) return "";
+  const lower = p.toLowerCase();
+  if (lower === "k8s") return "K8s"; // i18n-ignore: provider brand
+  if (lower === "slurm") return "Slurm"; // i18n-ignore: provider brand
+  if (lower === "inspire") return "Inspire"; // i18n-ignore: provider brand
+  if (lower === "webhook") return "Webhook"; // i18n-ignore: provider brand
+  return p.charAt(0).toUpperCase() + p.slice(1);
+}
+
+/** Filter unified queue jobs by source ("all" | "local" | "external"). */
+export function filterQueueJobs(jobs, filter = "all") {
+  const list = Array.isArray(jobs) ? jobs : [];
+  if (filter === "external") return list.filter((j) => String(j?.execution_mode || "") === "external_watch");
+  if (filter === "local") return list.filter((j) => String(j?.execution_mode || "") !== "external_watch");
+  return list;
+}
+
+/** Concise resource/mode tags for a unified queue job row. */
 export function jobBadges(job) {
   if (!job) return [];
   const badges = [];
   const mode = String(job.execution_mode || "managed");
+  if (mode === "external_watch") {
+    const prov = formatProviderLabel(job.provider);
+    if (prov) badges.push({ kind: "provider", rawLabel: prov });
+    badges.push({ kind: "external_watch", labelKey: "tasks.gpu.badge_external_watch" });
+    if (job.callback_enabled) badges.push({ kind: "webhook", labelKey: "tasks.gpu.badge_webhook" });
+    if (job.group_id || (Array.isArray(job.depends_on) && job.depends_on.length > 0)) {
+      badges.push({ kind: "dag", labelKey: "tasks.gpu.badge_dag" });
+    }
+    return badges;
+  }
   const gpuCount = job.gpu_count != null ? Number(job.gpu_count) : (job.gpu_indices?.length || 0);
   if (mode === "direct") {
     badges.push({ kind: "direct", labelKey: "tasks.gpu.badge_direct" });

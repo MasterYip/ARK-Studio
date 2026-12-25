@@ -23,6 +23,7 @@ import (
 	"arkstudio/go/internal/sessions"
 	"arkstudio/go/internal/sessionstart"
 	"arkstudio/go/internal/setup"
+	"arkstudio/go/internal/store"
 )
 
 const sessionStartPath = "/api/agent-sessions/start"
@@ -143,7 +144,49 @@ func (c *reqCtx) sessionTaskFacts(p *project.Project, ref string) *sessionstart.
 			}
 		}
 	}
+	if anc, err := p.Store.UnitAncestry(c.ctx, t.UID, store.DefaultAncestryMaxDepth); err == nil && anc != nil && anc.Summary != "" {
+		t.Ancestry = toSessionStartAncestry(anc)
+	}
 	return t
+}
+
+func toSessionStartAncestry(anc *store.AncestryResult) *sessionstart.Ancestry {
+	if anc == nil {
+		return nil
+	}
+	out := &sessionstart.Ancestry{
+		Project:   anc.Project,
+		Summary:   anc.Summary,
+		Truncated: anc.Truncated,
+	}
+	if len(anc.Chain) > 0 {
+		out.Chain = make([]sessionstart.AncestryNode, len(anc.Chain))
+		for i, n := range anc.Chain {
+			out.Chain[i] = sessionstart.AncestryNode{UID: n.UID, Type: n.Type, Title: n.Title, Status: n.Status}
+		}
+	}
+	if len(anc.Decisions) > 0 {
+		out.Decisions = make([]sessionstart.AncestryDecision, len(anc.Decisions))
+		for i, d := range anc.Decisions {
+			out.Decisions[i] = sessionstart.AncestryDecision{UID: d.UID, Title: d.Title}
+		}
+	}
+	return out
+}
+
+func ancestryPayloadObject(a *sessionstart.Ancestry) *pyjson.Object {
+	if a == nil || a.Summary == "" {
+		return nil
+	}
+	chain := make([]any, 0, len(a.Chain))
+	for _, n := range a.Chain {
+		chain = append(chain, pyjson.NewObject("uid", n.UID, "type", n.Type, "title", n.Title, "status", n.Status))
+	}
+	decs := make([]any, 0, len(a.Decisions))
+	for _, d := range a.Decisions {
+		decs = append(decs, pyjson.NewObject("uid", d.UID, "title", d.Title))
+	}
+	return pyjson.NewObject("project", a.Project, "chain", chain, "decisions", decs, "summary", a.Summary, "truncated", a.Truncated)
 }
 
 // sessionStartPoint is sessions.Hooks.StartPoint.
@@ -177,7 +220,11 @@ func (c *reqCtx) sessionStartGet() error {
 		taskOut = pyjson.NewObject("uid", f.Task.UID, "title", f.Task.Title, "status", f.Task.Status, "in_review", f.Task.InReview,
 			"last_outcome", f.Task.LastOutcome, "open_comments", int64(len(f.Task.Open)), "send_backs", int64(f.Task.SendBacks()))
 	}
-	c.ok(pyjson.NewObject("mode", mode, "summary", st.Summary, "setup", setupOut, "task", taskOut))
+	resp := pyjson.NewObject("mode", mode, "summary", st.Summary, "setup", setupOut, "task", taskOut)
+	if ancObj := ancestryPayloadObject(st.Ancestry); ancObj != nil {
+		resp.Set("ancestry", ancObj)
+	}
+	c.ok(resp)
 	return nil
 }
 

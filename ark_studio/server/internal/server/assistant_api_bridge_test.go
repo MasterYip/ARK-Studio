@@ -246,7 +246,7 @@ func TestAssistantTier0ReadsRedactionTruncationAndTier1Writes(t *testing.T) {
 	}, ownerHdr); r.code != 200 {
 		t.Fatalf("seed secrets.env: %d %s", r.code, r.raw)
 	}
-	bigContent := strings.Repeat("ARK-STUDIO-BIG-LOG-LINE-0123456789\n", 1000) // ~35 KB
+	bigContent := strings.Repeat("ARK-STUDIO-BIG-LOG-LINE-0123456789\n", 3000) // ~105 KB (> 64 KB cap)
 	if r := gpuCall(t, app, "POST", "/api/workspace/create", map[string]any{
 		"path": "huge.log", "kind": "file", "content": bigContent,
 	}, ownerHdr); r.code != 200 {

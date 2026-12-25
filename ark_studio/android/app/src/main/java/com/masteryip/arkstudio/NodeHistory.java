@@ -95,7 +95,7 @@ final class NodeHistory {
         if (enabled && !a.session.isReadOnly()) button(toolbar,R.string.ni_checkpoint,
                 ()->change(path+"/checkpoint",new JSONObject(),"expected_hash",state.optString("current_hash")));
         if(offset>0) button(toolbar,R.string.node_previous,()->{offset-=50;from=to="";reload();});
-        if(state.optBoolean("has_more")) button(toolbar,R.string.node_next,()->{offset+=50;from=to="";reload();});
+        if(state.optBoolean("has_more")) button(toolbar,R.string.pdf_next_page,()->{offset+=50;from=to="";reload();});
         List<JSONObject> versions=SessionThread.objects(state.optJSONArray("versions"));
         if(versions.isEmpty()) {
             box.addView(Ui.small(a,a.getString(R.string.graph_no_versions)));

@@ -47,7 +47,7 @@ final class RunQuestions {
                 }
             }
             LinearLayout actions = Ui.row(a);
-            Button reply = Ui.button(a, a.getString(R.string.run_reply), true, false);
+            Button reply = Ui.button(a, a.getString(R.string.notify_tag_reply), true, false);
             reply.setEnabled(!a.session.isReadOnly());
             reply.setOnClickListener(v -> reply(a, id, title, refresh));
             actions.addView(reply, Ui.lp(0, Ui.WRAP, 1));

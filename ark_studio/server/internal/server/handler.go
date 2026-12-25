@@ -195,6 +195,8 @@ func (c *reqCtx) handleError(err error) {
 	var merged *store.MergedError
 	var archived *store.ArchivedError
 	var noNote *store.ReviewNoteError
+	var humanOnly *store.ReviewHumanOnlyError
+	var roadmapErr *store.RoadmapProposalError
 	var pe *project.Error
 	var oe *org.Error
 	var ve *pyerr.ValueError
@@ -221,6 +223,10 @@ func (c *reqCtx) handleError(err error) {
 		c.fail(409, archived.Error(), store.ArchivedCode)
 	case errors.As(err, &noNote): // store/reviewnote_required.go: an agent handed off without a note
 		c.fail(422, noNote.Message, store.ReviewNoteErrorCode)
+	case errors.As(err, &humanOnly): // store/reviewnote_required.go: C5 review -> done is human-only
+		c.fail(403, humanOnly.Message, store.ReviewHumanOnlyCode)
+	case errors.As(err, &roadmapErr): // store/roadmap_proposals.go: unapplied roadmap proposal card
+		c.fail(roadmapErr.Status, roadmapErr.Message, roadmapErr.Code)
 	case errors.As(err, &se):
 		c.fail(400, se.Message, "")
 	case errors.As(err, &pe):
@@ -278,6 +284,10 @@ func htmlEscape(s string) string {
 
 // doOptions is do_OPTIONS (only the local-open bridge, not ported).
 func (c *reqCtx) doOptions() {
+	if isOAuthOrMCPOptionsPath(c.rawPath) {
+		c.oauthOptions()
+		return
+	}
 	if c.rawPath == "/api/local/open" {
 		c.localOpenOptions()
 		return

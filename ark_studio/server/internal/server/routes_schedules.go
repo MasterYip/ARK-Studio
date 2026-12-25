@@ -23,9 +23,11 @@ package server
 // "assistant:schedule:<id>".  Without a usable project key a task cannot be
 // switched on or run, and saved tasks that are on wait (the payload's
 // project_key and each task's "blocked" say why).  Suggest mode (the
-// default) changes nothing and files its proposals as one review unit.  The
-// scheduler (StartSchedules) looks at every project once a minute; a task
-// never runs twice at once, and after a restart a missed task runs once.
+// default) changes nothing and files its proposals as one review unit;
+// roadmap proposals (save_roadmap) always stage a human-confirmed acceptance
+// card even in apply mode (T-0866).  The scheduler (StartSchedules) looks at
+// every project once a minute; a task never runs twice at once, and after a
+// restart a missed task runs once.
 
 import (
 	"context"
@@ -88,8 +90,10 @@ func (c *reqCtx) schedulesGet() error {
 	if err != nil {
 		return err
 	}
-	canEdit := c.refuseArchivedWrite(p, "write") == nil && c.hasCap(org.CapManageProject)
-	c.ok(schedulesPayload(f, canEdit, reason, env, clock.Now()))
+	canEdit := c.refuseArchivedWrite(p, "write") == nil && c.mobileProjectManageCapsFor(p.ID()).Has(org.CapManageProject)
+	payload := c.schedulesPayloadWithRoadmap(c.ctx, p, f, canEdit, reason, env, clock.Now())
+	c.app.attachHeartbeatQueue(payload, p.ID())
+	c.ok(payload)
 	return nil
 }
 
@@ -132,21 +136,23 @@ func scheduleJSON(v any) any {
 }
 
 func schedulesPayload(f *schedules.File, canEdit bool, keyReason, keyEnv string, now time.Time) *pyjson.Object {
+	return schedulesPayloadMerged(f, canEdit, keyReason, keyEnv, now, nil, nil, nil)
+}
+
+func schedulesPayloadMerged(f *schedules.File, canEdit bool, keyReason, keyEnv string, now time.Time,
+	pending []roadmapPendingProposal, unitInfo map[string]roadmapUnitInfo, proposalStatus map[string]string) *pyjson.Object {
 	tasks := []any{}
 	for _, t := range f.Tasks {
 		st := f.State[t.ID]
 		_, next := schedules.Due(t, st, now)
 		o := scheduleJSON(t).(*pyjson.Object)
 		o.Set("state", scheduleJSON(st)).Set("next_at", next.UTC().Format(time.RFC3339))
-		if t.Enabled && keyReason != org.ProjectKeyReady {
+		if t.Enabled && !t.IsSessionTarget() && keyReason != org.ProjectKeyReady {
 			o.Set("blocked", scheduleBlocked)
 		}
 		tasks = append(tasks, o)
 	}
-	runs := []any{}
-	for i := len(f.Runs) - 1; i >= 0 && len(runs) < 30; i-- {
-		runs = append(runs, scheduleJSON(f.Runs[i]))
-	}
+	runs := buildRoadmapRuns(f, pending, unitInfo, proposalStatus)
 	failing := []any{}
 	for _, t := range f.Failing() {
 		st := f.State[t.ID]
@@ -172,12 +178,15 @@ func schedulesPayload(f *schedules.File, canEdit bool, keyReason, keyEnv string,
 			"max_tokens", int64(schedules.MaxTokens)))
 }
 
-// schedulesPost answers both POST routes (project admins).
+// schedulesPost answers both POST routes (project admins, including non-read-only
+// paired phones of project admins under D-0814; graph editors may also accept
+// roadmap suggestions under T-0822).
 func (c *reqCtx) schedulesPost(body *pyjson.Object) error {
-	p, err := c.requireManage()
-	if err != nil && pyjson.Str(body.Value("action")) == "accept_roadmap" && c.hasCap(org.CapEditGraph) {
-		// T-0822: paired full phones and graph editors may accept a roadmap suggestion;
-		// D-0366 still blocks every other schedule mutation for mobile sessions.
+	action := pyjson.Str(body.Value("action"))
+	p, err := c.requireMobileProjectManage()
+	canEdit := err == nil
+	if err != nil && action == "accept_roadmap" && c.hasCap(org.CapEditGraph) {
+		// T-0822: graph editors without manage_project may still accept a roadmap suggestion.
 		p, err = c.require("read")
 	}
 	if err != nil {
@@ -190,7 +199,7 @@ func (c *reqCtx) schedulesPost(body *pyjson.Object) error {
 		return err
 	}
 	var applied, acceptedUnit *pyjson.Object
-	switch pyjson.Str(body.Value("action")) {
+	switch action {
 	case "save":
 		raw := pyjson.Dumps(body.Value("task"))
 		var t schedules.Task
@@ -200,7 +209,7 @@ func (c *reqCtx) schedulesPost(body *pyjson.Object) error {
 		if err := schedules.Normalize(&t); err != nil {
 			return apiErr(400, err.Error(), "")
 		}
-		if t.Enabled && keyReason != org.ProjectKeyReady {
+		if t.Enabled && !t.IsSessionTarget() && keyReason != org.ProjectKeyReady {
 			return scheduleNeedsKeyErr(keyReason)
 		}
 		var saved schedules.Task
@@ -260,7 +269,7 @@ func (c *reqCtx) schedulesPost(body *pyjson.Object) error {
 		if t == nil {
 			return apiErr(404, "scheduled task not found: "+id, "")
 		}
-		if keyReason != org.ProjectKeyReady {
+		if !t.IsSessionTarget() && keyReason != org.ProjectKeyReady {
 			return scheduleNeedsKeyErr(keyReason)
 		}
 		run, started, err := c.app.beginSchedule(p, *t, "manual")
@@ -283,14 +292,19 @@ func (c *reqCtx) schedulesPost(body *pyjson.Object) error {
 		if aerr != nil {
 			return aerr
 		}
+	case "wake", "cancel_wake":
+		if err := c.schedulesWakeAction(p, pyjson.Str(body.Value("action")), body); err != nil {
+			return err
+		}
 	default:
-		return apiErr(400, `action must be "save", "delete", "run", "apply_roadmap" or "accept_roadmap"`, "")
+		return apiErr(400, `action must be "save", "delete", "run", "apply_roadmap", "accept_roadmap", "wake" or "cancel_wake"`, "")
 	}
 	f, err := schedules.Load(p.Path)
 	if err != nil {
 		return err
 	}
-	payload := schedulesPayload(f, true, keyReason, keyEnv, now)
+	payload := c.schedulesPayloadWithRoadmap(c.ctx, p, f, canEdit && c.refuseArchivedWrite(p, "write") == nil, keyReason, keyEnv, now)
+	c.app.attachHeartbeatQueue(payload, p.ID())
 	if applied != nil {
 		payload.Set("applied", applied)
 	}
@@ -352,8 +366,25 @@ func (a *App) scheduleWho(ctx context.Context, p *project.Project) store.Who {
 
 // runSchedule runs one begun task and records the result.
 func (a *App) runSchedule(ctx context.Context, p *project.Project, t schedules.Task, run schedules.Run) {
-	result, err := a.executeSchedule(ctx, p, t, &run)
+	if t.IsSessionTarget() {
+		a.runSessionSchedule(ctx, p, t, run)
+		return
+	}
 	now := clock.Now().UTC()
+	actEpoch, actID, _ := p.Store.ActivityHeadExcluding(ctx, "schedule.")
+	if f, err := schedules.Load(p.Path); err == nil {
+		tCheck := t
+		if run.Trigger == "manual" {
+			tCheck.SkipWhenIdle = false
+		}
+		guard := schedules.CheckGuardrails(ctx, tCheck, f.State[t.ID], now, actEpoch, actID, p.ID(), scheduleBudgetGate{app: a})
+		if guard.Skip {
+			_ = schedules.RecordSkip(p.Path, t, run, guard.Reason, guard.Detail, actEpoch, actID, now)
+			return
+		}
+	}
+	result, err := a.executeSchedule(ctx, p, t, &run)
+	now = clock.Now().UTC()
 	run.FinishedAt = now.Format(time.RFC3339)
 	switch {
 	case err != nil:
@@ -374,6 +405,9 @@ func (a *App) runSchedule(ctx context.Context, p *project.Project, t schedules.T
 		}
 	}
 	_ = schedules.Finish(p.Path, run, now)
+	if run.Status == "ok" || run.Status == "stopped" {
+		_ = schedules.RecordRunAccounting(p.Path, t, run.CostUSD, actEpoch, actID, "", now)
+	}
 	_ = p.Store.LogActivity(ctx, scheduleActorPrefix+t.ID, "schedule.run", nil, pyjson.NewObject("id", t.ID, "name", t.Name,
 		"run", run.ID, "status", run.Status, "mode", t.Mode, "touched", int64(len(run.Touched)), "review", run.Review, "error", run.Error))
 }
@@ -409,7 +443,7 @@ func (a *App) executeSchedule(ctx context.Context, p *project.Project, t schedul
 	extra = append(extra, scheduleSessionTools(ctx, a, p, t, actor)...)
 	req := chat.ScheduledRequest{Name: t.Name, Prompt: t.Prompt, Suggest: t.Mode != "apply", MaxSteps: t.MaxSteps,
 		MaxWrites: t.MaxWrites, MaxTokens: t.MaxTokens, Extra: extra}
-	if isRoadmapScheduleTask(t) && req.Suggest {
+	if isRoadmapScheduleTask(t) {
 		req.WrapUpPrompt = roadmapSuggestWrapUpPrompt
 		req.MinProposals = 1
 	}
@@ -426,9 +460,25 @@ func (a *App) executeSchedule(ctx context.Context, p *project.Project, t schedul
 		}
 		return result, err
 	}
-	if req.Suggest && len(result.Proposals) > 0 {
+	if hasRoadmapProposal(result.Proposals) {
 		run.ProposalSummary = truncate(summarizeProposals(result.Proposals), 600)
-		run.CanApplyRoadmap = hasRoadmapProposal(result.Proposals)
+		backfillLegacyRoadmapProposals(ctx, p)
+		staged, serr := stageScheduledRoadmapProposal(ctx, p, t, *run, result, actor, who)
+		if serr != nil {
+			return result, serr
+		}
+		if staged != nil && staged.Proposal != nil {
+			saveRunProposals(p.Path, run.ID, result.Proposals)
+			run.Review = staged.Proposal.ReviewUnit
+			// A deduplicated run updates the older pending card in place; keep
+			// this new run as history so only one pending candidate appears.
+			run.CanApplyRoadmap = staged.Proposal.ID == run.ID
+			invalidateBoardCache()
+			a.onUnitNeedsReview(p, staged.Unit, t.Owner)
+		}
+	} else if req.Suggest && len(result.Proposals) > 0 {
+		run.ProposalSummary = truncate(summarizeProposals(result.Proposals), 600)
+		run.CanApplyRoadmap = false
 		uid, err := fileProposals(ctx, p.Store, t, *run, result, actor, who)
 		if err != nil {
 			return result, err
@@ -466,6 +516,9 @@ func fileProposals(ctx context.Context, st *store.Store, t schedules.Task, run s
 		data.Set("review_note", note)
 		if meta := roadmapProposalMetaForRun(t, run, r.Proposals); meta != nil {
 			data.Set("meta", pyjson.NewObject("roadmap_proposal", meta))
+		}
+		if assignee := scheduleOwnerAssignee(t.Owner, who); assignee != "" {
+			data.Set("assignee", assignee)
 		}
 	}
 	unit, err := st.CreateUnit(ctx, data, actor, who)
@@ -567,7 +620,7 @@ func scheduleTools(ctx context.Context, st *store.Store, actor string, who store
 				}
 				return pyjson.NewObject("uid", ref, "added", list), nil
 			}},
-		{Name: "get_roadmap", Spec: spec("get_roadmap", "A roadmap (Roadmap view): {scope, revision, roadmap: {goal, lanes, points}, limits, warnings, own}. Without scope it is the project's, and scoped lists the topics and lines that keep their own. scope topic:<uid> or line:<line tag> reads that topic's or line's; one without its own (own false) shows the part of the project's that comes from its units, with revision 0. limits is the size that suits the scope (lanes, points, side branches; soft) with the hard ceilings under max; warnings say where the current roadmap is larger. Each point has id, lane, branch, date, kind (start, ok, fail, turn), label, note, sources (unit uids), from (earlier point ids).", pyjson.NewObject("scope", str)),
+		{Name: "get_roadmap", Spec: spec("get_roadmap", "A roadmap (Roadmap view): {scope, revision, roadmap: {goal, lanes, points}, limits, warnings, own}. Without scope it is the project's, and scoped lists the topics and lines that keep their own. scope topic:<uid> or line:<line tag> reads that topic's or line's; one without its own (own false) shows the part of the project's that comes from its units, with revision 0. limits is the size that suits the scope (lanes, points, side branches; soft) with the hard ceilings under max; warnings say where the current roadmap is larger. Each lane is a research line with id, name, question/purpose, now, next and optional branches [{id, name, purpose, status, parent}]. Each point has id, lane, branch, date, kind (start, ok, fail, turn, merge), label, note, sources (unit uids), from (earlier point ids), and optional branch_id, branch_name, branch_purpose, branch_status.", pyjson.NewObject("scope", str)),
 			Run: func(args *pyjson.Object) (*pyjson.Object, error) {
 				out, err := st.ScopedRoadmap(ctx, roadmapScopeArg(args))
 				if err != nil {
@@ -575,18 +628,18 @@ func scheduleTools(ctx context.Context, st *store.Store, actor string, who store
 				}
 				return out, nil
 			}},
-		{Name: "save_roadmap", Write: true, Spec: spec("save_roadmap", "Replace the roadmap with a complete new document. base_revision is the revision get_roadmap returned (0 when there is none). Each lane: id, name (<=24 chars), question (<=60), now, next. Each point: id, lane, branch (0 main line), date YYYY-MM-DD, kind, label (<=30 CJK chars), note, sources (1-8 unit uids), from (point ids not later than it). The answer lists warnings when it is larger than limits. scope as in get_roadmap (empty: the project's).",
+		{Name: "save_roadmap", Write: true, ProposalOnly: true, Spec: spec("save_roadmap", "Propose a complete new roadmap document for a person to confirm on Map > Roadmap. This never changes the live roadmap directly, even in apply mode: every call stages a human-confirmed roadmap acceptance card. base_revision is the revision get_roadmap returned (0 when there is none). Each lane: id, name (<=24 chars), question or purpose (<=60), now, next, optional branches [{id, name, purpose, status (active|merged|dropped), parent}]. Each point: id, lane, branch (0 main line, 1-6 side track), date YYYY-MM-DD, kind (start, ok, fail, turn, merge; merge requires >=2 ids in from), label (<=30 CJK chars), note, sources (1-8 unit uids), from (point ids not later than it), optional branch_id, branch_name (<=24), branch_purpose (<=60), branch_status (active|merged|dropped). The answer lists warnings when it is larger than limits. scope as in get_roadmap (empty: the project's).",
 			pyjson.NewObject("base_revision", pyjson.NewObject("type", "integer", "minimum", 0), "roadmap", pyjson.NewObject("type", "object"), "scope", str), "base_revision", "roadmap"),
 			Run: func(args *pyjson.Object) (*pyjson.Object, error) {
 				doc, base, msg := roadmapArgs(args)
 				if msg != "" {
 					return pyjson.NewObject("error", msg), nil
 				}
-				saved, err := st.SaveScopedRoadmap(ctx, roadmapScopeArg(args), doc, base, actor)
+				checked, err := st.CheckScopedRoadmap(ctx, roadmapScopeArg(args), doc, base)
 				if err != nil {
 					return pyjson.NewObject("error", err.Error()), nil
 				}
-				return pyjson.NewObject("revision", saved.Revision, "scope", saved.Scope, "warnings", roadmapWarnings(saved.Warnings)), nil
+				return pyjson.NewObject("proposed", true, "scope", checked.Scope, "warnings", roadmapWarnings(checked.Warnings)), nil
 			},
 			Check: func(args *pyjson.Object) *pyjson.Object {
 				doc, base, msg := roadmapArgs(args)
@@ -663,6 +716,7 @@ func (a *App) scheduleTick(ctx context.Context, recover bool) {
 			continue
 		}
 		var p *project.Project
+		var keyChecked, keyReady bool
 		for _, t := range f.Tasks {
 			if due, _ := schedules.Due(t, f.State[t.ID], now); !due {
 				continue
@@ -671,10 +725,17 @@ func (a *App) scheduleTick(ctx context.Context, recover bool) {
 				if p = a.nudgeProject(ctx, row.Str("id")); p == nil || p.Store.Archived() {
 					break // archived projects run nothing (routes_projectarchive.go)
 				}
-				// Without a project key the due tasks wait (GET lists them
-				// as blocked) and run once the key is set.
-				if _, reason, _, err := scheduleAssistant(p); err != nil || reason != org.ProjectKeyReady {
-					break
+			}
+			// Assistant tasks require a ready project Assistant key; coding-session
+			// heartbeat tasks bypass the Assistant key gate (T-0763).
+			if !t.IsSessionTarget() {
+				if !keyChecked {
+					_, reason, _, err := scheduleAssistant(p)
+					keyReady = err == nil && reason == org.ProjectKeyReady
+					keyChecked = true
+				}
+				if !keyReady {
+					continue
 				}
 			}
 			run, started, err := a.beginSchedule(p, t, "schedule")

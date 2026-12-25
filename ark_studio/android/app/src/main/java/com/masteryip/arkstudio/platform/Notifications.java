@@ -500,7 +500,7 @@ public final class Notifications {
             case NotifyFeed.KIND_REVIEW:
                 return c.getString(R.string.notify_tag_review);
             case NotifyFeed.KIND_DECISION:
-                return c.getString(R.string.notify_tag_decision);
+                return c.getString(R.string.label_decision);
             case NotifyFeed.KIND_APPROVAL:
                 return c.getString(R.string.notify_tag_approval);
             case NotifyFeed.KIND_SESSION_ERROR:
@@ -526,7 +526,7 @@ public final class Notifications {
             case NotifyFeed.KIND_SESSION_ERROR:
                 return c.getString(R.string.notify_kind_session_error);
             case NotifyFeed.KIND_ASSIGNED:
-                return c.getString(R.string.notify_kind_assigned);
+                return c.getString(R.string.notify_ch_assigned);
             default:
                 return c.getString(R.string.notify_kind_session_done);
         }

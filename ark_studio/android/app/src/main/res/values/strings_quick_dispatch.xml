@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- D-0769 -->
+    <string name="map_dense_banner_body">%1$d nodes in full graph. Try Roadmap or a line subgraph.</string>
+    <string name="map_dense_pick_scope">Pick line</string>
+    <string name="map_dense_dismiss">Dismiss</string>
+    <string name="roadmap_empty_generate">Generate roadmap with Agent</string>
+    <string name="roadmap_empty_chips_label">Or open a line / topic subgraph</string>
+    <string name="roadmap_generate_prompt">Read project “%1$s”%2$s records and update the roadmap via ARK tools.</string>
+
+    <!-- D-0770 / D-0786 -->
+    <string name="dispatch_menu_item">Dispatch to Agent</string>
+    <string name="dispatch_reassign">Reassign to agent</string>
+    <string name="dispatch_target_label">Dispatch to</string>
+    <string name="dispatch_body_hint">Notes for Agent (optional)</string>
+    <string name="dispatch_match_task">Active task</string>
+    <string name="dispatch_match_line">Same line</string>
+    <string name="dispatch_match_query">Title match</string>
+    <string name="dispatch_resumable_hint">Resting · wakes</string>
+    <string name="dispatch_new_custom">Custom…</string>
+    <string name="dispatch_save_only">Save only</string>
+    <string name="dispatch_mode_queue">Queue</string>
+    <string name="dispatch_mode_now">Steer now</string>
+    <string name="dispatch_mode_hint_queue">Starts after current turn</string>
+    <string name="dispatch_mode_hint_now">Steers active turn now</string>
+    <string name="dispatch_mode_hint_wake">Wakes session for new turn</string>
+    <string name="dispatch_no_sessions_hint">No open sessions — will start new</string>
+    <string name="dispatch_legacy_hint">Session match unavailable on this server</string>
+    <string name="dispatch_btn_create_start">Create &amp; start</string>
+    <string name="dispatch_btn_send">Send to session</string>
+    <string name="dispatch_toast_done">Dispatched to %1$s</string>
+    <string name="dispatch_toast_queued">Queued for %1$s</string>
+</resources>

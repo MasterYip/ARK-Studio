@@ -28,12 +28,16 @@ import android.widget.TextView;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.MapScopeFoldState;
+import com.masteryip.arkstudio.model.MapViewPrefs;
+import com.masteryip.arkstudio.model.ResearchLineScope;
+import com.masteryip.arkstudio.model.ResearchTreeLayout;
 import com.masteryip.arkstudio.model.TopicLocalGraph;
 import com.masteryip.arkstudio.model.feed.FeedMapTarget;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.GraphLoadingView;
 import com.masteryip.arkstudio.ui.Labels;
+import com.masteryip.arkstudio.ui.ResearchTreeGuideView;
 import com.masteryip.arkstudio.ui.Ui;
 
 import org.json.JSONArray;
@@ -122,6 +126,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
     private final FrameLayout filterBtnWrap;
     private final ImageView filterIcon;
     private final TextView filterBadge;
+    private final FrameLayout denseBannerSlot;
     private final FrameLayout graphStage;
     private final GraphCanvas ganttCanvas;
     private final LinearLayout zoomBar;
@@ -135,7 +140,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
 
     private GraphModel graph;
     private GraphModel.Scene scene;
-    private GraphModel.Mode mode = GraphModel.Mode.FORCE;
+    private GraphModel.Mode mode = GraphModel.Mode.ROADMAP;
     private GraphModel.Mode lastGraphMode = GraphModel.Mode.FORCE;
     private String activeTopicRef = "";
     private String activeLine = "";
@@ -267,8 +272,9 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         viewBar = new RoadmapPanel.ViewBar(a, this);
         rootView.addView(viewBar.root, Ui.lp(Ui.MATCH, Ui.WRAP));
         rootView.addView(Ui.divider(a));
-
-        // 2. Live full-bleed interactive graph stage (zero ScrollView/SwipeRefresh conflict)
+        denseBannerSlot = new FrameLayout(a);
+        denseBannerSlot.setVisibility(View.GONE);
+        rootView.addView(denseBannerSlot, Ui.lp(Ui.MATCH, Ui.WRAP));
         graphStage = new FrameLayout(a);
         graphStage.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(a));
         rootView.addView(graphStage, Ui.lp(Ui.MATCH, 0, 1f));
@@ -289,6 +295,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         zoomLp.setMargins(0, 0, Ui.dp(a, 10), Ui.dp(a, 10));
         graphStage.addView(zoomBar, zoomLp);
 
+        mode = loadSavedMode();
+        if (usesSharedGraph()) lastGraphMode = mode;
         syncFilterDot();
         renderControlRow();
         updateFilterBadge();
@@ -333,12 +341,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
 
     @Override
     void restoreState(Bundle state) {
-        String savedMode = state.getString("map_mode", GraphModel.Mode.FORCE.name());
-        try {
-            mode = GraphModel.Mode.valueOf(savedMode);
-        } catch (IllegalArgumentException ignored) {
-            mode = GraphModel.Mode.FORCE;
-        }
+        String savedMode = state.getString("map_mode", GraphModel.Mode.ROADMAP.name());
+        mode = GraphModel.Mode.valueOf(MapViewPrefs.parseStoredMode(savedMode, true, false));
         activeTopicRef = safe(state.getString("map_topic"));
         activeLine = safe(state.getString("map_line"));
         selected = safe(state.getString("map_selected"));
@@ -355,8 +359,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         applyScopeRequest(MapScopeRequest.take(a));
         syncFilterDot();
         if (mode == GraphModel.Mode.ROADMAP) {
-            updateSurfaces();
-            ensureRoadmapPanel().load(seenMutationVersion != SimpleFeedDetailActivity.mutationVersion);
+            if (roadmapPanel != null) roadmapPanel.setVisibility(View.VISIBLE);
+            openRoadmap(seenMutationVersion != SimpleFeedDetailActivity.mutationVersion);
             seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
             return;
         }
@@ -393,6 +397,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         super.hide();
         cancelLoadingFallback();
         if (force != null) { force.setHostActive(false); force.onPause(); }
+        if (roadmapPanel != null) roadmapPanel.setVisibility(View.GONE);
     }
 
     @Override
@@ -435,6 +440,9 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             force.refreshAppearance(a);
         }
         if (roadmapPanel != null) roadmapPanel.reset();
+        mode = loadSavedMode();
+        if (usesSharedGraph()) lastGraphMode = mode;
+        denseBannerSlot.setVisibility(View.GONE);
         clearOverlay();
         hideLoadingView();
         syncFilterDot();
@@ -455,6 +463,10 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             force.release();
             force = null;
         }
+        if (roadmapPanel != null) {
+            roadmapPanel.release();
+            roadmapPanel = null;
+        }
     }
 
     @Override
@@ -469,11 +481,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
 
     @Override
     void load(boolean user) {
-        if (mode == GraphModel.Mode.ROADMAP) {
-            updateSurfaces();
-            ensureRoadmapPanel().load(user);
-            return;
-        }
+        if (mode == GraphModel.Mode.ROADMAP) { openRoadmap(user); return; }
         loadData(user, user || !metaLoaded);
     }
 
@@ -508,12 +516,12 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             rawTopics = warm.topics;
             JSONArray items = warm.topics.optJSONArray("items");
             if (items != null) topics = items;
-            metaLoaded = true;
         }
         if (warm.branches != null) {
             branches = warm.branches;
-            String p = warm.branches.optString("prefix", "");
-            if (!p.isEmpty()) linePrefix = p;
+            linePrefix = ResearchLineScope.effectivePrefix(warm.branches, linePrefix);
+        }
+        if (warm.topics != null && warm.branches != null) {
             metaLoaded = true;
         }
         if (warm.boot != null) {
@@ -667,7 +675,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
             loaded = true;
             renderControlRow();
-            boolean unchangedWarm = silentRefresh && forcePainted
+            boolean prefixUnchanged = existingPrefix.equals(linePrefix);
+            boolean unchangedWarm = silentRefresh && forcePainted && prefixUnchanged
                     && prevRawGraph != null && result.rawGraph != null
                     && prevRawGraph.toString().equals(result.rawGraph.toString());
             if (!unchangedWarm) {
@@ -756,9 +765,45 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
     private RoadmapPanel ensureRoadmapPanel() {
         if (roadmapPanel == null) {
             roadmapPanel = new RoadmapPanel(a, new MapOp(this, 10, null, null, null));
+            roadmapPanel.setEmptyHost(MapGuidanceUi.host(a, () -> !activeTopicRef.isEmpty() ? topicTitle(activeTopicRef) : activeLine,
+                    () -> MapGuidanceUi.collectScopeChips(branches, topics, effectiveLinePrefix(), activeTopicRef, activeLine),
+                    () -> switchLayout(lastGraphMode), chip -> {
+                        if (chip.isLine) { activeLine = chip.key; activeTopicRef = ""; } else { activeTopicRef = chip.key; activeLine = ""; }
+                        switchLayout(lastGraphMode);
+                    }));
             graphStage.addView(roadmapPanel, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         }
         return roadmapPanel;
+    }
+
+    private GraphModel.Mode loadSavedMode() {
+        return GraphModel.Mode.valueOf(MapViewPrefs.loadSimpleMapModeName(a, a.session, false));
+    }
+
+    private void openRoadmap(boolean forceRefresh) {
+        updateSurfaces();
+        RoadmapPanel panel = ensureRoadmapPanel();
+        panel.setScope(MapViewPrefs.resolveRoadmapScope(activeTopicRef, activeLine, effectiveLinePrefix(), branches));
+        panel.load(forceRefresh);
+        if (!metaLoaded) {
+            final int gen = fetchGeneration;
+            MapGuidanceUi.loadScopeMetaAsync(a, (t, b) -> {
+                if (gen != fetchGeneration) return;
+                rawTopics = t; JSONArray it = t.optJSONArray("items"); if (it != null) topics = it;
+                branches = b; linePrefix = ResearchLineScope.effectivePrefix(b, linePrefix); metaLoaded = true;
+                renderControlRow();
+                if (mode == GraphModel.Mode.ROADMAP && roadmapPanel != null) {
+                    roadmapPanel.setScope(MapViewPrefs.resolveRoadmapScope(activeTopicRef, activeLine, effectiveLinePrefix(), branches));
+                    roadmapPanel.refreshEmptyIfNeeded();
+                }
+            });
+        }
+    }
+
+    private void refreshDenseBanner() {
+        int n = graph == null ? 0 : graph.nodes.size();
+        MapGuidanceUi.syncDenseBanner(a, denseBannerSlot, usesSharedGraph(), n, activeTopicRef, activeLine,
+                activeFilterCount > 0, () -> switchLayout(GraphModel.Mode.ROADMAP), this::showScopeExplorer);
     }
 
     private void attachForceSurface() {
@@ -797,11 +842,12 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         if (isRoadmap) {
             hideLoadingView();
             clearOverlay();
-            ensureRoadmapPanel().setVisibility(View.VISIBLE);
+            ensureRoadmapPanel().setVisibility(pageVisible ? View.VISIBLE : View.GONE);
         } else if (roadmapPanel != null) {
             roadmapPanel.setVisibility(View.GONE);
         }
         updateFilterBadge();
+        refreshDenseBanner();
     }
 
     private void renderGraph(boolean fit) {
@@ -812,7 +858,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         final GraphModel source = graph;
         final GraphModel.Mode targetMode = mode;
         final String line = activeLine;
-        final String prefix = linePrefix;
+        final String prefix = effectiveLinePrefix();
         final String q = shared ? "" : query;
         final String t = shared ? "" : type;
         final String st = shared ? "" : status;
@@ -846,6 +892,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                     payload.put("layout", GraphModel.webLayout(targetMode));
                     payload.put("topic", activeTopicRef);
                     payload.put("readOnly", true);
+                    payload.put("project", ResearchLineScope.filterScopeProjectId(
+                            a.session.projectId, activeTopicRef, activeLine));
                     if (!fit && activeTopicRef.isEmpty() && activeLine.isEmpty() && forceCamera != null) {
                         payload.put("camera", new JSONObject(forceCamera));
                     }
@@ -862,6 +910,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                 ganttCanvas.scene(scene, fit);
                 ganttCanvas.select(selected, false);
             }
+            refreshDenseBanner();
             cancelLoadingFallback();
             if (scene.boxes.isEmpty()) {
                 showEmptyOverlay();
@@ -879,12 +928,17 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         });
     }
 
+    private String effectiveLinePrefix() {
+        return ResearchLineScope.effectivePrefix(branches, linePrefix);
+    }
+
     private static GraphModel filterModelByLine(GraphModel source, String prefix, String line) {
-        if (line == null || line.isEmpty()) return source;
+        String normalized = ResearchLineScope.normalizeLine(line, prefix);
+        if (normalized.isEmpty()) return source;
         JSONArray keptNodes = new JSONArray();
         Set<String> keptUids = new LinkedHashSet<>();
         for (GraphModel.Node n : source.nodes.values()) {
-            if (matchesLine(n, prefix, line)) {
+            if (ResearchLineScope.matchesLine(n.record, n.line, prefix, normalized)) {
                 keptNodes.put(n.record);
                 keptUids.add(n.uid);
             }
@@ -900,22 +954,6 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             filtered.put("nodes", keptNodes).put("edges", keptEdges);
         } catch (JSONException ignored) {}
         return new GraphModel(filtered, prefix);
-    }
-
-    private static boolean matchesLine(GraphModel.Node node, String prefix, String line) {
-        if (line == null || line.isEmpty()) return true;
-        if (node == null) return false;
-        if (node.line.equals(line) || node.line.startsWith(line + "/")) return true;
-        String tagPrefix = (prefix == null || prefix.isEmpty() ? "branch" : prefix) + ":";
-        JSONArray tags = node.record == null ? null : node.record.optJSONArray("tags");
-        for (int i = 0; tags != null && i < tags.length(); i++) {
-            String tag = tags.optString(i);
-            if (tag.startsWith(tagPrefix)) {
-                String value = tag.substring(tagPrefix.length());
-                if (value.equals(line) || value.startsWith(line + "/")) return true;
-            }
-        }
-        return false;
     }
 
     // --------------------------------------------------- Scope / Mode / Line Controls
@@ -943,7 +981,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         modeChip.setText(modeLabel + " ▾");
         viewBar.sync(mode);
         boolean isRoadmap = mode == GraphModel.Mode.ROADMAP;
-        scopeChip.setVisibility(isRoadmap ? View.INVISIBLE : View.VISIBLE);
+        scopeChip.setVisibility(View.VISIBLE);
         filterBtnWrap.setVisibility(isRoadmap ? View.GONE : View.VISIBLE);
 
         boolean scoped = !activeTopicRef.isEmpty() || !activeLine.isEmpty();
@@ -990,7 +1028,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                 a, a.session, foldProjId, "simple_map", closed);
         final int blue = ZhihuReviewCardView.zhihuBlue(a);
         final int blueSoft = ZhihuReviewCardView.zhihuBlueSoft(a);
-        final String tagPrefix = (linePrefix == null || linePrefix.isEmpty() ? "branch" : linePrefix) + ":";
+        final String branchPrefix = effectiveLinePrefix();
+        final JSONObject fullSnapshot = graphCache.get("");
 
         Runnable render = new Runnable() {
             @Override
@@ -1035,8 +1074,15 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                             new MapOp(SimpleMapPage.this, 9, closed, MapScopeFoldState.SEC_TOPICS, new Runnable[]{persistClosed, this}),
                             new MapOp(SimpleMapPage.this, 6, sheet, "", null)));
                     if (!topicsFolded) {
+                        int[] topicDepths = new int[topicRows.size()];
+                        for (int i = 0; i < topicRows.size(); i++) topicDepths[i] = topicRows.get(i).depth;
+                        int[] topicDesc = ResearchTreeLayout.computeDescendantCounts(topicDepths);
+                        int[] topicDirect = ResearchTreeLayout.computeDirectChildCounts(topicDepths);
+                        List<ResearchModel.Row> visTopics = new ArrayList<>();
+                        List<ResearchTreeLayout.VisibleInput> visInputs = new ArrayList<>();
                         int hiddenDepth = Integer.MAX_VALUE;
-                        for (ResearchModel.Row row : topicRows) {
+                        for (int i = 0; i < topicRows.size(); i++) {
+                            ResearchModel.Row row = topicRows.get(i);
                             if (row.depth <= hiddenDepth) hiddenDepth = Integer.MAX_VALUE;
                             final String uid = safe(row.key);
                             if (uid.isEmpty()) continue;
@@ -1045,16 +1091,28 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                                 continue;
                             }
                             if (!searching && row.depth > hiddenDepth) continue;
-
-                            boolean active = uid.equals(activeTopicRef);
                             boolean folded = row.children && MapScopeFoldState.isFolded(closed, "t:" + uid, searching);
                             if (folded) hiddenDepth = row.depth;
+                            visTopics.add(row);
+                            visInputs.add(new ResearchTreeLayout.VisibleInput(i, row.depth, row.children, folded));
+                        }
+                        List<ResearchTreeLayout.RowSpec> specs = ResearchTreeLayout.buildVisibleSpecs(
+                                visInputs, topicDesc, topicDirect, searching);
+                        for (int i = 0; i < visTopics.size(); i++) {
+                            ResearchModel.Row row = visTopics.get(i);
+                            ResearchTreeLayout.RowSpec spec = specs.get(i);
+                            final String uid = safe(row.key);
+                            String label = safe(row.label).isEmpty() ? uid : row.label;
+                            boolean active = uid.equals(activeTopicRef);
                             String topicStatus = row.data == null ? "" : safe(row.data.optString("status")).toLowerCase(Locale.ROOT);
                             int memberCount = row.data == null ? -1 : row.data.optInt("member_count", -1);
                             String topicAgo = com.masteryip.arkstudio.ui.Fmt.ago(a, ResearchModel.firstTimestamp(row.data));
                             String sub = (memberCount >= 0 ? a.getString(R.string.rs_members_n, memberCount) : "")
                                     + (memberCount >= 0 && !topicAgo.isEmpty() ? " · " : "") + topicAgo;
-                            LinearLayout entry = buildExplorerRow(row.depth, active, row.children, folded,
+                            if (spec.isGroupStart) {
+                                list.addView(Ui.divider(a), Ui.margins(a, Ui.MATCH, Ui.dp(a, 1), 0, 2, 0, 2));
+                            }
+                            LinearLayout entry = buildExplorerRow(spec, active,
                                     new MapOp(SimpleMapPage.this, 9, closed, "t:" + uid, new Runnable[]{persistClosed, this}),
                                     label, topicStatus, sub,
                                     new MapOp(SimpleMapPage.this, 6, sheet, uid, null));
@@ -1063,7 +1121,6 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                             Ui.clickable(docChip, new MapOp(SimpleMapPage.this, 8, sheet, uid, null));
                             entry.addView(docChip, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
                             list.addView(entry, Ui.lp(Ui.MATCH, Ui.WRAP));
-                            list.addView(Ui.divider(a));
                         }
                     }
                 }
@@ -1089,29 +1146,57 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                 if (!linesFolded) {
                     int shown = 0;
                     if (!lineRows.isEmpty()) {
+                        int[] lineDepths = new int[lineRows.size()];
+                        for (int i = 0; i < lineRows.size(); i++) lineDepths[i] = lineRows.get(i).depth;
+                        int[] lineDesc = ResearchTreeLayout.computeDescendantCounts(lineDepths);
+                        int[] lineDirect = ResearchTreeLayout.computeDirectChildCounts(lineDepths);
+                        List<ResearchModel.Row> visLines = new ArrayList<>();
+                        List<String> visNames = new ArrayList<>();
+                        List<ResearchTreeLayout.VisibleInput> visInputs = new ArrayList<>();
                         int hiddenDepth = Integer.MAX_VALUE;
-                        for (ResearchModel.Row row : lineRows) {
+                        for (int i = 0; i < lineRows.size(); i++) {
+                            ResearchModel.Row row = lineRows.get(i);
                             if (row.depth <= hiddenDepth) hiddenDepth = Integer.MAX_VALUE;
                             String rawKey = safe(row.key);
                             if (rawKey.isEmpty()) continue;
-                            final String lineName = rawKey.startsWith(tagPrefix)
-                                    ? rawKey.substring(tagPrefix.length()) : rawKey;
+                            final String lineName = ResearchLineScope.normalizeLine(rawKey, branchPrefix);
+                            if (lineName.isEmpty()) continue;
                             String label = safe(row.label).isEmpty() ? lineName : row.label;
                             if (searching && !(rawKey + " " + label).toLowerCase(Locale.ROOT).contains(q)) {
                                 continue;
                             }
                             if (!searching && row.depth > hiddenDepth) continue;
-                            shown++;
-
-                            boolean active = lineName.equals(activeLine);
                             boolean folded = row.children && MapScopeFoldState.isFolded(closed, "l:" + rawKey, searching);
                             if (folded) hiddenDepth = row.depth;
+                            visLines.add(row);
+                            visNames.add(lineName);
+                            visInputs.add(new ResearchTreeLayout.VisibleInput(i, row.depth, row.children, folded));
+                        }
+                        List<ResearchTreeLayout.RowSpec> specs = ResearchTreeLayout.buildVisibleSpecs(
+                                visInputs, lineDesc, lineDirect, searching);
+                        shown = visLines.size();
+                        for (int i = 0; i < visLines.size(); i++) {
+                            ResearchModel.Row row = visLines.get(i);
+                            ResearchTreeLayout.RowSpec spec = specs.get(i);
+                            String rawKey = safe(row.key);
+                            final String lineName = visNames.get(i);
+                            String label = searching ? lineName : (safe(row.label).isEmpty() ? lineName : row.label);
+                            boolean active = lineName.equals(activeLine);
                             String lastAgo = com.masteryip.arkstudio.ui.Fmt.ago(a, ResearchModel.lineLastActivity(row, branches));
-                            String sub = a.getString(R.string.rs_members_n, ResearchModel.lineMemberCount(row, branches))
-                                    + (lastAgo.isEmpty() ? "" : " · " + lastAgo);
-                            LinearLayout entry = buildExplorerRow(row.depth, active, row.children, folded,
+                            StringBuilder subBuf = new StringBuilder();
+                            if (spec.descendantCount > 0) {
+                                subBuf.append(a.getString(R.string.rs_sublines_n, spec.descendantCount)).append(" · ");
+                            }
+                            int snapCount = ResearchLineScope.countMatchingNodes(fullSnapshot, branchPrefix, lineName);
+                            int memberCount = snapCount >= 0 ? snapCount : ResearchModel.lineMemberCount(row, branches);
+                            subBuf.append(a.getString(R.string.rs_members_n, memberCount));
+                            if (!lastAgo.isEmpty()) subBuf.append(" · ").append(lastAgo);
+                            if (spec.isGroupStart) {
+                                list.addView(Ui.divider(a), Ui.margins(a, Ui.MATCH, Ui.dp(a, 1), 0, 2, 0, 2));
+                            }
+                            LinearLayout entry = buildExplorerRow(spec, active,
                                     new MapOp(SimpleMapPage.this, 9, closed, "l:" + rawKey, new Runnable[]{persistClosed, this}),
-                                    label, ResearchModel.lineStatus(row, branches), sub,
+                                    label, ResearchModel.lineStatus(row, branches), subBuf.toString(),
                                     new MapOp(SimpleMapPage.this, 7, sheet, lineName, null));
                             JSONObject linked = row.data == null ? null : row.data.optJSONObject("topic");
                             if (linked != null && !safe(linked.optString("uid")).isEmpty()) {
@@ -1121,7 +1206,6 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                                 entry.addView(topicBtn, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
                             }
                             list.addView(entry, Ui.lp(Ui.MATCH, Ui.WRAP));
-                            list.addView(Ui.divider(a));
                         }
                     } else {
                         for (String lineName : fallbackLines) {
@@ -1161,25 +1245,37 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
     }
 
     private LinearLayout buildExplorerRow(
-            int depth, boolean active, boolean hasChildren, boolean folded, Runnable onFold,
+            ResearchTreeLayout.RowSpec spec, boolean active, Runnable onFold,
             String label, String status, String sub, Runnable onPick) {
         int blue = ZhihuReviewCardView.zhihuBlue(a);
         LinearLayout entry = Ui.row(a);
-        entry.setMinimumHeight(Ui.dp(a, 44));
-        entry.setPadding(Ui.dp(a, Math.min(depth, 5) * 12) + Ui.dp(a, 6), Ui.dp(a, 4), Ui.dp(a, 6), Ui.dp(a, 4));
+        entry.setGravity(Gravity.CENTER_VERTICAL);
+        entry.setMinimumHeight(Ui.dp(a, ResearchTreeLayout.minRowHeightDp(spec.visualDepth)));
+        entry.setPadding(0, 0, Ui.dp(a, 6), 0);
         if (active) entry.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 10));
-        if (hasChildren) entry.addView(explorerFoldButton(folded, onFold), Ui.lp(Ui.dp(a, 30), Ui.dp(a, 36)));
+        ResearchTreeGuideView guide = new ResearchTreeGuideView(
+                a, spec, active, spec.hasChildren ? onFold : null, a.getString(R.string.rs_toggle, label));
+        entry.addView(guide, Ui.lp(guide.railWidthPx(), Ui.MATCH));
         LinearLayout labels = Ui.column(a);
         labels.setGravity(Gravity.CENTER_VERTICAL);
+        int vPad = Ui.dp(a, ResearchTreeLayout.verticalPaddingDp(spec.visualDepth));
+        labels.setPadding(Ui.dp(a, 4), vPad, Ui.dp(a, 4), vPad);
         LinearLayout titleRow = Ui.row(a);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView pill = explorerStatusPill(status);
-        TextView nameTv = Ui.oneLine(Ui.label(a, label, 14f, active ? blue : Ui.text(a), active));
+        int titleColor = active ? blue : ResearchTreeGuideView.titleColor(a, spec.visualDepth, false);
+        TextView nameTv = Ui.oneLine(Ui.label(a, label, ResearchTreeLayout.titleSizeSp(spec.visualDepth), titleColor, active));
+        if (!active && ResearchTreeLayout.isTitleMediumWeight(spec.visualDepth)) {
+            nameTv.setTypeface(Ui.medium(a));
+        }
+        nameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         if (pill != null) nameTv.setMaxWidth(Ui.dp(a, 180));
         titleRow.addView(nameTv, Ui.lp(Ui.WRAP, Ui.WRAP));
         if (pill != null) titleRow.addView(pill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
         labels.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
         if (sub != null && !sub.isEmpty()) labels.addView(Ui.oneLine(Ui.small(a, sub)));
         Ui.clickable(labels, Async.click(onPick));
+        if (!spec.hasChildren) Ui.clickable(entry, Async.click(onPick));
         entry.addView(labels, Ui.lp(0, Ui.WRAP, 1f));
         if (active) entry.addView(Ui.label(a, "✓", 14f, blue, true), Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 4, 0));
         return entry;
@@ -1237,13 +1333,6 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         return pill;
     }
 
-    private TextView explorerFoldButton(boolean folded, Runnable onToggle) {
-        TextView btn = Ui.label(a, folded ? "▸" : "▾", 13f, Ui.muted(a), false);
-        btn.setGravity(Gravity.CENTER);
-        Ui.clickable(btn, Async.click(onToggle));
-        return btn;
-    }
-
     private void resetScopeToFullMap() {
         boolean topicChanged = !activeTopicRef.isEmpty();
         boolean lineChanged = !activeLine.isEmpty();
@@ -1252,6 +1341,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         activeLine = "";
         selected = "";
         renderControlRow();
+        if (mode == GraphModel.Mode.ROADMAP) { openRoadmap(false); return; }
         if (topicChanged) loadData(false, false);
         else renderGraph(true);
     }
@@ -1287,7 +1377,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             sheet.add(ActionSheet.Item.of("exit_3d", a.getString(R.string.simple_map_exit_3d),
                     R.drawable.ic_web_map, 0, new MapOp(this, 2, null, null, null)));
         }
-        sheet.add(ActionSheet.Item.of("refresh", a.getString(R.string.graph_refresh),
+        sheet.add(ActionSheet.Item.of("refresh", a.getString(R.string.refresh),
                 R.drawable.ic_web_refresh, 0, new MapOp(this, 3, null, null, null)));
         if (mode != GraphModel.Mode.ROADMAP) {
             if (!activeTopicRef.isEmpty()) {
@@ -1302,77 +1392,50 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
     }
 
     private static List<String> extractLineNames(JSONObject branchesResp, String fallbackPrefix) {
-        LinkedHashSet<String> names = new LinkedHashSet<>();
-        if (branchesResp == null) return new ArrayList<>(names);
-        String prefix = branchesResp.optString("prefix", fallbackPrefix);
-        if (prefix.isEmpty()) prefix = "branch";
-        String tagPrefix = prefix + ":";
-
-        if (branchesResp.optJSONArray("items") != null) {
-            for (ResearchModel.Row row : ResearchModel.compactLineTree(branchesResp, false)) {
-                String key = safe(row.key);
-                if (key.isEmpty()) continue;
-                String name = key.startsWith(tagPrefix) ? key.substring(tagPrefix.length()) : key;
-                if (!name.isEmpty()) names.add(name);
-            }
-        }
-        if (names.isEmpty()) {
-            JSONArray alt = branchesResp.optJSONArray("branches");
-            for (int i = 0; alt != null && i < alt.length(); i++) {
-                JSONObject obj = alt.optJSONObject(i);
-                String name;
-                if (obj != null) {
-                    name = safe(obj.optString("name"));
-                    if (name.isEmpty()) {
-                        String tag = safe(obj.optString("tag"));
-                        name = tag.startsWith(tagPrefix) ? tag.substring(tagPrefix.length()) : tag;
-                    }
-                } else {
-                    String raw = safe(alt.optString(i));
-                    name = raw.startsWith(tagPrefix) ? raw.substring(tagPrefix.length()) : raw;
-                }
-                if (!name.isEmpty()) names.add(name);
-            }
-        }
-        return new ArrayList<>(names);
+        return MapGuidanceUi.extractLineNames(branchesResp, fallbackPrefix);
     }
 
     private void selectTopic(String topicUid) {
         String next = safe(topicUid);
-        if (next.equals(activeTopicRef)) return;
+        boolean lineChanged = !next.isEmpty() && !activeLine.isEmpty();
+        if (next.equals(activeTopicRef) && !lineChanged) return;
         activeTopicRef = next;
+        if (lineChanged) activeLine = "";
         selected = "";
         renderControlRow();
+        if (mode == GraphModel.Mode.ROADMAP) { openRoadmap(false); return; }
         loadData(false, false);
     }
 
     private void selectLine(String lineName) {
-        String next = safe(lineName);
-        if (next.equals(activeLine)) return;
+        String next = ResearchLineScope.normalizeLine(lineName, effectiveLinePrefix());
+        boolean topicChanged = !next.isEmpty() && !activeTopicRef.isEmpty();
+        if (next.equals(activeLine) && !topicChanged) return;
         activeLine = next;
+        if (topicChanged) activeTopicRef = "";
         selected = "";
         renderControlRow();
-        renderGraph(true);
+        if (mode == GraphModel.Mode.ROADMAP) { openRoadmap(false); return; }
+        if (topicChanged || graph == null) loadData(false, false);
+        else renderGraph(true);
     }
 
     /** Scope handed over by another page (see MapScopeRequest); the unit to locate is picked once the map has it. */
     private void applyScopeRequest(MapScopeRequest req) {
         if (req == null) return;
-        if (!req.topic.equals(activeTopicRef)) {
-            graph = null;
-            scene = null;
-        }
+        if (!req.topic.equals(activeTopicRef)) { graph = null; scene = null; }
         activeTopicRef = req.topic;
-        activeLine = req.line;
-        selected = "";
-        pendingLocate = null;
-        locateCandidates = req.locate;
+        activeLine = ResearchLineScope.normalizeLine(req.line, effectiveLinePrefix());
+        selected = ""; pendingLocate = null; locateCandidates = req.locate;
         if (!req.proposal.isEmpty()) {
             mode = GraphModel.Mode.ROADMAP;
             ensureRoadmapPanel().setPreferredProposal(req.proposal);
+        } else if (req.locate != null && !req.locate.isEmpty()) {
+            mode = lastGraphMode;
         }
         renderControlRow();
-        if (loaded && mode != GraphModel.Mode.ROADMAP) loadData(false, false);
+        if (mode == GraphModel.Mode.ROADMAP) { if (loaded) openRoadmap(false); }
+        else if (loaded) loadData(false, false);
     }
 
     private void switchLayout(GraphModel.Mode target) {
@@ -1380,12 +1443,9 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         boolean wasShared = usesSharedGraph();
         mode = target;
         if (usesSharedGraph()) lastGraphMode = target;
+        MapViewPrefs.saveSimpleMapModeName(a, a.session, target.name());
         renderControlRow();
-        if (target == GraphModel.Mode.ROADMAP) {
-            updateSurfaces();
-            ensureRoadmapPanel().load(false);
-            return;
-        }
+        if (target == GraphModel.Mode.ROADMAP) { openRoadmap(false); return; }
         if (wasShared && usesSharedGraph()) {
             if (force != null) force.setLayoutMode(GraphModel.webLayout(target));
             return;
@@ -1416,6 +1476,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             activeFilterCount = Math.max(0, event.optInt("count", 0));
             filtersPanelOpen = event.optBoolean("open", filtersPanelOpen);
             updateFilterBadge();
+            refreshDenseBanner();
             return;
         }
         if ("filtersOpen".equals(action)) {
@@ -1479,14 +1540,9 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                 ArkClient.clearReadCache();
                 load(true);
                 return;
-            case "media": {
-                String url = event.optString("url", "");
-                if (url.startsWith("/api/media/") || url.startsWith("http://") || url.startsWith("https://")) {
-                    a.startActivity(MediaActivity.intent(a, url,
-                            event.optString("caption", ""), event.optString("kind", "")));
-                }
+            case "media":
+                FeedReadStateResolver.openMediaEvent(a, event);
                 return;
-            }
             case "layout": {
                 GraphModel.Mode choice = GraphModel.fromWebLayout(event.optString("layout"));
                 if (choice == GraphModel.Mode.ROADMAP) {

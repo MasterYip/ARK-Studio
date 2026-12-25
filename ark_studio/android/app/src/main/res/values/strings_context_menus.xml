@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cm_open_topic">Open topic…</string>
-    <string name="cm_open_line">Open research line</string>
     <string name="cm_copy_line_name">Copy line name</string>
     <string name="cm_copy_branch_tag">Copy branch tag</string>
     <string name="cm_merge_line">Merge research line</string>
@@ -10,8 +9,6 @@
     <string name="cm_copy_group_id">Copy review group ID</string>
     <string name="cm_open_review_group">Open review group</string>
     <string name="cm_copy_project_id">Copy project ID</string>
-    <string name="cm_copied">Copied %1$s</string>
-    <string name="cm_copied_plain">Copied to clipboard</string>
     <string name="cm_close_other_tabs">Close other tabs</string>
     <string name="cm_close_saved_tabs">Close saved tabs</string>
     <string name="cm_close_all_tabs">Close all tabs</string>
@@ -23,7 +20,6 @@
     <string name="cm_copy_host_id">Copy device ID</string>
     <string name="cm_open_resources">Open resources</string>
     <string name="cm_open_gpu">Open GPU dashboard</string>
-    <string name="cm_reply">Reply</string>
     <string name="cm_copy_text">Copy text</string>
     <string name="cm_select_line">Select to combine</string>
     <string name="cm_unselect_line">Clear selection</string>

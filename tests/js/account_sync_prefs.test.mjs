@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import vm from "node:vm";
 
 function memoryStorage(entries = {}) {
   const map = new Map(Object.entries(entries));
@@ -170,4 +171,159 @@ test("editor and experiment switches: browser cache, account form, migration", a
   assert.equal(editorModel.viewFirstEnabled(blocked), true);
   sw.writeSwitch("editor", "view_first", false, blocked);
   sw.onSwitchChange(null);
+});
+
+async function loadProfile({ profile, storage = new Map(), saved = [], S = {}, failUpdate = null }) {
+  const context = vm.createContext({
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k),
+    },
+    location: { search: "" }, window: { addEventListener() {}, matchMedia: () => null, dispatchEvent() {} },
+    CustomEvent: class {}, setTimeout, clearTimeout, URLSearchParams,
+  });
+  const stub = (names, values = {}) => function () {
+    for (const name of names) this.setExport(name, values[name] || (() => ({})));
+  };
+  const readWeb = (name) => readFile(new URL(`../../ark_studio/web/js/${name}`, import.meta.url), "utf8");
+  const module = new vm.SourceTextModule(await readWeb("profile.js"), { context });
+  await module.link(async (specifier, parent) => {
+    const source = await readWeb(specifier.slice(2));
+    if (["./home-layout-model.js", "./home-filter-model.js", "./synced-switches.js"].includes(specifier)) {
+      const real = new vm.SourceTextModule(source, { context: parent.context });
+      await real.link(async (dep, p) => {
+        if (dep === "./home-board-packer.js") {
+          const packer = new vm.SourceTextModule(await readWeb("home-board-packer.js"), { context: p.context });
+          await packer.link(() => { throw new Error("no imports"); });
+          return packer;
+        }
+        throw new Error(`unexpected import: ${dep}`);
+      });
+      return real;
+    }
+    const names = [...new Set([...source.matchAll(/export (?:async )?(?:function\*?|class|const|let) (\w+)/g)].map((m) => m[1]))];
+    if (specifier === "./api.js") {
+      const api = {
+        me: async () => ({ profile: null }),
+        updateMe: async (body) => {
+          if (failUpdate?.()) throw new Error("offline");
+          saved.push(body);
+          return { profile: { ...profile, prefs: { ...(profile?.prefs || {}), ...body.prefs } } };
+        },
+      };
+      return new vm.SyntheticModule(names, stub(names, { api }), { context: parent.context });
+    }
+    if (specifier === "./state.js") return new vm.SyntheticModule(names, stub(names, { S }), { context: parent.context });
+    return new vm.SyntheticModule(names, stub(names), { context: parent.context });
+  });
+  await module.evaluate();
+  return module.namespace;
+}
+
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+test("home layout: account sync, local fallback, no redundant feed save, migration", async () => {
+  const model = await import("../../ark_studio/web/js/home-layout-model.js");
+  const saved = [];
+  const profile = {
+    prefs: { home_layout: {
+      v: 1, order: ["hero", "feed"], hidden: [], feed: { simple: "reading", full: "reading" },
+    } },
+    permissions: { read_only: false },
+  };
+  const account = await loadProfile({ profile, saved });
+  account.initProfilePrefs(profile);
+  assert.equal(account.homeLayoutFor().v, 2);
+  assert.equal(account.homeLayoutFor().widgets.length, 16);
+  assert.equal(account.homeLayoutFor().feed.full, "reading");
+  assert.deepEqual(plain(account.homeLayoutFor().hidden), []);
+  assert.equal(account.homeLayoutFor().order.length, 16);
+  assert.equal(account.homeLayoutFor().order[0], "hero");
+  // Saving the feed mode it already has makes no request.
+  const before = saved.length;
+  await account.saveHomeFeedLayout("reading", "full");
+  assert.equal(saved.length, before, "no redundant feed save");
+  // A changed feed mode saves the whole v2 layout once.
+  await account.saveHomeFeedLayout("lines", "full");
+  assert.equal(saved.length, before + 1);
+  assert.equal(saved.at(-1).prefs.home_layout.v, 2);
+  assert.equal(saved.at(-1).prefs.home_layout.feed.full, "lines");
+  assert.equal(saved.at(-1).prefs.home_layout.widgets.length, 16);
+  assert.equal(Object.hasOwn(saved.at(-1).prefs.home_layout, "order"), false);
+  assert.equal(saved.at(-1).prefs.home_layout.widgets.every((w) => w.hidden === false), true);
+  assert.equal(account.homeLayoutFor().feed.full, "lines");
+  // Restoring the original default clears the account preference (null).
+  await account.saveHomeLayout(model.defaultHomeLayout());
+  assert.deepEqual(plain(saved.at(-1)), { prefs: { home_layout: null } });
+  assert.equal(account.homeLayoutFor().hidden.includes("cost_budget"), true);
+  assert.equal(account.homeLayoutFor().feed.full, "lines");
+  await account.saveHomeLayout(model.presetHomeLayout("current"));
+  const currentEntry = plain(saved.at(-1).prefs.home_layout);
+  assert.equal(currentEntry.v, 2);
+  assert.equal(currentEntry.preset, "current");
+  assert.equal(currentEntry.widgets.some((w) => w.hidden), false);
+  assert.equal(account.homeLayoutFor().feed.full, "reading");
+
+  // A read-only / no-account device keeps the layout in this browser.
+  const deviceStorage = new Map();
+  const deviceSaved = [];
+  const device = await loadProfile({ profile: null, storage: deviceStorage, saved: deviceSaved });
+  device.initProfilePrefs({ prefs: {}, permissions: { read_only: true } });
+  assert.deepEqual(plain(device.homeLayoutFor().hidden), ["cost_budget"]);
+  assert.equal(device.homeLayoutFor().v, 2);
+  const custom = model.normalizeHomeLayout({ v: 1, order: ["feed", "hero"], hidden: ["support"], feed: { simple: "waterfall", full: "lines" } });
+  await device.saveHomeLayout(custom);
+  assert.equal(deviceSaved.length, 0, "no account request on a read-only device");
+  assert.deepEqual(plain(device.homeLayoutFor()), custom);
+  assert.equal(deviceStorage.has("ark.homeLayout.v1"), true);
+  assert.equal(deviceStorage.get("ark.simpleFeed.layout.v1"), "waterfall");
+  assert.equal(deviceStorage.get("ark.fullFeed.layout.v1"), "lines");
+
+  // An offline save stays cached and serves until the account is reachable.
+  const offlineSaved = [];
+  let offline = true;
+  const offlineProfile = {
+    prefs: { home_layout: { v: 1, order: ["hero"], hidden: [], feed: { simple: "reading", full: "lines" } } },
+    permissions: { read_only: false },
+  };
+  const offlineAccount = await loadProfile({
+    profile: offlineProfile, saved: offlineSaved, failUpdate: () => offline,
+  });
+  offlineAccount.initProfilePrefs(offlineProfile);
+  const offlineLayout = model.normalizeHomeLayout({ v: 1, order: ["feed", "hero"], hidden: ["support"], feed: { simple: "reading", full: "reading" } });
+  await assert.rejects(() => offlineAccount.saveHomeLayout(offlineLayout), /offline/);
+  assert.deepEqual(plain(offlineAccount.homeLayoutFor()), offlineLayout, "pending local edit wins while offline");
+  assert.equal(offlineSaved.length, 0);
+  offline = false;
+  await offlineAccount.saveHomeLayout(offlineLayout);
+  assert.equal(offlineSaved.length, 1);
+  assert.deepEqual(plain(offlineAccount.homeLayoutFor()), offlineLayout);
+
+  // First sign-in preserves an explicit old local Feed layout (Full reading)
+  // and uploads it once with the default hidden cost_budget.
+  const legacyStorage = new Map([["ark.fullFeed.layout.v1", "reading"]]);
+  const legacySaved = [];
+  const legacyProfile = { prefs: {}, permissions: { read_only: false } };
+  const migrated = await loadProfile({ profile: legacyProfile, storage: legacyStorage, saved: legacySaved });
+  migrated.initProfilePrefs(legacyProfile);
+  assert.equal(migrated.homeLayoutFor().feed.full, "reading");
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  const upload = legacySaved.find((body) => body.prefs && Object.hasOwn(body.prefs, "home_layout"));
+  assert.ok(upload, "legacy local feed layout is uploaded");
+  assert.equal(upload.prefs.home_layout.v, 2);
+  assert.equal(upload.prefs.home_layout.feed.full, "reading");
+  assert.equal(upload.prefs.home_layout.widgets.length, 16);
+  assert.equal(upload.prefs.home_layout.widgets.find((w) => w.id === "cost_budget").hidden, true);
+  assert.equal(upload.prefs.home_layout.widgets.find((w) => w.id === "quota_health").hidden, false);
+  // With the account copy present nothing is uploaded again.
+  const again = [];
+  const second = await loadProfile({
+    profile: { prefs: { home_layout: { v: 1, hidden: [], feed: { simple: "reading", full: "lines" } } }, permissions: { read_only: false } },
+    storage: legacyStorage, saved: again,
+  });
+  second.initProfilePrefs({ prefs: { home_layout: { v: 1, hidden: [], feed: { simple: "reading", full: "lines" } } }, permissions: { read_only: false } });
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  assert.equal(again.some((body) => body.prefs && Object.hasOwn(body.prefs, "home_layout")), false);
+  assert.equal(second.homeLayoutFor().hidden.includes("cost_budget"), false);
 });

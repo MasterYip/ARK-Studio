@@ -4,7 +4,7 @@ import { h, clear, statusColor, impDot, fmtDate, relativeTime, dueState, copyTex
 import { t, statusLabel, getLang } from "../i18n.js";
 import { icon } from "../icons.js";
 import { GanttView, ganttControls } from "../gantt.js";
-import { viewToggle, openLinkModal, openDispatchModal, typeLegend, openModal, confirmDialog, canRunWithAgent } from "../components.js";
+import { viewToggle, openLinkModal, openDispatchModal, typeLegend, openModal, confirmDialog, canRunWithAgent, ideaSessionPrefill } from "../components.js";
 import { gpuResourcesPanel, stopGpuMonitor } from "../gpu-panel.js";
 import { renderSessionWorkspace } from "../session-workspace.js";
 import { shellActive } from "../workbench.js";
@@ -26,19 +26,20 @@ import { libraryEntries, effectivePins, entryTitle } from "../prompt-library-mod
 import { sessionStartText, promptLang } from "../starter-prompts.js";
 import { assigneeChip } from "../assignee.js";
 import { supportDeck } from "../support-panel.js";
-import { messageBoard } from "../board-ui.js"; import { appendFolded } from "../show-more.js"; import { autoResearchLaunchAction } from "../auto-research-ui.js";
-import { homeIsBoard } from "../home-flags.js";
+import { messageBoard } from "../board-ui.js"; import { appendFolded } from "../show-more.js"; import { autoResearchLaunchAction } from "../auto-research-ui.js"; import { checkoutBadge, syncAncestryPreview } from "../pm-wave1-ui.js"; import { unitCostBadge, externalLinkBadges } from "../pm-wave2-ui.js";
+import { homeIsBoard } from "../home-flags.js"; import { renderPreferredDevicesPicker, tunnelConnectCommand } from "../tunnel-devices-panel.js";
 import { newRequestId } from "../single-flight.js";
 import { lineLabel } from "../needs-model.js";
 import { TASK_COLUMNS, DONE_RECENT_DAYS, childrenIndex, latestNote, taskBoard, taskLanes, taskProgress, unitLine } from "../board-model.js";
 import { openContextMenu } from "../context-menu.js";
-import { handoffEntries, skipMenu, handoffToast } from "../task-handoff-model.js";
+import { handoffEntries, skipMenu, handoffToast, isDispatchableUnit } from "../task-handoff-model.js";
 import { OPEN_AGENT_CONVERSATION } from "../agent-messages.js";
 import { loadSessionPresets } from "../session-presets.js";
 import {
   dirMatchKey, isLocalWorker, mergeAddedDir, normalizeWorkerDirs, patchBridgeDirs, removeDirAt, renderLocalWorkerCard,
 } from "../remote-worker-card.js";
 import { defaultSessionAccess } from "../profile.js";
+import { buildSessionTypeHelpIcon } from "../concept-help.js"; import { launchDialogPlan, simpleModeActive } from "../simple-mode-ui.js";
 
 const COLUMNS = ["inbox", "open", "active", "review", "blocked", "done"];
 const SESSION_ACTIVE = ["starting", "running", "idle", "stopping"];
@@ -128,7 +129,7 @@ function executeViewSubtitle(view) {
 
 function executeViewTitle(view) {
   if (view === "sessions") return t("app.subtab.runs");
-  if (view === "gpu") return "GPU"; // i18n-ignore: product term, same in both languages
+  if (view === "gpu") return t("app.subtab.queue");
   if (view === "resources") return t("resources.tab");
   return t("view.board");
 }
@@ -147,7 +148,7 @@ function sessionsView(ctx, S, tasks) {
       listed: () => (S.taskSessions || []).map((s) => s.id),
       onData: (section) => ws?.setStoredContexts(section),
     }),
-    related: docked ? null : h("div", { class: "session-below" }, relatedBoard(ctx, S, tasks)),
+    related: (docked || simpleModeActive(ctx)) ? null : h("div", { class: "session-below" }, relatedBoard(ctx, S, tasks)),
     onLaunch: (prefill) => openLaunchSession(ctx, prefill || {}),
   });
   ws = workspace;
@@ -248,16 +249,14 @@ export async function dispatchTaskSession(ctx, unit, anchor = null) {
     ctx.toast(t("tasks.demo_disabled"), "info");
     return;
   }
+  if (!unit || (unit.type && !isDispatchableUnit(unit))) return;
   const uid = unit.uid || unit.id;
-  const data = await api.taskHandoffs(uid).catch(() => null);
+  const data = await api.taskHandoffs({ unit: uid, include_stopped: 1 }).catch(() => null);
   const sessions = data?.sessions || [];
   if (skipMenu(sessions)) { await startTaskSession(ctx, unit); return; }
   const rect = anchor?.getBoundingClientRect?.();
-  const run = {
-    session: (entry) => handTaskTo(ctx, uid, entry.id),
-    new: () => startTaskSession(ctx, unit),
-    new_dialog: () => openLaunchSession(ctx, { task: uid }),
-  };
+  const launchPrefill = !unit.type || unit.type === "task" ? { task: uid } : ideaSessionPrefill(unit, { title: unit.title, body: unit.body });
+  const run = { session: (entry) => handTaskTo(ctx, uid, entry.id), new: () => startTaskSession(ctx, unit), new_dialog: () => openLaunchSession(ctx, launchPrefill) };
   const items = [{ heading: t("tasks.handoff.existing") }];
   for (const entry of handoffEntries(sessions, t)) {
     if (entry.kind === "new") items.push({ separator: true });
@@ -295,17 +294,16 @@ async function handTaskTo(ctx, uid, sessionId) {
 // worktree), else the first real provider with its defaults.
 const startingTasks = new Set(); // one start at a time per task (a slow start used to repeat)
 
-async function startTaskSession(ctx, unit) {
+export async function startTaskSession(ctx, unit) {
   const uid = unit.uid || unit.id;
   if (startingTasks.has(uid)) return;
   startingTasks.add(uid);
   const clientRequestId = newRequestId();
   try {
+    const isTask = !unit.type || unit.type === "task";
     const [data, presetData, worktreeData, user] = await Promise.all([
-      api.dispatch(uid),
-      api.sessionPresets().catch(() => ({})),
-      api.worktrees().catch(() => null),
-      launchUser(),
+      isTask ? api.dispatch(uid) : Promise.resolve({ prompt: ideaSessionPrefill(unit, { title: unit.title, body: unit.body }).prompt }),
+      api.sessionPresets().catch(() => ({})), api.worktrees().catch(() => null), launchUser(),
     ]);
     const presets = presetData.presets || [];
     const block = launchBlockFor(ctx, presetData.launch);
@@ -530,16 +528,15 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
   const startSelect = h("select", { class: "select", "aria-label": t("tasks.launcher.start") },
     ...startChoices.map((o) => h("option", { value: o.id }, o.id === START_FREE ? t("tasks.launcher.start_free") : o.title)));
   const startPreviewLine = h("div", { class: "session-hint", "data-launch-start-preview": "" });
-  let startServer = null;
-  let startTouched = false;
-  let startSeq = 0;
+  const ancestryPreview = h("div", { class: "launch-ancestry-host hidden", "data-launch-ancestry-preview": "" });
+  let startServer = null, startTouched = false, startSeq = 0;
   const chosenStart = () => startChoices.find((o) => o.id === startSelect.value) || startChoices[startChoices.length - 1];
   function syncStart({ reset = false } = {}) {
     if (reset && !startTouched) {
       startSelect.value = defaultStartMode({ server: startServer, task: chosenTask(), remembered: remembered.start, options: startChoices });
     }
-    startPreviewLine.textContent = startPreview({ mode: startSelect.value, option: chosenStart(), server: startServer,
-      task: chosenTask(), prompt: promptArea.value, t });
+    startPreviewLine.textContent = startPreview({ mode: startSelect.value, option: chosenStart(), server: startServer, task: chosenTask(), prompt: promptArea.value, t });
+    syncAncestryPreview(ancestryPreview, chosenTask() ? startServer?.ancestry : null, { onOpenUnit: (uid) => ctx.openUnit?.(uid) });
     promptArea.placeholder = startPlaceholder({ mode: startSelect.value, option: chosenStart(), task: chosenTask(), t });
   }
   async function loadStart() {
@@ -697,15 +694,12 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
   const setupTarget = !personalNeeded && offByProject ? "projectAgents" : "personalAgents";
   const worktreeField = field("worktree", t("tasks.launcher.worktree"), worktreeSelect, worktreeNote);
   const cwdField = field("cwd", t("tasks.launch_cwd"), cwdInput, cwdHint);
-  const advancedOpen = Boolean(draftExtra || prefill.cwd || prefill.title);
-  const advanced = h("details", { class: "launch-advanced full", "data-launch-advanced": "", open: advancedOpen || undefined },
-    h("summary", null, t("tasks.launcher.advanced")),
-    h("div", { class: "launch-form launch-advanced-body" },
-      field("title", t("tasks.launch_title_label"), titleInput, hint(t("tasks.launcher.title_hint"))),
-      worktreeField,
-      cwdField,
-      agentField,
-      extraField));
+  const titleField = field("title", t("tasks.launch_title_label"), titleInput, hint(t("tasks.launcher.title_hint")));
+  const taskField = h("div", { class: "field", "data-launch-field": "task" }, h("label", null, t("tasks.launcher.task")),
+    h("div", { class: "launch-task-row" }, taskInput, taskClear), taskList, taskHint);
+  const startField = h("div", { class: "field", "data-launch-field": "start" }, h("label", null, t("tasks.launcher.start")), startSelect, startPreviewLine, ancestryPreview);
+  const accessField = h("div", { class: "field full", "data-launch-field": "access" }, h("label", null, t("tasks.launcher.access")), accessBox);
+  const promptField = h("div", { class: "field full", "data-launch-field": "prompt" }, h("label", null, t("tasks.launcher.prompt")), promptArea);
 
   // ---- Special session type selector: Standard Server Session vs Remote Computer Session (T-0247)
   let sessionType = (prefill.session_type === "remote_worker" || prefill.worker_id) ? "remote_worker" : "standard";
@@ -714,10 +708,15 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
   let launchManualTok = "";
   const serverOrigin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "https://ark.example.com";
   const workerCmdPre = h("pre", { class: "launch-worker-cmd" });
-  const syncCmdPre = () => {
-    const tokArg = launchManualTok ? `"${launchManualTok}"` : '"$ARK_TOKEN"';
-    workerCmdPre.textContent = `ark-server worker --server ${serverOrigin} --dir . --token ${tokArg} --name MyLaptop`; // i18n-ignore: CLI command template
+  let preferredDevices = [...(Array.isArray(prefill.preferred_devices) ? prefill.preferred_devices : [])];
+  const preferredDevicesHost = h("div", { class: "field full", "data-launch-field": "preferred_devices" });
+  const renderPreferredBox = () => {
+    preferredDevicesHost.replaceChildren(
+      h("label", null, t("devices.preferred_label")),
+      renderPreferredDevicesPicker({ devices: workersList, selected: preferredDevices, onChange: (next) => { preferredDevices = next; renderPreferredBox(); } }),
+    );
   };
+  const syncCmdPre = () => { workerCmdPre.textContent = tunnelConnectCommand(serverOrigin, launchManualTok); };
   syncCmdPre();
   const workerSelect = h("select", { class: "select", "aria-label": t("tasks.launcher.worker_select") });
   const workerRefreshBtn = h("button", { class: "ghost-btn sm", type: "button" }, icon("refresh", "sm"), t("action.refresh"));
@@ -726,22 +725,12 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
   const workerCmdMint = h("button", {
     class: "ghost-btn sm", type: "button",
     onclick: async () => {
-      try {
-        const res = await api.workerToken({ name: "cli" });
-        launchManualTok = res?.token || "";
-        syncCmdPre();
-        ctx.toast(t("session.sidebar.worker_token_ready"), "ok");
-      } catch (err) {
-        ctx.toast(err.message, "err");
-      }
+      try { const res = await api.workerToken({ name: "cli" }); launchManualTok = res?.token || ""; syncCmdPre(); ctx.toast(t("session.sidebar.worker_token_ready"), "ok"); } catch (err) { ctx.toast(err.message, "err"); }
     },
   }, t("session.sidebar.worker_mint_cmd"));
   const workerCmdCopy = h("button", {
     class: "ghost-btn sm", type: "button",
-    onclick: async () => {
-      const ok = await copyText(workerCmdPre.textContent || "");
-      ctx.toast(ok ? t("action.copied") : t("action.copy"), ok ? "ok" : "err");
-    },
+    onclick: async () => { const ok = await copyText(workerCmdPre.textContent || ""); ctx.toast(ok ? t("action.copied") : t("action.copy"), ok ? "ok" : "err"); },
   }, icon("copy", "sm"), t("action.copy"));
   const workerSetupBox = h("details", { class: "launch-worker-setup ssb-worker-manual" },
     h("summary", { class: "ssb-worker-manual-sum muted" }, t("session.sidebar.worker_manual_toggle")),
@@ -763,7 +752,7 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
   const remoteTypeBtn = h("button", { class: "launch-type-btn", type: "button", dataset: { sessionType: "remote_worker" } },
     icon("link", "sm"), h("span", null, t("tasks.launcher.type_remote_worker")), workerOnlineCount);
   const typeSwitcher = h("div", { class: "field full launch-type-field", "data-launch-field": "session_type" },
-    h("label", null, t("tasks.launcher.session_type")),
+    h("label", { class: "launch-type-label-row" }, h("span", null, t("tasks.launcher.session_type")), buildSessionTypeHelpIcon()),
     h("div", { class: "launch-type-bar", role: "group", "aria-label": t("tasks.launcher.session_type") }, stdTypeBtn, remoteTypeBtn));
 
   let localBridgeBusy = false;
@@ -936,6 +925,7 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
   }
 
   function fillWorkers(keepId = workerSelect.value || prefill.worker_id || "") {
+    renderPreferredBox();
     const online = onlineWorkers();
     const localOnline = online.some((w) => isLocalWorker(w, localBridgeInfo));
     workerOnlineCount.textContent = online.length
@@ -1026,7 +1016,23 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
   syncSessionType();
 
   const block = launchBlockFor(ctx, launchState);
-  const body = h("div", { class: "launch-form" },
+  const launchPlan = launchDialogPlan({
+    simpleMode: simpleModeActive(ctx), prefill, draftExtra, hasSelectedTask: Boolean(taskInput.value.trim()),
+    startNeedsAttention: Boolean(startSelect.value && startSelect.value !== START_FREE && startSelect.value !== "continue"),
+    hasOnlineWorkers: onlineWorkers().length > 0,
+  });
+  const platformField = field("platform", t("tasks.launch_platform"), platformSelect,
+    h("div", { class: "session-hint launch-platform-hint" }, platformHint, launchPlan.showPlatformExtras ? scopeToggle : null, launchPlan.showPlatformExtras ? providerRefresh : null));
+  const fieldMap = {
+    type: typeSwitcher, worker: workerPanel, platform: platformField, account: accountField,
+    model: field("model", t("tasks.launch_model"), modelSelect, customModel), effort: effortField,
+    task: taskField, start: startField, access: accessField, preferred_devices: preferredDevicesHost,
+    prompt: promptField, title: titleField, worktree: worktreeField, cwd: cwdField, agent: agentField, extra: extraField,
+  };
+  const advanced = h("details", { class: "launch-advanced full", "data-launch-advanced": "", open: launchPlan.advancedOpen || undefined },
+    h("summary", null, t("tasks.launcher.advanced")),
+    h("div", { class: "launch-form launch-advanced-body" }, ...launchPlan.advancedKeys.map((k) => fieldMap[k])));
+  const body = h("div", { class: "launch-form", "data-launch-ui-mode": simpleModeActive(ctx) ? "simple" : "full" },
     block ? h("div", { class: "full launch-inline-notice", "data-launch-blocked": block.code }, icon("shield", "sm"),
       h("span", null, block.message)) : null,
     setupNote
@@ -1039,23 +1045,12 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
     prefill.notice ? h("div", { class: "full launch-inline-notice" }, icon("info", "sm"), h("span", null, prefill.notice)) : null,
     parent ? h("div", { class: "full launch-inline-notice" }, icon("plus", "sm"),
       h("span", null, t("tasks.launcher.subagent_of", { parent: parent.title || parent.id }))) : null,
-    typeSwitcher,
-    workerPanel,
-    field("platform", t("tasks.launch_platform"), platformSelect,
-      h("div", { class: "session-hint launch-platform-hint" }, platformHint, scopeToggle, providerRefresh)),
-    accountField,
-    field("model", t("tasks.launch_model"), modelSelect, customModel),
-    effortField,
-    h("div", { class: "field", "data-launch-field": "task" }, h("label", null, t("tasks.launcher.task")),
-      h("div", { class: "launch-task-row" }, taskInput, taskClear), taskList, taskHint),
-    h("div", { class: "field", "data-launch-field": "start" }, h("label", null, t("tasks.launcher.start")), startSelect, startPreviewLine),
-    h("div", { class: "field full", "data-launch-field": "access" }, h("label", null, t("tasks.launcher.access")), accessBox),
-    h("div", { class: "field full", "data-launch-field": "prompt" }, h("label", null, t("tasks.launcher.prompt")), promptArea),
+    ...launchPlan.topKeys.map((k) => fieldMap[k]),
     advanced,
     h("div", { class: "full launch-safety" }, icon("shield", "sm"),
       h("span", null, t("tasks.launcher.safety_short")),
-      h("details", { class: "launch-more" }, h("summary", null, t("tasks.launcher.learn_more")),
-        h("p", null, t("tasks.launcher.safety_note")))));
+      launchPlan.showSafetyMore ? h("details", { class: "launch-more" }, h("summary", null, t("tasks.launcher.learn_more")),
+        h("p", null, t("tasks.launcher.safety_note"))) : null));
 
   // Every click of this dialog sends the same id: the server starts one
   // session for it (routes_sessionlaunch.go), even if a click repeats.
@@ -1121,7 +1116,7 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
           task,
           cwd: (worktree || isRemoteWorker) ? "" : cwdInput.value.trim(),
           worktree,
-          worker_id: workerId,
+          worker_id: workerId, preferred_devices: preferredDevices,
           session_type: sessionType,
           prompt: firstMessage(prompt, extraField.classList.contains("hidden") ? "" : extraArea.value),
           parent_id: parent?.id || "",
@@ -1157,7 +1152,7 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
     wide: true, raised: Boolean(history),
     actions: [
       ...(history ? [{ label: t("ctx.copy_context"), ghost: true, close: false, onClick: history.copy }, { spacer: true }]
-        : [autoResearchLaunchAction(ctx, () => chosenTaskUnit() || (chosenTask() ? { uid: chosenTask(), type: "task" } : null)), { spacer: true }]),
+        : launchPlan.showAutoResearch ? [autoResearchLaunchAction(ctx, () => chosenTaskUnit() || (chosenTask() ? { uid: chosenTask(), type: "task" } : null)), { spacer: true }] : []),
       { label: t("action.cancel"), ghost: true }, launchAction,
     ],
   });
@@ -1314,12 +1309,12 @@ function taskCard(ctx, unit, kids = new Map(), { compact = false } = {}) {
     h("span", { class: "board-progress" }, h("i", { style: { width: `${Math.round(progress.ratio * 100)}%` } })),
     progress.mode === "children" ? h("span", { class: "task-progress-text" }, `${progress.done}/${progress.total}`) : null),
     !compact && note ? h("div", { class: "task-note", title: note }, note) : null,
+    checkoutBadge(ctx, unit, { compact, api, variant: "card", onReleased: () => ctx.refresh() }), unitCostBadge(unit, { compact, variant: "card", onOpenDecision: (uid) => ctx.openUnit?.(uid) }), externalLinkBadges(unit, { compact, variant: "card" }),
     h("div", { class: "m" },
       unit.updated_at ? h("span", { class: "task-updated", title: fmtDate(unit.updated_at) }, icon("clock", "sm"), " ", relativeTime(unit.updated_at)) : null,
       unit.end_at ? h("span", { class: due === "overdue" ? "overdue" : "" }, icon("calendar", "sm"), " ", fmtDate(unit.end_at)) : null,
       unit.comments_open ? h("span", { class: "task-open-comments", title: t("comments.open_count", { n: unit.comments_open }) }, icon("message", "sm"), " ", unit.comments_open) : null),
-    !compact && canRunWithAgent(unit) ? h("div", { class: "row", style: { marginTop: "6px" } },
-      h("button", { class: "btn sm ghost", "data-run-with-agent": "", "aria-haspopup": "menu", onclick: (e) => { e.stopPropagation(); (ctx.dispatchTaskSession ? ctx.dispatchTaskSession(unit, e.currentTarget) : openDispatchModal(ctx, unit)); } }, t("tasks.dispatch"))) : null);
+    !compact && canRunWithAgent(unit) ? h("div", { class: "row", style: { marginTop: "6px" } }, h("button", { class: "btn sm ghost", "data-run-with-agent": "", "aria-haspopup": "menu", onclick: (e) => { e.stopPropagation(); (ctx.dispatchTaskSession ? ctx.dispatchTaskSession(unit, e.currentTarget) : openDispatchModal(ctx, unit)); } }, t("tasks.dispatch"))) : null);
   return card;
 }
 

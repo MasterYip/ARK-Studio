@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package server
 
-// Cross-project session nudge tracking (Go only, T-0481):
+// Cross-project session nudge tracking (Go only, T-0481 / T-0894):
 // A session launched in project B may create or submit deliverables in project A.
 // When an ARK session writes to a non-home project, or when a person reviews /
 // comments / decides on a pre-existing deliverable whose active owner is a
 // wakeable cross-project session, that project is recorded in the session's
 // meta ("nudge_projects") with its own {epoch, after, touched_at} cursor.
-// Entries expire automatically after nudgeProjectTTL (7 days, refreshed on each
-// write or human feedback), and every cross-project poll re-checks archive state
-// and real-time read permission for the session owner.
+// Entries are kept without an inactivity time limit (D-0759 / T-0894); every
+// cross-project poll still re-checks archive state and real-time read
+// permission for the session owner.
 
 import (
 	"context"
@@ -27,10 +27,6 @@ import (
 )
 
 const nudgeProjectsKey = "nudge_projects"
-
-// nudgeProjectTTL is how long an inactive cross-project watch stays active
-// after the session's last write or the last human feedback there (D-0280).
-var nudgeProjectTTL = 7 * 24 * time.Hour
 
 type observedActivity struct {
 	project *project.Project
@@ -71,19 +67,8 @@ func parseNudgeInt64(v any) (int64, bool) {
 	}
 }
 
-func nudgeEntryExpired(entry *pyjson.Object, now time.Time) bool {
-	if entry == nil {
-		return true
-	}
-	raw := pyjson.Str(entry.Value("touched_at"))
-	if raw == "" {
-		return false
-	}
-	ts, err := time.Parse(time.RFC3339, raw)
-	if err != nil {
-		return false
-	}
-	return now.Sub(ts) > nudgeProjectTTL
+func nudgeEntryExpired(entry *pyjson.Object, _ time.Time) bool {
+	return entry == nil
 }
 
 func pruneNudgeProjectsMap(m *pyjson.Object, homeID string, now time.Time) bool {
@@ -339,9 +324,12 @@ func (c *reqCtx) flushCrossProjectNudge() {
 	checkedProj := map[string]bool{}
 	for _, obs := range humanEvents {
 		pid := obs.project.ID()
+		if c.app.projectArchivedID(c.ctx, pid) {
+			continue
+		}
 		hasOther, seen := checkedProj[pid]
 		if !seen {
-			hasOther = !c.app.projectArchivedID(c.ctx, pid) && c.app.hasWakeableCrossProjectSession(pid)
+			hasOther = c.app.hasWakeableCrossProjectSession(pid) || c.app.hasUncursoredHomeSession(pid)
 			checkedProj[pid] = hasOther
 		}
 		if !hasOther {
@@ -349,6 +337,21 @@ func (c *reqCtx) flushCrossProjectNudge() {
 		}
 		c.app.backfillCrossProjectWatch(c.ctx, obs.project, obs.event.ID)
 	}
+}
+
+func (a *App) hasUncursoredHomeSession(projectID string) bool {
+	if a.Sessions == nil || projectID == "" {
+		return false
+	}
+	for _, s := range a.Sessions.All() {
+		if a.Sessions.ProjectID(s) != projectID {
+			continue
+		}
+		if a.Sessions.MetaValue(s, nudgeCursorKey) == nil && a.sessionWakeable(s.ID) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) backfillCrossProjectWatch(ctx context.Context, p *project.Project, eventID int64) {
@@ -363,7 +366,16 @@ func (a *App) backfillCrossProjectWatch(ctx context.Context, p *project.Project,
 	targets := a.crossProjectRowTargets(ctx, p.ID(), row)
 	for _, sid := range targets {
 		s, err := a.Sessions.Get(sid)
-		if err != nil || a.Sessions.ProjectID(s) == p.ID() {
+		if err != nil {
+			continue
+		}
+		if a.Sessions.ProjectID(s) == p.ID() {
+			// Legacy home-project session with no saved cursor yet: seed just
+			// before this human event so the next nudger tick delivers it
+			// instead of jumping to Top (T-0894).
+			if a.Sessions.MetaValue(s, nudgeCursorKey) == nil {
+				a.saveNudgeProjectCursor(sid, p.ID(), batch.Epoch, eventID-1)
+			}
 			continue
 		}
 		owner, _ := a.Sessions.Owner(s)

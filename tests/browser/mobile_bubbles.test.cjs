@@ -77,10 +77,10 @@ function measure(root) {
   const host = document.querySelector(root);
   const sel = [
     '.sw-turn-user', '.sw-bubble', '.sw-turn-images', '.sw-turn-assistant', '.sw-prose', '.sw-prose .rich > *',
-    '.sw-prose pre', '.sw-prose table', '.sw-prose img', '.sw-prose .katex-display', '.sw-prose :not(pre) > code',
+    '.sw-prose pre', '.sw-prose .md-table-wrap', '.sw-prose img', '.sw-prose .katex-display', '.sw-prose :not(pre) > code',
     '.math-inline', '.math-block', '.sw-prose a', '.sw-prose li', '.sw-prose blockquote',
     '.chat-msg', '.chat-bubble', '.chat-user-text', '.chat-error', '.assistant-response', '.assistant-answer > *',
-    '.assistant-response pre', '.assistant-response table', '.assistant-response img', '.assistant-tool-row',
+    '.assistant-response pre', '.assistant-response .md-table-wrap', '.assistant-response img', '.assistant-tool-row',
     '.sw-note', '.ssb-note', '.sw-turn-sep', '.sw-turn-sep > span', '.ssb-sep', '.sw-err-card', '.sw-act', '.sw-act-head',
     '.sw-act-head > *', '.sw-act-task',
     '.sw-act-item', '.sw-act-cmd', '.sw-act-out', '.sw-msg-actions', '.ssb-msg',
@@ -151,6 +151,8 @@ test('phone chat: bubbles stay on screen', { skip: !chromium || !SERVER, timeout
           localStorage.setItem('ark.prefsV2', '1');
           localStorage.setItem('ark.lang', l);
           localStorage.setItem('ark.welcome.v1:local', '1');
+          localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+          localStorage.setItem('ark.uiMode.v1:local', 'full');
         }, [lang, scale]);
         const page = await context.newPage();
         const errors = [];

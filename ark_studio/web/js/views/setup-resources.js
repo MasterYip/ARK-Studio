@@ -808,7 +808,7 @@ export function setupResourcesPanels(ctx) {
         p.path_or_ref ? moreButton(() => openMenuItems(connections,
           { device: deviceOf(device.id, device.label), path: p.path_or_ref })) : null));
     })))));
-    devicesPanel.append(
+    devicesPanel.append(...[
       h("div", { class: "panel-head" }, h("h3", null, t("setupres.devices_title")),
         h("span", { class: "pill" }, String(rows.length)),
         h("div", { class: "panel-head-actions" }, openDeployBtn())),
@@ -816,7 +816,7 @@ export function setupResourcesPanels(ctx) {
       canEdit ? h("div", { class: "setupres-logical-bar" },
         btn(t("relocate.logical_button"), "link", () => openLogicalDialog({ reload: () => reload() })),
         h("span", { class: "muted small" }, t("relocate.logical_hint"))) : null,
-      list);
+      list].filter(Boolean));
     autoMeasure(rows);
   }
 

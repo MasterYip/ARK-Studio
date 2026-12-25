@@ -386,3 +386,98 @@ func TestNudgeLiveSteerDeliversWhileRunning(t *testing.T) {
 		t.Fatalf("background notices should wait until Idle=true, got %d calls", bgCalls)
 	}
 }
+
+// T-0894: when a long-idle session trails behind hundreds of unrelated activity
+// rows, a single Tick drains consecutive pages (More=true) and delivers the
+// send-back immediately without waiting for multiple 30s ticks or repeating.
+func TestNudgeCatchupDrainsMultiplePagesInOneTick(t *testing.T) {
+	ctx := context.Background()
+	var savedAfter int64 = 10
+	var sentMsgs []string
+	pagesFetched := 0
+	n := &Nudger{
+		D: Deps{
+			Sessions: func() []Session {
+				return []Session{{ID: "s_old", ProjectID: "p", Stopped: true, Accepts: true}}
+			},
+			Load: func(id string) (string, int64, bool) { return "e1", savedAfter, true },
+			Save: func(id, epoch string, after int64) { savedAfter = after },
+			Since: func(_ context.Context, _ Session, after int64) (Batch, error) {
+				pagesFetched++
+				switch after {
+				case 10:
+					return Batch{Epoch: "e1", Top: 210, More: true}, nil
+				case 210:
+					return Batch{Epoch: "e1", Top: 410, More: true}, nil
+				case 410:
+					return Batch{
+						Epoch: "e1",
+						Top:   610,
+						More:  true,
+						Items: []*pyjson.Object{pyjson.NewObject("kind", "sent_back", "summary", "MasterYip sent back T-0042")},
+					}, nil
+				case 610:
+					return Batch{Epoch: "e1", Top: 650, More: false}, nil
+				default:
+					return Batch{Epoch: "e1", Top: after, More: false}, nil
+				}
+			},
+			Send: func(_ Session, text string) error {
+				sentMsgs = append(sentMsgs, text)
+				return nil
+			},
+		},
+	}
+
+	if got := n.Tick(ctx); len(got) != 1 || got[0] != "s_old" {
+		t.Fatalf("expected s_old to be woken in a single catch-up tick, got %v", got)
+	}
+	if pagesFetched != 4 {
+		t.Fatalf("expected 4 pages drained in one tick, got %d", pagesFetched)
+	}
+	if savedAfter != 650 {
+		t.Fatalf("cursor did not advance to final top 650: got %d", savedAfter)
+	}
+	if len(sentMsgs) != 1 || !strings.Contains(sentMsgs[0], "MasterYip sent back T-0042") {
+		t.Fatalf("unexpected sent messages: %v", sentMsgs)
+	}
+	if got := n.Tick(ctx); len(got) != 0 {
+		t.Fatalf("duplicate wake after catch-up: %v", got)
+	}
+}
+
+// T-0894: draining multiple empty catch-up pages advances the persisted cursor
+// cleanly without waking the sleeping session.
+func TestNudgeCatchupEmptyPagesAdvanceCursorWithoutWake(t *testing.T) {
+	ctx := context.Background()
+	var savedAfter int64 = 100
+	sendCalls := 0
+	n := &Nudger{
+		D: Deps{
+			Sessions: func() []Session {
+				return []Session{{ID: "s_old", ProjectID: "p", Stopped: true, Accepts: true}}
+			},
+			Load: func(id string) (string, int64, bool) { return "e1", savedAfter, true },
+			Save: func(id, epoch string, after int64) { savedAfter = after },
+			Since: func(_ context.Context, _ Session, after int64) (Batch, error) {
+				if after < 500 {
+					return Batch{Epoch: "e1", Top: after + 200, More: after+200 < 500}, nil
+				}
+				return Batch{Epoch: "e1", Top: after, More: false}, nil
+			},
+			Send: func(_ Session, _ string) error {
+				sendCalls++
+				return nil
+			},
+		},
+	}
+	if got := n.Tick(ctx); len(got) != 0 {
+		t.Fatalf("empty catch-up should not wake session: %v", got)
+	}
+	if sendCalls != 0 {
+		t.Fatalf("Send called %d times on empty catch-up", sendCalls)
+	}
+	if savedAfter != 500 {
+		t.Fatalf("expected cursor to catch up to 500, got %d", savedAfter)
+	}
+}

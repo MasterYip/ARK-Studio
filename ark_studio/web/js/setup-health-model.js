@@ -103,3 +103,40 @@ export function offerArkConfig(status) {
   if (!status || !Array.isArray(status.checks)) return false;
   return status.ready === false || machineNotReady(status).length > 0;
 }
+
+/**
+ * Returns highlight metadata for Home starter cards when attention is needed:
+ * - "ark-config": highlighted while ARK server/dependencies are not ready.
+ * - "setup": highlighted when the project has never been configured (unset,
+ *   no prior confirmation). Demo projects and unloaded setup states stay neutral.
+ */
+export function starterCardHighlight(promptId, { arkStatus = null, setupState = null, isDemo = false } = {}) {
+  if (isDemo) return null;
+  if (promptId === "ark-config" && offerArkConfig(arkStatus)) {
+    const failing = machineNotReady(arkStatus).length;
+    return {
+      kind: "ark-config",
+      tone: arkStatus?.ready === false ? "warn" : "accent",
+      badgeKey: "start.badge.needs_setup",
+      failing,
+    };
+  }
+  if (promptId === "setup" && setupState) {
+    const projLayer = setupState?.layers?.project || null;
+    const projState = projLayer?.state || setupState?.state || "unset";
+    const hasConfirmedBefore = Boolean(
+      projLayer?.confirmation
+      || setupState?.confirmation
+      || projLayer?.changes?.baseline === "confirmed"
+    );
+    if (projState === "unset" && !hasConfirmedBefore) {
+      return {
+        kind: "setup",
+        tone: "accent",
+        badgeKey: "start.badge.never_configured",
+        failing: 0,
+      };
+    }
+  }
+  return null;
+}

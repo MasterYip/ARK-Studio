@@ -2,7 +2,6 @@
     <string name="wi_title">Import from InfoHub</string>
     <string name="wi_subtitle">Read-only import of InfoHub items into this project. Source keys are preserved.</string>
     <string name="wi_source">InfoHub database</string>
-    <string name="wi_preview">Preview</string>
     <string name="wi_mode">What to import</string>
     <string name="wi_topics">Topics only (recommended)</string>
     <string name="wi_all">All items</string>

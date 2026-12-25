@@ -480,7 +480,7 @@ public class BoardWidgetProvider extends AppWidgetProvider {
             rv.setInt(R.id.widget_strip_badge, "setBackgroundResource", actionBadgeBg(first.kind));
             rv.setTextColor(R.id.widget_strip_badge, ContextCompat.getColor(c, actionBadgeColor(first.kind)));
             rv.setTextViewText(R.id.widget_strip_action_title,
-                    (first.unread ? "[" + c.getString(R.string.widget_unread_pill) + "] " : "") + first.title);
+                    (first.unread ? "[" + c.getString(R.string.simple_hot_tag_new) + "] " : "") + first.title);
             rv.setTextViewText(R.id.widget_strip_action_cnt, "1/" + Math.max(1, snap.needsTotal));
             rv.setOnClickPendingIntent(R.id.widget_strip_p1, actionDirectIntent(c, first, widgetId * 32 + 6));
         } else {
@@ -593,8 +593,8 @@ public class BoardWidgetProvider extends AppWidgetProvider {
                 ? c.getString(R.string.widget_kpi_needs_short) + "·" + snap.needsUnread + c.getString(R.string.widget_new_suffix)
                 : c.getString(R.string.widget_kpi_needs);
         String agentsSub = snap.agentsWaiting > 0
-                ? c.getString(R.string.widget_kpi_agents_running_short) + "·" + snap.agentsWaiting + c.getString(R.string.widget_wait_suffix)
-                : (snap.agentsRunning > 0 ? c.getString(R.string.widget_kpi_agents_running) : c.getString(R.string.widget_kpi_agents));
+                ? c.getString(R.string.label_run) + "·" + snap.agentsWaiting + c.getString(R.string.widget_wait_suffix)
+                : (snap.agentsRunning > 0 ? c.getString(R.string.run_running) : c.getString(R.string.pulse_kind_agent));
         rv.setTextViewText(R.id.widget_needs_sub, needsSub);
         rv.setTextViewText(R.id.widget_agents_sub, agentsSub);
         rv.setTextViewText(R.id.widget_gpu_sub, c.getString(R.string.widget_kpi_gpu_free));
@@ -823,7 +823,7 @@ public class BoardWidgetProvider extends AppWidgetProvider {
             rv.setTextViewText(R.id.widget_v5_agents_r,
                     nm + (a0.tokens > 0 ? " " + HomePulseModel.fmtTokens(a0.tokens) : ""));
         } else {
-            rv.setTextViewText(R.id.widget_v5_agents_r, c.getString(R.string.widget_dev_idle));
+            rv.setTextViewText(R.id.widget_v5_agents_r, c.getString(R.string.run_idle));
         }
         rv.setOnClickPendingIntent(R.id.widget_v5_row_agents,
                 openAppIntent(c, snap.signedIn ? ShellActivity.SIMPLE_TAB_SESSIONS : -1, widgetId * 32 + 28));
@@ -849,7 +849,7 @@ public class BoardWidgetProvider extends AppWidgetProvider {
         }
 
         // Row 4: GPU totals + inline util bar + jobs/ours
-        rv.setTextViewText(R.id.widget_v5_lbl_gpu, c.getString(R.string.widget_kpi_gpu_short));
+        rv.setTextViewText(R.id.widget_v5_lbl_gpu, c.getString(R.string.nav_gpu));
         rv.setTextViewText(R.id.widget_v5_gpu,
                 String.format(Locale.US, "%s U%d%% M%d%%", snap.gpuValue, snap.gpuUtilPct, snap.gpuMemPct));
         rv.setImageViewBitmap(R.id.widget_v5_gpu_bar,
@@ -887,7 +887,7 @@ public class BoardWidgetProvider extends AppWidgetProvider {
         if (!snap.topActions.isEmpty()) {
             BoardWidgetModel.ActionRow topAct = snap.topActions.get(0);
             rv.setViewVisibility(R.id.widget_v5_top_badge, topAct.unread ? View.VISIBLE : View.GONE);
-            rv.setTextViewText(R.id.widget_v5_top_badge, c.getString(R.string.widget_unread_pill));
+            rv.setTextViewText(R.id.widget_v5_top_badge, c.getString(R.string.simple_hot_tag_new));
             rv.setTextViewText(R.id.widget_v5_top_action,
                     actionKindLabel(c, topAct.kind) + " · " + topAct.title);
             rv.setOnClickPendingIntent(R.id.widget_v5_top_row,
@@ -935,7 +935,7 @@ public class BoardWidgetProvider extends AppWidgetProvider {
                 rv.setInt(pillIds[i], "setBackgroundResource", actionBadgeBg(a.kind));
                 rv.setTextColor(pillIds[i], ContextCompat.getColor(c, actionBadgeColor(a.kind)));
                 rv.setTextViewText(titleIds[i],
-                        (a.unread ? "[" + c.getString(R.string.widget_unread_pill) + "] " : "") + a.title);
+                        (a.unread ? "[" + c.getString(R.string.simple_hot_tag_new) + "] " : "") + a.title);
                 rv.setOnClickPendingIntent(rowIds[i], actionDirectIntent(c, a, 60 + i));
             } else {
                 rv.setViewVisibility(rowIds[i], View.GONE);
@@ -1024,7 +1024,7 @@ public class BoardWidgetProvider extends AppWidgetProvider {
     static String actionKindLabel(Context c, String kind) {
         switch (kind) {
             case "approval": return c.getString(R.string.widget_kind_approval);
-            case "decision": return c.getString(R.string.widget_kind_decision);
+            case "decision": return c.getString(R.string.needs_kind_decision);
             case "reply":
             case "session": return c.getString(R.string.widget_kind_reply);
             default: return c.getString(R.string.widget_kind_acceptance);

@@ -241,10 +241,14 @@ type Queue struct {
 	// (completed, errored, canceled) and names someone to wake (wake.go).
 	// An error leaves the job to the next look.
 	OnFinished func(job *pyjson.Object, wake Wake) error
+	// OnEvent is told about non-terminal lifecycle events matching notify_on
+	// (started, status_change, queue_stall) for external_watch / queue jobs.
+	OnEvent func(job *pyjson.Object, wake Wake, ev JobEvent) error
 	// onProbe, when attached by Service, feeds queue probe results back into
 	// the shared per-server cache.
 	onProbe         func(results []*pyjson.Object)
 	notifyMu        sync.Mutex
+	cbLimiter       callbackRateLimiter
 	leaseMu         sync.Mutex
 	holderID        string
 	leaseFile       *os.File
@@ -308,7 +312,16 @@ const queueDDL = `CREATE TABLE IF NOT EXISTS gpu_jobs (
                 retry_of TEXT NOT NULL DEFAULT '',
                 max_retries INTEGER NOT NULL DEFAULT 0,
                 poll_failures INTEGER NOT NULL DEFAULT 0,
-                last_heartbeat_at TEXT)`
+                last_heartbeat_at TEXT,
+                provider TEXT NOT NULL DEFAULT '',
+                external_ref_json TEXT NOT NULL DEFAULT '{}',
+                status_detail TEXT NOT NULL DEFAULT '',
+                notify_on_json TEXT NOT NULL DEFAULT '["terminal"]',
+                notified_events_json TEXT NOT NULL DEFAULT '{}',
+                callback_token_hash TEXT NOT NULL DEFAULT '',
+                callback_expires_at TEXT,
+                poll_interval_s INTEGER NOT NULL DEFAULT 0,
+                last_poll_at TEXT)`
 
 const queueLeasesDDL = `CREATE TABLE IF NOT EXISTS gpu_queue_leases (
                 name TEXT PRIMARY KEY,
@@ -387,7 +400,17 @@ func (q *Queue) ensureDB() error {
 			{"retry_of", "TEXT NOT NULL DEFAULT ''"},
 			{"max_retries", "INTEGER NOT NULL DEFAULT 0"},
 			{"poll_failures", "INTEGER NOT NULL DEFAULT 0"},
-			{"last_heartbeat_at", "TEXT"}} {
+			{"last_heartbeat_at", "TEXT"},
+			// T-0936: unified queue third-party external_watch metadata, scoped callback token hash, and phase wake dedupe.
+			{"provider", "TEXT NOT NULL DEFAULT ''"},
+			{"external_ref_json", "TEXT NOT NULL DEFAULT '{}'"},
+			{"status_detail", "TEXT NOT NULL DEFAULT ''"},
+			{"notify_on_json", `TEXT NOT NULL DEFAULT '["terminal"]'`},
+			{"notified_events_json", "TEXT NOT NULL DEFAULT '{}'"},
+			{"callback_token_hash", "TEXT NOT NULL DEFAULT ''"},
+			{"callback_expires_at", "TEXT"},
+			{"poll_interval_s", "INTEGER NOT NULL DEFAULT 0"},
+			{"last_poll_at", "TEXT"}} {
 			if !existing[col[0]] {
 				if _, err := tx.ExecContext(ctx, "ALTER TABLE gpu_jobs ADD COLUMN "+col[0]+" "+col[1]); err != nil {
 					if !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
@@ -404,6 +427,8 @@ func (q *Queue) ensureDB() error {
 			"CREATE INDEX IF NOT EXISTS gpu_jobs_group ON gpu_jobs(group_id, created_at)",
 			"CREATE UNIQUE INDEX IF NOT EXISTS gpu_jobs_project_idem_uq ON gpu_jobs(project, idempotency_key) WHERE idempotency_key != ''",
 			"CREATE INDEX IF NOT EXISTS gpu_jobs_retry_of ON gpu_jobs(retry_of) WHERE retry_of != ''",
+			"CREATE INDEX IF NOT EXISTS gpu_jobs_mode_status ON gpu_jobs(execution_mode, status, created_at)",
+			"CREATE VIEW IF NOT EXISTS queue_jobs AS SELECT * FROM gpu_jobs",
 		} {
 			if _, err := tx.ExecContext(ctx, ddl); err != nil {
 				return err
@@ -452,11 +477,18 @@ func public(row sqlitedb.Row) *pyjson.Object {
 	data.Set("tags", loadsOr("tags_json", "[]"))
 	data.Set("depends_on", loadsOr("depends_on_json", "[]"))
 	data.Set("resource_spec", loadsOr("resource_spec_json", "{}"))
+	data.Set("external_ref", loadsOr("external_ref_json", "{}"))
+	data.Set("notify_on", loadsOr("notify_on_json", `["terminal"]`))
+	data.Set("callback_enabled", strings.TrimSpace(pyjson.Str(orEmpty(data.Value("callback_token_hash")))) != "")
 	data.Set("waiting_on", []any{})
 	data.Delete("env_json")
 	data.Delete("tags_json")
 	data.Delete("depends_on_json")
 	data.Delete("resource_spec_json")
+	data.Delete("external_ref_json")
+	data.Delete("notify_on_json")
+	data.Delete("notified_events_json")
+	data.Delete("callback_token_hash")
 	data.Delete("wake") // wake.go: server-side routing, not part of the job
 	data.Delete("notified")
 	data.Delete("payload_hash")
@@ -464,12 +496,12 @@ func public(row sqlitedb.Row) *pyjson.Object {
 	data.Delete("max_retries")
 	data.Delete("poll_failures")
 	data.Delete("last_heartbeat_at")
-	for _, k := range []string{"idempotency_key", "retry_of", "cancel_requested_at"} {
+	for _, k := range []string{"idempotency_key", "retry_of", "cancel_requested_at", "callback_expires_at", "last_poll_at"} {
 		if !pyjson.Truthy(data.Value(k)) {
 			data.Delete(k)
 		}
 	}
-	for _, k := range []string{"attempt", "pgid"} {
+	for _, k := range []string{"attempt", "pgid", "poll_interval_s"} {
 		if n, ok := data.Value(k).(int64); !ok || n == 0 {
 			data.Delete(k)
 		}
@@ -637,6 +669,35 @@ func (q *Queue) loadConfig() (*pyjson.Object, error) {
 				if merged, ok := mergeWorkerNodesIntoConfig(nil, q.WorkerBridge); ok {
 					return merged, nil
 				}
+			}
+			return nil, &QueueError{"GPU queue config is invalid: " + ce.Error(), 422}
+		}
+		return nil, err
+	}
+	if q.WorkerBridge != nil {
+		cfg, _ = mergeWorkerNodesIntoConfig(cfg, q.WorkerBridge)
+	}
+	return cfg, nil
+}
+
+// loadConfigOptional returns an empty synthetic queue config when
+// gpu_servers.yaml is absent so external_watch jobs work without any local
+// SSH GPU servers configured.
+func (q *Queue) loadConfigOptional() (*pyjson.Object, error) {
+	cfg, err := LoadConfig(q.ConfigPath)
+	if err != nil {
+		var ce *ConfigError
+		if errors.As(err, &ce) {
+			if ce.NotFound {
+				if q.WorkerBridge != nil {
+					if merged, ok := mergeWorkerNodesIntoConfig(nil, q.WorkerBridge); ok {
+						return merged, nil
+					}
+				}
+				return pyjson.NewObject(
+					"servers", []any{},
+					"queue", pyjson.NewObject("enabled", false, "poll_seconds", int64(5)),
+				), nil
 			}
 			return nil, &QueueError{"GPU queue config is invalid: " + ce.Error(), 422}
 		}

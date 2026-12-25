@@ -140,8 +140,9 @@ func init() {
 		exact(mobile.DesktopProjectsPath, (*reqCtx).desktopProjectsGet),
 		// Go only (routes_presence.go, T-0043 agent presence).
 		exact(presencePath, (*reqCtx).presenceGet),
-		// Go only (routes_workers.go, T-0247 remote workstation bridge).
+		// Go only (routes_workers.go, T-0247 remote workstation bridge; routes_devices.go, T-0929).
 		when(isWorkersGetPath, (*reqCtx).workersGet),
+		when(isDevicesGetPath, (*reqCtx).devicesGet),
 		// Go only (routes_support.go: the Board and Home support panel).
 		exact(supportPath, (*reqCtx).projectSupportGet),
 		// Go only (routes_mentions.go: T-0327 unified people + agents mention picker).
@@ -154,9 +155,15 @@ func init() {
 		exact(roadmapPath, (*reqCtx).roadmapGet),
 		// Go only (routes_gitgraph.go: Git Graph, read-only).
 		exact(gitGraphPath, (*reqCtx).gitGraphGet),
-		// Go only (routes_schedules.go: scheduled Assistant tasks).
+		// Go only (routes_schedules.go: scheduled Assistant & coding-session heartbeat tasks).
 		exact(schedulesPath, (*reqCtx).schedulesGet),
 		exact(scheduleTranscript, (*reqCtx).scheduleTranscriptGet),
+		// Go only (routes_cost_ledger.go: T-0761 USD cost ledger & budget policies).
+		exact(costSummaryPath, (*reqCtx).costSummaryGet),
+		exact(costBudgetsPath, (*reqCtx).costBudgetsGet),
+		exact(costPricingPath, (*reqCtx).costPricingGet),
+		// Go only (routes_webhooks.go: T-0762 GitHub/Gitea signed webhooks).
+		exact(projectWebhooksPath, (*reqCtx).webhooksGet),
 		// Go only (routes_auto_approval.go: T-0598 Assistant auto-approval & preferences).
 		when(isAutoApprovalGetPath, (*reqCtx).autoApprovalGet),
 		// Go only (routes_sessionstart.go: the Run dialog's start preview).
@@ -248,6 +255,10 @@ func init() {
 		exact(inboxTokensPath, (*reqCtx).inboxTokensGet),
 		exact(taskHandoffPath, (*reqCtx).taskHandoff), // Go only (routes_taskhandoff.go)
 		exact("/api/personal/agent-tokens", (*reqCtx).personalTokensGet, PortedRoute{"exact:/api/personal/agent-tokens", "GET,HEAD"}),
+		// Go only (Wave 3: T-0764 OAuth grants, T-0765 public shares, T-0766 template export).
+		exact(personalMCPOAuthPath, (*reqCtx).personalMCPOAuthGet),
+		exact(publicSharesManagePath, (*reqCtx).publicSharesListGet),
+		exact(projectTemplateExportPath, (*reqCtx).projectTemplateExportGet),
 		exact("/api/activity", (*reqCtx).getActivity, PortedRoute{"exact:/api/activity", "GET,HEAD"}),
 		// Go only (routes_agentwatch.go; ids in GoOnlyRoutes).
 		exact(humanMessagesPath, (*reqCtx).humanMessages),
@@ -291,11 +302,16 @@ func init() {
 			PortedRoute{`fullmatch:/api/units/([^/]+)/history(?:/([^/]+))?`, "GET,HEAD"}),
 		// Go only (routes_batch.go; ids in GoOnlyRoutes): before the unit route.
 		exact(unitsBatchPath, (*reqCtx).unitsBatchGet),
+		// Go only (routes_unit_share.go, T-0958): before reUnit.
+		match(reUnitPublicShares, (*reqCtx).unitSharesListGet),
 		match(reUnit, (*reqCtx).getUnit, PortedRoute{`regex:^/api/units/([^/]+)$`, "GET,HEAD"}),
 		match(reComments, (*reqCtx).getComments, PortedRoute{`regex:^/api/units/([^/]+)/comments$`, "GET,HEAD"}),
 	}
 
-	postBeforeOrigin = []route{sub(func(c *reqCtx, path string) (bool, error) { return c.gpuHandlers().TaskPost(c, path) })}
+	postBeforeOrigin = []route{
+		sub(func(c *reqCtx, path string) (bool, error) { return c.queueCallbackPost(path) }),
+		sub(func(c *reqCtx, path string) (bool, error) { return c.gpuHandlers().TaskPost(c, path) }),
+	}
 	postBeforeBody = []route{
 		profile,
 		exact("/api/chat/stream", (*reqCtx).chatStream),
@@ -320,8 +336,10 @@ func init() {
 		match(reChatProposalCancel, (*reqCtx).chatProposalCancel),
 		// Go only (routes_presence.go, T-0043: an agent announces what it works on).
 		exact(presenceAnnouncePath, func(c *reqCtx) error { return c.presenceAnnounce(c.body) }),
-		// Go only (routes_workers.go, T-0247 remote workstation bridge).
+		// Go only (routes_workers.go, T-0247; routes_devices.go, T-0929 external tunnel devices).
 		when(isWorkersPostPath, func(c *reqCtx, path string) error { return c.workersPost(path, c.body) }),
+		when(isDevicesPostPath, func(c *reqCtx, path string) error { return c.devicesPost(path, c.body) }),
+		match(reSessDevices, (*reqCtx).sessionDevicesPost),
 		// Go only (routes_device_aliases.go, T-0275: user custom device names).
 		exact(deviceAliasesPath, func(c *reqCtx) error { return c.deviceAliasesPost(c.body) }),
 		// Go only (routes_agentwatch.go, T-0044 experimental messages).
@@ -352,6 +370,7 @@ func init() {
 		match(reModelAccount, (*reqCtx).modelAccountPost),
 		exact(projectModelAccountsPath, (*reqCtx).projectModelAccountsPost),
 		exact(projectModelAccountsOwnedPath, (*reqCtx).projectModelAccountOwnedCreate),
+		exact(projectModelAccountsOwnedImportPersonalPath, (*reqCtx).projectModelAccountOwnedImportPersonal),
 		match(reProjectModelAccountLogin, (*reqCtx).projectModelAccountLoginPost),
 		match(reProjectModelAccountOwned, (*reqCtx).projectModelAccountOwnedPost),
 		exact(personalModelAccountsPath, (*reqCtx).personalModelAccountsCreate),
@@ -359,6 +378,14 @@ func init() {
 		match(rePersonalModelAccountAction, (*reqCtx).personalModelAccountActionPost),
 		// Go only (routes_schedules.go).
 		exact(schedulesPath, func(c *reqCtx) error { return c.schedulesPost(c.body) }),
+		// Go only (routes_cost_ledger.go: T-0761).
+		exact(costBudgetsPath, (*reqCtx).costBudgetsPost),
+		exact(costPricingPath, (*reqCtx).costPricingPost),
+		exact(costEventsPath, (*reqCtx).costEventsPost),
+		match(reCostOverrideResolve, (*reqCtx).costOverrideResolvePost),
+		// Go only (routes_webhooks.go: T-0762).
+		exact(projectWebhookRulesPath, (*reqCtx).webhookRulesPost),
+		match(reWebhookDeliveryRetry, (*reqCtx).webhookDeliveryRetryPost),
 		// Go only (routes_auto_approval.go: T-0598 Assistant auto-approval & preferences).
 		when(isAutoApprovalPostPath, (*reqCtx).autoApprovalPost),
 		exact(branchRenamePath, func(c *reqCtx) error { return c.branchRenamePost(c.body) }),
@@ -402,6 +429,14 @@ func init() {
 		prefix("/api/skills/", func(c *reqCtx, path string) error { return c.skillsPost(path, c.body, c.writer) }, skillsPorted...),
 		exact("/api/projects", func(c *reqCtx) error { return c.createProject(c.body) }, PortedRoute{"exact:/api/projects", "POST"}),
 		exact("/api/projects/open", func(c *reqCtx) error { return c.openProject(c.body) }, PortedRoute{"exact:/api/projects/open", "POST"}),
+		// Go only (Wave 3: T-0764 OAuth revoke, T-0765 public shares, T-0766 template import & create).
+		exact(personalMCPOAuthRevokePath, (*reqCtx).personalMCPOAuthRevokePost),
+		exact(publicSharesManagePath, (*reqCtx).publicSharesCreatePost),
+		match(rePublicShareRevoke, (*reqCtx).publicSharesRevokePost),
+		match(reUnitPublicShares, (*reqCtx).unitSharesCreatePost),
+		match(reUnitPublicShareRevoke, (*reqCtx).unitSharesRevokePost),
+		exact(projectTemplateImportPath, (*reqCtx).projectTemplateImportPost),
+		exact(projectsFromTemplatePath, (*reqCtx).projectsFromTemplatePost),
 		// Go only (project_reviews.go; ids in GoOnlyRoutes).
 		exact(needsSeenPath, (*reqCtx).postNeedsSeen),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.blackboxPost(path, c.body) },
@@ -459,6 +494,7 @@ func init() {
 		exact("/api/mobile/session", (*reqCtx).mobileDelete, PortedRoute{"exact:/api/mobile/session", "DELETE"}),
 	}
 	deleteBeforeProject = []route{
+		match(reDeviceDelete, (*reqCtx).deviceDelete), // Go only (routes_devices.go, T-0929)
 		match(rePersonalModelAccount, (*reqCtx).personalModelAccountDelete),
 		match(reInboxTokenDel, (*reqCtx).inboxTokenDelete), // Go only (routes_inbox.go)
 		sub((*reqCtx).orgDelete),
@@ -488,6 +524,8 @@ func init() {
 		// Go only (routes_trash.go; ids in GoOnlyRoutes).
 		exact(trashPath, (*reqCtx).trashEmpty),
 		match(reTrashUnit, (*reqCtx).trashPurge),
+		// Go only (routes_webhooks.go; ids in GoOnlyRoutes).
+		match(reWebhookRuleDelete, (*reqCtx).webhookRuleDelete),
 		// Go only (routes_agentlinks.go; ids in GoOnlyRoutes).
 		when(isAgentLinkWritePath, (*reqCtx).agentLinkWrite),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.storeDelete(c.routeProject, path, c.writer) }),

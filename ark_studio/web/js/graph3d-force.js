@@ -13,10 +13,11 @@
 // State lives in typed arrays (struct of arrays) so a 2,000 node tick stays
 // a few milliseconds.  Everything is deterministic: start positions come from
 // a seeded hash of each node id, and ties are broken by index.
-import { CLUSTER_TUNING, clusterKey } from "./graph-core.js";
+import { CLUSTER_TUNING, clusterKey, forceNodeBaseRadius, FORCE_COLLISION_DEFAULTS } from "./graph-core.js";
 
 export const EXACT_THRESHOLD = 400;
 export const THETA = 0.9; // as d3-force-3d; 0.6 costs ~2.5x at 2,000 nodes
+export const COLLISION_PAD_3D = FORCE_COLLISION_DEFAULTS.pad;
 const MAX_SPEED = 30;
 const GOLDEN = 2.399963;
 
@@ -47,7 +48,7 @@ export function hashSeed(text, seed = 1) {
  * with √n, from a hash of (seed, id): the same graph always starts the same
  * way whatever the node order.
  */
-export function createSim3D(nodes, { seed = 7, previous = null, spread = null } = {}) {
+export function createSim3D(nodes, { seed = 7, previous = null, spread = null, sizeOpts = null, nodeScale = 1 } = {}) {
   const n = nodes.length;
   const sim = {
     n, ids: nodes.map((node) => node.id), index: new Map(),
@@ -60,7 +61,7 @@ export function createSim3D(nodes, { seed = 7, previous = null, spread = null } 
   for (let i = 0; i < n; i++) {
     const node = nodes[i];
     sim.index.set(node.id, i);
-    sim.r[i] = nodeRadius3D(node);
+    sim.r[i] = nodeRadius3D(node, nodeScale, sizeOpts);
     const old = previous?.get(node.id);
     if (old && Number.isFinite(old.x) && Number.isFinite(old.y) && Number.isFinite(old.z)) {
       sim.x[i] = old.x; sim.y[i] = old.y; sim.z[i] = old.z;
@@ -77,8 +78,15 @@ export function createSim3D(nodes, { seed = 7, previous = null, spread = null } 
 }
 
 /** World radius of a node (the 2D Force map's size rule, uncapped by zoom). */
-export function nodeRadius3D(node, scale = 1) {
-  return ((node.radius || 7 + Math.sqrt(node.degree || 0) * 2.1)) * scale;
+export function nodeRadius3D(node, scale = 1, opts = null) {
+  return (opts ? forceNodeBaseRadius(node, opts) : (node.radius || 7 + Math.sqrt(node.degree || 0) * 2.1)) * scale;
+}
+
+/** Update every body's world radius in `sim.r` from live T-0926 node size options. */
+export function syncSimRadii3D(sim, nodes, { scale = 1, sizeOpts = null } = {}) {
+  const n = Math.min(sim.n, nodes?.length || 0);
+  for (let i = 0; i < n; i++) sim.r[i] = nodeRadius3D(nodes[i], scale, sizeOpts);
+  return sim;
 }
 
 /** Link endpoints as index pairs (only relations in `visible`, if given). */
@@ -126,7 +134,7 @@ export function exactRepulsion3D(sim, strength, ax, ay, az) {
  */
 const LEAF_SIZE = 4;
 export function buildOctree(sim, maxDepth = 24, leafSize = LEAF_SIZE) {
-  const { n, x, y, z } = sim;
+  const { n, x, y, z, r } = sim;
   let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
   for (let i = 0; i < n; i++) {
     const xi = x[i], yi = y[i], zi = z[i];
@@ -142,6 +150,7 @@ export function buildOctree(sim, maxDepth = 24, leafSize = LEAF_SIZE) {
       order: new Int32Array(n), scratch: new Int32Array(n), octant: new Uint8Array(n), count: 0,
       mx: new Float64Array(cap), my: new Float64Array(cap), mz: new Float64Array(cap), mass: new Float64Array(cap),
       cx: new Float64Array(cap), cy: new Float64Array(cap), cz: new Float64Array(cap), half: new Float64Array(cap),
+      maxR: new Float64Array(cap), maxIdx: new Int32Array(cap),
       first: new Int32Array(cap), kids: new Int32Array(cap), start: new Int32Array(cap), len: new Int32Array(cap),
       // Children of a cell are stored contiguously: first .. first + kids.
     };
@@ -151,10 +160,10 @@ export function buildOctree(sim, maxDepth = 24, leafSize = LEAF_SIZE) {
   for (let i = 0; i < n; i++) order[i] = i;
   const grow = () => {
     const size = tree.mass.length * 2;
-    for (const key of ["mx", "my", "mz", "mass", "cx", "cy", "cz", "half"]) {
+    for (const key of ["mx", "my", "mz", "mass", "cx", "cy", "cz", "half", "maxR"]) {
       const next = new Float64Array(size); next.set(tree[key]); tree[key] = next;
     }
-    for (const key of ["first", "kids", "start", "len"]) { const next = new Int32Array(size); next.set(tree[key]); tree[key] = next; }
+    for (const key of ["first", "kids", "start", "len", "maxIdx"]) { const next = new Int32Array(size); next.set(tree[key]); tree[key] = next; }
   };
   // Breadth-first: a cell's children are allocated together.
   const alloc = (start, len, cx, cy, cz, h) => {
@@ -169,9 +178,14 @@ export function buildOctree(sim, maxDepth = 24, leafSize = LEAF_SIZE) {
   const depth = [0];
   for (let c = 0; c < tree.count; c++) {
     const start = tree.start[c], len = tree.len[c], end = start + len;
-    let m = 0, sx = 0, sy = 0, sz = 0;
-    for (let k = start; k < end; k++) { const i = order[k]; m++; sx += x[i]; sy += y[i]; sz += z[i]; }
+    let m = 0, sx = 0, sy = 0, sz = 0, mr = 0, mi = -1;
+    for (let k = start; k < end; k++) {
+      const i = order[k]; m++; sx += x[i]; sy += y[i]; sz += z[i];
+      if (r[i] > mr) mr = r[i];
+      if (i > mi) mi = i;
+    }
     tree.mass[c] = m; tree.mx[c] = sx / m; tree.my[c] = sy / m; tree.mz[c] = sz / m;
+    tree.maxR[c] = mr; tree.maxIdx[c] = mi;
     if (len <= leafSize || depth[c] >= maxDepth) continue;
     const cx = tree.cx[c], cy = tree.cy[c], cz = tree.cz[c];
     const counts = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -204,19 +218,19 @@ export function buildOctree(sim, maxDepth = 24, leafSize = LEAF_SIZE) {
  * Barnes–Hut repulsion: a cell whose size is below `theta` times its
  * distance (and that does not contain the body) acts as one body at its
  * centre of mass.  Leaves are exact, and overlapping bodies there get the
- * collision push (`collide` 0..1).  The mean is removed so the
- * approximation adds no net drift.
+ * collision push (`collide` 0..1, respecting per-cell `maxR`).  The mean is
+ * removed so the approximation adds no net drift.
  */
-export function octreeRepulsion3D(sim, strength, ax, ay, az, { theta = THETA, collide = 0 } = {}) {
+export function octreeRepulsion3D(sim, strength, ax, ay, az, { theta = THETA, collide = 0, rScale = 1, pad = COLLISION_PAD_3D } = {}) {
   const { n, x, y, z, r } = sim;
   if (n < 2) return;
   const tree = buildOctree(sim);
-  const { order, mx, my, mz, mass, cx, cy, cz, half, first, kids, start, len } = tree;
+  const { order, mx, my, mz, mass, cx, cy, cz, half, maxR, first, kids, start, len } = tree;
   const t2 = theta * theta;
   const stack = sim._stack || (sim._stack = new Int32Array(1024));
   let sumX = 0, sumY = 0, sumZ = 0;
   for (let i = 0; i < n; i++) {
-    const xi = x[i], yi = y[i], zi = z[i], ri = r[i];
+    const xi = x[i], yi = y[i], zi = z[i], ri = r[i] * rScale + pad;
     let fx = 0, fy = 0, fz = 0, top = 0;
     stack[top++] = 0;
     while (top) {
@@ -232,7 +246,7 @@ export function octreeRepulsion3D(sim, strength, ax, ay, az, { theta = THETA, co
           const f = strength / ((d2 > 64 ? d2 : 64) * d);
           fx += dx * f; fy += dy * f; fz += dz * f;
           if (collide) {
-            const overlap = ri + r[j] - d;
+            const overlap = ri + r[j] * rScale + pad - d;
             if (overlap > 0) { const p = collide * overlap * 0.5 / d; fx += dx * p; fy += dy * p; fz += dz * p; }
           }
         }
@@ -242,7 +256,14 @@ export function octreeRepulsion3D(sim, strength, ax, ay, az, { theta = THETA, co
       const d2 = dx * dx + dy * dy + dz * dz, h = half[c], w = 2 * h;
       if (w * w < t2 * d2) {
         const ox = xi - cx[c], oy = yi - cy[c], oz = zi - cz[c];
-        if (ox > h || ox < -h || oy > h || oy < -h || oz > h || oz < -h) {
+        const outside = ox > h || ox < -h || oy > h || oy < -h || oz > h || oz < -h;
+        let canCollide = false;
+        if (collide && outside) {
+          const reach = ri + maxR[c] * rScale + pad;
+          const bx = Math.max(0, Math.abs(ox) - h), by = Math.max(0, Math.abs(oy) - h), bz = Math.max(0, Math.abs(oz) - h);
+          canCollide = bx * bx + by * by + bz * bz < reach * reach;
+        }
+        if (outside && !canCollide) {
           const f = strength * mass[c] / ((d2 > 64 ? d2 : 64) * Math.sqrt(d2));
           fx += dx * f; fy += dy * f; fz += dz * f;
           continue;
@@ -257,18 +278,119 @@ export function octreeRepulsion3D(sim, strength, ax, ay, az, { theta = THETA, co
   for (let i = 0; i < n; i++) { ax[i] -= meanX; ay[i] -= meanY; az[i] -= meanZ; }
 }
 
-// Collision only (for the exact path, where repulsion has no leaf pass).
-function exactCollision(sim, collide, ax, ay, az) {
-  const { n, x, y, z, r } = sim;
-  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-    const dx = x[i] - x[j], dy = y[i] - y[j], dz = z[i] - z[j];
-    const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-    const overlap = r[i] + r[j] - d;
-    if (overlap <= 0) continue;
-    const p = collide * overlap * 0.5 / d;
-    ax[i] += dx * p; ay[i] += dy * p; az[i] += dz * p;
-    ax[j] -= dx * p; ay[j] -= dy * p; az[j] -= dz * p;
+function resolveCollision3DPair(sim, i, j, rSum, invA, invB, relax) {
+  const invSum = invA + invB;
+  if (!(invSum > 0) || !(rSum > 0)) return 0;
+  const { x, y, z, vx, vy, vz } = sim;
+  let dx = x[j] - x[i], dy = y[j] - y[i], dz = z[j] - z[i];
+  let d2 = dx * dx + dy * dy + dz * dz;
+  if (d2 >= rSum * rSum) return 0;
+  let d, nx, ny, nz;
+  if (d2 < 1e-12) {
+    const [tx, ty, tz] = tieDirection(i, j);
+    nx = -tx; ny = -ty; nz = -tz;
+    d = 0;
+  } else {
+    d = Math.sqrt(d2);
+    nx = dx / d; ny = dy / d; nz = dz / d;
   }
+  const push = (rSum - d + (relax >= 1 ? 1e-4 : 0)) * relax;
+  const wA = invA / invSum, wB = invB / invSum;
+  const shiftA = push * wA, shiftB = push * wB;
+  if (wA > 0) { x[i] -= nx * shiftA; y[i] -= ny * shiftA; z[i] -= nz * shiftA; }
+  if (wB > 0) { x[j] += nx * shiftB; y[j] += ny * shiftB; z[j] += nz * shiftB; }
+  const vn = (vx[j] - vx[i]) * nx + (vy[j] - vy[i]) * ny + (vz[j] - vz[i]) * nz;
+  if (vn < 0) {
+    if (wA > 0) { vx[i] += nx * vn * wA; vy[i] += ny * vn * wA; vz[i] += nz * vn * wA; }
+    if (wB > 0) { vx[j] -= nx * vn * wB; vy[j] -= ny * vn * wB; vz[j] -= nz * vn * wB; }
+  }
+  return Math.max(shiftA, shiftB);
+}
+
+/**
+ * Deterministic 3D sphere collision separation: exact O(n^2) for n <= exactThreshold
+ * and octree spatial query with per-cell `maxR` and `maxIdx` pruning for larger graphs.
+ */
+export function applyCollision3D(sim, {
+  dragged = -1, exactThreshold = EXACT_THRESHOLD, rScale = 1, pad = COLLISION_PAD_3D,
+  strength = undefined, iterations = FORCE_COLLISION_DEFAULTS.iterations,
+} = {}) {
+  const { n, x, y, z, r, fixed } = sim;
+  if (n < 2) return { overlaps: 0, maxShift: 0 };
+  const effR = new Float64Array(n);
+  const invMass = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const ri = Math.max(1, r[i] * rScale) + pad;
+    effR[i] = ri;
+    invMass[i] = (fixed[i] || i === dragged) ? 0 : 1 / ri;
+  }
+  const baseStrength = Number.isFinite(strength) ? Math.max(0.05, Math.min(1, strength)) : FORCE_COLLISION_DEFAULTS.strength;
+  const iters = Math.max(1, Math.min(8, Math.round(iterations)));
+  const finalizeExact = strength === undefined && iters > 1;
+  let totalOverlaps = 0, maxShift = 0;
+  if (n <= exactThreshold) {
+    for (let iter = 0; iter < iters; iter++) {
+      const relax = finalizeExact && iter >= iters - 2 ? 1 : baseStrength;
+      let iterOverlaps = 0;
+      const rev = (iter & 1) === 1;
+      for (let step = 0; step < n; step++) {
+        const i = rev ? n - 1 - step : step;
+        const ri = effR[i], invA = invMass[i];
+        for (let j = i + 1; j < n; j++) {
+          const shift = resolveCollision3DPair(sim, i, j, ri + effR[j], invA, invMass[j], relax);
+          if (shift > 0) { iterOverlaps++; if (shift > maxShift) maxShift = shift; }
+        }
+      }
+      totalOverlaps += iterOverlaps;
+      if (!iterOverlaps) break;
+    }
+    return { overlaps: totalOverlaps, maxShift };
+  }
+  const ox0 = new Float64Array(n), oy0 = new Float64Array(n), oz0 = new Float64Array(n);
+  const stack = sim._stack || (sim._stack = new Int32Array(1024));
+  for (let iter = 0; iter < iters; iter++) {
+    const relax = finalizeExact && iter >= iters - 2 ? 1 : baseStrength;
+    ox0.set(x); oy0.set(y); oz0.set(z);
+    const tree = buildOctree(sim);
+    const { order, cx, cy, cz, half, maxR, maxIdx, first, kids, start, len } = tree;
+    let iterOverlaps = 0, passDrift = 0;
+    const rev = (iter & 1) === 1;
+    for (let step = 0; step < n; step++) {
+      const i = rev ? n - 1 - step : step;
+      const ri = effR[i], invA = invMass[i];
+      let top = 0;
+      stack[top++] = 0;
+      while (top) {
+        const c = stack[--top];
+        if (maxIdx[c] <= i) continue;
+        const h = half[c], reach = ri + maxR[c] * rScale + pad + passDrift;
+        const bx = Math.max(0, Math.abs(x[i] - cx[c]) - h);
+        const by = Math.max(0, Math.abs(y[i] - cy[c]) - h);
+        const bz = Math.max(0, Math.abs(z[i] - cz[c]) - h);
+        if (bx * bx + by * by + bz * bz >= reach * reach) continue;
+        if (!kids[c]) {
+          for (let k = start[c], end = k + len[c]; k < end; k++) {
+            const j = order[k];
+            if (j <= i) continue;
+            const shift = resolveCollision3DPair(sim, i, j, ri + effR[j], invA, invMass[j], relax);
+            if (shift > 0) {
+              iterOverlaps++;
+              if (shift > maxShift) maxShift = shift;
+              const dA = Math.hypot(x[i] - ox0[i], y[i] - oy0[i], z[i] - oz0[i]);
+              const dB = Math.hypot(x[j] - ox0[j], y[j] - oy0[j], z[j] - oz0[j]);
+              if (dA > passDrift) passDrift = dA;
+              if (dB > passDrift) passDrift = dB;
+            }
+          }
+          continue;
+        }
+        for (let ch = first[c] + kids[c] - 1; ch >= first[c]; ch--) stack[top++] = ch;
+      }
+    }
+    totalOverlaps += iterOverlaps;
+    if (!iterOverlaps) break;
+  }
+  return { overlaps: totalOverlaps, maxShift };
 }
 
 const unit01 = (value, fallback) => {
@@ -366,16 +488,21 @@ export function applyCluster3D(sim, nodes, cfg, ramp, ax, ay, az, tuning = CLUST
  * read for the cluster grouping.  `dragged`: index held by the pointer.
  * Returns the motion { mean, max } of this tick.
  */
-export function stepForce3D(sim, nodes, cfg, { dragged = -1, exactThreshold = EXACT_THRESHOLD } = {}) {
-  const { n, x, y, z, vx, vy, vz, fixed, links } = sim;
+export function stepForce3D(sim, nodes, cfg, {
+  dragged = -1, exactThreshold = EXACT_THRESHOLD, sizeOpts = null, nodeScale = null, pad = undefined,
+} = {}) {
+  const { n, x, y, z, vx, vy, vz, r, fixed, links } = sim;
   if (!n) return { mean: 0, max: 0 };
+  const activeSizeOpts = sizeOpts || cfg?.sizeOpts || null;
+  if (activeSizeOpts && nodes) syncSimRadii3D(sim, nodes, { scale: 1, sizeOpts: activeSizeOpts });
+  const rScale = Number.isFinite(nodeScale) ? nodeScale : (Number.isFinite(cfg?.nodeScale) ? cfg.nodeScale : 1);
+  const cPad = Number.isFinite(pad) ? Math.max(0, pad) : (Number.isFinite(cfg?.collisionPad) ? Math.max(0, cfg.collisionPad) : COLLISION_PAD_3D);
   const ax = new Float64Array(n), ay = new Float64Array(n), az = new Float64Array(n);
   const collide = cfg.collide ?? 0.6;
   if (n <= exactThreshold) {
     exactRepulsion3D(sim, cfg.repulsion, ax, ay, az);
-    if (collide) exactCollision(sim, collide, ax, ay, az);
   } else {
-    octreeRepulsion3D(sim, cfg.repulsion, ax, ay, az, { theta: cfg.theta ?? THETA, collide });
+    octreeRepulsion3D(sim, cfg.repulsion, ax, ay, az, { theta: cfg.theta ?? THETA, collide: 0 });
   }
   for (let i = 0; i < n; i++) { ax[i] -= x[i] * cfg.gravity; ay[i] -= y[i] * cfg.gravity; az[i] -= z[i] * cfg.gravity; }
   sim.clusterRamp = cfg.cluster ? Math.min(1, sim.clusterRamp + 1 / 40) : 0;
@@ -388,11 +515,14 @@ export function stepForce3D(sim, nodes, cfg, { dragged = -1, exactThreshold = EX
     }
   }
   const rest = cfg.distance || 0;
+  const linkPad = FORCE_COLLISION_DEFAULTS.linkPad;
   for (let l = 0; l < links.length; l += 2) {
     const a = links[l], b = links[l + 1];
     const dx = x[b] - x[a], dy = y[b] - y[a], dz = z[b] - z[a];
     const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-    let f = (d - rest) * 0.02;
+    const surfaceRest = collide ? (Math.max(1, r[a] * rScale) + Math.max(1, r[b] * rScale) + 2 * cPad + linkPad) : 0;
+    const pairRest = surfaceRest > rest ? surfaceRest : rest;
+    let f = (d - pairRest) * 0.02;
     if (gid && gid[a] >= 0 && gid[b] >= 0) f *= gid[a] === gid[b] ? same : cross;
     const ux = dx / d * f, uy = dy / d * f, uz = dz / d * f;
     ax[a] += ux; ay[a] += uy; az[a] += uz;
@@ -402,14 +532,26 @@ export function stepForce3D(sim, nodes, cfg, { dragged = -1, exactThreshold = EX
   sim.alpha *= 0.985;
   const cool = sim.alpha < 0.02 ? sim.alpha / 0.02 : 1;
   const keep = 1 - cfg.damping;
-  let sum = 0, max = 0;
+  const prevX = new Float64Array(n), prevY = new Float64Array(n), prevZ = new Float64Array(n);
+  prevX.set(x); prevY.set(y); prevZ.set(z);
   for (let i = 0; i < n; i++) {
     if (fixed[i] || i === dragged) { vx[i] = vy[i] = vz[i] = 0; continue; }
     vx[i] = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, (vx[i] + ax[i]) * keep)) * cool;
     vy[i] = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, (vy[i] + ay[i]) * keep)) * cool;
     vz[i] = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, (vz[i] + az[i]) * keep)) * cool;
     x[i] += vx[i]; y[i] += vy[i]; z[i] += vz[i];
-    const moved = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i]);
+  }
+  if (collide) {
+    applyCollision3D(sim, {
+      dragged, exactThreshold, rScale, pad: cPad,
+      strength: cfg?.collideStrength,
+      iterations: cfg?.collideIterations,
+    });
+  }
+  let sum = 0, max = 0;
+  for (let i = 0; i < n; i++) {
+    if (fixed[i] || i === dragged) continue;
+    const moved = Math.hypot(x[i] - prevX[i], y[i] - prevY[i], z[i] - prevZ[i]);
     sum += moved;
     if (moved > max) max = moved;
   }

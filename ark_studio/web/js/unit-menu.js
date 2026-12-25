@@ -19,6 +19,9 @@ import { installMovePlanLinks, projectSplitMenuItem } from "./project-move.js";
 import { isLocateShortcut, locateInMapItem, locateUnit } from "./locate-map.js";
 import { pluginUnitMenuItems } from "./plugin-host.js";
 import { autoResearchMenuItem } from "./auto-research-ui.js";
+import { dispatchMenuItem } from "./quick-dispatch.js";
+import { unitShareMenuItem } from "./unit-share-ui.js";
+import { filterUnitMenuItems, simpleModeActive } from "./simple-mode-ui.js";
 
 export const OPEN_IN_EDITOR_SHORTCUT = "Alt+Enter";
 
@@ -91,7 +94,7 @@ export function unitMenuItems(ctx, unit, event = null) {
   }
   const project = ctx?.S?.project?.id || "";
   const pluginItems = pluginUnitMenuItems(unit);
-  return [
+  return filterUnitMenuItems([
     {
       id: "open-details", label: t("unit_menu.open_details"), icon: "search",
       onClick: () => ctx.openUnit?.(uid, event ? { x: event.clientX, y: event.clientY } : null, { revealPane: true }),
@@ -101,13 +104,15 @@ export function unitMenuItems(ctx, unit, event = null) {
     historyMenuItem(unit, ctx),
     { separator: true },
     assignMenuItem([unit], ctx),
+    dispatchMenuItem(ctx, unit),
     autoResearchMenuItem(ctx, unit),
     agentMessageMenuItem(ctx, unit), // experimental, null while off
     exportBundleMenuItem([{ uid }], undefined, { project }),
+    ctx?.crossProject ? null : unitShareMenuItem(ctx, unit),
     ctx?.crossProject ? null : projectSplitMenuItem(ctx, unit),
     { label: t("unit_menu.copy_uid"), icon: "copy", onClick: () => copyText(uid) },
     ...(pluginItems.length ? [{ separator: true }, ...pluginItems] : []),
-  ];
+  ], simpleModeActive(ctx));
 }
 
 let installed = false;

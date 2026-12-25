@@ -9,6 +9,7 @@
   <string name="rs_combine">View selected (%1$d)</string>
   <string name="rs_toggle">Expand or collapse %1$s</string>
   <string name="rs_members_n">%1$d members</string>
+  <string name="rs_sublines_n">%1$d sub-lines</string>
   <string name="rs_select_line">Select %1$s</string>
   <string name="rs_capture">Capture idea</string>
   <string name="rs_title">Title</string>

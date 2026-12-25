@@ -173,7 +173,7 @@ final class TasksPage extends ShellActivity.Page {
         bar.addView(actions);
         action(actions, a.getString(R.string.board_graph_checks), false, v -> TaskBoardActions.graphChecks(a));
         action(actions, filter, false, v -> filterDialog());
-        Button create = action(actions, a.getString(R.string.board_new_task), true, v -> TaskBoardActions.newTask(a));
+        Button create = action(actions, a.getString(R.string.simple_add_task), true, v -> TaskBoardActions.newTask(a));
         create.setEnabled(!a.session.isReadOnly());
         content.addView(bar, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 2, 0, 5));
     }
@@ -384,7 +384,7 @@ final class TasksPage extends ShellActivity.Page {
             case "review": return c.getString(R.string.status_review);
             case "blocked": return c.getString(R.string.status_blocked);
             case "done": return c.getString(R.string.status_done);
-            case "archived": return c.getString(R.string.status_archived);
+            case "archived": return c.getString(R.string.run_archived);
             default: return Labels.of(c, status);
         }
     }

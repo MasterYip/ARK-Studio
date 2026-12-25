@@ -71,7 +71,7 @@ final class AccountSwitcher {
         // Header
         LinearLayout header = Ui.row(a);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(Ui.label(a, a.getString(R.string.account_switcher_title), 17f,
+        header.addView(Ui.label(a, a.getString(R.string.switch_account), 17f,
                 ZhihuReviewCardView.zhihuTitle(a), true), Ui.lp(0, Ui.WRAP, 1f));
         List<AccountSession> saved = Accounts.allAccounts(a);
         if (saved.size() > 1) {

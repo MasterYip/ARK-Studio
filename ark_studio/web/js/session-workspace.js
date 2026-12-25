@@ -6,11 +6,12 @@ import { keepDraft, dropDraft } from "./drafts.js";
 import { h, clear, richText, emptyState, fmtDateTime, relativeTime, copyText, download, highlightCode } from "./dom.js";
 import { t, locale, localizeServer } from "./i18n.js";
 import { icon } from "./icons.js";
-import { openImageLightbox as openSharedLightbox } from "./image-viewer.js";
+import { openImageLightbox as openSharedLightbox, openMediaLightbox } from "./image-viewer.js";
 import { saveDownload, saveDownloadAs } from "./download-link.js";
 import { tryAutoplayVideo } from "./video-preview.js";
 import { api, peekCached } from "./api.js";
 import { confirmDialog, openModal } from "./components.js";
+import { buildSessionTypeHelpIcon } from "./concept-help.js"; import { simpleModeActive, simpleSessionUiOptions } from "./simple-mode-ui.js";
 import {
   filterSessions, foldChildSessions, groupSessions as groupSessionsEn, hasNextTurnChanges, isActiveSession, mediaKind,
   nextSelection, sessionAncestors, sessionDescendants,
@@ -32,7 +33,7 @@ import {
   sessionStream, sessionApiFor, attachSessionContext, sendSessionMessage, stopAgentSession, sendQueuedNow, fullToolItem, sessionImages, toolImage,
   renameAgentSession,
 } from "./session-stream.js";
-import { TRANSCRIPT_SHARE_MS, transcriptKey } from "./session-stream-model.js";
+import { TRANSCRIPT_SHARE_MS, transcriptKey } from "./session-stream-model.js"; import { renderPreferredDevicesPicker, tunnelConnectCommand } from "./tunnel-devices-panel.js";
 import { pickThroughput, createThroughputBadge, syncThroughputBadges, syncLiveThroughputNode, renderThroughputDetail, syncThroughputDetail } from "./session-throughput.js";
 import { capFirst, fmtDuration, textValue, renderToolGroup as renderToolGroupRow, inlineRename } from "./session-thread-parts.js";
 import { createActivityChips, activityRow } from "./session-activity.js";
@@ -527,7 +528,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     activitySig = ""; activityFor = ""; busyKey = "";
     artifactState = { path: "", for: "", data: null, loading: false, error: "", preview: null, previewLoading: false };
     rawState = { stream: "stdout", offsets: { stdout: 0, stderr: 0 }, entries: [], following: true, loading: false, error: "", for: id };
-    openTools.clear(); activityCount = ""; mainData = null; pageLimit = PAGE_BLOCKS;
+    openTools.clear(); mainData = null; pageLimit = PAGE_BLOCKS;
     jumpPill.reset();
     activityChips.update([], { session: null });
     viewSession(ctx, id);
@@ -1107,9 +1108,11 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           busyNote(session, { reasonOnly: true }),
           usageBadge(),
           throughputBadge()),
-        h("div", { class: "sw-mode", role: "radiogroup", "aria-label": t("session.mode.label") },
-          modeButton("thread", "message", "session.mode.thread"),
-          modeButton("raw", "command", "session.mode.raw")),
+        simpleSessionUiOptions(simpleModeActive(ctx), session).showHeaderModeToggle
+          ? h("div", { class: "sw-mode", role: "radiogroup", "aria-label": t("session.mode.label") },
+            modeButton("thread", "message", "session.mode.thread"),
+            modeButton("raw", "command", "session.mode.raw"))
+          : null,
         h("div", { class: "sw-main-actions" },
           head.stop ? h("button", { class: "btn sm danger sw-head-stop", title: t(`${stopLabelKey(session)}_hint`), onclick: stopSession },
             icon("stop", "sm"), h("span", null, t(stopLabelKey(session)))) : null,
@@ -1131,6 +1134,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   // The session's actions: "⋯", right-click on the header or the main tab,
   // Shift+F10 / the context-menu key on the header.
   function handoffOpened(session, next, fork) {
+    if (destroyed && ctx.runsHandoff) { ctx.runsHandoff(session, next, fork); return; }
     if (fork) {
       setTabs(openForkTab(agentTabs, tabRoot(agentTabs, session.id), { id: next.id, label: sessionTitle(next) }));
       select(next.id);
@@ -1167,7 +1171,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       { label: t("session.menu.rename"), icon: "edit", onClick: () => renameHeader(session) },
       session.task_ref ? { label: t("tasks.open_task"), icon: "target", onClick: () => ctx.openUnit(session.task_ref) } : null,
       ...handoffMenuItems(ctx, session, (next, fork) => handoffOpened(session, next, fork)),
-      { label: t("session.side_chat.button"), icon: "message", onClick: () => openSideChat(session) },
+      simpleSessionUiOptions(simpleModeActive(ctx), session).showSideChatMenuItem ? { label: t("session.side_chat.button"), icon: "message", onClick: () => openSideChat(session) } : null,
       { label: t("session.copy_id"), icon: "copy", onClick: async () => {
         const ok = await copyText(session.id);
         ctx.toast(ok ? t("action.copied") : t("action.copy"), ok ? "ok" : "err");
@@ -2977,8 +2981,14 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       const chosenWorker = onlineWorkers.find((w) => w.id === activeWorkerId) || null;
       const origin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "https://ark.example.com";
       const localOnline = onlineWorkers.find((w) => isLocalWorker(w, localBridge)) || null;
-      const tokenArg = manualCmdToken ? `"${manualCmdToken}"` : '"$ARK_TOKEN"';
-      const cmdText = `ark-server worker --server ${origin} --dir . --token ${tokenArg} --name MyLaptop`; // i18n-ignore: CLI command template
+      const cmdText = tunnelConnectCommand(origin, manualCmdToken);
+      const preferredBox = renderPreferredDevicesPicker({
+        devices: workers,
+        selected: session.preferred_devices || [],
+        onChange: async (next) => {
+          try { const res = await api.setSessionDevices(session.id, next); if (res?.session) session.preferred_devices = res.session.preferred_devices || next; else session.preferred_devices = next; composerSignature = ""; syncComposer(); ctx.toast(t("devices.preferred_saved"), "ok"); } catch (err) { ctx.toast(err?.message || String(err), "err"); }
+        },
+      });
 
       const wSel = h("select", {
         class: "sw-select ssb-worker-select",
@@ -3112,28 +3122,15 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
 
       return h("div", { class: "sw-worker-config ssb-worker-drawer", "data-sw-worker-config": "" },
         h("div", { class: "sw-config-head" },
-          h("span", { class: "sw-config-title" }, icon("link", "sm"), t("session.sidebar.worker_drawer_title")),
-          onlineWorkers.length
-            ? h("span", { class: "ssb-worker-dot", title: t("tasks.launcher.worker_online_n", { n: onlineWorkers.length }) }, String(onlineWorkers.length))
-            : null,
+          h("span", { class: "sw-config-title" }, icon("link", "sm"), t("session.sidebar.worker_drawer_title"), buildSessionTypeHelpIcon()),
+          onlineWorkers.length ? h("span", { class: "ssb-worker-dot", title: t("tasks.launcher.worker_online_n", { n: onlineWorkers.length }) }, String(onlineWorkers.length)) : null,
           h("span", { class: "spacer" }),
-          session.remote_worker?.id
-            ? h("button", {
-              class: "link", type: "button",
-              onclick: async () => {
-                try {
-                  const res = await api.syncWorker(session.remote_worker.id);
-                  ctx.toast(t("session.remote_worker.synced", { p: res?.pushed || 0, d: res?.deleted || 0 }), "ok");
-                } catch (err) {
-                  ctx.toast(err.message, "err");
-                }
-              },
-            }, t("session.remote_worker.sync_now"))
-            : null,
-          h("button", {
+          session.remote_worker?.id ? h("button", {
             class: "link", type: "button",
-            onclick: () => refreshWorkers({ toastErr: true }),
-          }, workersLoading ? t("action.loading") : t("action.refresh"))),
+            onclick: async () => { try { const res = await api.syncWorker(session.remote_worker.id); ctx.toast(t("session.remote_worker.synced", { p: res?.pushed || 0, d: res?.deleted || 0 }), "ok"); } catch (err) { ctx.toast(err.message, "err"); } },
+          }, t("session.remote_worker.sync_now")) : null,
+          h("button", { class: "link", type: "button", onclick: () => refreshWorkers({ toastErr: true }) }, workersLoading ? t("action.loading") : t("action.refresh"))),
+        preferredBox,
         h("div", { class: "ssb-worker-drawer-row" },
           wSel,
           chosenWorker
@@ -3182,6 +3179,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       h("span", { class: "sw-config-field-label" }, t(labelKey)),
       control);
 
+    const composerUi = simpleSessionUiOptions(simpleModeActive(ctx), session);
     const configPanel = composerConfigOpen ? h("div", { class: "sw-composer-config", "data-composer-config": "" },
       h("div", { class: "sw-config-head" },
         h("span", { class: `sw-config-head-badge ${active && nextTurnPending ? "pending" : ""}`.trim() },
@@ -3201,18 +3199,19 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         configField("session.composer.sel_provider", providerSelect),
         accountSelect ? configField("session.composer.sel_account", accountSelect) : null,
         configField("session.composer.sel_model", modelPicker.control, accountSelect ? "" : "span-2"),
-        efforts.length ? configField("session.composer.sel_effort", effortSelect) : null),
+        efforts.length ? configField("session.composer.sel_effort", effortSelect) : null,
+        !composerUi.inlineAccessChip ? configField("session.composer.sel_access", accessSelect) : null),
       modelPicker.status,
       compactNote,
-      renderWorkerConfigSection()) : null;
+      composerUi.showWorkerConfig ? renderWorkerConfigSection() : null) : null;
     for (const option of accessSelect.options) option.textContent = capFirst(option.textContent);
     // Narrow panes show only the icon: the mode is in the tooltip.
     const accessLabel = accessSelect.selectedOptions?.[0]?.textContent || "";
-    const accessChip = h("label", {
+    const accessChip = composerUi.inlineAccessChip ? h("label", {
       class: `sw-chip sw-access-chip ${choices.access_mode}`.trim(),
       title: [accessLabel, accessSelect.title].filter(Boolean).join(" · "),
     }, icon(choices.access_mode === "full_access" ? "shield" : choices.access_mode === "read_only" ? "eye" : "shield", "sm"),
-      accessSelect);
+      accessSelect) : null;
     const selectedAccountOpt = chosenAccountOption(preset, choices.model_account || session.model_account || preset?.default_account || "");
     const box = h("div", { class: "sw-composer-box" },
       picker.input,
@@ -3242,7 +3241,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           "data-add-image": "", onclick: () => picker.open(),
         }, icon("image", "sm")),
         h("span", { class: "spacer" }),
-        accessChip,
+        composerUi.inlineAccessChip ? accessChip : null,
         configButton,
         sendButton));
     const dock = h("div", { class: "sw-composer-dock" }, box);
@@ -3689,7 +3688,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         : h("div", { class: "sw-task-link static" }, h("span", { class: "sw-mini-tag task" }, session.task_ref),
           h("div", { class: "sw-muted" }, t("session.task_not_loaded"))))
       : h("div", { class: "sw-side-empty" }, t("tasks.no_task"));
-    sideBody.append(
+    sideBody.append(...[
       sessionQuickToolsSection(ctx, session, sideSection),
       activitySection(session),
       sideSection(t("type.task"), taskBody),
@@ -3780,7 +3779,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         }, icon("copy", "sm"), t("action.copy")) : null),
       command ? sideSection(t("settings.command"), h("pre", { class: "sw-prompt-pre" }, command)) : null,
       permissionBoundary(session),
-      sideSection(t("tasks.session_context"), readOnlyContext(session)));
+      sideSection(t("tasks.session_context"), readOnlyContext(session)),
+    ].filter(Boolean));
   }
 
   function readOnlyContext(session) {
@@ -3922,42 +3922,31 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   function openMediaPreview(entry) {
     const kind = mediaKind(entry.path, entry.mime);
     const url = api.sessionArtifactUrl(selectedId, entry.path, true);
-    if (kind === "image") {
-      openImageLightbox(url, entry.name, selectedId, entry.path, formatBytes(entry.size));
+    if (kind === "image") { openImageLightbox(url, entry.name, selectedId, entry.path, formatBytes(entry.size)); return; }
+    if (kind === "pdf") {
+      const inlineUrl = api.sessionArtifactUrl(selectedId, entry.path, true, { inline: true });
+      openMediaLightbox({
+        items: [{ kind: "pdf", url: inlineUrl, raw_url: inlineUrl, filename: entry.name, caption: entry.name, mime: entry.mime || "application/pdf" }],
+        index: 0, title: entry.name, srcOf: (m) => m.url, onOpen: () => window.open(inlineUrl, "_blank", "noopener"),
+      });
       return;
     }
     const overlayRoot = document.getElementById("overlay-root") || document.body;
     let closed = false;
-    const close = () => {
-      if (closed) return;
-      closed = true;
-      overlay.remove();
-      document.removeEventListener("keydown", onKey);
-    };
+    const close = () => { if (closed) return; closed = true; overlay.remove(); document.removeEventListener("keydown", onKey); };
     const onKey = (event) => { if (event.key === "Escape") close(); };
-    const body = kind === "image" ? h("img", { class: "sw-lightbox-media", src: url, alt: entry.name })
-      : kind === "video" ? h("video", { class: "sw-lightbox-media", src: url, controls: true, autoplay: true })
-        : h("audio", { class: "sw-lightbox-audio", src: url, controls: true, autoplay: true });
+    const body = kind === "video"
+      ? h("video", { class: "sw-lightbox-media", src: url, controls: true, autoplay: true })
+      : h("audio", { class: "sw-lightbox-audio", src: url, controls: true, autoplay: true });
     const overlay = h("div", { class: "sw-lightbox", onclick: (event) => { if (event.target === overlay) close(); } },
       h("div", { class: "sw-lightbox-box" },
         h("div", { class: "sw-lightbox-head" },
           h("span", { class: "sw-lightbox-name", title: entry.path }, entry.name),
           h("span", { class: "sw-lightbox-size" }, formatBytes(entry.size)),
           h("span", { class: "spacer" }),
-          h("button", {
-            class: "btn sm ghost", type: "button",
-            onclick: () => saveDownload(url, { filename: entry.name }),
-          }, icon("download", "sm"), t("action.download")),
-          h("button", {
-            class: "btn sm ghost", type: "button",
-            onclick: () => saveDownloadAs(url, { filename: entry.name }),
-          }, icon("save", "sm"), t("download.save_as")),
-          h("button", {
-            class: "btn sm ghost", type: "button",
-            onclick: () => api.openExternal({ session: selectedId, path: entry.path })
-              .then(() => ctx.toast(t("toast.opened"), "ok"))
-              .catch((err) => ctx.toast(err.message, "err")),
-          }, icon("external", "sm"), t("action.open_external")),
+          h("button", { class: "btn sm ghost", type: "button", onclick: () => saveDownload(url, { filename: entry.name }) }, icon("download", "sm"), t("action.download")),
+          h("button", { class: "btn sm ghost", type: "button", onclick: () => saveDownloadAs(url, { filename: entry.name }) }, icon("save", "sm"), t("download.save_as")),
+          h("button", { class: "btn sm ghost", type: "button", onclick: () => api.openExternal({ session: selectedId, path: entry.path }).then(() => ctx.toast(t("toast.opened"), "ok")).catch((err) => ctx.toast(err.message, "err")) }, icon("external", "sm"), t("action.open_external")),
           h("button", { class: "icon-btn", type: "button", title: t("action.close"), onclick: close }, icon("x", "sm"))),
         body));
     overlayRoot.appendChild(overlay);
@@ -4147,8 +4136,9 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         class: "sw-file-audio", src: api.sessionArtifactUrl(session.id, path, true), controls: true,
       });
     } else if (viewKind === "pdf") {
-      body = h("div", { class: "sw-file-pdf" }, icon("file", "lg"),
-        h("b", null, tabLabel(path)), h("span", null, t("session.files.pdf_hint")));
+      body = h("div", { class: "sw-file-pdf" }, icon("file", "lg"), h("b", null, tabLabel(path)),
+        h("span", null, t("session.files.pdf_hint")),
+        h("button", { class: "btn sm primary", type: "button", onclick: () => openMediaPreview({ path, name: tabLabel(path), mime: "application/pdf" }) }, icon("eye", "sm"), t("action.preview")));
     } else if (data?.content !== undefined) {
       if (viewKind === "markdown" && mode === "rendered") {
         body = h("div", { class: "sw-file-rich rich-wrap" }, richText(data.content));
@@ -4301,7 +4291,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   });
 
   // ------------------------------------------------------------------ boot
-  S.selectedSessionId = selectedId || null;
+  ctx.runsHandoff = handoffOpened; S.selectedSessionId = selectedId || null;
   lastSessionSignature = sessionSignature(sessions);
   transcriptLoading = Boolean(selectedId);
   paintAll();
@@ -4330,7 +4320,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     selectExternal,
     destroy() {
       if (destroyed) return;
-      destroyed = true;
+      destroyed = true; if (ctx.runsHandoff === handoffOpened) ctx.runsHandoff = null;
       clearInterval(externalTimer);
       external.destroy();
       jumpPill.destroy();

@@ -168,7 +168,10 @@ def auth_routes_local(ctx):
     eq(r.header("location"), "/", "Location")
     s = c.get("/api/auth/session").json()
     eq(s, {"ok": True, "auth_required": False, "authenticated": True, "user": "local",
-           "expires_at": None, "role": "owner", "is_admin": True, "local": True, "org": None})
+           "expires_at": None, "role": "owner", "is_admin": True, "local": True, "org": None,
+           "project_capabilities": {"edit_graph": True, "edit_files": True, "run_agents": True,
+                                    "use_gpu": True, "manage_project": True, "manage_members": True,
+                                    "allowed_gpu_servers": []}})
 
 
 @case("exact:/api/graph/snapshot")

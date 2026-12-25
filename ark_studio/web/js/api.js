@@ -133,8 +133,8 @@ export function projectApi(project) {
     forkSession: (id, body) => call(`/api/agent-sessions/${u(id)}/fork`, { method: "POST", body }),
     sessionApproval: (id, requestId, decision, message = "") => call(`/api/agent-sessions/${u(id)}/approvals/${u(requestId)}`,
       { method: "POST", body: { decision, message } }),
-    sessionArtifactUrl: (id, path, download = false) => authenticatedUrl(
-      `/api/agent-sessions/${u(id)}/artifacts/${download ? "download" : "read"}${qs({ path })}`, { project }),
+    sessionArtifactUrl: (id, path, download = false, opts = null) => authenticatedUrl(
+      `/api/agent-sessions/${u(id)}/artifacts/${download ? "download" : "read"}${qs({ path, ...(download && opts?.inline ? { inline: 1 } : {}) })}`, { project }),
     chatStream: (message, onEvent, extra = {}, options = {}) => chatStreamRequest(
       message, onEvent, extra, { ...options, headers: { ...(options?.headers || {}), "X-ARK-Project": project } }),
     chatAttachStream: (streamId, onEvent, options = {}) => chatAttachStreamRequest(
@@ -1081,6 +1081,7 @@ export const api = {
     `/api/server/model-accounts/login/${encodeURIComponent(terminal)}/kill`, { method: "POST", body: {}, write: false }),
   projectModelAccounts: () => request("/api/project/model-accounts", { noCache: true }),
   saveProjectModelAccounts: (defaults, accounts) => request("/api/project/model-accounts", { method: "POST", body: accounts ? { project_accounts: accounts, accounts } : { defaults } }),
+  importPersonalModelAccountsToProject: (body) => request("/api/project/model-accounts/owned/import-personal", { method: "POST", body, write: false }),
   modelAccountsQuotaSummary: (projectId = "") => {
     const pid = String(projectId || "").trim();
     const q = pid.startsWith("prj_") ? `?project=${encodeURIComponent(pid)}` : "";
@@ -1125,7 +1126,7 @@ export const api = {
   resolveReviewGroupComment: (id, commentId, resolved = true) => request(`/api/reviews/${encodeURIComponent(id)}/comments/${encodeURIComponent(commentId)}/resolve`, { method: "POST", body: { resolved } }),
   archiveUnit: (id) => request(`/api/units/${encodeURIComponent(id)}/archive`, { method: "POST", body: {} }),
   restoreUnit: (id) => request(`/api/units/${encodeURIComponent(id)}/restore`, { method: "POST", body: {} }),
-  // Recycle bin: deleted nodes (archiveUnit puts them there).
+  forceReleaseCheckout: (id) => request(`/api/units/${encodeURIComponent(id)}/checkout/force-release`, { method: "POST", body: {} }),
   trash: () => request("/api/trash"),
   // Go only (routes_projectmove.go): split a project, merge it into another.
   projectMoveClusters: () => request("/api/project-move/clusters"),
@@ -1234,8 +1235,8 @@ export const api = {
   inboxSeen: (ids) => request("/api/inbox/seen", { method: "POST", body: Array.isArray(ids) ? { ids } : {} }),
   inboxTriage: () => request("/api/inbox/triage", { method: "POST", body: {} }),
   inboxPrefs: (body) => request("/api/inbox/prefs", { method: "POST", body }),
-  taskHandoffs: (unit) => request(`/api/task-handoff${qs({ unit })}`),
-  taskHandoff: (unit, session) => request("/api/task-handoff", { method: "POST", body: { unit, session } }),
+  taskHandoffs: (arg = {}) => request(`/api/task-handoff${qs(typeof arg === "string" ? { unit: arg } : arg)}`),
+  taskHandoff: (arg, session) => request("/api/task-handoff", { method: "POST", body: typeof arg === "object" && arg !== null ? arg : { unit: arg, session } }),
   inboxAcceptMany: (ids) => request("/api/inbox/accept", { method: "POST", body: { ids } }),
   inboxItem: (id, op, body = {}) => request(`/api/inbox/items/${encodeURIComponent(id)}/${op}`, { method: "POST", body }),
   inboxTokens: () => request("/api/personal/inbox-tokens", { noCache: true }),
@@ -1262,11 +1263,12 @@ export const api = {
   blackboxRestore: (id) => request(`/api/blackbox/${encodeURIComponent(id)}/restore`, {
     method: "POST", body: {},
   }),
-  gpuJobs: () => request("/api/gpu/jobs"),
-  gpuSubmit: (body) => request("/api/gpu/jobs", { method: "POST", body }),
-  gpuSubmitWorkflow: (body) => request("/api/gpu/workflows", { method: "POST", body }),
-  gpuCancel: (id) => request(`/api/gpu/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST", body: {} }),
-  gpuJobLogs: (id) => request(`/api/gpu/jobs/${encodeURIComponent(id)}/logs`),
+  gpuJobs: (params = {}) => request(`/api/queue/jobs${params && Object.keys(params).length ? qs(params) : ""}`),
+  gpuSubmit: (body) => request("/api/queue/jobs", { method: "POST", body }),
+  gpuSubmitWorkflow: (body) => request("/api/queue/workflows", { method: "POST", body }),
+  gpuCancel: (id, opts = {}) => request(`/api/queue/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST", body: opts || {} }),
+  gpuJobLogs: (id) => request(`/api/queue/jobs/${encodeURIComponent(id)}/logs`),
+  queueWatchExternal: (body) => request("/api/queue/jobs/watch", { method: "POST", body }),
 
   // Session context (docs/agents/session-context.md): internal + uploaded sessions.
   sessionContext: (id) => request(`/api/session-contexts/${encodeURIComponent(id)}`),
@@ -1296,23 +1298,21 @@ export const api = {
   agentSession: (id, options = {}) => request(`/api/agent-sessions/${encodeURIComponent(id)}`, options),
   createSession: (body) => request("/api/agent-sessions", { method: "POST", body }),
   workers: () => request("/api/workers", { noCache: true }),
+  devices: () => request("/api/devices", { noCache: true }),
+  execDevice: (id, body) => request(`/api/devices/${encodeURIComponent(id)}/exec`, { method: "POST", body }),
+  deleteDevice: (id) => request(`/api/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  setSessionDevices: (id, preferred_devices) => request(`/api/agent-sessions/${encodeURIComponent(id)}/devices`, { method: "POST", body: { preferred_devices } }),
   workerToken: (body = {}) => request("/api/workers/token", { method: "POST", body }),
   workerJobs: (id) => request(`/api/workers/${encodeURIComponent(id)}/jobs`, { noCache: true }),
   workerJob: (id, jobId, offset = 0) => request(`/api/workers/${encodeURIComponent(id)}/jobs/${encodeURIComponent(jobId)}?offset=${encodeURIComponent(String(offset || 0))}`, { noCache: true }),
   startWorkerJob: (id, body) => request(`/api/workers/${encodeURIComponent(id)}/jobs`, { method: "POST", body }),
   killWorkerJob: (id, jobId) => request(`/api/workers/${encodeURIComponent(id)}/jobs/${encodeURIComponent(jobId)}/kill`, { method: "POST", body: {} }),
   syncWorker: (id) => request(`/api/workers/${encodeURIComponent(id)}/sync`, { method: "POST", body: {} }),
-  // What a session launched now would do first (Run dialog "Start"; Go only).
   sessionStart: (task = "") => request(`/api/agent-sessions/start${task ? `?task=${encodeURIComponent(task)}` : ""}`),
-  sessionInput: (id, text, context = null) => request(`/api/agent-sessions/${encodeURIComponent(id)}/input`,
-    { method: "POST", body: context ? { text, context } : { text } }),
-  sessionSteer: (id, text, context = null, opts = false) => request(`/api/agent-sessions/${encodeURIComponent(id)}/steer`,
-    { method: "POST", body: { text, ...(context ? { context } : {}), ...(opts?.now || opts === true ? { now: true } : {}), ...(opts?.queue ? { mode: "queue" } : {}) } }),
-  sessionRemoveSteer: (id, steerId) => request(
-    `/api/agent-sessions/${encodeURIComponent(id)}/steer/${encodeURIComponent(steerId)}`,
-    { method: "DELETE" }),
-  sessionUpdateSteer: (id, steerId, text) => request(
-    `/api/agent-sessions/${encodeURIComponent(id)}/steer/${encodeURIComponent(steerId)}`,
+  sessionInput: (id, text, context = null) => request(`/api/agent-sessions/${encodeURIComponent(id)}/input`, { method: "POST", body: context ? { text, context } : { text } }),
+  sessionSteer: (id, text, context = null, opts = false) => request(`/api/agent-sessions/${encodeURIComponent(id)}/steer`, { method: "POST", body: { text, ...(context ? { context } : {}), ...(opts?.now || opts === true ? { now: true } : {}), ...(opts?.queue ? { mode: "queue" } : {}) } }),
+  sessionRemoveSteer: (id, steerId) => request(`/api/agent-sessions/${encodeURIComponent(id)}/steer/${encodeURIComponent(steerId)}`, { method: "DELETE" }),
+  sessionUpdateSteer: (id, steerId, text) => request(`/api/agent-sessions/${encodeURIComponent(id)}/steer/${encodeURIComponent(steerId)}`,
     { method: "PATCH", body: { text } }),
   sessionReorderSteer: (id, order) => request(
     `/api/agent-sessions/${encodeURIComponent(id)}/steer/reorder`,
@@ -1357,9 +1357,9 @@ export const api = {
     `/api/agent-sessions/${encodeURIComponent(id)}/artifacts${qs({ path })}`),
   sessionArtifactRead: (id, path) => request(
     `/api/agent-sessions/${encodeURIComponent(id)}/artifacts/read${qs({ path })}`),
-  sessionArtifactUrl: (id, path, download = false, project = "") => authenticatedUrl(
-    `/api/agent-sessions/${encodeURIComponent(id)}/artifacts/${download ? "download" : "read"}${qs({ path })}`,
-    project ? { project } : {}),
+  sessionArtifactUrl: (id, path, download = false, opts = "") => authenticatedUrl(
+    `/api/agent-sessions/${encodeURIComponent(id)}/artifacts/${download ? "download" : "read"}${qs({ path, ...(download && opts?.inline ? { inline: 1 } : {}) })}`,
+    typeof opts === "string" ? (opts ? { project: opts } : {}) : (opts?.project ? { project: opts.project } : {})),
 
   // Project-scoped Files workspace (tree, editor, git review, terminals).
   workspaceInfo: () => request("/api/workspace/info"),

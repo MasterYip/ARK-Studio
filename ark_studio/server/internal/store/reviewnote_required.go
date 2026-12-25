@@ -27,10 +27,19 @@ const MinReviewNote = 20
 // ReviewNoteErrorCode is the API error code of ReviewNoteError.
 const ReviewNoteErrorCode = "REVIEW_NOTE_REQUIRED"
 
+// ReviewHumanOnlyCode is returned when an agent attempts to self-accept a
+// unit currently awaiting human review (C5: review -> done is human-only).
+const ReviewHumanOnlyCode = "REVIEW_HUMAN_ONLY"
+
 // ReviewNoteError: an agent handed work to review without a usable note.
 type ReviewNoteError struct{ Message string }
 
 func (e *ReviewNoteError) Error() string { return e.Message }
+
+// ReviewHumanOnlyError: an agent tried to move a unit in review directly to done.
+type ReviewHumanOnlyError struct{ Message string }
+
+func (e *ReviewHumanOnlyError) Error() string { return e.Message }
 
 // IsAgentActor: a write made by an agent (agent API, personal or session token).
 func IsAgentActor(actor string) bool { return strings.HasPrefix(actor, "agent:") }
@@ -58,6 +67,27 @@ func reviewNoteProblem(note string, needAnchor bool, anchorWhy string) string {
 
 func howTo() string {
 	return fmt.Sprintf(reviewNoteHowTo, MinReviewNote, MaxReviewNote)
+}
+
+// checkAgentUnitReviewTransition enforces both C5 (agent cannot move review ->
+// done) and review_note requirements when an agent writes a unit.
+func checkAgentUnitReviewTransition(actor, uid, oldNeeds, needs, status, body string, reviewNote *string) error {
+	if !IsAgentActor(actor) {
+		return nil
+	}
+	if oldNeeds == "review" && status == "done" {
+		return &ReviewHumanOnlyError{
+			Message: ReviewHumanOnlyCode + ": " + uid + " is awaiting human review and cannot be set to done by an agent (rule C5: only a person may accept a review).",
+		}
+	}
+	if needs == "review" && (oldNeeds != "review" || reviewNote != nil) {
+		note := ""
+		if reviewNote != nil {
+			note = *reviewNote
+		}
+		return checkAgentUnitReviewNote(uid, note, body, oldNeeds == "sent-back")
+	}
+	return nil
 }
 
 // checkAgentUnitReviewNote is the check for a unit an agent puts into

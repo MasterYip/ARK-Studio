@@ -24,6 +24,11 @@ export const GRAPH_DISPLAY_TABS = [
     { key: "marker_scale", kind: "number", min: 0.5, max: 2.5, step: 0.05, default: 1.35 },
     { key: "marker_gap", kind: "number", min: 0, max: 2, step: 0.05, default: 0.55 },
     { key: "marker_arc", kind: "number", min: 0.1, max: 1, step: 0.01, default: 0.4 },
+    { key: "node_size_metric", kind: "choice", choices: ["degree", "in_degree", "out_degree", "importance", "uniform"], default: "degree" },
+    { key: "node_size_scale", kind: "choice", choices: ["sqrt", "linear", "log", "power"], default: "sqrt" },
+    { key: "node_size_min", kind: "number", min: 3, max: 16, step: 0.5, default: 7 },
+    { key: "node_size_max", kind: "number", min: 14, max: 64, step: 1, default: 28 },
+    { key: "node_size_contrast", kind: "number", min: 0.5, max: 2.5, step: 0.05, default: 1 },
   ] },
   { id: "mind", fields: [
     { key: "align", kind: "choice", choices: ["left", "center"], default: "left" },
@@ -122,6 +127,12 @@ export function clearGraphDisplayTab(override, tab) {
   return next;
 }
 
+export const FORCE_NODE_SIZE_PRESETS = Object.freeze({
+  balanced: Object.freeze({ node_size_metric: "degree", node_size_scale: "sqrt", node_size_min: 7, node_size_max: 28, node_size_contrast: 1 }),
+  hubs: Object.freeze({ node_size_metric: "degree", node_size_scale: "linear", node_size_min: 4, node_size_max: 34, node_size_contrast: 0.9 }),
+  uniform: Object.freeze({ node_size_metric: "uniform", node_size_scale: "sqrt", node_size_min: 7, node_size_max: 28, node_size_contrast: 1 }),
+});
+
 /**
  * The camelCase view graph.js and the Local graph read (getMindSettings).
  * `values` is the resolved {tab: {key: value}} (defaults filled in).
@@ -138,6 +149,11 @@ export function toMindSettings(values) {
     markerScale: pick("force", "marker_scale"),
     markerGap: pick("force", "marker_gap"),
     markerArc: pick("force", "marker_arc"),
+    nodeSizeMetric: pick("force", "node_size_metric"),
+    nodeSizeScale: pick("force", "node_size_scale"),
+    nodeSizeMin: pick("force", "node_size_min"),
+    nodeSizeMax: pick("force", "node_size_max"),
+    nodeSizeContrast: pick("force", "node_size_contrast"),
     mindMarkerScale: pick("mind", "marker_scale"),
     showMindImages: pick("mind", "show_images"),
     nodeTransitions: pick("general", "transitions"),

@@ -92,7 +92,7 @@ var (
 	rePolicyAgentUnitHist = regexp.MustCompile(`\A/api/agent/v1/units/[^/]+/history(?:/[^/]+)?\z`)
 	rePolicyAgentLinkID   = regexp.MustCompile(`\A/api/agent/v1/links/\d+\z`)
 	rePolicyAgentReview   = regexp.MustCompile(`\A/api/agent/v1/reviews/[^/]+\z`)
-	rePolicyAgentGPUJob   = regexp.MustCompile(`\A/api/agent/v1/gpu/jobs/[^/]+(?:/logs)?\z`)
+	rePolicyAgentGPUJob   = regexp.MustCompile(`\A/api/agent/v1/(?:gpu|queue)/jobs/[^/]+(?:/logs)?\z`)
 	rePolicyAgentSetup    = regexp.MustCompile(`\A/api/agent/v1/setup/[a-z][a-z-]*\z`)
 
 	rePolicyLinkID          = regexp.MustCompile(`\A/api/links/\d+\z`)
@@ -112,9 +112,9 @@ var (
 	rePolicySessionApproval = regexp.MustCompile(`\A/api/agent-sessions/[^/]+/approvals/[^/]+\z`)
 	rePolicySessionCtx      = regexp.MustCompile(`\A/api/session-contexts/[^/]+\z`)
 
-	rePolicyGPUJob       = regexp.MustCompile(`\A/api/gpu/jobs/[^/]+\z`)
-	rePolicyGPUJobLogs   = regexp.MustCompile(`\A/api/gpu/jobs/[^/]+/logs\z`)
-	rePolicyGPUJobCancel = regexp.MustCompile(`\A/api/gpu/jobs/[^/]+/cancel\z`)
+	rePolicyGPUJob       = regexp.MustCompile(`\A/api/(?:gpu|queue)/jobs/[^/]+\z`)
+	rePolicyGPUJobLogs   = regexp.MustCompile(`\A/api/(?:gpu|queue)/jobs/[^/]+/logs\z`)
+	rePolicyGPUJobCancel = regexp.MustCompile(`\A/api/(?:gpu|queue)/jobs/[^/]+/cancel\z`)
 
 	rePolicyWorkerJobs    = regexp.MustCompile(`\A/api/workers/[^/]+/jobs\z`)
 	rePolicyWorkerJob     = regexp.MustCompile(`\A/api/workers/[^/]+/jobs/[^/]+\z`)
@@ -263,7 +263,8 @@ func isExplicitTier3Denied(method, path string) bool {
 		path == "/api/me/avatar" ||
 		strings.HasSuffix(path, "/avatar") ||
 		hasPathPrefix(path, "/api/inbox/v1") ||
-		hasPathPrefix(path, "/api/task-agent") {
+		hasPathPrefix(path, "/api/task-agent") ||
+		hasPathPrefix(path, "/api/callbacks") {
 		return true
 	}
 
@@ -293,6 +294,16 @@ func routeSafetyTierWithBody(method, rawPath string, body *pyjson.Object) Assist
 	}
 	if isExplicitTier3Denied(m, path) {
 		return Tier3Deny
+	}
+	// Roadmap acceptance is a human-only confirmation on Map > Roadmap: the
+	// Assistant may stage proposals with its propose_roadmap tool, but can
+	// never accept/apply one (not even in full_access, and not through a
+	// generic Tier 2 chat confirmation card).
+	if m == "POST" && (path == "/api/project/schedules" || path == "/api/schedules" || path == "/api/agent/v1/schedules") && body != nil {
+		switch strings.ToLower(strings.TrimSpace(pyjson.Str(body.Value("action")))) {
+		case "accept_roadmap", "apply_roadmap":
+			return Tier3Deny
+		}
 	}
 
 	// ---------------- Tier 0: Safe Read ----------------
@@ -347,8 +358,9 @@ func isTier0ReadPath(path string) bool {
 		"/api/session-contexts", "/api/agent-messages", "/api/messages",
 		"/api/agent-conversations", "/api/agent-conversations/thread",
 		"/api/presence", "/api/agent-rules", "/api/prompts",
-		// GPU, workers, resources
+		// GPU, unified queue, workers, resources
 		"/api/gpu/dashboard", "/api/gpu/status", "/api/gpu/servers", "/api/gpu/queue", "/api/gpu/jobs",
+		"/api/queue/dashboard", "/api/queue/status", "/api/queue/jobs",
 		"/api/workers", "/api/resources/graph", "/api/resources/connect",
 		// Workspace (read-only), git graph, worktrees
 		"/api/workspace/info", "/api/workspace/tree", "/api/workspace/search",
@@ -378,7 +390,7 @@ func isTier0ReadPath(path string) bool {
 		"/api/agent/v1/reviews", "/api/agent/v1/markers", "/api/agent/v1/branches", "/api/agent/v1/roadmap",
 		"/api/agent/v1/project/branches", "/api/agent/v1/project/branches/suggest",
 		"/api/agent/v1/schedules", "/api/agent/v1/setup/paths", "/api/agent/v1/setup/status",
-		"/api/agent/v1/rules", "/api/agent/v1/prompts", "/api/agent/v1/workers", "/api/agent/v1/gpu/jobs":
+		"/api/agent/v1/rules", "/api/agent/v1/prompts", "/api/agent/v1/workers", "/api/agent/v1/gpu/jobs", "/api/agent/v1/queue/jobs":
 		return true
 	}
 
@@ -493,7 +505,8 @@ func isTier2Confirm(method, path string) bool {
 			"/api/project/archive", "/api/project/unarchive",
 			"/api/projects",
 			"/api/blackbox",
-			"/api/gpu/jobs", "/api/gpu/workflows",
+			"/api/gpu/jobs", "/api/gpu/jobs/watch", "/api/gpu/workflows",
+			"/api/queue/jobs", "/api/queue/jobs/watch", "/api/queue/workflows",
 			"/api/agent-sessions",
 			"/api/task-handoff",
 			"/api/project/schedules", "/api/schedules",
@@ -575,7 +588,7 @@ func AssistantAPICatalog() []AssistantAPIEndpoint {
 		{Method: "POST", Path: "/api/units/{id}/comments/{cid}/resolve", Tier: Tier1Write, Domain: "comments", Description: "Resolve or unresolve a unit comment (resolved)", Capability: org.CapEditGraph, ProjectScope: true},
 
 		// Reviews, Claim Checks, Needs You
-		{Method: "GET", Path: "/api/reviews", Tier: Tier0Read, Domain: "reviews", Description: "List review groups (optional query: status=review|sent-back)", ProjectScope: true},
+		{Method: "GET", Path: "/api/reviews", Tier: Tier0Read, Domain: "reviews", Description: "List review groups (query: status=review|sent-back, slim=1|0 or compact=1|0 [defaults to slim=1 for assistant], unit=<uid>, q=<search>, limit, offset; for a single unit's review rounds use GET /api/units/{id}/review)", ProjectScope: true},
 		{Method: "GET", Path: "/api/reviews/{id}", Tier: Tier0Read, Domain: "reviews", Description: "Get one review group with members, rounds, comments, and claim checks", ProjectScope: true},
 		{Method: "GET", Path: "/api/units/{id}/review", Tier: Tier0Read, Domain: "reviews", Description: "Get review rounds, note, anchors, and claim checks for a unit", ProjectScope: true},
 		{Method: "GET", Path: "/api/units/{id}/claim-checks", Tier: Tier0Read, Domain: "reviews", Description: "Run/read claim-check verification report for a unit", ProjectScope: true},

@@ -298,16 +298,14 @@ func (a *App) inboxDeliver(ctx context.Context, p *project.Project, user string,
 			break
 		}
 		platform := inboxPickProvider(d.provider, provs)
-		base := ""
-		if d.host != "" {
-			base = "http://" + d.host
-		}
+		base := a.agentBaseURL(d.host, nil)
 		s, err := a.Sessions.Start(c.sessionHooks(), pyjson.NewObject("platform", platform,
 			"title", pytext.Prefix(singleLineText(title), 120), "prompt", text, "task", uid), base, user)
 		if err != nil {
 			failed(errText(err))
 			break
 		}
+		a.seedSessionNudgeCursor(ctx, s)
 		out.Set("status", "sent").Set("how", "start").Set("session", s.ID).Set("platform", platform).
 			Set("session_title", pyjson.Str(a.Sessions.MetaValue(s, "title")))
 	case d.session != "":
@@ -404,6 +402,10 @@ func inboxHeuristicSession(cand inboxCandidate, line string) string {
 // how (steer, continue) and error on out.  The caller checked the session
 // is one of the person's open sessions of p (inboxFindSession).
 func (a *App) feedSession(ctx context.Context, p *project.Project, user, host, id, text string, out *pyjson.Object) {
+	a.feedSessionWithOptions(ctx, p, user, host, id, text, sessions.SteerOptions{User: true}, out)
+}
+
+func (a *App) feedSessionWithOptions(ctx context.Context, p *project.Project, user, host, id, text string, opts sessions.SteerOptions, out *pyjson.Object) {
 	failed := func(err error) { out.Set("status", "failed").Set("error", pytext.Prefix(errText(err), 300)) }
 	c := a.inboxSessionCtx(ctx, p, user, host)
 	if err := c.guardSessionFeed(id); err != nil {
@@ -417,7 +419,8 @@ func (a *App) feedSession(ctx context.Context, p *project.Project, user, host, i
 	}
 	h := c.sessionHooks()
 	if a.Sessions.IsActive(s) {
-		res, err := a.Sessions.SteerWithOptions(h, id, text, nil, sessions.SteerOptions{User: true}) // as the person (T-0733)
+		opts.User = true
+		res, err := a.Sessions.SteerWithOptions(h, id, text, nil, opts) // as the person (T-0733)
 		if err != nil {
 			failed(err)
 			return

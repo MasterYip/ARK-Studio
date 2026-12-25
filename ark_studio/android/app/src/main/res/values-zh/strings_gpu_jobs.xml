@@ -5,4 +5,18 @@
     <string name="gpu_no_output">本次快照中没有最近输出。</string>
     <string name="gpu_open_task">打开 %1$s</string>
     <string name="gpu_open_session">打开关联会话</string>
+    <string name="gpu_badge_external_watch">外部托管</string>
+    <string name="gpu_filter_source">任务来源</string>
+    <string name="gpu_filter_source_local">本地 / GPU</string>
+    <string name="gpu_filter_source_external">第三方外部</string>
+    <string name="gpu_external_telemetry_note">由外部调度器托管 — 暂不可采集实时 GPU/CPU 遥测。</string>
+    <string name="gpu_servers_summary">%1$d/%2$d 节点在线 · %3$d 张 GPU</string>
+    <string name="gpu_servers_heading">GPU</string>
+    <string name="gpu_section_expand">展开</string>
+    <string name="gpu_section_collapse">收起</string>
+    <string name="gpu_completed_jobs_header">已完成的任务 · %1$d</string>
+    <string name="gpu_no_active_jobs">暂无进行中或排队任务。</string>
+    <string name="gpu_count_running">%1$d 运行中</string>
+    <string name="gpu_count_queued">%1$d 排队中</string>
+    <string name="gpu_count_completed">%1$d 已完成</string>
 </resources>

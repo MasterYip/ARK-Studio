@@ -3,14 +3,12 @@
 package server
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"arkstudio/go/internal/compat/pyjson"
-	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/schedules"
 	"arkstudio/go/internal/store"
@@ -152,86 +150,42 @@ func writeRoadmapProposalPreview(b *strings.Builder, op any) {
 				b.WriteString(fmt.Sprintf("     - … 其余 %d 个点见下方完整 JSON\n", len(pts)-i))
 				break
 			}
-			b.WriteString(fmt.Sprintf("     - `%s` [%s] %s\n",
+			var extra string
+			if bname := singleLineText(pyjson.Str(po.Value("branch_name"))); bname != "" {
+				extra += fmt.Sprintf("（支线：%s）", truncate(bname, 24))
+			}
+			if fromList, _ := po.Value("from").([]any); len(fromList) >= 2 {
+				var fids []string
+				for _, fv := range fromList {
+					if fs := singleLineText(pyjson.Str(fv)); fs != "" {
+						fids = append(fids, fs)
+					}
+				}
+				if len(fids) >= 2 {
+					extra += " ← 合流自 " + strings.Join(fids, " + ")
+				}
+			}
+			b.WriteString(fmt.Sprintf("     - `%s` [%s] %s%s\n",
 				singleLineText(pyjson.Str(po.Value("date"))),
 				singleLineText(pyjson.Str(po.Value("kind"))),
-				truncate(singleLineText(pyjson.Str(po.Value("label"))), 80)))
+				truncate(singleLineText(pyjson.Str(po.Value("label"))), 80),
+				extra))
 		}
 	}
 }
 
-// applyRoadmapProposal executes the latest saved save_roadmap proposal per
-// scope from a completed suggest-mode run and marks the run as applied.
+// applyRoadmapProposal is the legacy Settings > Schedules apply_roadmap
+// compatibility action (T-0822): it delegates to the same human-only
+// acceptance path and closes the review unit instead of leaving it dangling.
 func (c *reqCtx) applyRoadmapProposal(p *project.Project, runID string) (*pyjson.Object, error) {
-	if !strings.HasPrefix(runID, "sr_") || strings.ContainsAny(runID, `/\.`) {
-		return nil, apiErr(400, "run is required", "")
+	if err := c.requireHumanRoadmapConfirm(); err != nil {
+		return nil, err
 	}
-	f, err := schedules.Load(p.Path)
+	applied, _, err := c.acceptRoadmapProposalCore(p, runID, "")
 	if err != nil {
 		return nil, err
 	}
-	var targetRun *schedules.Run
-	for i := range f.Runs {
-		if f.Runs[i].ID == runID {
-			targetRun = &f.Runs[i]
-			break
-		}
-	}
-	if targetRun == nil {
-		return nil, apiErr(404, "scheduled run not found: "+runID, "")
-	}
-	if targetRun.Status == "running" || targetRun.Status == "failed" {
-		return nil, apiErr(409, "cannot apply proposals from a "+targetRun.Status+" run", "")
-	}
-	raw, err := os.ReadFile(scheduleProposalsPath(p.Path, runID))
-	if err != nil {
-		return nil, apiErr(404, "no saved roadmap proposal for this run", "")
-	}
-	parsed, err := pyjson.Loads(string(raw))
-	if err != nil {
-		return nil, apiErr(400, "invalid saved proposal data", "")
-	}
-	list, _ := parsed.([]any)
-	roadmapOps := latestRoadmapProposals(list)
-	if len(roadmapOps) == 0 {
-		return nil, apiErr(400, "this run contains no roadmap proposal", "")
-	}
-	var appliedRev int64
-	var appliedScope string
-	for _, o := range roadmapOps {
-		args, _ := o.Value("args").(*pyjson.Object)
-		doc, base, msg := roadmapArgs(args)
-		if msg != "" {
-			return nil, apiErr(400, msg, "")
-		}
-		scope := roadmapScopeArg(args)
-		saved, err := p.Store.SaveScopedRoadmap(c.ctx, scope, doc, base, c.writeActor())
-		if errors.Is(err, store.ErrRoadmapStale) {
-			return nil, apiErr(409, err.Error(), "ROADMAP_CHANGED")
-		}
-		if err != nil {
-			return nil, err
-		}
-		appliedRev = saved.Revision
-		appliedScope = saved.Scope
-	}
-	now := clock.Now().UTC().Format("2006-01-02T15:04:05Z")
-	if err := schedules.Update(p.Path, func(f *schedules.File) error {
-		for i := range f.Runs {
-			if f.Runs[i].ID == runID {
-				f.Runs[i].AppliedAt = now
-				f.Runs[i].AppliedRevision = appliedRev
-				f.Runs[i].AppliedScope = appliedScope
-				break
-			}
-		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	_ = p.Store.LogActivity(c.ctx, c.writeActor(), "schedule.apply_roadmap", nil,
-		pyjson.NewObject("run", runID, "revision", appliedRev, "scope", appliedScope))
-	return pyjson.NewObject("run", runID, "revision", appliedRev, "scope", appliedScope), nil
+	return applied, nil
 }
 
 // roadmapProposalMetaForRun records which run/scope/base revision a roadmap
@@ -287,9 +241,24 @@ func (c *reqCtx) roadmapPreviewGet(p *project.Project) error {
 	return nil
 }
 
-// roadmapPreview reads a run's saved roadmap proposal and compares it with
-// the current roadmap of its scope, without writing anything.
+// roadmapPreview reads a run's stored proposal (new table first, legacy
+// schedules.json + disk proposals fallback) and compares it with the current
+// roadmap of its scope, without writing anything.
 func (c *reqCtx) roadmapPreview(p *project.Project, runID, wantScope string) (*pyjson.Object, error) {
+	runID = strings.TrimSpace(runID)
+	if !strings.HasPrefix(runID, "sr_") || strings.ContainsAny(runID, `/\.`) {
+		return nil, apiErr(400, "run is required", "")
+	}
+	backfillLegacyRoadmapProposals(c.ctx, p)
+	if prop, ok, err := p.Store.GetRoadmapProposal(c.ctx, runID); err != nil {
+		return nil, err
+	} else if ok {
+		return c.roadmapPreviewStored(p, prop, wantScope)
+	}
+	return c.roadmapPreviewLegacy(p, runID, wantScope)
+}
+
+func (c *reqCtx) roadmapPreviewLegacy(p *project.Project, runID, wantScope string) (*pyjson.Object, error) {
 	runID = strings.TrimSpace(runID)
 	if !strings.HasPrefix(runID, "sr_") || strings.ContainsAny(runID, `/\.`) {
 		return nil, apiErr(400, "run is required", "")
@@ -369,11 +338,15 @@ func (c *reqCtx) roadmapPreview(p *project.Project, runID, wantScope string) (*p
 	var reviewStatus any
 	if targetRun.Review != "" {
 		if u, uerr := p.Store.GetUnit(c.ctx, targetRun.Review); uerr == nil && u != nil {
-			reviewStatus = pyjson.Str(u.Value("status"))
+			if pyjson.Truthy(u.Value("archived")) {
+				reviewStatus = "archived"
+			} else {
+				reviewStatus = pyjson.Str(u.Value("status"))
+			}
 		}
 	}
 	out := pyjson.NewObject(
-		"run", runID, "task", targetRun.Task, "task_name", targetRun.Name,
+		"run", runID, "task", targetRun.Task, "task_name", targetRun.Name, "source_kind", store.RoadmapSourceSchedule,
 		"scope", curScope, "base_revision", base, "current_revision", curRev,
 		"stale", stale, "applied_at", appliedAt, "applied_revision", targetRun.AppliedRevision,
 		"review_unit", targetRun.Review, "review_status", reviewStatus,
@@ -387,87 +360,12 @@ func (c *reqCtx) roadmapPreview(p *project.Project, runID, wantScope string) (*p
 }
 
 // acceptRoadmapProposal is the dedicated Map > Roadmap acceptance for a
-// scheduled roadmap suggestion: write the roadmap atomically (409
-// ROADMAP_CHANGED when stale, nothing written on error), then close the
-// associated review unit as accepted (done).  Repeating it is idempotent.
+// roadmap proposal: only a real human surface may call it (T-0866); it
+// applies every scope atomically, closes the review unit and syncs
+// schedules.json for schedule runs.  Repeating it is idempotent.
 func (c *reqCtx) acceptRoadmapProposal(p *project.Project, runID, unitRef string) (*pyjson.Object, *pyjson.Object, error) {
-	runID = strings.TrimSpace(runID)
-	unitRef = strings.TrimSpace(unitRef)
-	if !strings.HasPrefix(runID, "sr_") || strings.ContainsAny(runID, `/\.`) {
-		return nil, nil, apiErr(400, "run is required", "")
-	}
-	f, err := schedules.Load(p.Path)
-	if err != nil {
+	if err := c.requireHumanRoadmapConfirm(); err != nil {
 		return nil, nil, err
 	}
-	var targetRun *schedules.Run
-	for i := range f.Runs {
-		if f.Runs[i].ID == runID {
-			targetRun = &f.Runs[i]
-			break
-		}
-	}
-	if targetRun == nil {
-		return nil, nil, apiErr(404, "scheduled run not found: "+runID, "")
-	}
-	reviewUID := strings.TrimSpace(targetRun.Review)
-	if unitRef != "" && reviewUID != "" && unitRef != reviewUID {
-		return nil, nil, apiErr(409, "unit does not belong to this roadmap suggestion", "ROADMAP_UNIT_MISMATCH")
-	}
-	if unitRef != "" && reviewUID == "" {
-		return nil, nil, apiErr(409, "this run has no review unit", "ROADMAP_UNIT_MISMATCH")
-	}
-	if reviewUID == "" {
-		reviewUID = unitRef
-	}
-	var unit *pyjson.Object
-	if reviewUID != "" {
-		u, uerr := p.Store.GetUnit(c.ctx, reviewUID)
-		if uerr != nil || u == nil {
-			return nil, nil, apiErr(404, "review unit not found: "+reviewUID, "")
-		}
-		unit = u
-		if meta := unitRoadmapProposal(unit); meta != nil {
-			if metaRun := pyjson.Str(meta.Value("run")); metaRun != "" && metaRun != runID {
-				return nil, nil, apiErr(409, "unit belongs to another roadmap suggestion", "ROADMAP_UNIT_MISMATCH")
-			}
-		}
-	}
-	// Already applied (e.g. double click or Settings runs log): answer the
-	// existing applied state; finish closing the review unit if it is still open.
-	if targetRun.AppliedAt != "" {
-		if unit != nil && strings.EqualFold(pyjson.Str(unit.Value("status")), "review") {
-			updated, uerr := p.Store.UpdateUnit(c.ctx, reviewUID, pyjson.NewObject("status", "done"), c.writeActor(), c.who(p))
-			if uerr != nil {
-				return nil, nil, uerr
-			}
-			unit = updated
-			invalidateBoardCache()
-		}
-		return pyjson.NewObject("run", runID, "revision", targetRun.AppliedRevision, "scope", targetRun.AppliedScope), unit, nil
-	}
-	if targetRun.Status == "running" || targetRun.Status == "failed" {
-		return nil, nil, apiErr(409, "cannot apply proposals from a "+targetRun.Status+" run", "")
-	}
-	if unit != nil {
-		status := strings.ToLower(pyjson.Str(unit.Value("status")))
-		if status != "" && status != "review" && status != "done" {
-			return nil, nil, apiErr(409, "the review unit is not waiting for acceptance", "ROADMAP_REVIEW_CLOSED")
-		}
-	}
-	applied, err := c.applyRoadmapProposal(p, runID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if unit != nil && strings.EqualFold(pyjson.Str(unit.Value("status")), "review") {
-		updated, uerr := p.Store.UpdateUnit(c.ctx, reviewUID, pyjson.NewObject("status", "done"), c.writeActor(), c.who(p))
-		if uerr != nil {
-			return nil, nil, uerr
-		}
-		unit = updated
-		invalidateBoardCache()
-		_ = p.Store.LogActivity(c.ctx, c.writeActor(), "schedule.accept_roadmap", nil,
-			pyjson.NewObject("run", runID, "unit", reviewUID))
-	}
-	return applied, unit, nil
+	return c.acceptRoadmapProposalCore(p, runID, unitRef)
 }

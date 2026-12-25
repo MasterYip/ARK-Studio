@@ -427,3 +427,63 @@ test("media lightbox callers with ctx.openInEditor pass onEdit", async () => {
   assert.match(split, /onEdit: ctx\?\.openInEditor \? \(m\) => ctx\.openInEditor\(mediaSource\(m, unit\), \{ preview: true \}\) : undefined/);
   assert.match(await read("graph.js"), /onEdit: this\.opts\.onMediaEditor \? \(item\) => this\.opts\.onMediaEditor\(item, node\) : undefined/);
 });
+
+test("HTML attachments render directly in an isolated sandboxed iframe with preview/source toggle (T-0900)", async () => {
+  reset();
+  const htmlText = "<!doctype html><html><body><h1>Weekly Report</h1><p>Metrics OK</p></body></html>";
+  fetchImpl = async () => response(htmlText, "text/html; charset=utf-8");
+  const lb = openMediaLightbox({
+    items: [{ id: 21, kind: "file", url: "reports/weekly.html", raw_url: "/api/media/21/raw", caption: "周报（HTML）" }],
+    index: 0, srcOf: (m) => m.raw_url, onEdit: () => {},
+  });
+  await tick();
+
+  const wrap = query(".iv-doc-preview.iv-doc-html");
+  assert.ok(wrap, "HTML attachment renders inside .iv-doc-preview.iv-doc-html");
+  const frame = query("iframe.iv-doc-html-frame");
+  assert.ok(frame, "HTML preview uses an iframe by default");
+  assert.equal(frame.hidden, false, "iframe preview is visible by default");
+  assert.equal(frame.getAttribute("srcdoc"), htmlText, "iframe renders fetched HTML via srcdoc");
+  assert.equal(frame.getAttribute("referrerpolicy"), "no-referrer");
+  const sandbox = String(frame.getAttribute("sandbox") || "");
+  assert.ok(sandbox.includes("allow-scripts"), "sandbox allows interactive scripts");
+  assert.ok(!sandbox.includes("allow-same-origin"), "sandbox must NEVER grant allow-same-origin");
+  assert.ok(!sandbox.includes("allow-top-navigation"), "sandbox must NEVER grant allow-top-navigation");
+
+  const srcWrap = query(".iv-doc-html-source");
+  assert.equal(srcWrap.hidden, true, "raw HTML source is hidden by default");
+  const srcBtn = query('[data-iv-html-mode="source"]');
+  const previewBtn = query('[data-iv-html-mode="preview"]');
+  assert.equal(previewBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(srcBtn.getAttribute("aria-pressed"), "false");
+
+  // Toggle to source view and back to rendered preview.
+  srcBtn.dispatchEvent({ type: "click" });
+  assert.equal(frame.hidden, true);
+  assert.equal(srcWrap.hidden, false);
+  assert.ok(srcWrap.textContent.includes("<h1>Weekly Report</h1>"));
+  assert.equal(srcBtn.getAttribute("aria-pressed"), "true");
+
+  previewBtn.dispatchEvent({ type: "click" });
+  assert.equal(frame.hidden, false);
+  assert.equal(srcWrap.hidden, true);
+  assert.equal(previewBtn.getAttribute("aria-pressed"), "true");
+
+  // Closing the lightbox strips srcdoc to release sandboxed resources.
+  lb.close();
+  assert.equal(frame.getAttribute("srcdoc"), null, "iframe srcdoc cleared on close");
+});
+
+test("text/html response sniffing renders HTML preview even for generic .txt fallback URL", async () => {
+  reset();
+  const htmlText = "<!doctype html><html><body><p>Sniffed HTML</p></body></html>";
+  fetchImpl = async () => response(htmlText, "text/html; charset=utf-8");
+  const lb = openMediaLightbox({
+    items: [{ id: 22, kind: "file", url: "/api/media/22/raw", raw_url: "/api/media/22/raw", mime: "text/html", caption: "周报（HTML，中文版）" }],
+    index: 0, srcOf: (m) => m.raw_url, onEdit: () => {},
+  });
+  await tick();
+  assert.ok(query("iframe.iv-doc-html-frame"), "HTML MIME renders directly in sandboxed iframe");
+  assert.equal(query(".iv-doc-preview.iv-doc-text"), null, "must not fall back to raw code pre");
+  lb.close();
+});

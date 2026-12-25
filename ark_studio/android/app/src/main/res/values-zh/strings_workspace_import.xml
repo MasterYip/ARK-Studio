@@ -2,7 +2,6 @@
     <string name="wi_title">从 InfoHub 导入</string>
     <string name="wi_subtitle">只读地把 InfoHub 条目导入本项目，保留来源键。</string>
     <string name="wi_source">InfoHub 数据库</string>
-    <string name="wi_preview">预览</string>
     <string name="wi_mode">导入范围</string>
     <string name="wi_topics">仅主题（推荐）</string>
     <string name="wi_all">全部条目</string>

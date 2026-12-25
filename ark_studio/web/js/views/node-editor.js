@@ -31,7 +31,7 @@ import { commentsSection } from "../comments.js";
 import { openNodeHistory } from "../node-history.js";
 import { registerNodeState, unregisterNodeState, registerNodeView } from "./node-outline-bridge.js";
 import { renderNodeBanners, applySnapshotReadOnly, snapshotDisplay, clearNodeRevision, dropNodeRevision } from "./node-revision-view.js";
-import { takeNodeReveal, lineRange } from "../node-reveal.js";
+import { takeNodeReveal, lineRange } from "../node-reveal.js"; import { checkoutBadge } from "../pm-wave1-ui.js"; import { unitCostBadge, externalLinkBadges } from "../pm-wave2-ui.js";
 import { registerSurface, caretLine, caretLineOf, previewAnchors, textareaAnchors } from "../scroll-sync.js";
 import { loadSplitComments, saveSplitComments, isSplitCommentsActive } from "../inspector-width.js";
 
@@ -398,9 +398,9 @@ export function renderNodeTab(main, tab, editorHost) {
           : h("span", { class: "muted" }, t("node.no_assignees"))))),
     h("div", { class: "nd-facts" },
       h("span", { class: "status-pill", style: { "--status-color": statusColor(unit.status) } }, h("i"), statusLabel(unit.status)),
-      h("span", null, `${t("common.created")} ${fmtDate(unit.created_at)}`),
-      unit.updated_at ? h("span", { title: fmtDateTime(unit.updated_at) }, t("node.updated", { time: relativeTime(unit.updated_at) })) : null,
-      unit.source_title || unit.source_ref ? h("span", { class: "nd-source", title: unit.source_ref || "" }, icon("database", "sm"), unit.source_title || unit.source_ref) : null));
+      h("span", null, `${t("common.created")} ${fmtDate(unit.created_at)}`), unit.updated_at ? h("span", { title: fmtDateTime(unit.updated_at) }, t("node.updated", { time: relativeTime(unit.updated_at) })) : null,
+      unit.source_title || unit.source_ref ? h("span", { class: "nd-source", title: unit.source_ref || "" }, icon("database", "sm"), unit.source_title || unit.source_ref) : null,
+      checkoutBadge(ctx, unit, { api, variant: "header", onReleased: () => { load(state, { keepDraft: true }); ctx.refresh?.(); } }), unitCostBadge(unit, { variant: "header", onOpenDecision: (uid) => ctx.openUnit?.(uid) }), externalLinkBadges(unit, { variant: "header" })));
 
   // ---- body: source / split / preview
   const source = h("textarea", {

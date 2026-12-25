@@ -11,7 +11,5 @@
     <string name="ew_expand">Expand %1$s</string>
     <string name="ew_collapse">Collapse %1$s</string>
     <string name="ew_wechat">WeChat</string>
-    <string name="ew_web">Web</string>
     <string name="ew_talk">Talk</string>
-    <string name="ew_other">Other</string>
 </resources>

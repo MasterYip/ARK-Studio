@@ -109,8 +109,8 @@ func claudeArgv(sessionID string, argv []string, model, effort, access, linuxAcc
 	if len(extra) > 0 {
 		argv = insertAt(argv, 1, extra...)
 	}
-	if preamble != "" && !contains(argv, "--append-system-prompt") && !contains(argv, "--append-system-prompt-file") {
-		argv = append(argv, systemPromptArgs(preamble, workspace)...)
+	if preamble != "" {
+		argv = mergeClaudeSystemPromptArgs(argv, preamble, workspace)
 	}
 	return argv
 }

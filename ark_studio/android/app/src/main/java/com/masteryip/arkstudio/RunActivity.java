@@ -353,7 +353,7 @@ public class RunActivity extends BaseActivity {
             detail.setMaxLines(2);body.addView(detail);break;
         }
         approvalBanner.addView(body,Ui.lp(0,Ui.WRAP,1));
-        TextView review=Ui.label(this,getString(R.string.sw_review),12,Ui.text(this),true);
+        TextView review=Ui.label(this,getString(R.string.review_title),12,Ui.text(this),true);
         review.setGravity(Gravity.CENTER);review.setPadding(dp(8),0,dp(8),0);
         review.setBackground(Ui.rounded(Ui.cardColor(this),Ui.border(this),this,8));
         Ui.clickable(review,v->controls.approvals(run));
@@ -922,17 +922,9 @@ public class RunActivity extends BaseActivity {
         String speaker = run != null && !run.optString("platform_label").isEmpty()
                 ? run.optString("platform_label")
                 : getString(R.string.web_assistant);
-        head.addView(Ui.oneLine(Ui.label(this, speaker, 12, Ui.text(this), true)));
         String model = block.item.optString("model");
         if (model.isEmpty() && run != null) model = run.optString("model");
-        if (!model.isEmpty()) {
-            TextView modelChip = Ui.oneLine(Ui.label(this, model, 10, Ui.muted(this), false));
-            modelChip.setTypeface(Typeface.MONOSPACE);
-            modelChip.setBackground(Ui.rounded(Ui.codeBg(this), Ui.border(this), this, 4));
-            modelChip.setPadding(dp(5), dp(1), dp(5), dp(1));
-            head.addView(modelChip, Ui.margins(this, Ui.WRAP, Ui.WRAP, 6, 0, 4, 0));
-        }
-        head.addView(new View(this), Ui.lp(0, 1, 1));
+        MessageHeader.addIdentity(head, speaker, model);
         String when = turnTime(block.item.optString("at"));
         if (!when.isEmpty()) {
             head.addView(Ui.label(this, when, 10.5f, Ui.faint(this), false),
@@ -1227,8 +1219,8 @@ public class RunActivity extends BaseActivity {
                 }
                 if (SessionThread.agentTool(tool) && thread.agent().isEmpty()) {
                     Ui.IconButton agent = Ui.iconButton(this, R.drawable.ic_web_external,
-                            getString(R.string.session_agent),
-                            getString(R.string.session_agent), false, false);
+                            getString(R.string.run_subagents),
+                            getString(R.string.run_subagents), false, false);
                     agent.setOnClickListener(v -> selectAgent(tool.optString("id")));
                     extras.addView(agent, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 2, 6, 2));
                 }

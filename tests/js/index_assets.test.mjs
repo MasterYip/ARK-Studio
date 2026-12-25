@@ -38,4 +38,7 @@ test("index.html stylesheets and scripts exist and are precached exactly once", 
   for (const asset of assets.filter((a) => a.endsWith(".css"))) {
     assert.ok(fs.existsSync(path.join(WEB.pathname, asset.slice(2))), `missing precached stylesheet ${asset}`);
   }
+  // T-0873: the free-form widget board module is part of the shell precache.
+  assert.ok(assets.includes("./js/home-widget-board.js"), "sw.js SHELL_ASSETS is missing the widget board module");
+  assert.ok(fs.existsSync(path.join(WEB.pathname, "js/home-widget-board.js")));
 });

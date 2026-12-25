@@ -167,7 +167,7 @@
                     android:ellipsize="end"
                     android:includeFontPadding="false"
                     android:maxLines="1"
-                    android:text="@string/widget_kpi_agents"
+                    android:text="@string/pulse_kind_agent"
                     android:textColor="@color/widget_ink_secondary"
                     android:textSize="9sp" />
             </LinearLayout>
@@ -209,7 +209,7 @@
                     android:layout_marginTop="1dp"
                     android:includeFontPadding="false"
                     android:maxLines="1"
-                    android:text="@string/widget_kpi_gpu"
+                    android:text="@string/nav_gpu"
                     android:textColor="@color/widget_ink_secondary"
                     android:textSize="9sp" />
             </LinearLayout>
@@ -242,7 +242,7 @@
                     android:layout_marginTop="1dp"
                     android:includeFontPadding="false"
                     android:maxLines="1"
-                    android:text="@string/widget_kpi_devices"
+                    android:text="@string/pulse_tab_devices"
                     android:textColor="@color/widget_ink_secondary"
                     android:textSize="9sp" />
             </LinearLayout>

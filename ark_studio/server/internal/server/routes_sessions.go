@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,7 +76,6 @@ var (
 	reSessStop       = pyRe(`^/api/agent-sessions/([^/]+)/stop$`, false)
 	reSessArchive    = pyRe(`^/api/agent-sessions/([^/]+)/archive$`, false)
 	reSessRelaunch   = pyRe(`^/api/agent-sessions/([^/]+)/relaunch$`, false)
-	reDispositionBad = regexp.MustCompile(`["\r\n]`)
 )
 
 func asSessionError(err error) (*sessions.Error, bool) {
@@ -170,16 +168,16 @@ func (a *App) scheduleSessionMirror(projectPath, folder string) {
 	})
 }
 
-// onSessionChange is App._on_session_change: keep the redacted mirror in step.
+// onSessionChange keeps redacted mirrors and checkout leases in step with session lifecycle.
 func (a *App) onSessionChange(s *sessions.Session, event sessions.SessionEvent) {
 	if event == sessions.EventSessionClosed || event == sessions.EventSessionDeleted {
 		a.revokeSessionTokens(s)
 	}
-	c := &reqCtx{app: a, ctx: context.Background()}
-	p, err := c.projectByID(a.Sessions.ProjectID(s))
+	p, err := (&reqCtx{app: a, ctx: context.Background()}).projectByID(a.Sessions.ProjectID(s))
 	if err != nil || p == nil {
 		return
 	}
+	a.onSessionLifecycleHooks(p, s, event)
 	if event == sessions.EventSessionDeleted {
 		if a.Org != nil {
 			_ = a.Org.ForgetSession(context.Background(), s.ID) // session_notices.go
@@ -295,6 +293,7 @@ func (c *reqCtx) resolveAgents(summary *pyjson.Object, username string) (*pyjson
 		}
 		return []any{v}
 	}
+	allowPersonalCmd := c.resolvePersonalCommandAllowed(username)
 	for _, base := range c.app.Sessions.Presets {
 		id := pyjson.Str(base.Value("id"))
 		if id == "" {
@@ -304,7 +303,7 @@ func (c *reqCtx) resolveAgents(summary *pyjson.Object, username string) (*pyjson
 		projectItem := objectOf(projectProviders.Value(id))
 		command := asList(base.Value("command"))
 		source := "global"
-		if v := personalItem.Value("command"); pyjson.Truthy(v) {
+		if v := personalItem.Value("command"); allowPersonalCmd && pyjson.Truthy(v) {
 			command, source = asList(v), "personal"
 		} else if v := projectItem.Value("command"); pyjson.Truthy(v) {
 			command, source = asList(v), "project"
@@ -331,15 +330,7 @@ func (c *reqCtx) resolveAgents(summary *pyjson.Object, username string) (*pyjson
 			}
 		}
 		personalEnvKeys := []any{}
-		if se := secretEnv[id]; se != nil {
-			for _, name := range se.Keys() {
-				if !has(name) {
-					envNames = append(envNames, name)
-				}
-				personalEnvKeys = append(personalEnvKeys, name)
-				env.Set(name, se.Value(name))
-			}
-		}
+		mergePersonalSecretEnv(secretEnv[id], &envNames, &personalEnvKeys, env, has)
 		projectEnabled, personalDisabled := resolveProviderEnabled(projectItem, personalItem)
 		enabled, disabledBy := projectEnabled && !personalDisabled, ""
 		if !projectEnabled {
@@ -697,6 +688,7 @@ func (c *reqCtx) sessionsGet(path string) error {
 	switch path {
 	case "/api/agent-sessions/presets":
 		presets := m.PresetsPublic(c.sessionHooks(), c.actor())
+		c.filterShellPresetPublic(presets)
 		eff, err := c.effectiveAgentsPublic()
 		if err != nil {
 			return uncaughtOrg(err) // OrgError uncaught in Python: 500 "Internal error: ..."
@@ -773,17 +765,13 @@ func (c *reqCtx) sessionsGet(path string) error {
 		if err := guard(g[1]); err != nil {
 			return err
 		}
-		target, ctype, name, err := m.ArtifactDownload(g[1], c.query.First("path", ""))
+		target, ctype, _, err := m.ArtifactDownload(g[1], c.query.First("path", ""))
 		if err != nil {
 			return err
 		}
-		data, err := os.ReadFile(target)
-		if err != nil {
-			return err
-		}
-		safe := reDispositionBad.ReplaceAllString(name, "")
-		c.send(200, data, ctype, headerList{{"Content-Disposition", `attachment; filename="` + safe + `"`}}, true)
-		return nil
+		inlineQ := c.query.First("inline", "")
+		inline := inlineQ == "1" || inlineQ == "true"
+		return c.sendFile(target, ctype, !inline)
 	}
 	if g := reSessArtifacts.FindStringSubmatch(path); g != nil {
 		if err := guard(g[1]); err != nil {
@@ -795,10 +783,7 @@ func (c *reqCtx) sessionsGet(path string) error {
 }
 
 func (c *reqCtx) hostBaseURL() string {
-	if host := c.r.Host; host != "" {
-		return "http://" + host
-	}
-	return ""
+	return c.app.agentBaseURL(c.r.Host, c.r)
 }
 
 func bodyText(body *pyjson.Object, keys ...string) string {
@@ -828,7 +813,7 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 			if err := c.prepareSessionLaunch(p, body); err != nil {
 				return "", nil, err
 			}
-			s, err := m.Start(h, body, c.hostBaseURL(), c.actor())
+			s, err := c.startProjectSession(h, body)
 			if err != nil {
 				return "", nil, err
 			}
@@ -858,14 +843,14 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 		if err := feed(g[1]); err != nil {
 			return true, err
 		}
+		if err := c.requireShellPresetAllowed(strOrEmpty(body.Value("platform"))); err != nil {
+			return true, err
+		}
 		opts := sessions.ContinueOptions{
 			Platform: body.Value("platform"), Model: body.Value("model"), Effort: body.Value("effort"), ModelAccount: body.Value("model_account"),
 			AccessMode: body.Value("access_mode"), Context: body.Value("context"), Actor: c.actor(),
 		}
-		if body.Has("worker_id") || pyjson.Truthy(body.Value("worker_explicit")) {
-			opts.WorkerExplicit = true
-			opts.WorkerID = pytext.Prefix(pytext.Strip(strOrEmpty(body.Value("worker_id"))), 80)
-		}
+		applyContinueDeviceOpts(body, &opts)
 		s, err := m.ContinueSession(h, g[1], bodyText(body, "text", "message"), opts)
 		if err != nil {
 			return true, err

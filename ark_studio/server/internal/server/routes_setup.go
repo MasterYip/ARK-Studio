@@ -149,6 +149,9 @@ func (c *reqCtx) setupPayload(p *project.Project) (*pyjson.Object, error) {
 	if errors.As(err, &se) {
 		return nil, apiErr(500, "Internal error: "+se.Message, "")
 	}
+	if err == nil && data != nil {
+		c.annotateContextWithDevices(p, data)
+	}
 	return data, err
 }
 

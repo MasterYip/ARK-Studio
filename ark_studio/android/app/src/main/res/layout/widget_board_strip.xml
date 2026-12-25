@@ -126,7 +126,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
-                android:text="@string/widget_kpi_gpu_short"
+                android:text="@string/nav_gpu"
                 android:textColor="@color/widget_ink_secondary"
                 android:textSize="9sp" />
 

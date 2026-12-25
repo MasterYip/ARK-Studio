@@ -280,7 +280,7 @@ final class ProjectPicker {
         head.addView(title, Ui.lp(0, Ui.WRAP, 1));
 
         if (allProjectsSelected) {
-            head.addView(Ui.chip(a, a.getString(R.string.picker_current), Ui.accent(a), Ui.codeBg(a)));
+            head.addView(Ui.chip(a, a.getString(R.string.account_switcher_current), Ui.accent(a), Ui.codeBg(a)));
         }
         com.masteryip.arkstudio.model.UnreadBadges.BoardBadge boardBadge = BadgeStore.get().board();
         int grandTotal = 0;
@@ -314,7 +314,7 @@ final class ProjectPicker {
                         a,
                         (expanded ? "▾  " : "▸  ")
                                 + a.getString(
-                                        archive ? R.string.picker_archived : R.string.picker_hidden)
+                                        archive ? R.string.run_archived : R.string.picker_hidden)
                                 + " ("
                                 + items.size()
                                 + ")");
@@ -344,13 +344,13 @@ final class ProjectPicker {
         TextView title = Ui.oneLine(Ui.label(a, name, 14, Ui.text(a), true));
         head.addView(title, Ui.lp(0, Ui.WRAP, 1));
         if (highlighted) {
-            head.addView(Ui.chip(a, a.getString(R.string.picker_current), Ui.accent(a), Ui.codeBg(a)));
+            head.addView(Ui.chip(a, a.getString(R.string.account_switcher_current), Ui.accent(a), Ui.codeBg(a)));
         }
         if (p.optBoolean("demo")) {
             head.addView(Ui.chip(a, a.getString(R.string.picker_demo), Ui.warn(a), Ui.codeBg(a)));
         }
         if (p.optBoolean("archived")) {
-            head.addView(Ui.chip(a, a.getString(R.string.picker_archived), Ui.muted(a), Ui.codeBg(a)));
+            head.addView(Ui.chip(a, a.getString(R.string.run_archived), Ui.muted(a), Ui.codeBg(a)));
         }
         int total = p.optInt("review_total"), fresh = p.optInt("review_new");
         if (fresh > 0) {
@@ -415,7 +415,7 @@ final class ProjectPicker {
                 Ui.button(a, a.getString(R.string.picker_open), false, false);
         form.addView(openAddress);
         ArkDialogs.Compat builder = new ArkDialogs.Compat(a);
-        builder.setTitle(R.string.picker_projects)
+        builder.setTitle(R.string.notify_projects)
                 .setView(form)
                 .setNegativeButton(R.string.cancel, null);
         if (canCreate) builder.setPositiveButton(R.string.picker_submit, null);
@@ -476,7 +476,7 @@ final class ProjectPicker {
             name =
                     Ui.input(
                             a,
-                            a.getString(R.string.field_title),
+                            a.getString(R.string.share_title_label),
                             android.text.InputType.TYPE_CLASS_TEXT);
             name.setSingleLine();
             description = Ui.multiline(a, a.getString(R.string.picker_description));
@@ -502,7 +502,7 @@ final class ProjectPicker {
                                 String title = name.getText().toString().trim(),
                                         text = description.getText().toString().trim();
                                 if (title.isEmpty()) {
-                                    name.setError(a.getString(R.string.field_title));
+                                    name.setError(a.getString(R.string.share_title_label));
                                     return;
                                 }
                                 create.getButton(-1).setEnabled(false);
@@ -554,7 +554,7 @@ final class ProjectPicker {
             sheet.pill(a.getString(R.string.picker_demo), Ui.warn(a), Ui.warnSoft(a), false);
         }
         if (id.equals(a.session.projectId)) {
-            sheet.pill(a.getString(R.string.picker_current), Ui.accent(a), Ui.accentSoft(a), false);
+            sheet.pill(a.getString(R.string.account_switcher_current), Ui.accent(a), Ui.accentSoft(a), false);
         }
         sheet.add(
                         ActionSheet.Item.of(
@@ -600,7 +600,7 @@ final class ProjectPicker {
                                 a.getString(R.string.cm_copy_project_id),
                                 R.drawable.ic_web_copy,
                                 3,
-                                ActionSheet.copyAction(a, "Project ID", id, a.getString(R.string.cm_copied, id))))
+                                ActionSheet.copyAction(a, "Project ID", id, a.getString(R.string.media_copied_ref, id))))
                 .show();
     }
 

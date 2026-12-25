@@ -110,7 +110,20 @@ func (c *reqCtx) doGet() error {
 	if strings.HasPrefix(c.path, inboxPushPrefix) { // push-token only (routes_inbox.go)
 		return c.inboxPush()
 	}
+	if strings.HasPrefix(c.path, webhookInboundPrefix) { // signed inbound webhooks (routes_webhooks.go)
+		return c.webhookInbound()
+	}
 	if err := c.checkHost(); err != nil {
+		return err
+	}
+	// Go only (T-0764 / T-0765): OAuth 2.1 discovery/consent, remote MCP SSE, and anonymous public share.
+	if handled, err := c.handleOAuthGet(); handled || err != nil {
+		return err
+	}
+	if c.path == mcpEndpointPath {
+		return c.handleMCPGet()
+	}
+	if handled, err := c.handlePublicShareGet(); handled || err != nil {
 		return err
 	}
 	// HTML preview files: the URL's token is the only authorisation (routes_preview.go).
@@ -288,7 +301,14 @@ func (c *reqCtx) getUnits() error {
 	}
 	facets := c.query.First("facets", "1") != "0"
 	return c.revisioned(p, func(headers headerList) error {
-		return c.cachedReadHeaders(p, headers, func() (*pyjson.Object, error) { return p.Store.ListUnits(c.ctx, f, facets) })
+		return c.cachedReadHeaders(p, headers, func() (*pyjson.Object, error) {
+			out, err := p.Store.ListUnits(c.ctx, f, facets)
+			if err == nil {
+				c.annotateUnitsCheckouts(out) // routes_checkout.go (Go only)
+				c.annotateUnitsCosts(p, out)  // routes_cost_ledger.go (Go only)
+			}
+			return out, err
+		})
 	})
 }
 
@@ -354,7 +374,9 @@ func (c *reqCtx) getUnit(m []string) error {
 	if err != nil {
 		return err
 	}
-	c.labelUnit(p, unit, false) // agent_labels.go (Go only)
+	c.labelUnit(p, unit, false)  // agent_labels.go (Go only)
+	c.annotateUnitCheckout(unit) // routes_checkout.go (Go only)
+	c.annotateUnitCost(p, unit)  // routes_cost_ledger.go (Go only)
 	c.ok(pyjson.NewObject("unit", unit))
 	return nil
 }
@@ -397,11 +419,25 @@ func (c *reqCtx) doPost() error {
 	if strings.HasPrefix(c.path, inboxPushPrefix) { // push-token only (routes_inbox.go)
 		return c.inboxPush()
 	}
+	if strings.HasPrefix(c.path, webhookInboundPrefix) { // signed inbound webhooks (routes_webhooks.go)
+		return c.webhookInbound()
+	}
 	if err := c.checkHost(); err != nil {
 		return err
 	}
+	if isPublicShareReadPath(c.path) {
+		c.writePublicMethodNotAllowed()
+		return nil
+	}
 	if c.rawPath == "/api/local/open" {
 		return c.localOpen()
+	}
+	// Go only (T-0764): OAuth 2.1 DCR/authorize/token/revoke and in-process Streamable HTTP MCP.
+	if handled, err := c.handleOAuthPost(); handled || err != nil {
+		return err
+	}
+	if c.rawPath == mcpEndpointPath {
+		return c.handleMCPPost()
 	}
 	if c.rawPath == mobileClaimStatusPath { // public: the claim secret is the credential (mobile_tunnel.go)
 		return c.mobileClaimStatus()
@@ -465,8 +501,9 @@ func (c *reqCtx) postComment(m []string) error {
 	if err != nil {
 		return err
 	}
-	if pyjson.Str(kind) == "decided" { // Go only (routes_taskspace.go): a task-space choice goes into setup
+	if pyjson.Str(kind) == "decided" { // Go only (routes_taskspace.go, routes_cost_ledger.go)
 		c.taskSpaceAnswered(p, m[1], c.body.Value("body"))
+		c.budgetOverrideAnswered(p, m[1], c.body.Value("body"))
 	}
 	return c.commentsReply(p.Store, m[1], comment)
 }
@@ -524,8 +561,18 @@ func (c *reqCtx) doPatchDelete() error {
 	if strings.HasPrefix(c.path, inboxPushPrefix) { // push-token only (routes_inbox.go)
 		return c.inboxPush()
 	}
+	if strings.HasPrefix(c.path, webhookInboundPrefix) { // signed inbound webhooks (routes_webhooks.go)
+		return c.webhookInbound()
+	}
 	if err := c.checkHost(); err != nil {
 		return err
+	}
+	if isPublicShareReadPath(c.path) {
+		c.writePublicMethodNotAllowed()
+		return nil
+	}
+	if c.r.Method == "DELETE" && c.rawPath == mcpEndpointPath {
+		return c.handleMCPDelete()
 	}
 	if err := c.guardPublicAuth(); err != nil {
 		return err

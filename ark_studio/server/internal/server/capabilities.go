@@ -102,12 +102,12 @@ func (c *reqCtx) projectCapsFor(projectID string) org.Capabilities {
 	return caps
 }
 
-// autoApprovalConfigCapsFor resolves capabilities specifically for
-// GET/PATCH /api/auto-approval/config (D-0431 Option A): non-read-only mobile
-// sessions keep their underlying account's manage_project capability on this
-// route only, while read_only phones, write-scoped agent tokens, and all other
-// D-0366 management routes remain strictly unchanged.
-func (c *reqCtx) autoApprovalConfigCapsFor(projectID string) org.Capabilities {
+// mobileProjectManageCapsFor resolves capabilities for project routes where
+// non-read-only paired phones retain their underlying account's manage_project
+// capability (auto-approval config under D-0431, scheduled tasks under D-0814),
+// while read_only phones, write-scoped agent tokens, and member management stay
+// strictly restricted.
+func (c *reqCtx) mobileProjectManageCapsFor(projectID string) org.Capabilities {
 	caps := c.rawProjectCapsFor(projectID)
 	if c.token != nil && c.tokenBelow("admin") {
 		caps.ManageProject = false
@@ -116,6 +116,12 @@ func (c *reqCtx) autoApprovalConfigCapsFor(projectID string) org.Capabilities {
 		caps.ManageMembers = false
 	}
 	return caps
+}
+
+// autoApprovalConfigCapsFor resolves capabilities specifically for
+// GET/PATCH /api/auto-approval/config (D-0431 Option A).
+func (c *reqCtx) autoApprovalConfigCapsFor(projectID string) org.Capabilities {
+	return c.mobileProjectManageCapsFor(projectID)
 }
 
 // requireAutoApprovalConfigEdit enforces manage_project for /api/auto-approval/config
@@ -128,6 +134,21 @@ func (c *reqCtx) requireAutoApprovalConfigEdit(p *project.Project) error {
 		return apiErr(403, capabilityDeniedMessage(org.CapManageProject), codeCapabilityForbidden)
 	}
 	return nil
+}
+
+// requireMobileProjectManage enforces project readability plus manage_project
+// via mobileProjectManageCapsFor (allowing non-read-only paired phones of
+// project admins to manage scheduled tasks without per-action if/else patches,
+// D-0814).
+func (c *reqCtx) requireMobileProjectManage() (*project.Project, error) {
+	p, err := c.require("read")
+	if err != nil {
+		return nil, err
+	}
+	if c.app.Auth() != nil && !c.mobileProjectManageCapsFor(p.ID()).Has(org.CapManageProject) {
+		return nil, apiErr(403, capabilityDeniedMessage(org.CapManageProject), codeCapabilityForbidden)
+	}
+	return p, nil
 }
 
 // projectCapsForSession resolves project_capabilities for /api/auth/session,
@@ -197,6 +218,9 @@ func (c *reqCtx) requireProjectCap(projectID, cap string) error {
 
 // checkSessionProjectAccess checks project permission and, for writes, run_agents capability.
 func (c *reqCtx) checkSessionProjectAccess(p *project.Project, level string) error {
+	if err := c.guardSessionWriteCaller(level); err != nil {
+		return err
+	}
 	if c.app.Auth() == nil {
 		return nil
 	}

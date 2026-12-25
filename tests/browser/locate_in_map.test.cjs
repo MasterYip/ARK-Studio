@@ -50,9 +50,8 @@ const until = async (fn, ms = 20000) => {
 };
 
 // The Map graph's state: selected node, whether `uid` is drawn inside the canvas.
-const mapState = (page, uid) => page.evaluate(async (uid) => {
-  const { liveGraphs } = await import(performance.getEntriesByType('resource').map((e) => e.name).find((n) => /\/js\/graph\.js(\?|$)/.test(n)) || '/js/graph.js'); // the app's instance (?v=)
-  const graph = liveGraphs().find((g) => g.opts?.mapGraph && g.host?.isConnected);
+const mapState = (page, uid) => page.evaluate((uid) => {
+  const graph = (window.__ARK__?.graphs || []).find((g) => g.opts?.mapGraph && g.host?.isConnected);
   if (!graph) return { graph: false };
   const node = graph.nodes.find((n) => n.uid === uid);
   const p = node && Number.isFinite(node.x) ? graph._screen(node) : null;
@@ -109,7 +108,7 @@ test('locate in research map: Needs you, session link, hidden by filter, review 
   try {
     await until(() => api(base, 'GET', '/api/health').then(() => true, () => false), 30000)
       .catch(() => { throw new Error(`server did not start\n${log}`); });
-    await api(base, 'POST', '/api/projects', { name: 'Locate test' });
+    const pid = (await api(base, 'POST', '/api/projects', { name: 'Locate test' })).summary.id;
     const mk = async (data) => (await api(base, 'POST', '/api/units', data)).unit.uid;
     const story = await mk({ type: 'story', title: 'Locate story' });
     const others = [];
@@ -130,15 +129,18 @@ test('locate in research map: Needs you, session link, hidden by filter, review 
     for (const lang of ['zh', 'en']) {
       const zh = lang === 'zh';
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-      await context.addInitScript((lang) => {
+      await context.addInitScript(([lang, pid]) => {
         localStorage.setItem('ark.prefsV2', '1');
         localStorage.setItem('ark.lang', lang);
         localStorage.setItem('ark.welcome.v1:local', '1');
-      }, lang);
+        localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+        localStorage.setItem('ark.uiMode.v1:local', 'full');
+        localStorage.setItem('ark.mapView.v1', JSON.stringify({ [pid]: 'graph', __default__: 'graph' }));
+      }, [lang, pid]);
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
-      await page.goto(`${base}/?lang=${lang}#/map`);
+      await page.goto(`${base}/?lang=${lang}&view=graph#/map`);
       await page.locator('.guidance-invite .btn.ghost').click({ timeout: 4000 }).catch(() => {});
       await until(async () => (await mapState(page, story)).graph, 30000);
 
@@ -163,7 +165,7 @@ test('locate in research map: Needs you, session link, hidden by filter, review 
 
       // 1. From a Needs you card (Review page).
       await page.goto(`${base}/?lang=${lang}#/research/review`);
-      const row = page.locator(`.review-list .needs-row[data-unit-ref="${claim}"]`).first();
+      const row = page.locator(`.review-board .needs-row[data-unit-ref="${claim}"]`).first();
       await row.waitFor({ timeout: 30000 });
       let menu = await menuOn(page, row);
       const item = menu.locator('[data-menu-id="locate-map"]');
@@ -189,8 +191,10 @@ test('locate in research map: Needs you, session link, hidden by filter, review 
 
       // 2. From a session's unit link (a task the Claim-only filter hides).
       await page.goto(`${base}/?lang=${lang}&session=${session.id}#/execute/sessions`);
-      // The session's task chip (T-0042) in its header.
-      const link = page.locator(`.sw-task-ref[data-unit-ref="${task}"]`).first();
+      const rightToggle = page.locator('.wb-status-toggle[data-layout="right"]');
+      if (await rightToggle.count() && (await rightToggle.getAttribute('aria-pressed')) !== 'true') await rightToggle.click();
+      // A unit link (T-0001) in the session conversation.
+      const link = page.locator(`.sw-thread a.rich-unit-link[data-unit-ref="${task}"]`).first();
       await link.waitFor({ timeout: 30000 });
       menu = await menuOn(page, link);
       await menu.locator('[data-menu-id="locate-map"]').click();
@@ -210,7 +214,7 @@ test('locate in research map: Needs you, session link, hidden by filter, review 
       // Alt+M with the node open in the inspector, from another tab.
       await page.goto(`${base}/?lang=${lang}&unit=${others[5]}#/research/review`);
       await page.locator('.drawer-head .uid', { hasText: others[5] }).first().waitFor({ timeout: 20000 });
-      await page.locator('body').click({ position: { x: 5, y: 300 } }).catch(() => {});
+      await page.locator('.drawer-head .uid', { hasText: others[5] }).first().click().catch(() => {});
       await page.keyboard.press('Alt+M');
       await expectLocated(page, others[5], `${lang} Alt+M`);
       assert.deepEqual(errors, [], `${lang}: page errors`);
@@ -223,6 +227,8 @@ test('locate in research map: Needs you, session link, hidden by filter, review 
       localStorage.setItem('ark.prefsV2', '1');
       localStorage.setItem('ark.lang', 'zh');
       localStorage.setItem('ark.welcome.v1:local', '1');
+      localStorage.setItem('ark.unifiedOnboarding.v1:local', JSON.stringify({ completedAt: Date.now(), tourPending: false }));
+      localStorage.setItem('ark.uiMode.v1:local', 'full');
     });
     const page = await phone.newPage();
     const errors = [];

@@ -478,7 +478,7 @@ final class HomeOverviewPanels {
                 if (!copyVal.isEmpty()) {
                     sheet.add(ActionSheet.Item.of("copy", a.getString(R.string.cm_copy_id),
                             R.drawable.ic_web_copy, 2,
-                            ActionSheet.copyAction(a, "Agent", copyVal, a.getString(R.string.cm_copied, copyVal))));
+                            ActionSheet.copyAction(a, "Agent", copyVal, a.getString(R.string.media_copied_ref, copyVal))));
                 }
                 sheet.show();
             });
@@ -517,7 +517,7 @@ final class HomeOverviewPanels {
                 if (!hostId.isEmpty()) {
                     sheet.add(ActionSheet.Item.of("copy_host", a.getString(R.string.cm_copy_host_id),
                             R.drawable.ic_web_copy, 2,
-                            ActionSheet.copyAction(a, "Host", hostId, a.getString(R.string.cm_copied, hostId))));
+                            ActionSheet.copyAction(a, "Host", hostId, a.getString(R.string.media_copied_ref, hostId))));
                 }
                 sheet.show();
             });

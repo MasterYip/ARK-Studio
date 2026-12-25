@@ -251,4 +251,52 @@ public class SettingsParityTest {
         assertEquals("2.0 KB", SettingsUi.formatBytes(2048));
         assertEquals("1.5 MB", SettingsUi.formatBytes(1536 * 1024));
     }
+
+    @Test
+    public void forceNodeSizeNormalizationAndPresetsMatchWeb() throws Exception {
+        JSONObject def = SettingsGraphNodeSize.normalizeForceNodeSize(null, null);
+        assertEquals("degree", def.optString("node_size_metric"));
+        assertEquals("sqrt", def.optString("node_size_scale"));
+        assertEquals(7.0, def.optDouble("node_size_min"), 0.001);
+        assertEquals(28.0, def.optDouble("node_size_max"), 0.001);
+        assertEquals(1.0, def.optDouble("node_size_contrast"), 0.001);
+        assertEquals(SettingsGraphNodeSize.PRESET_BALANCED, SettingsGraphNodeSize.matchingPreset(def));
+
+        JSONObject proj =
+                new JSONObject()
+                        .put("node_size_metric", "importance")
+                        .put("node_size_scale", "power")
+                        .put("node_size_min", 5.5)
+                        .put("node_size_max", 48.0)
+                        .put("node_size_contrast", 1.8);
+        JSONObject mine =
+                new JSONObject()
+                        .put("node_size_metric", "bogus")
+                        .put("node_size_min", 99.0)
+                        .put("node_size_max", 4.0)
+                        .put("node_size_contrast", 0.1);
+        JSONObject clamped = SettingsGraphNodeSize.normalizeForceNodeSize(mine, proj);
+        assertEquals("degree", clamped.optString("node_size_metric"));
+        assertEquals("power", clamped.optString("node_size_scale"));
+        assertEquals(16.0, clamped.optDouble("node_size_min"), 0.001);
+        assertEquals(16.0, clamped.optDouble("node_size_max"), 0.001);
+        assertEquals(0.5, clamped.optDouble("node_size_contrast"), 0.001);
+        assertEquals("", SettingsGraphNodeSize.matchingPreset(clamped));
+
+        JSONObject draft = new JSONObject();
+        assertTrue(SettingsGraphNodeSize.applyPreset(draft, SettingsGraphNodeSize.PRESET_HUBS));
+        assertEquals("degree", draft.optString("node_size_metric"));
+        assertEquals("linear", draft.optString("node_size_scale"));
+        assertEquals(4.0, draft.optDouble("node_size_min"), 0.001);
+        assertEquals(34.0, draft.optDouble("node_size_max"), 0.001);
+        assertEquals(0.90, draft.optDouble("node_size_contrast"), 0.001);
+        assertEquals(SettingsGraphNodeSize.PRESET_HUBS, SettingsGraphNodeSize.matchingPreset(draft));
+
+        assertTrue(SettingsGraphNodeSize.applyPreset(draft, SettingsGraphNodeSize.PRESET_UNIFORM));
+        assertEquals("uniform", draft.optString("node_size_metric"));
+        assertEquals(SettingsGraphNodeSize.PRESET_UNIFORM, SettingsGraphNodeSize.matchingPreset(draft));
+        assertFalse(SettingsGraphNodeSize.applyPreset(draft, "unknown"));
+        assertEquals("7 px", SettingsGraphNodeSize.formatPx(7.0));
+        assertEquals("7.5 px", SettingsGraphNodeSize.formatPx(7.5));
+    }
 }

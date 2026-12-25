@@ -88,6 +88,9 @@ test("the shared node menu (rows, cards, inspector ⋯) has the entry after Open
     "./project-move.js": { installMovePlanLinks() {}, projectSplitMenuItem: () => null },
     "./plugin-host.js": { pluginUnitMenuItems: () => [] },
     "./auto-research-ui.js": { autoResearchMenuItem: () => null },
+    "./quick-dispatch.js": { dispatchMenuItem: () => null },
+    "./unit-share-ui.js": { unitShareMenuItem: () => null },
+    "./simple-mode-ui.js": { filterUnitMenuItems: (items) => items, simpleModeActive: () => false },
   }, new Map([["./locate-map.js", locate]]));
   const { unitMenuItems } = unitMenu.namespace;
   const ctx = { locateInMap() {}, openInEditor() {} };

@@ -19,6 +19,7 @@ export function mediaRawUrl(mediaId, projectId = "", currentProjectId = "") {
 }
 
 const THUMB_SKIP_EXT_RE = /\.(?:svg|webp)(?:[?#\s]|$)/i;
+const PDF_EXT_RE = /\.pdf(?:[?#]|$)/i;
 
 /**
  * Returns the server thumbnail URL for an image preview card (/api/media/<id>/thumb)
@@ -70,8 +71,11 @@ export function extractMediaRefs(item, bodyText = "", reviewNote = "", { project
     const hint = sourceUrl || resolved;
     const isVideo = Boolean(meta.isVideo || VIDEO_EXT_RE.test(hint));
     const isAudio = !isVideo && Boolean(meta.isAudio || AUDIO_EXT_RE.test(hint));
-    const isImage = !isVideo && !isAudio && Boolean(meta.isImage || IMAGE_EXT_RE.test(hint));
-    const mediaKind = isVideo ? "video" : isImage ? "image" : isAudio ? "audio" : "file";
+    const isPdf = !isVideo && !isAudio && Boolean(
+      meta.isPdf || PDF_EXT_RE.test(hint) || String(meta.mime || "").split(";")[0].trim().toLowerCase() === "application/pdf",
+    );
+    const isImage = !isVideo && !isAudio && !isPdf && Boolean(meta.isImage || IMAGE_EXT_RE.test(hint));
+    const mediaKind = isVideo ? "video" : isImage ? "image" : isAudio ? "audio" : isPdf ? "pdf" : "file";
     const thumb = meta.thumb_url ? scopeProjectApiUrl(meta.thumb_url, projectId, currentProjectId) : "";
     const poster = meta.poster_url ? scopeProjectApiUrl(meta.poster_url, projectId, currentProjectId) : "";
     const extInfo = fileExtensionInfo({
@@ -92,6 +96,7 @@ export function extractMediaRefs(item, bodyText = "", reviewNote = "", { project
       isVideo,
       isImage,
       isAudio,
+      isPdf,
       inferred: Boolean(meta.inferred),
       mediaKind,
       kind: mediaKind,
@@ -117,7 +122,10 @@ export function extractMediaRefs(item, bodyText = "", reviewNote = "", { project
     const urlHint = `${sourceUrl} ${String(entry.raw_url || "")}`;
     const isVideo = pkind === "video" || kind === "video" || mime.startsWith("video/") || VIDEO_EXT_RE.test(urlHint);
     const isAudio = !isVideo && (kind === "audio" || mime.startsWith("audio/") || AUDIO_EXT_RE.test(urlHint));
-    const isImage = !isVideo && !isAudio && (
+    const isPdf = !isVideo && !isAudio && (
+      pkind === "pdf" || kind === "pdf" || mime.split(";")[0].trim() === "application/pdf" || PDF_EXT_RE.test(urlHint)
+    );
+    const isImage = !isVideo && !isAudio && !isPdf && (
       pkind === "image" || kind === "image" || Boolean(entry.is_image) || Boolean(entry.thumb_url)
       || mime.startsWith("image/") || IMAGE_EXT_RE.test(urlHint)
     );
@@ -135,6 +143,7 @@ export function extractMediaRefs(item, bodyText = "", reviewNote = "", { project
       isVideo,
       isImage,
       isAudio,
+      isPdf,
       mime,
       from: entry.from || null,
       new: Boolean(entry.new),
@@ -207,11 +216,13 @@ export function enrichFeedMediaFromCatalog(items = []) {
       const authoritativeRef = Boolean(m.inferred && !ref.inferred);
       const isVideo = authoritativeRef ? Boolean(ref.isVideo) : Boolean(m.isVideo || ref.isVideo);
       const isAudio = !isVideo && (authoritativeRef ? Boolean(ref.isAudio) : Boolean(m.isAudio || ref.isAudio));
-      const isImage = !isVideo && !isAudio && (authoritativeRef ? Boolean(ref.isImage) : Boolean(m.isImage || ref.isImage));
-      const mediaKind = isVideo ? "video" : isImage ? "image" : isAudio ? "audio" : (ref.mediaKind || m.mediaKind || "file");
+      const isPdf = !isVideo && !isAudio && (authoritativeRef ? Boolean(ref.isPdf) : Boolean(m.isPdf || ref.isPdf));
+      const isImage = !isVideo && !isAudio && !isPdf && (authoritativeRef ? Boolean(ref.isImage) : Boolean(m.isImage || ref.isImage));
+      const mediaKind = isVideo ? "video" : isImage ? "image" : isAudio ? "audio" : isPdf ? "pdf" : (ref.mediaKind || m.mediaKind || "file");
       const sourceUrl = m.sourceUrl || ref.sourceUrl || "";
       const caption = m.caption || ref.caption || "";
-      const extInfo = fileExtensionInfo({ sourceUrl, url: m.url, caption, mime: m.mime || ref.mime, mediaKind });
+      const mime = m.mime || ref.mime || "";
+      const extInfo = fileExtensionInfo({ sourceUrl, url: m.url, caption, mime, mediaKind });
       return {
         ...m,
         id,
@@ -219,9 +230,11 @@ export function enrichFeedMediaFromCatalog(items = []) {
         sourceUrl,
         isVideo,
         isAudio,
+        isPdf,
         isImage,
         mediaKind,
         kind: mediaKind,
+        mime,
         ext: extInfo.label,
         extKind: extInfo.kind,
         caption,
