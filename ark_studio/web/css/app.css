@@ -4799,6 +4799,7 @@ div.agent-question-list{padding:0;flex-direction:row;flex-wrap:wrap;align-items:
 .comment-kind.kind-sent_back{color:var(--red);background:color-mix(in srgb,var(--red) 11%,transparent)}
 .comment-kind.kind-decided,.comment-kind.kind-accepted{color:var(--green);background:color-mix(in srgb,var(--green) 12%,transparent)}
 .comment-kind.kind-agent_reply{color:var(--violet);background:color-mix(in srgb,var(--violet) 12%,transparent)}
+.comment-rg-tag{padding:1px 6px;border-radius:5px;font-size:var(--fs-2xs);font-weight:600;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);white-space:nowrap}
 .comment-state{font-size:var(--fs-2xs);color:var(--green)}
 .comment-time{margin-left:auto;color:var(--mute);font-size:var(--fs-2xs);white-space:nowrap}
 .comment-resolve.btn.sm{height:20px;padding:0 6px;font-size:var(--fs-2xs)}

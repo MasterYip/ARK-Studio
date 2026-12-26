@@ -481,6 +481,7 @@ public final class SimpleFeedModel {
                 nextRaw = mergeAutoGroupRaw(rawItem, rich.rawItem, groupMemberUids, rich.groupMemberUids);
                 nextPending = Math.max(nextPending, extractAutoGroupMemberUids(nextRaw, unitUid).size());
             }
+            if (rich.rawItem != null) nextRaw = FeedResearchLines.mergeLinesIntoRaw(nextRaw, rich.rawItem);
             return new FeedItem(
                     uid, targetKind, unitUid, sessionId, reviewGroupId,
                     projectId, projectName, title, nextNote, nextBody, nextExcerpt,

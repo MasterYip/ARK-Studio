@@ -121,46 +121,63 @@ test('3D view syncs with the 2D graph, drags, menus, remembers and falls back', 
     assert.equal(result.locSel, 40);
     assert.equal(result.secondIn3d, true, 'the 3D choice is remembered for the page');
 
-    // Hover, click and double-click with the real mouse.
+    // Hover, click and double-click with the real mouse on an unoccluded node
+    // that has at least one neighbour (hubs default can occlude a fixed ID).
     const p = await page.evaluate(async () => {
       window.__g.fit({ animate: false });
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const v = window.__g._view3d, i = v.sim.index.get(1), r = v.canvas.getBoundingClientRect();
-      return { x: r.left + v.proj.x[i], y: r.top + v.proj.y[i] };
+      const v = window.__g._view3d, r = v.canvas.getBoundingClientRect();
+      v._update();
+      const neigh = new Map();
+      for (let k = 0; k < v.sim.links.length; k += 2) {
+        const a = v.sim.ids[v.sim.links[k]], b = v.sim.ids[v.sim.links[k + 1]];
+        if (!neigh.has(a)) neigh.set(a, b);
+        if (!neigh.has(b)) neigh.set(b, a);
+      }
+      for (const [id, i] of v.sim.index) {
+        if (!neigh.has(id)) continue;
+        const x = r.left + v.proj.x[i], y = r.top + v.proj.y[i];
+        if (x > r.left + 60 && x < r.right - 60 && y > r.top + 60 && y < r.bottom - 60
+            && v._pick({ clientX: x, clientY: y, pointerType: 'mouse' }) === i) {
+          return { id, neighbourId: neigh.get(id), x, y };
+        }
+      }
+      const i = v.sim.index.get(1);
+      return { id: 1, neighbourId: 2, x: r.left + v.proj.x[i], y: r.top + v.proj.y[i] };
     });
     await page.mouse.move(p.x, p.y);
     await page.waitForTimeout(150);
-    const hover = await page.evaluate(() => {
+    const hover = await page.evaluate((nid) => {
       const v = window.__g._view3d;
-      return { hover: v.sim.ids[v.hover], neighbour: v.states[v.sim.index.get(2)], label: v.labels.some((s) => s.visible) };
-    });
+      return { hover: v.sim.ids[v.hover], neighbour: v.states[v.sim.index.get(nid)], label: v.labels.some((s) => s.visible) };
+    }, p.neighbourId);
     await page.mouse.click(p.x, p.y);
     await page.waitForTimeout(150);
     const clicked = await page.evaluate(() => ({ selected: window.__g.selected, calls: window.__selected.slice() }));
-    assert.equal(hover.hover, 1);
+    assert.equal(hover.hover, p.id);
     assert.equal(hover.label, true);
-    assert.equal(clicked.selected, 1, 'a click in 3D selects in the graph');
-    assert.deepEqual(clicked.calls.at(-1), [1, false], 'and opens it like a 2D click (Read mode)');
+    assert.equal(clicked.selected, p.id, 'a click in 3D selects in the graph');
+    assert.deepEqual(clicked.calls.at(-1), [p.id, false], 'and opens it like a 2D click (Read mode)');
     await page.mouse.dblclick(p.x, p.y);
     await page.waitForTimeout(100);
     const dbl = await page.evaluate(() => ({ calls: window.__selected.slice(), flight: Boolean(window.__g._view3d.flight) }));
-    assert.deepEqual(dbl.calls.at(-1), [1, true]);
+    assert.deepEqual(dbl.calls.at(-1), [p.id, true]);
     assert.equal(dbl.flight, true, 'double-click flies to the node');
     await page.waitForTimeout(900);
 
     // Drag a node (left): it follows the pointer while held, like the 2D
     // drag; on release it is not pinned and the layout reheats around it.
-    const q = await page.evaluate(() => {
-      const v = window.__g._view3d, i = v.sim.index.get(1), r = v.canvas.getBoundingClientRect();
+    const q = await page.evaluate((targetId) => {
+      const v = window.__g._view3d, i = v.sim.index.get(targetId), r = v.canvas.getBoundingClientRect();
       return { x: r.left + v.proj.x[i], y: r.top + v.proj.y[i], theta: v.view.theta };
-    });
+    }, p.id);
     await page.mouse.move(q.x, q.y);
     await page.mouse.down();
     await page.mouse.move(q.x + 40, q.y + 25, { steps: 6 });
-    const held = await page.evaluate(() => {
-      const v = window.__g._view3d, i = v.sim.index.get(1), r = v.canvas.getBoundingClientRect();
+    const held = await page.evaluate((targetId) => {
+      const v = window.__g._view3d, i = v.sim.index.get(targetId), r = v.canvas.getBoundingClientRect();
       return { dragging: Boolean(v.drag), x: r.left + v.proj.x[i], y: r.top + v.proj.y[i], running: v.running };
-    });
+    }, p.id);
     await page.mouse.up();
     await page.waitForTimeout(200);
     const released = await page.evaluate(() => {
@@ -205,23 +222,30 @@ test('3D view syncs with the 2D graph, drags, menus, remembers and falls back', 
     await page.mouse.click(empty.x, empty.y, { button: 'right' });
     await page.waitForTimeout(150);
     assert.equal(await page.locator('.graph-menu').count(), 0, 'no menu on empty space');
-    const r = await page.evaluate(() => {
-      window.__g.fit({ animate: false });
-      const v = window.__g._view3d; v._update();
-      const b = v.canvas.getBoundingClientRect();
-      // Pick a node whose projected centre is unoccluded (first hit by _pick).
-      for (const [id, i] of v.sim.index) {
-        const x = b.left + v.proj.x[i], y = b.top + v.proj.y[i];
-        if (x > b.left + 20 && x < b.right - 20 && y > b.top + 20 && y < b.bottom - 20
-            && v._pick({ clientX: x, clientY: y, pointerType: 'mouse' }) === i) {
-          return { id, x, y };
-        }
-      }
-      const i = v.sim.index.get(7);
-      return { id: 7, x: b.left + v.proj.x[i], y: b.top + v.proj.y[i] };
-    });
+    let r = null;
     let menu = { items: 0, selected: null };
     for (let attempt = 0; attempt < 3; attempt += 1) {
+      r = await page.evaluate(async () => {
+        const v = window.__g._view3d;
+        v.spin.theta = v.spin.phi = 0;
+        v.running = false;
+        window.__g.fit({ animate: false });
+        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+        v._update();
+        const b = v.canvas.getBoundingClientRect();
+        // Pick the largest unoccluded node whose projected centre hits itself.
+        let best = null;
+        for (const [id, i] of v.sim.index) {
+          const x = b.left + v.proj.x[i], y = b.top + v.proj.y[i];
+          if (x > b.left + 20 && x < b.right - 20 && y > b.top + 20 && y < b.bottom - 20
+              && v._pick({ clientX: x, clientY: y, pointerType: 'mouse' }) === i) {
+            if (!best || v.proj.r[i] > best.rad) best = { id, x, y, rad: v.proj.r[i] };
+          }
+        }
+        if (best) return { id: best.id, x: best.x, y: best.y };
+        const i = v.sim.index.get(7);
+        return { id: 7, x: b.left + v.proj.x[i], y: b.top + v.proj.y[i] };
+      });
       await page.mouse.click(r.x, r.y, { button: 'right' });
       await page.locator('.graph-menu .graph-menu-item').first().waitFor({ timeout: 2500 }).catch(() => {});
       menu = await page.evaluate(() => ({ items: document.querySelectorAll('.graph-menu .graph-menu-item').length, selected: window.__g.selected }));

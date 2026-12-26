@@ -54,11 +54,17 @@ test("classification: every old browser setting has a home", () => {
   assert.equal(view.agentPresence, true);
   // T-0344: remembering graph positions & view is on by default.
   assert.equal(view.rememberPositions, true);
-  // T-0926: configurable force/3D node size defaults preserve legacy sizing.
+  // T-0926 / T-1006: configurable force/3D node size defaults use the "hubs" preset.
   assert.deepEqual(
     [view.nodeSizeMetric, view.nodeSizeScale, view.nodeSizeMin, view.nodeSizeMax, view.nodeSizeContrast],
-    ["degree", "sqrt", 7, 28, 1],
+    ["degree", "linear", 4, 34, 0.9],
   );
+  assert.deepEqual(
+    Object.fromEntries(Object.keys(FORCE_NODE_SIZE_PRESETS.hubs).map((k) => [k, GRAPH_DISPLAY_DEFAULTS.force[k]])),
+    FORCE_NODE_SIZE_PRESETS.hubs,
+    "built-in force node-size defaults match the hubs preset",
+  );
+  assert.equal(Object.keys(FORCE_NODE_SIZE_PRESETS)[0], "hubs", "hubs preset listed first");
 });
 
 test("the client table matches the Go validation (graphdisplay.go)", async () => {
@@ -243,11 +249,16 @@ test("T-0926: force node size settings normalize, resolve per layer, and presets
   assert.equal(resolved.source.force.node_size_metric, "project");
   assert.equal(resolved.values.force.node_size_scale, "power");
   assert.equal(resolved.source.force.node_size_scale, "personal");
-  assert.equal(resolved.values.force.node_size_min, 7);
+  assert.equal(resolved.values.force.node_size_min, 4);
   assert.equal(resolved.source.force.node_size_min, "default");
   const mind = toMindSettings(resolved.values);
   assert.deepEqual(
     [mind.nodeSizeMetric, mind.nodeSizeScale, mind.nodeSizeMin, mind.nodeSizeMax, mind.nodeSizeContrast],
-    ["in_degree", "power", 7, 56, 1.8],
+    ["in_degree", "power", 4, 56, 1.8],
+  );
+  const cleared = resolveGraphDisplay({}, clearGraphDisplayTab({ force: { node_size_scale: "sqrt", node_size_min: 7 } }, "force"));
+  assert.deepEqual(
+    [cleared.values.force.node_size_metric, cleared.values.force.node_size_scale, cleared.values.force.node_size_min, cleared.values.force.node_size_max, cleared.values.force.node_size_contrast],
+    ["degree", "linear", 4, 34, 0.9],
   );
 });

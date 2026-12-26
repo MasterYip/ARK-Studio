@@ -198,3 +198,16 @@ test("static wiring across sw.js, index.html, model-account-manager.js, and EN/Z
     assert.ok(zh.includes(`"${key}"`), `ZH missing ${key}`);
   }
 });
+
+test("T-1009: quota-bar rows share aligned 4-column grid/subgrid, visible track contrast, and no-meter fallback", async () => {
+  const [css, js] = await Promise.all([
+    readFile(new URL("../../ark_studio/web/css/quota-bar.css", import.meta.url), "utf8"),
+    readFile(new URL("../../ark_studio/web/js/quota-bar.js", import.meta.url), "utf8"),
+  ]);
+  assert.match(css, /\.quota-bar-rows\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(48px,\s*max-content\)\s+minmax\(96px,\s*148px\)\s+minmax\(38px,\s*max-content\)\s+minmax\(0,\s*1fr\);/s);
+  assert.match(css, /@supports\s*\(grid-template-columns:\s*subgrid\)\s*\{[^}]*\.quota-bar-row\s*\{[^}]*grid-template-columns:\s*subgrid;/s);
+  assert.match(css, /\.quota-bar-detail\s*\{[^}]*text-align:\s*right;/s);
+  assert.match(css, /\.quota-bar-track\s*\{[^}]*color-mix\(in srgb,\s*var\(--ink/s);
+  assert.match(css, /\.quota-bar-row\.is-no-meter\s*\{/);
+  assert.match(js, /quota-bar-row is-no-meter/);
+});

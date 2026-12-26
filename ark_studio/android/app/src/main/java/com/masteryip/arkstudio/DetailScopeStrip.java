@@ -34,8 +34,39 @@ import java.util.function.IntConsumer;
  */
 final class DetailScopeStrip {
     private static final int MAX_MEMBER_UNITS = 50;
+    private static final int MAX_PARENT_UNITS = 12;
 
     private DetailScopeStrip() {}
+
+    /**
+     * When a loaded unit (e.g. an {@code ask}-created Decision) carries no direct research-line
+     * tags, fetches its parent units once via {@code /api/units/batch} and stores them on
+     * {@code unit._parent_units} so {@link FeedResearchLines#forDetail} can display inherited lines.
+     * Call off the UI thread.
+     */
+    static void enrichParentUnitsForScope(ArkClient client, JSONObject unit) {
+        if (client == null || unit == null || !FeedResearchLines.fromItem(unit).isEmpty()) return;
+        JSONArray parents = unit.optJSONArray("parents");
+        if (parents == null || parents.length() == 0) return;
+        List<String> uids = new ArrayList<>();
+        for (int i = 0; i < parents.length() && uids.size() < MAX_PARENT_UNITS; i++) {
+            JSONObject obj = parents.optJSONObject(i);
+            String uid = obj != null
+                    ? SimpleFeedModel.extractUnitUid(obj)
+                    : parents.optString(i, "").trim();
+            if (!uid.isEmpty() && !"null".equalsIgnoreCase(uid) && !uids.contains(uid)) {
+                uids.add(uid);
+            }
+        }
+        if (uids.isEmpty()) return;
+        try {
+            JSONObject res = client.get("/api/units/batch?units=" + ArkClient.enc(TextUtils.join(",", uids)));
+            JSONArray fetched = res == null ? null : res.optJSONArray("units");
+            if (fetched != null && fetched.length() > 0) {
+                unit.put("_parent_units", fetched);
+            }
+        } catch (Exception ignored) {}
+    }
 
     /** Members as full units (tags, parents, topics), or {@code null} when unavailable. Call off the UI thread. */
     static JSONArray fetchMemberUnits(ArkClient client, JSONArray members) {

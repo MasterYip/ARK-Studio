@@ -255,6 +255,9 @@ jobs:
       - name: Build (workflow run)
         if: github.ref_type != 'tag'
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0
+        env:
+          ARK_GA4_MEASUREMENT_ID: ${{ secrets.ARK_GA4_MEASUREMENT_ID }}
+          ARK_GA4_API_SECRET: ${{ secrets.ARK_GA4_API_SECRET }}
         with:
           projectPath: ark_studio/desktop
           args: --target ${{ matrix.target }} --config ${{ runner.temp }}/tauri.ci.json
@@ -264,6 +267,8 @@ jobs:
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARK_GA4_MEASUREMENT_ID: ${{ secrets.ARK_GA4_MEASUREMENT_ID }}
+          ARK_GA4_API_SECRET: ${{ secrets.ARK_GA4_API_SECRET }}
         with:
           projectPath: ark_studio/desktop
           args: --target ${{ matrix.target }} --config ${{ runner.temp }}/tauri.ci.json
@@ -351,6 +356,8 @@ jobs:
           ARK_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ARK_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ARK_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ARK_GA4_MEASUREMENT_ID: ${{ secrets.ARK_GA4_MEASUREMENT_ID }}
+          ARK_GA4_API_SECRET: ${{ secrets.ARK_GA4_API_SECRET }}
         run: |
           echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > local.properties
           gradle --no-daemon :app:assembleDirectDebug

@@ -22,6 +22,7 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.masteryip.arkstudio.platform.Accounts;
+import com.masteryip.arkstudio.platform.AppAnalytics;
 import com.masteryip.arkstudio.platform.Notifications;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Ui;
@@ -188,7 +189,28 @@ public class AppSettingsActivity extends AppCompatActivity {
                 getString(notifyOn ? R.string.notify_state_on : R.string.notify_state_off),
                 com.masteryip.arkstudio.ui.Async.startClick(this, NotifySettingsActivity.intent(this)));
 
-        // 6. 关于与更新
+        // 6. 匿名使用统计
+        boolean analyticsOn = AppAnalytics.isEnabled(this);
+        addTriModeRow(card, true,
+                getString(R.string.analytics_setting_title),
+                new String[]{
+                        getString(R.string.notify_state_on),
+                        getString(R.string.notify_state_off)
+                },
+                analyticsOn ? 0 : 1,
+                selected -> {
+                    boolean next = selected == 0;
+                    if (AppAnalytics.isEnabled(this) != next) {
+                        AppAnalytics.setEnabled(this, next);
+                        render();
+                    }
+                });
+        TextView analyticsHint = Ui.label(this, getString(R.string.analytics_setting_hint),
+                11.5f, ZhihuReviewCardView.zhihuMuted(this), false);
+        analyticsHint.setPadding(Ui.dp(this, 2), 0, Ui.dp(this, 2), Ui.dp(this, 10));
+        card.addView(analyticsHint, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        // 7. 关于与更新
         String pendingUpdate = com.masteryip.arkstudio.update.Updater.pendingVersionLabel(this);
         Intent updateIntent = new Intent(this, com.masteryip.arkstudio.update.UpdateActivity.class);
         if (!pendingUpdate.isEmpty()) {

@@ -81,7 +81,9 @@ func TestAssistantActionsNotifyTheirOwner(t *testing.T) {
 		t.Fatalf("the notices are the owner's only, ana got %+v", other)
 	}
 
-	// A review group the Assistant accepted (no comment on its members).
+	// A review group the Assistant accepted: per T-0997 a non-empty acceptance
+	// note lands on members[0] as a persisted accepted comment (NoComment=false),
+	// while remaining members still get a status-only notice (NoComment=true).
 	member, other := create("artifact", "review", ""), create("artifact", "review", "")
 	g, err := st.CreateReviewGroup(ctx, pyjson.NewObject("title", "Delivery", "members", []any{member, other}), "human:owner")
 	if err != nil {
@@ -90,8 +92,11 @@ func TestAssistantActionsNotifyTheirOwner(t *testing.T) {
 	if _, err := st.DecideReviewGroup(ctx, pyjson.Str(g.Value("id")), pyjson.NewObject("action", "accept", "note", "ok"), bot, bot, Who{}); err != nil {
 		t.Fatal(err)
 	}
-	if c := notices("owner")[member]; c.Action != "accepted" || c.ReviewKind != ReviewKindAcceptance || !c.NoComment || c.Author != bot {
-		t.Fatalf("want a status-only notice for the group member, got %+v", c)
+	if c := notices("owner")[member]; c.Action != "accepted" || c.ReviewKind != ReviewKindAcceptance || c.NoComment || c.Body != "ok" || c.Author != bot {
+		t.Fatalf("want persisted accepted-comment notice on members[0], got %+v", c)
+	}
+	if c := notices("owner")[other]; c.Action != "accepted" || c.ReviewKind != ReviewKindAcceptance || !c.NoComment || c.Author != bot {
+		t.Fatalf("want a status-only notice for remaining group member, got %+v", c)
 	}
 
 	// Undone: the decision is open again, so it is in Needs you itself.

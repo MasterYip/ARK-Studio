@@ -53,6 +53,7 @@
 //! once a day at start, and on demand. Installer builds update
 //! themselves; the Windows portable build links to the release instead.
 
+mod analytics;
 mod changelog;
 mod download_manager;
 mod download_tasks;
@@ -533,6 +534,7 @@ pub fn run() {
             spawn_monitor(handle.clone());
             spawn_render_watchdog(handle.clone());
             spawn_update_check(&handle);
+            analytics::spawn_launch_report(&handle);
             // Auto-reconnect persistent remote-computer bridges so other devices can reach this PC.
             state(&handle).worker_bridge.auto_start_saved();
             // Downloads waiting from the last run start again; the tray shows them.

@@ -255,13 +255,14 @@ func stringsOfAny(v any) []string {
 
 // codexAppBegin starts a new app-server process and queues its first turn.
 func (m *Manager) codexAppBegin(s *Session, text string, images []string, resumeID, preamble string, thread, turn *pyjson.Object, retry func()) {
-	st := pyjson.NewObject("phase", "init", "next_id", int64(1), "pending", pyjson.NewObject(), "thread", "", "turn", "",
+	st := pyjson.NewObject("phase", "init", "epoch", newApprovalEpoch(), "next_id", int64(1), "pending", pyjson.NewObject(), "thread", "", "turn", "",
 		"resume", resumeID, "thread_params", thread, "turn_params", turn)
 	if pytext.Strip(text) != "" || len(images) > 0 {
 		st.Set("input", pyjson.NewObject("text", text, "images", strList(images)))
 	}
 	m.mu.Lock()
 	s.Meta.Set("codex_app", st)
+	clearStaleSteerRequestsLocked(s)
 	s.codexRetry, s.codexFallbackPreamble = retry, codexFallbackForResume(resumeID, preamble)
 	m.saveLocked(s)
 	p := s.proc
@@ -866,15 +867,10 @@ func (m *Manager) codexAppNotification(s *Session, method string, p *pyjson.Obje
 		if msg != "" {
 			return []string{codexLine("type", "item.completed", "item", pyjson.NewObject("type", "error", "message", msg))}, nil
 		}
+	case "thread/status/changed":
+		m.codexHandleThreadStatus(st, p)
 	case "serverRequest/resolved":
-		id := "cx-" + pyjson.Str(p.Value("requestId"))
-		m.mu.Lock()
-		if r := findApprovalLocked(s, id); r != nil && r.Value("status") == "pending" {
-			r.Set("status", "expired").Set("message", "Codex no longer waits for this decision").
-				Set("decided_at", NowISO()).Set("decided_by", "adapter")
-			m.saveLocked(s)
-		}
-		m.mu.Unlock()
+		m.codexResolveServerRequest(s, p)
 	}
 	return nil, nil
 }
@@ -900,6 +896,7 @@ func (m *Manager) codexTurnCompleted(s *Session, turn *pyjson.Object) ([]string,
 	usage, _ := st.Delete("turn_usage").(*pyjson.Object)
 	st.Set("turn", "")
 	st.Delete("interrupt_pending")
+	st.Delete("waiting_on_approval_at")
 	s.Meta.Delete("codex_stall")
 	s.Meta.Set("turn_state", "waiting").Set("last_activity_at", NowISO())
 	msg := ""
@@ -975,7 +972,7 @@ func (m *Manager) codexAppRequest(s *Session, method string, id any, p *pyjson.O
 		_ = m.codexSend(s, pyjson.NewObject("id", id, "result", result))
 	}
 	native := method + "#" + string(pyjson.Dumps(id))
-	request := pyjson.NewObject("request_id", "cx-"+pyjson.Str(id), "protocol", codexAppProtocol, "native_id", native,
+	request := pyjson.NewObject("request_id", m.codexApprovalRequestID(s, id), "protocol", codexAppProtocol, "native_id", native,
 		"description", strOr(p.Value("reason")), "input", p)
 	switch method {
 	case "item/commandExecution/requestApproval", "execCommandApproval":

@@ -259,3 +259,134 @@ func TestPluginManifestNavTabsAndMainLocation(t *testing.T) {
 		t.Fatalf("expected error for oversized slot height, got %v", badHeight)
 	}
 }
+
+func TestPluginManifestHomeWidgets(t *testing.T) {
+	raw := []byte(`{
+		"manifest_version": 2,
+		"id": "ops-radar",
+		"name": "Ops Radar",
+		"version": "1.0.0",
+		"icon": "layers",
+		"location": "right",
+		"titles": {"en": "Ops Radar", "zh": "运维雷达"},
+		"entry": "index.html",
+		"permissions": ["project:read"],
+		"contributes": {
+			"homeWidgets": [
+				{
+					"id": "deploy_status",
+					"title": "Deploy Status",
+					"titles": {"en": "Deploy Status", "zh": "部署状态"},
+					"icon": "activity",
+					"entry": "widgets/deploy.html",
+					"defaultW": 6,
+					"defaultH": 4,
+					"minW": 3,
+					"maxW": 12,
+					"minH": 2,
+					"maxH": 8,
+					"minPxWidth": 240,
+					"heightMode": "scroll",
+					"scopes": ["project", "global", "project"],
+					"when": "theme != ''"
+				},
+				{
+					"id": "compact_note",
+					"titles": {"zh": "便签"},
+					"minW": 5,
+					"maxW": 8
+				}
+			]
+		}
+	}`)
+	m, errs := ParseManifest(raw)
+	if len(errs) != 0 {
+		t.Fatalf("unexpected errors: %v", errs)
+	}
+	if m.Contributes == nil || len(m.Contributes.HomeWidgets) != 2 {
+		t.Fatalf("HomeWidgets = %+v, want 2", m.Contributes)
+	}
+	w0 := m.Contributes.HomeWidgets[0]
+	if w0.ID != "deploy_status" || w0.Entry != "widgets/deploy.html" || w0.DefaultW != 6 || w0.MinPxWidth != 240 ||
+		w0.HeightMode != "scroll" || w0.Icon != DefaultPluginIcon || !reflect.DeepEqual(w0.Scopes, []string{"project", "global"}) {
+		t.Fatalf("unexpected w0: %+v", w0)
+	}
+	w1 := m.Contributes.HomeWidgets[1]
+	if w1.DefaultW != 5 || w1.DefaultH != 4 || w1.MinW != 5 || w1.MaxW != 8 || w1.HeightMode != "scroll" ||
+		!reflect.DeepEqual(w1.Scopes, []string{"project"}) {
+		t.Fatalf("unexpected w1 defaults: %+v", w1)
+	}
+
+	badCases := []struct {
+		name  string
+		extra string
+	}{
+		{"bad_id_uppercase", `"contributes":{"homeWidgets":[{"id":"BadID","title":"X"}]}`},
+		{"duplicate_id", `"contributes":{"homeWidgets":[{"id":"dup","title":"A"},{"id":"dup","title":"B"}]}`},
+		{"missing_title", `"contributes":{"homeWidgets":[{"id":"no_title"}]}`},
+		{"bad_entry_traversal", `"contributes":{"homeWidgets":[{"id":"w1","title":"X","entry":"../secret.html"}]}`},
+		{"minW_gt_maxW", `"contributes":{"homeWidgets":[{"id":"w1","title":"X","minW":8,"maxW":4}]}`},
+		{"defaultW_out_of_range", `"contributes":{"homeWidgets":[{"id":"w1","title":"X","minW":4,"maxW":6,"defaultW":2}]}`},
+		{"minPxWidth_too_small", `"contributes":{"homeWidgets":[{"id":"w1","title":"X","minPxWidth":80}]}`},
+		{"bad_heightMode", `"contributes":{"homeWidgets":[{"id":"w1","title":"X","heightMode":"stretch"}]}`},
+		{"bad_scope", `"contributes":{"homeWidgets":[{"id":"w1","title":"X","scopes":["project","admin"]}]}`},
+		{"empty_scopes", `"contributes":{"homeWidgets":[{"id":"w1","title":"X","scopes":[]}]}`},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, errs := ParseManifest(validJSON(tc.extra)); len(errs) == 0 || errs[0].Key != "plugins.err.contributes" {
+				t.Fatalf("case %s: got errs=%v, want plugins.err.contributes", tc.name, errs)
+			}
+		})
+	}
+}
+
+func TestPluginManifestMenuLocations(t *testing.T) {
+	wantAll := []string{
+		"node/context",
+		"inspector/title",
+		"editor/title",
+		"statusBar/menu",
+		"resource/context",
+		"session/context",
+		"explorer/context",
+		"topic/context",
+		"home/widget/context",
+	}
+	if !reflect.DeepEqual(AllowedMenuLocations, wantAll) {
+		t.Fatalf("AllowedMenuLocations = %v, want %v", AllowedMenuLocations, wantAll)
+	}
+
+	raw := `"manifest_version":2,"contributes":{"commands":[{"id":"demo.act","title":"Demo Act"}],"menus":{` +
+		`"node/context":[{"command":"demo.act","when":"unitType == 'task'","group":"navigation"}],` +
+		`"inspector/title":[{"command":"demo.act","when":"inspectorOpen"}],` +
+		`"editor/title":[{"command":"demo.act","when":"fileExt == 'md'"}],` +
+		`"statusBar/menu":[{"command":"demo.act"}],` +
+		`"resource/context":[{"command":"demo.act","when":"resourceKind == 'repository' || resourceKind == 'task_space'","group":"navigation"}],` +
+		`"session/context":[{"command":"demo.act","when":"sessionPlatform == 'claude'"}],` +
+		`"explorer/context":[{"command":"demo.act","when":"!isDir && fileExt == 'go'"}],` +
+		`"topic/context":[{"command":"demo.act","when":"topicId != ''"}],` +
+		`"home/widget/context":[{"command":"demo.act","when":"widgetId != ''"}]` +
+		`}}`
+	m, errs := ParseManifest(validJSON(raw))
+	if len(errs) != 0 {
+		t.Fatalf("expected all 9 menu locations valid, got errors: %v", errs)
+	}
+	if m.Contributes == nil || len(m.Contributes.Menus) != len(wantAll) {
+		t.Fatalf("got %d menu locations, want %d: %+v", len(m.Contributes.Menus), len(wantAll), m.Contributes)
+	}
+	for _, loc := range wantAll {
+		if len(m.Contributes.Menus[loc]) != 1 {
+			t.Errorf("missing parsed menu location %q", loc)
+		}
+	}
+
+	for _, badLoc := range []string{"topbar/hack", "resource/unknown", "home/context", "session/title", "invalid"} {
+		t.Run("reject_"+badLoc, func(t *testing.T) {
+			_, badErrs := ParseManifest(validJSON(`"manifest_version":2,"contributes":{"menus":{"` + badLoc + `":[{"command":"demo.act"}]}}`))
+			if len(badErrs) == 0 || badErrs[0].Key != "plugins.err.contributes" || badErrs[0].Field != "contributes.menus."+badLoc {
+				t.Fatalf("bad menu location %q: got errs=%+v", badLoc, badErrs)
+			}
+		})
+	}
+}

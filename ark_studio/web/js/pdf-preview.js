@@ -146,7 +146,16 @@ export function renderPdfLightboxStage({
     return;
   }
 
-  const noInlinePdf = typeof navigator !== "undefined" && navigator.pdfViewerEnabled === false;
+  // Windows Tauri WebView2 (Chromium/Edge) reports navigator.pdfViewerEnabled === false
+  // even though its built-in PDF viewer renders <iframe> PDFs natively (T-1020).
+  // Only block inline iframe embedding when pdfViewerEnabled === false on mobile
+  // browsers or non-Chromium desktop engines (e.g. Linux WebKitGTK).
+  const ua = typeof navigator !== "undefined" ? String(navigator.userAgent || "") : "";
+  const isMobileUa = /\b(?:Android|iPhone|iPad|iPod|Mobile)\b/i.test(ua);
+  const isChromiumDesktop = !isMobileUa && /\b(?:Chrome|Chromium|Edg)\//.test(ua);
+  const noInlinePdf = typeof navigator !== "undefined"
+    && navigator.pdfViewerEnabled === false
+    && !isChromiumDesktop;
   if (androidBridge || noInlinePdf) {
     renderFallback(t("media.pdf_no_inline"));
     return;

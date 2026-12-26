@@ -586,12 +586,12 @@ public final class ZhihuReviewCardView {
         TextView heatView = Ui.oneLine(Ui.mediumLabel(a,
                 a.getString(R.string.simple_hot_heat, heat), 12f, zhihuMuted(a)));
         metaRow.addView(heatView, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
-
         TextView hotCommentsPill = compactPill(a,
                 a.getString(R.string.simple_hot_comments, Math.max(1, item.commentCount)),
                 zhihuBlue(a), zhihuBlueSoft(a));
         hotCommentsPill.setVisibility(item.commentCount > 0 ? View.VISIBLE : View.GONE);
         metaRow.addView(hotCommentsPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+        FeedLinePill.attachCard(a, metaRow, item.branches, onClick, 0, 6);
         String tail = item.projectName;
         String ago = Fmt.ago(a, item.updatedAt);
         if (!ago.isEmpty()) tail = tail.isEmpty() ? ago : (tail + " · " + ago);

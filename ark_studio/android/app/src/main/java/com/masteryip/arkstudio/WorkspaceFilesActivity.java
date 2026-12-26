@@ -63,10 +63,12 @@ public class WorkspaceFilesActivity extends BaseActivity {
         preview = in.getBooleanExtra("preview", false);
         if (preview && !path.isEmpty()) {
             int route = com.masteryip.arkstudio.model.PdfRouting.classifyWorkspacePreview(path);
-            if (route == com.masteryip.arkstudio.model.PdfRouting.ROUTE_PDF) {
+            if (route == com.masteryip.arkstudio.model.PdfRouting.ROUTE_PDF
+                    || route == com.masteryip.arkstudio.model.PdfRouting.ROUTE_HTML) {
                 String label = path.substring(path.lastIndexOf('/') + 1);
+                String ext = route == com.masteryip.arkstudio.model.PdfRouting.ROUTE_HTML ? "html" : "pdf";
                 startActivity(AttachmentActivity.intent(
-                        this, endpoint("raw", "/download", path), label, session.projectId, label, "pdf"));
+                        this, endpoint("raw", "/download", path), label, session.projectId, label, ext));
                 finish();
                 return;
             }
@@ -83,7 +85,7 @@ public class WorkspaceFilesActivity extends BaseActivity {
         buildFrame(path.isEmpty() ? getString(runId == null ? R.string.web_files : R.string.run_artifacts)
                 : path.substring(path.lastIndexOf('/') + 1), true);
         setSubtitle(path.isEmpty() ? (runId == null ? session.projectName : runId) : path);
-        if (preview) addAction(getString(R.string.run_save_copy), v -> chooseDestination());
+        if (preview) addAction(getString(R.string.run_save_copy), new EntryAct(this, 0, null, null, null));
         restoreScroll = state == null ? 0 : state.getInt("scroll_y", 0);
         showLoading();
         reload();
@@ -111,6 +113,14 @@ public class WorkspaceFilesActivity extends BaseActivity {
                     String label = path.substring(path.lastIndexOf('/') + 1);
                     startActivity(AttachmentActivity.intent(
                             this, endpoint("raw", "/download", path), label, session.projectId, label, "pdf"));
+                    finish();
+                    return;
+                }
+                if (com.masteryip.arkstudio.model.HtmlPreview.shouldRenderHtml(
+                        "", result.optString("content"), path)) {
+                    String label = path.substring(path.lastIndexOf('/') + 1);
+                    startActivity(AttachmentActivity.intent(
+                            this, endpoint("raw", "/download", path), label, session.projectId, label, "html"));
                     finish();
                     return;
                 }
@@ -155,7 +165,7 @@ public class WorkspaceFilesActivity extends BaseActivity {
                 String label = path.substring(path.lastIndexOf('/') + 1);
                 String rawUrl = api.url(endpoint("raw", "/download", path));
                 android.widget.Button openWith = Ui.button(this, getString(R.string.media_action_open_with), true, false);
-                openWith.setOnClickListener(v -> MediaDownload.openWith(this, rawUrl, label, "file"));
+                openWith.setOnClickListener(new EntryAct(this, 1, rawUrl, label, null));
                 content.addView(openWith, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
             } else {
                 showError(error);
@@ -259,46 +269,18 @@ public class WorkspaceFilesActivity extends BaseActivity {
                     : (Formatter.formatShortFileSize(this, item.optLong("size"))
                             + (ago.isEmpty() ? "" : (" · " + ago)));
             row.addView(Ui.small(this, trailing));
-            Ui.clickable(row, v -> open(target, dir));
+            Ui.clickable(row, new EntryAct(this, dir ? 2 : 3, target, name, null));
             if (dir) {
-                ActionSheet.bindLongPress(row, () -> ActionSheet.with(this)
-                        .title(name)
-                        .subtitle(target)
-                        .add(ActionSheet.Item.of("open", getString(R.string.cm_open_folder),
-                                R.drawable.ic_web_folder, 1, () -> open(target, true)))
-                        .add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
-                                R.drawable.ic_web_copy, 2,
-                                ActionSheet.copyAction(this, "Path", target, getString(R.string.media_copied_ref, target))))
-                        .show());
+                ActionSheet.bindLongPress(row, new EntryAct(this, 6, target, name, null));
             } else {
                 String rawUrl = api.url(endpoint("raw", "/download", target));
                 MediaFormat.Kind fmt = MediaFormat.detect("", target, null);
                 boolean isMedia = MediaFormat.isImage(fmt) || MediaActivity.isVideo(null, target);
                 if (isMedia) {
-                    MediaMenu.attach(this, row, rawUrl, name, "", "", true, () -> open(target, false), null);
+                    MediaMenu.attach(this, row, rawUrl, name, "", "", true,
+                            new EntryAct(this, 3, target, name, null), null);
                 } else {
-                    ActionSheet.bindLongPress(row, () -> {
-                        ActionSheet.Builder sheet = ActionSheet.with(this)
-                                .title(name)
-                                .subtitle(target)
-                                .add(ActionSheet.Item.of("open", getString(R.string.cm_open_file),
-                                        R.drawable.ic_web_overview, 1, () -> open(target, false)));
-                        if (runId == null) {
-                            sheet.add(ActionSheet.Item.of("editor", getString(R.string.cm_open_in_editor),
-                                    R.drawable.ic_web_edit, 1, com.masteryip.arkstudio.ui.Async.start(
-                                            this, EditorActivity.intent(this, "#/editor?path=" + Uri.encode(target)))));
-                        }
-                        sheet.add(ActionSheet.Item.of("download", getString(R.string.media_action_download),
-                                R.drawable.ic_web_download, 2,
-                                () -> MediaDownload.download(this, rawUrl, name, "file")));
-                        sheet.add(ActionSheet.Item.of("share", getString(R.string.media_action_share),
-                                R.drawable.ic_web_send, 2,
-                                () -> MediaDownload.share(this, rawUrl, name, "file")));
-                        sheet.add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
-                                R.drawable.ic_web_copy, 3,
-                                ActionSheet.copyAction(this, "Path", target, getString(R.string.media_copied_ref, target))));
-                        sheet.show();
-                    });
+                    ActionSheet.bindLongPress(row, new EntryAct(this, 7, target, name, rawUrl));
                 }
             }
             content.addView(row);
@@ -359,13 +341,69 @@ public class WorkspaceFilesActivity extends BaseActivity {
             startActivity(MediaActivity.intent(this, url, target, image ? "image" : "video"));
             return;
         }
-        if (fmt == MediaFormat.Kind.PDF) {
+        if (fmt == MediaFormat.Kind.PDF || (!dir && com.masteryip.arkstudio.model.HtmlPreview.isHtmlExtension(target))) {
             String label = target.substring(target.lastIndexOf('/') + 1);
+            String ext = fmt == MediaFormat.Kind.PDF ? "pdf" : "html";
             startActivity(AttachmentActivity.intent(
-                    this, endpoint("raw", "/download", target), label, session.projectId, label, "pdf"));
+                    this, endpoint("raw", "/download", target), label, session.projectId, label, ext));
             return;
         }
         Intent next = new Intent(getIntent()).putExtra("path", target).putExtra("preview", !dir);
         startActivity(next);
+    }
+
+    private static final class EntryAct implements View.OnClickListener, Runnable {
+        final WorkspaceFilesActivity a;
+        final int op;
+        final String p1, p2, p3;
+
+        EntryAct(WorkspaceFilesActivity a, int op, String p1, String p2, String p3) {
+            this.a = a;
+            this.op = op;
+            this.p1 = p1;
+            this.p2 = p2;
+            this.p3 = p3;
+        }
+
+        @Override
+        public void onClick(View v) {
+            run();
+        }
+
+        @Override
+        public void run() {
+            if (op == 0) a.chooseDestination();
+            else if (op == 1) MediaDownload.openWith(a, p1, p2, "file");
+            else if (op == 2) a.open(p1, true);
+            else if (op == 3) a.open(p1, false);
+            else if (op == 4) MediaDownload.download(a, p3, p2, "file");
+            else if (op == 5) MediaDownload.share(a, p3, p2, "file");
+            else if (op == 6) {
+                ActionSheet.with(a).title(p2).subtitle(p1)
+                        .add(ActionSheet.Item.of("open", a.getString(R.string.cm_open_folder),
+                                R.drawable.ic_web_folder, 1, new EntryAct(a, 2, p1, p2, null)))
+                        .add(ActionSheet.Item.of("copy_path", a.getString(R.string.run_copy_path),
+                                R.drawable.ic_web_copy, 2,
+                                ActionSheet.copyAction(a, "Path", p1, a.getString(R.string.media_copied_ref, p1))))
+                        .show();
+            } else if (op == 7) {
+                ActionSheet.Builder sheet = ActionSheet.with(a).title(p2).subtitle(p1)
+                        .add(ActionSheet.Item.of("open", a.getString(R.string.cm_open_file),
+                                R.drawable.ic_web_overview, 1, new EntryAct(a, 3, p1, p2, null)));
+                if (a.runId == null) {
+                    sheet.add(ActionSheet.Item.of("editor", a.getString(R.string.cm_open_in_editor),
+                            R.drawable.ic_web_edit, 1, com.masteryip.arkstudio.ui.Async.start(
+                                    a, EditorActivity.intent(a, "#/editor?path=" + Uri.encode(p1)))));
+                }
+                sheet.add(ActionSheet.Item.of("download", a.getString(R.string.media_action_download),
+                                R.drawable.ic_web_download, 2, new EntryAct(a, 4, p1, p2, p3)))
+                        .add(ActionSheet.Item.of("share", a.getString(R.string.media_action_share),
+                                R.drawable.ic_web_send, 2, new EntryAct(a, 5, p1, p2, p3)))
+                        .add(ActionSheet.Item.of("copy_path", a.getString(R.string.run_copy_path),
+                                R.drawable.ic_web_copy, 3,
+                                ActionSheet.copyAction(a, "Path", p1, a.getString(R.string.media_copied_ref, p1))))
+                        .show();
+            }
+        }
     }
 }

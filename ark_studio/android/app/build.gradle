@@ -23,6 +23,10 @@ def arkIcpFiling = project.hasProperty('arkIcpFiling')
 def arkStoreMinify = project.hasProperty('arkStoreMinify')
         ? project.property('arkStoreMinify').toString().toBoolean()
         : false
+def arkGa4MeasurementId = (System.getenv('ARK_GA4_MEASUREMENT_ID')
+        ?: (project.hasProperty('arkGa4MeasurementId') ? project.property('arkGa4MeasurementId').toString() : '')).trim()
+def arkGa4ApiSecret = (System.getenv('ARK_GA4_API_SECRET')
+        ?: (project.hasProperty('arkGa4ApiSecret') ? project.property('arkGa4ApiSecret').toString() : '')).trim()
 
 def escapeBuildConfig = { String v ->
     '"' + v.replace('\\', '\\\\').replace('"', '\\"') + '"'
@@ -36,13 +40,15 @@ android {
         applicationId 'com.masteryip.arkstudio'
         minSdk 26
         targetSdk arkTargetSdk
-        versionCode 145
-        versionName '2.5.0'
+        versionCode 147
+        versionName '2.5.1'
         // The app ships English and Chinese; keep library strings to the same languages.
         resourceConfigurations += ['en', 'zh']
         buildConfigField 'String', 'PRIVACY_POLICY_URL', escapeBuildConfig(arkPrivacyUrl)
         buildConfigField 'String', 'TERMS_URL', escapeBuildConfig(arkTermsUrl)
         buildConfigField 'String', 'ICP_FILING_NUMBER', escapeBuildConfig(arkIcpFiling)
+        buildConfigField 'String', 'GA4_MEASUREMENT_ID', escapeBuildConfig(arkGa4MeasurementId)
+        buildConfigField 'String', 'GA4_API_SECRET', escapeBuildConfig(arkGa4ApiSecret)
     }
 
     flavorDimensions 'distribution'

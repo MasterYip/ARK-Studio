@@ -33,16 +33,17 @@ const (
 	homeLayoutVersion    = 1
 	homeLayoutVersionV2  = 2
 	maxHomeLayoutEntries = 64
-	maxHomeLayoutBytes   = 4096
+	maxHomeLayoutBytes   = 8192
 	maxHomeLayoutColumns = 12
 	maxHomeLayoutRows    = 400
 	maxHomeLayoutHeight  = 24
 )
 
 var (
-	homeLayoutIDRe     = regexp.MustCompile(`\A[a-z][a-z0-9_-]{0,31}\z`)
-	homeLayoutFeedKind = map[string]bool{"reading": true, "waterfall": true, "lines": true}
-	homeLayoutPresets  = map[string]bool{"original": true, "current": true, "compact": true, "custom": true}
+	homeLayoutIDRe             = regexp.MustCompile(`\A[a-z][a-z0-9_-]{0,31}\z`)
+	homeLayoutPluginWidgetIDRe = regexp.MustCompile(`\Aplugin:[a-z][a-z0-9-]{1,28}[a-z0-9]:[a-z][a-z0-9_-]{0,31}\z`)
+	homeLayoutFeedKind         = map[string]bool{"reading": true, "waterfall": true, "lines": true}
+	homeLayoutPresets          = map[string]bool{"original": true, "current": true, "compact": true, "custom": true}
 )
 
 // homeLayoutWidgetSpec is the v2 widget whitelist with structural minimum and
@@ -73,6 +74,35 @@ var homeLayoutV2Widgets = map[string]homeLayoutWidgetSpec{
 	"research":     {minW: 2, maxW: 12, minH: 2, maxH: 6, order: 13},
 	"support":      {minW: 2, maxW: 12, minH: 2, maxH: 6, order: 14},
 	"activity":     {minW: 2, maxW: 12, minH: 2, maxH: 7, order: 15},
+}
+
+// homeLayoutPluginWidgetSpec defines the structural envelope allowed for
+// third-party plugin home widgets ("plugin:<plugin-id>:<widget-id>", T-1008).
+// Plugins can never claim exclusiveRow or builtInFullWidth.
+var homeLayoutPluginWidgetSpec = homeLayoutWidgetSpec{
+	minW: 2, maxW: 12, minH: 2, maxH: 12, order: 1000,
+}
+
+func homeLayoutWidgetSpecFor(id string) (homeLayoutWidgetSpec, bool) {
+	if spec, ok := homeLayoutV2Widgets[id]; ok {
+		return spec, true
+	}
+	if homeLayoutPluginWidgetIDRe.MatchString(id) {
+		return homeLayoutPluginWidgetSpec, true
+	}
+	return homeLayoutWidgetSpec{}, false
+}
+
+func homeLayoutWidgetOrder(id string) int {
+	spec, ok := homeLayoutWidgetSpecFor(id)
+	if !ok {
+		return 10000
+	}
+	return spec.order
+}
+
+func isValidHomeLayoutID(id string) bool {
+	return homeLayoutIDRe.MatchString(id) || homeLayoutPluginWidgetIDRe.MatchString(id)
 }
 
 const (
@@ -133,7 +163,7 @@ func homeLayoutIDList(value any, strict, hidden bool) ([]any, bool) {
 	seen := map[string]bool{}
 	for _, item := range items {
 		s, ok := item.(string)
-		if !ok || !homeLayoutIDRe.MatchString(s) || (hidden && s == "feed") {
+		if !ok || !isValidHomeLayoutID(s) || (hidden && s == "feed") {
 			if strict {
 				return nil, false
 			}
@@ -201,7 +231,11 @@ func homeLayoutPackGroup(items []*homeLayoutValue, startY int) int {
 		if items[i].x != items[j].x {
 			return items[i].x < items[j].x
 		}
-		return homeLayoutV2Widgets[items[i].id].order < homeLayoutV2Widgets[items[j].id].order
+		oi, oj := homeLayoutWidgetOrder(items[i].id), homeLayoutWidgetOrder(items[j].id)
+		if oi != oj {
+			return oi < oj
+		}
+		return items[i].id < items[j].id
 	})
 	placed := make([]*homeLayoutValue, 0, len(items))
 	for _, w := range items {
@@ -230,7 +264,11 @@ func homeLayoutPackGroup(items []*homeLayoutValue, startY int) int {
 		if placed[i].x != placed[j].x {
 			return placed[i].x < placed[j].x
 		}
-		return homeLayoutV2Widgets[placed[i].id].order < homeLayoutV2Widgets[placed[j].id].order
+		oi, oj := homeLayoutWidgetOrder(placed[i].id), homeLayoutWidgetOrder(placed[j].id)
+		if oi != oj {
+			return oi < oj
+		}
+		return placed[i].id < placed[j].id
 	})
 	settled := make([]*homeLayoutValue, 0, len(placed))
 	maxBottom := startY
@@ -321,7 +359,7 @@ func homeLayoutPrefsV1(obj *pyjson.Object, strict bool) (*pyjson.Object, error) 
 	out := pyjson.NewObject("v", int64(homeLayoutVersion), "order", order, "hidden", hidden, "feed", feed)
 	if len(pyjson.DumpsASCII(out)) > maxHomeLayoutBytes {
 		if strict {
-			return nil, homeLayoutErr("the layout is too large (at most 4096 bytes)")
+			return nil, homeLayoutErr("the layout is too large (at most 8192 bytes)")
 		}
 		return pyjson.NewObject(), nil
 	}
@@ -357,7 +395,7 @@ func homeLayoutPrefsV2(obj *pyjson.Object, strict bool) (*pyjson.Object, error) 
 			return nil, homeLayoutErr("widget has an unknown member (only id, x, y, w, h and hidden)")
 		}
 		id, ok := wobj.Value("id").(string)
-		spec, known := homeLayoutV2Widgets[id]
+		spec, known := homeLayoutWidgetSpecFor(id)
 		if !ok || !known {
 			if strict {
 				return nil, homeLayoutErr("unknown widget id")
@@ -495,7 +533,7 @@ func homeLayoutPrefsV2(obj *pyjson.Object, strict bool) (*pyjson.Object, error) 
 	}
 	if len(pyjson.DumpsASCII(out)) > maxHomeLayoutBytes {
 		if strict {
-			return nil, homeLayoutErr("the layout is too large (at most 4096 bytes)")
+			return nil, homeLayoutErr("the layout is too large (at most 8192 bytes)")
 		}
 		return pyjson.NewObject(), nil
 	}

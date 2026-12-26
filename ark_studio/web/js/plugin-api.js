@@ -741,3 +741,58 @@ export function publicReview(data) {
     prev,
   };
 }
+
+// Manifest v2 contributes.homeWidgets validator (T-1008, mirrors plugins/manifest_home_widgets.go).
+export const PLUGIN_HOME_WIDGET_SCOPES = ["project", "global"];
+export const PLUGIN_HOME_WIDGET_HEIGHT_MODES = ["scroll", "flow"];
+const HOME_WIDGET_ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+const HOME_WIDGET_LANG_RE = /^[a-z]{2}(?:-[A-Za-z]{2,4})?$/;
+const hwStr = (v) => (typeof v === "string" ? v.trim() : "");
+
+export function parseHomeWidgetsContrib(rawList, { fail, validEntryPath, optionalIcon, parseIntField, maxItems = 100, maxTitle = 40, maxWhen = 200 }) {
+  if (!Array.isArray(rawList) || rawList.length > maxItems) { fail("plugins.err.contributes", "contributes.homeWidgets"); return []; }
+  const out = [], seen = new Set();
+  for (const item of rawList) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) { fail("plugins.err.contributes", "contributes.homeWidgets"); continue; }
+    const id = hwStr(item.id), title = hwStr(item.title), entry = hwStr(item.entry), when = hwStr(item.when), titles = {};
+    if (item.titles && typeof item.titles === "object" && !Array.isArray(item.titles)) {
+      for (const [lang, val] of Object.entries(item.titles)) {
+        const s = HOME_WIDGET_LANG_RE.test(lang) ? hwStr(val) : "";
+        if (s && s.length <= maxTitle) titles[lang] = s;
+      }
+    }
+    if (title && title.length > maxTitle) { fail("plugins.err.contributes", "contributes.homeWidgets.title"); continue; }
+    if (!HOME_WIDGET_ID_RE.test(id) || seen.has(id) || (!title && !Object.keys(titles).length) || when.length > maxWhen) { fail("plugins.err.contributes", "contributes.homeWidgets"); continue; }
+    if (entry && !validEntryPath(entry)) { fail("plugins.err.contributes", "contributes.homeWidgets.entry"); continue; }
+    const minW = parseIntField(item.minW, 2), maxW = parseIntField(item.maxW, 12), minH = parseIntField(item.minH, 2), maxH = parseIntField(item.maxH, 12);
+    if (!minW.ok || !maxW.ok || !minH.ok || !maxH.ok || minW.value < 2 || maxW.value > 12 || minW.value > maxW.value || minH.value < 2 || maxH.value > 12 || minH.value > maxH.value) { fail("plugins.err.contributes", "contributes.homeWidgets.size"); continue; }
+    const defW = parseIntField(item.defaultW, Math.max(minW.value, Math.min(maxW.value, 4))), defH = parseIntField(item.defaultH, Math.max(minH.value, Math.min(maxH.value, 4)));
+    if (!defW.ok || !defH.ok || defW.value < minW.value || defW.value > maxW.value || defH.value < minH.value || defH.value > maxH.value) { fail("plugins.err.contributes", "contributes.homeWidgets.size"); continue; }
+    const minPx = parseIntField(item.minPxWidth, 220);
+    if (!minPx.ok || minPx.value < 160 || minPx.value > 800) { fail("plugins.err.contributes", "contributes.homeWidgets.minPxWidth"); continue; }
+    const heightMode = hwStr(item.heightMode || "scroll");
+    if (!PLUGIN_HOME_WIDGET_HEIGHT_MODES.includes(heightMode)) { fail("plugins.err.contributes", "contributes.homeWidgets.heightMode"); continue; }
+    let scopes = ["project"];
+    if (item.scopes !== undefined && item.scopes !== null) {
+      if (!Array.isArray(item.scopes) || !item.scopes.length || item.scopes.length > maxItems) { fail("plugins.err.contributes", "contributes.homeWidgets.scopes"); continue; }
+      const next = [];
+      let bad = false;
+      for (const sv of item.scopes) {
+        const s = hwStr(sv);
+        if (!PLUGIN_HOME_WIDGET_SCOPES.includes(s)) { bad = true; break; }
+        if (!next.includes(s)) next.push(s);
+      }
+      if (bad || !next.length) { fail("plugins.err.contributes", "contributes.homeWidgets.scopes"); continue; }
+      scopes = next;
+    }
+    seen.add(id);
+    const ic = optionalIcon(item.icon);
+    out.push({
+      id, defaultW: defW.value, defaultH: defH.value, minW: minW.value, maxW: maxW.value,
+      minH: minH.value, maxH: maxH.value, minPxWidth: minPx.value, heightMode, scopes,
+      ...(title ? { title } : {}), ...(Object.keys(titles).length ? { titles } : {}),
+      ...(ic ? { icon: ic } : {}), ...(entry ? { entry } : {}), ...(when ? { when } : {}),
+    });
+  }
+  return out;
+}

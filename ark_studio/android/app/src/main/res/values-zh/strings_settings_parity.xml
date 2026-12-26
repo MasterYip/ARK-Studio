@@ -158,8 +158,8 @@
     <string name="setp_gd_ns_max">节点最大半径：%1$s</string>
     <string name="setp_gd_ns_contrast">映射对比强度：%1$s</string>
     <string-array name="setp_gd_ns_presets_items">
-        <item>均衡默认</item>
         <item>枢纽强对比</item>
+        <item>均衡默认</item>
         <item>统一紧凑</item>
     </string-array>
     <string-array name="setp_gd_ns_metric_items">

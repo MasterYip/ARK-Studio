@@ -69,8 +69,9 @@ func TestProfileHomeLayoutPrefs(t *testing.T) {
 		"widgets": []any{
 			map[string]any{"id": "hero", "x": 0, "y": 0, "w": 7, "h": 3, "hidden": false},
 			map[string]any{"id": "pulse", "x": 7, "y": 0, "w": 5, "h": 3, "hidden": false},
-			map[string]any{"id": "feed", "x": 0, "y": 3, "w": 12, "h": 6, "hidden": false},
-			map[string]any{"id": "cost_budget", "x": 0, "y": 9, "w": 12, "h": 2, "hidden": true},
+			map[string]any{"id": "plugin:ops-radar:deploy_status", "x": 0, "y": 3, "w": 6, "h": 4, "hidden": false},
+			map[string]any{"id": "feed", "x": 0, "y": 7, "w": 12, "h": 6, "hidden": false},
+			map[string]any{"id": "cost_budget", "x": 0, "y": 13, "w": 12, "h": 2, "hidden": true},
 		},
 		"feed":           map[string]any{"simple": "reading", "full": "lines"},
 		"preset":         "current",
@@ -85,7 +86,7 @@ func TestProfileHomeLayoutPrefs(t *testing.T) {
 	if !ok {
 		t.Fatalf("v2 home_layout not echoed: %s", r.raw)
 	}
-	if saved["v"] != float64(2) || len(saved["widgets"].([]any)) != 4 || saved["preset"] != "current" ||
+	if saved["v"] != float64(2) || len(saved["widgets"].([]any)) != 5 || saved["preset"] != "current" ||
 		saved["autoFillWidth"] != false || saved["autoFillHeight"] != false {
 		t.Fatalf("echoed v2 home_layout = %v", saved)
 	}

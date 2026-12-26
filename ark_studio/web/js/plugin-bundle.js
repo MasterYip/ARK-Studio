@@ -224,10 +224,10 @@ export async function parseZipBundle(bytes, inflate, { reserved = [] } = {}) {
   const html = renderEntry(entry);
   let totalBytes = byteLength(html);
   if (totalBytes > MAX_BUNDLE_BYTES) throw new BundleError("plugins.err.too_large");
-  // Also compile any secondary entry files referenced by contributes.navTabs / slots / views.
+  // Also compile any secondary entry files referenced by contributes.navTabs / slots / views / homeWidgets.
   const extraPaths = new Set();
   const contrib = manifest.contributes || {};
-  for (const list of [contrib.navTabs, contrib.slots, contrib.views]) {
+  for (const list of [contrib.navTabs, contrib.slots, contrib.views, contrib.homeWidgets]) {
     for (const item of Array.isArray(list) ? list : []) {
       if (item?.entry) extraPaths.add(normalizePath(item.entry));
     }

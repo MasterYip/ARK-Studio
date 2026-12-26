@@ -111,9 +111,11 @@ final class NeedsSection {
         return row;
     }
 
-    private static LinearLayout metaRow(BaseActivity a, int round, int comments, String atText) {
+    private static LinearLayout metaRow(BaseActivity a, int round, int comments, String atText,
+                                        List<String> lines) {
         LinearLayout row = Ui.row(a);
         row.setPadding(0, Ui.dp(a, 2), 0, Ui.dp(a, 2));
+        FeedLinePill.attachCard(a, row, lines, null, 0, 6);
         if (round > 0) row.addView(ReviewUi.roundChip(a, round));
         if (comments > 0) row.addView(Ui.chip(a, "✎ " + comments, Ui.accent(a), Ui.accentSoft(a)));
         row.addView(new View(a), Ui.lp(0, 1, 1));
@@ -194,7 +196,7 @@ final class NeedsSection {
         });
         card.addView(title);
         card.addView(metaRow(a, item.optInt("review_round"), item.optInt("comments_open"),
-                Fmt.updatedAgo(a, item)));
+                Fmt.updatedAgo(a, item), com.masteryip.arkstudio.model.feed.FeedResearchLines.fromItem(item)));
         if (!decision) {
             String focus = ReviewUi.str(item, "review_focus");
             if (focus.isEmpty()) focus = ReviewUi.str(item, "excerpt_plain");
@@ -258,12 +260,15 @@ final class NeedsSection {
                 parent.isEmpty() ? group.item.optString("type") : "task"));
         card.addView(title);
         String newest = "";
+        JSONArray memberArr = new JSONArray();
         for (JSONObject m : group.members) {
+            memberArr.put(m);
             String at = ReviewUi.str(m, "review_since");
             if (at.isEmpty()) at = ReviewUi.str(m, "updated_at");
             if (at.compareTo(newest) > 0) newest = at;
         }
-        card.addView(metaRow(a, 0, 0, newest));
+        card.addView(metaRow(a, 0, 0, newest,
+                com.masteryip.arkstudio.model.feed.FeedResearchLines.forDetail(group.parent, group.item, memberArr)));
         card.addView(Ui.small(a, "ⓘ " + explain(a, group)));
         card.addView(ReviewUi.memberTable(a, group.members, false));
         LinearLayout rows = Ui.column(a);
@@ -271,9 +276,9 @@ final class NeedsSection {
         List<ReviewUi.Action> actions = new ArrayList<>();
         if (!a.session.isReadOnly()) {
             actions.add(new ReviewUi.Action(R.drawable.ic_pulse_check, a.getString(R.string.review_accept_all), true,
-                    v -> ReviewUi.deliveryDecide(a, group.title, group.members, true, refresh)));
+                    new ReviewAct(a, 0, group, null, refresh)));
             actions.add(new ReviewUi.Action(R.drawable.ic_web_undo, a.getString(R.string.needs_send_back), false,
-                    v -> ReviewUi.deliveryDecide(a, group.title, group.members, false, refresh)));
+                    new ReviewAct(a, 1, group, null, refresh)));
         }
         final ReviewUi.Action[] oneByOneRef = new ReviewUi.Action[1];
         ReviewUi.Action oneByOne = new ReviewUi.Action(R.drawable.ic_web_list,
@@ -342,11 +347,9 @@ final class NeedsSection {
         }
         if (!a.session.isReadOnly()) {
             sheet.add(ActionSheet.Item.of("accept_all", a.getString(R.string.review_accept_all),
-                    R.drawable.ic_pulse_check, 2,
-                    () -> ReviewUi.deliveryDecide(a, group.title, group.members, true, refresh)));
+                    R.drawable.ic_pulse_check, 2, new ReviewAct(a, 0, group, null, refresh)));
             sheet.add(ActionSheet.Item.of("send_back", a.getString(R.string.needs_send_back),
-                    R.drawable.ic_web_undo, 2,
-                    () -> ReviewUi.deliveryDecide(a, group.title, group.members, false, refresh)));
+                    R.drawable.ic_web_undo, 2, new ReviewAct(a, 1, group, null, refresh)));
         }
         if (!primaryUid.isEmpty()) {
             sheet.add(ActionSheet.Item.of("copy_uid", a.getString(R.string.ni_copy),
@@ -384,7 +387,7 @@ final class NeedsSection {
         card.addView(topRow);
         card.addView(titleRow(a, "", group.optString("title") + "  ·  " + ReviewUi.countLabel(a, members)));
         card.addView(metaRow(a, Math.max(1, group.optInt("round")), group.optInt("comments_open"),
-                Fmt.updatedAgo(a, group)));
+                Fmt.updatedAgo(a, group), com.masteryip.arkstudio.model.feed.FeedResearchLines.fromItem(group)));
         String summary = ReviewUi.str(group, "summary");
         if (!summary.isEmpty()) card.addView(Ui.small(a, summary));
         card.addView(ReviewUi.noteBox(a, ReviewUi.str(group, "review_note"), "", "", group.optJSONArray("anchors")));
@@ -408,11 +411,11 @@ final class NeedsSection {
         List<ReviewUi.Action> actions = new ArrayList<>();
         if (!a.session.isReadOnly()) {
             actions.add(new ReviewUi.Action(R.drawable.ic_pulse_check, a.getString(R.string.needs_accept),
-                    true, pending, v -> ReviewUi.groupDecide(a, group, true, refresh)));
+                    true, pending, new ReviewAct(a, 2, null, group, refresh)));
             actions.add(new ReviewUi.Action(R.drawable.ic_web_undo, a.getString(R.string.needs_send_back),
-                    false, pending, v -> ReviewUi.groupDecide(a, group, false, refresh)));
+                    false, pending, new ReviewAct(a, 3, null, group, refresh)));
             actions.add(new ReviewUi.Action(R.drawable.ic_web_message, a.getString(R.string.needs_comment),
-                    false, true, v -> ReviewUi.groupComment(a, group, refresh)));
+                    false, true, new ReviewAct(a, 4, null, group, refresh)));
         }
         if (!actions.isEmpty()) card.addView(ReviewUi.actionBar(a, actions));
         final String rgId = group.optString("id", group.optString("uid", ""));
@@ -432,5 +435,35 @@ final class NeedsSection {
                 refresh == null ? null : refresh::run));
         card.setTag("needs:" + group.optString("id"));
         return card;
+    }
+
+    private static final class ReviewAct implements View.OnClickListener, Runnable {
+        final BaseActivity a;
+        final int op;
+        final NeedsCards.Card delivery;
+        final JSONObject group;
+        final ReviewUi.Done refresh;
+
+        ReviewAct(BaseActivity a, int op, NeedsCards.Card delivery, JSONObject group, ReviewUi.Done refresh) {
+            this.a = a;
+            this.op = op;
+            this.delivery = delivery;
+            this.group = group;
+            this.refresh = refresh;
+        }
+
+        @Override
+        public void onClick(View v) {
+            run();
+        }
+
+        @Override
+        public void run() {
+            if (op == 0) ReviewUi.deliveryDecide(a, delivery.title, delivery.members, true, refresh);
+            else if (op == 1) ReviewUi.deliveryDecide(a, delivery.title, delivery.members, false, refresh);
+            else if (op == 2) ReviewUi.groupDecide(a, group, true, refresh);
+            else if (op == 3) ReviewUi.groupDecide(a, group, false, refresh);
+            else if (op == 4) ReviewUi.groupComment(a, group, refresh);
+        }
     }
 }

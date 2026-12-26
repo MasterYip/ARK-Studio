@@ -21,6 +21,9 @@
 //   (`updateNotice` tells the page not to show its own banner).
 (function () {
   "use strict";
+  // Never inject window chrome, drag regions, or controls into subframes
+  // (such as embedded PDF viewer iframes or sandboxed HTML previews, T-1020).
+  try { if (window.self !== window.top) return; } catch (_) { return; }
   if (window.__ARK_DESKTOP__) return;
   var CFG = __ARK_SHELL_CONFIG__;
   function invoke(cmd, args, options) {

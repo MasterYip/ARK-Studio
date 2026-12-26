@@ -53,7 +53,7 @@ import {
 } from "./remote-worker-card.js";
 import { handoffMenuItems, messageForkButton } from "./session-handoff.js";
 import { openContextMenu, contextMenuOpen } from "./context-menu.js";
-import { closeDeleteItems, sessionRowMenuItems, stopBackgroundItems } from "./session-menu.js";
+import { closeDeleteItems, sessionRowMenuItems, stopBackgroundItems, appendSessionPluginMenuItems } from "./session-menu.js";
 import { scheduleNextFrame, syncSessionListNotices, syncSessionListSelection } from "./session-list-dom.js";
 import { longPressMenu, swipeDownToClose, watchKeyboard } from "./session-touch.js";
 import { openTranscript } from "./session-library.js";
@@ -1163,7 +1163,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     const phone = isPhone() ? [
       { label: t("session.props.open"), icon: "info", onClick: () => openMobilePanel("side") },
     ] : [];
-    return [
+    return appendSessionPluginMenuItems([
       ...phone,
       // Also on row 1 as a segmented control; narrow headers hide that.
       { label: t(threadMode === "thread" ? "session.mode.raw" : "session.mode.thread"), icon: threadMode === "thread" ? "command" : "message",
@@ -1180,7 +1180,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       active ? { label: t("tasks.stop"), icon: "x", danger: true, onClick: stopSession }
         : { label: t("session.relaunch"), icon: "refresh", onClick: relaunchSession },
       ...closeDeleteItems(ctx, session, sessionTitle(session)),
-    ].filter(Boolean);
+    ].filter(Boolean), session);
   }
 
   function openSessionMenu(x, y, returnFocus = null, targetSession = null) {

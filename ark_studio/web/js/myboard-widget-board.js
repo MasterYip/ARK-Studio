@@ -174,6 +174,7 @@ export function createMyBoardWidgetBoard(ctx, {
 
   const boardOpts = {
     supportedWidgets: MYBOARD_WIDGET_IDS,
+    boardScope: "global",
     buildWidget,
     onLayoutChange,
   };

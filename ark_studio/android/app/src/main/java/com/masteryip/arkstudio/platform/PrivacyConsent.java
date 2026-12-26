@@ -68,6 +68,7 @@ public final class PrivacyConsent {
     }
 
     public static void revoke(Context c) {
+        AppAnalytics.resetLocalData(c);
         c.getApplicationContext()
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()

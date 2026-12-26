@@ -26,11 +26,13 @@ public final class PdfRouting {
     public static final int MODE_IMAGE = 0;
     public static final int MODE_VIDEO = 1;
     public static final int MODE_PDF = 2;
+    public static final int MODE_HTML = 3;
 
     public static final int ROUTE_TEXT = 0;
     public static final int ROUTE_PDF = 1;
     public static final int ROUTE_IMAGE = 2;
     public static final int ROUTE_VIDEO = 3;
+    public static final int ROUTE_HTML = 4;
 
     public static final int LINK_MEDIA_RAW = 1;
     public static final int LINK_ATTACHMENT = 2;
@@ -156,6 +158,9 @@ public final class PdfRouting {
         if ("pdf".equals(k) || MediaFormat.isPdfHint("", url, "") || MediaFormat.isPdfHint("", caption, "")) {
             return MODE_PDF;
         }
+        if ("html".equals(k) || HtmlPreview.isHtmlHint("", url, caption)) {
+            return MODE_HTML;
+        }
         if ("video".equals(k) || "audio".equals(k)) return MODE_VIDEO;
         if ("image".equals(k)) return MODE_IMAGE;
         return (isVideoPath(url) || isVideoPath(caption)) ? MODE_VIDEO : MODE_IMAGE;
@@ -183,7 +188,8 @@ public final class PdfRouting {
         MediaFormat.Kind fmt = MediaFormat.detect("", path, null);
         if (fmt == MediaFormat.Kind.PDF) return ROUTE_PDF;
         if (MediaFormat.isImage(fmt)) return ROUTE_IMAGE;
-        return isVideoPath(path) ? ROUTE_VIDEO : ROUTE_TEXT;
+        if (isVideoPath(path)) return ROUTE_VIDEO;
+        return HtmlPreview.isHtmlExtension(path) ? ROUTE_HTML : ROUTE_TEXT;
     }
 
     /** True when a WebView navigation or download targets a PDF document. */
@@ -266,8 +272,9 @@ public final class PdfRouting {
             int route = classifyWorkspacePreview(target);
             String rawEndpoint = "/api/workspace/raw?path=" + encodeQuery(target)
                     + (project.isEmpty() ? "" : "&project=" + encodeQuery(project));
-            if (route == ROUTE_PDF) {
-                return new SimpleLinkAction(LINK_ATTACHMENT, rawEndpoint, target, "", 0L, label, label, "pdf", project);
+            if (route == ROUTE_PDF || route == ROUTE_HTML) {
+                return new SimpleLinkAction(LINK_ATTACHMENT, rawEndpoint, target, "", 0L, label, label,
+                        route == ROUTE_HTML ? "html" : "pdf", project);
             }
             if (route == ROUTE_IMAGE || route == ROUTE_VIDEO) {
                 return new SimpleLinkAction(route == ROUTE_VIDEO ? LINK_MEDIA_VIDEO : LINK_MEDIA_IMAGE,
@@ -291,8 +298,9 @@ public final class PdfRouting {
             String downloadEndpoint = "/api/agent-sessions/" + artMatcher.group(1)
                     + "/artifacts/download?path=" + encodeQuery(target)
                     + (project.isEmpty() ? "" : "&project=" + encodeQuery(project));
-            if (route == ROUTE_PDF) {
-                return new SimpleLinkAction(LINK_ATTACHMENT, downloadEndpoint, target, runId, 0L, label, label, "pdf", project);
+            if (route == ROUTE_PDF || route == ROUTE_HTML) {
+                return new SimpleLinkAction(LINK_ATTACHMENT, downloadEndpoint, target, runId, 0L, label, label,
+                        route == ROUTE_HTML ? "html" : "pdf", project);
             }
             if (route == ROUTE_IMAGE || route == ROUTE_VIDEO) {
                 return new SimpleLinkAction(route == ROUTE_VIDEO ? LINK_MEDIA_VIDEO : LINK_MEDIA_IMAGE,
@@ -311,7 +319,9 @@ public final class PdfRouting {
         String pk = previewKind == null ? "" : previewKind.trim().toLowerCase(Locale.ROOT);
         String m = MediaFormat.cleanMime(mime);
         if ("pdf".equals(k) || "pdf".equals(pk)
-                || MediaFormat.isPdfHint(m, url, "") || MediaFormat.isPdfHint(m, caption, "")) {
+                || MediaFormat.isPdfHint(m, url, "") || MediaFormat.isPdfHint(m, caption, "")
+                || "html".equals(k) || "html".equals(pk)
+                || HtmlPreview.isHtmlHint(m, url, caption)) {
             return true;
         }
         if (isImageFlag || "image".equals(k) || "image".equals(pk) || m.startsWith("image/")
@@ -330,6 +340,9 @@ public final class PdfRouting {
                 || MediaFormat.isPdfHint(mime, caption, "")
                 || MediaFormat.isPdfHint(mime, url, "")) {
             return "PDF";
+        }
+        if (HtmlPreview.isHtmlHint(mime, filename, caption, url)) {
+            return "HTML";
         }
         String[] candidates = {filename, caption, deriveFileName(url)};
         for (String c : candidates) {

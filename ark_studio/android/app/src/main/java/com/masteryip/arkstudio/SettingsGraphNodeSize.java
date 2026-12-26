@@ -35,23 +35,24 @@ final class SettingsGraphNodeSize {
         "degree", "in_degree", "out_degree", "importance", "uniform"
     };
     static final String[] SCALES = {"sqrt", "linear", "log", "power"};
+    static final String DEFAULT_SCALE = "linear";
 
     static final double MIN_LO = 3.0;
     static final double MIN_HI = 16.0;
     static final double MIN_STEP = 0.5;
-    static final double DEFAULT_MIN = 7.0;
+    static final double DEFAULT_MIN = 4.0;
 
     static final double MAX_LO = 14.0;
     static final double MAX_HI = 64.0;
     static final double MAX_STEP = 1.0;
-    static final double DEFAULT_MAX = 28.0;
+    static final double DEFAULT_MAX = 34.0;
 
     static final double CONTRAST_LO = 0.5;
     static final double CONTRAST_HI = 2.5;
     static final double CONTRAST_STEP = 0.05;
-    static final double DEFAULT_CONTRAST = 1.0;
+    static final double DEFAULT_CONTRAST = 0.90;
 
-    private static final String[] PRESET_IDS = {PRESET_BALANCED, PRESET_HUBS, PRESET_UNIFORM};
+    static final String[] PRESET_IDS = {PRESET_HUBS, PRESET_BALANCED, PRESET_UNIFORM};
 
     private SettingsGraphNodeSize() {}
 
@@ -70,7 +71,7 @@ final class SettingsGraphNodeSize {
                 if (s.equals(raw)) return s;
             }
         }
-        return SCALES[0];
+        return DEFAULT_SCALE;
     }
 
     static double clamp(double v, double lo, double hi) {
@@ -108,7 +109,7 @@ final class SettingsGraphNodeSize {
 
     static JSONObject normalizeForceNodeSize(JSONObject mine, JSONObject proj) {
         String metric = normalizeMetric(readStr(mine, proj, "node_size_metric", METRICS[0]));
-        String scale = normalizeScale(readStr(mine, proj, "node_size_scale", SCALES[0]));
+        String scale = normalizeScale(readStr(mine, proj, "node_size_scale", DEFAULT_SCALE));
         double minR = round2(clamp(readDouble(mine, proj, "node_size_min", DEFAULT_MIN), MIN_LO, MIN_HI));
         double maxR = round2(clamp(readDouble(mine, proj, "node_size_max", DEFAULT_MAX), MAX_LO, MAX_HI));
         if (maxR < minR) maxR = minR;
@@ -159,7 +160,7 @@ final class SettingsGraphNodeSize {
     static String matchingPreset(JSONObject values) {
         JSONObject norm = normalizeForceNodeSize(values, null);
         String metric = norm.optString("node_size_metric", "degree");
-        String scale = norm.optString("node_size_scale", "sqrt");
+        String scale = norm.optString("node_size_scale", DEFAULT_SCALE);
         double minR = norm.optDouble("node_size_min", DEFAULT_MIN);
         double maxR = norm.optDouble("node_size_max", DEFAULT_MAX);
         double contrast = norm.optDouble("node_size_contrast", DEFAULT_CONTRAST);
@@ -197,7 +198,7 @@ final class SettingsGraphNodeSize {
             boolean editable) {
         JSONObject initial = normalizeForceNodeSize(mine, proj);
         String[] curMetric = {initial.optString("node_size_metric", METRICS[0])};
-        String[] curScale = {initial.optString("node_size_scale", SCALES[0])};
+        String[] curScale = {initial.optString("node_size_scale", DEFAULT_SCALE)};
         double[] curMin = {initial.optDouble("node_size_min", DEFAULT_MIN)};
         double[] curMax = {initial.optDouble("node_size_max", DEFAULT_MAX)};
         double[] curContrast = {initial.optDouble("node_size_contrast", DEFAULT_CONTRAST)};
@@ -311,7 +312,7 @@ final class SettingsGraphNodeSize {
                             applyPreset(tabValues, presetId);
                             JSONObject n = normalizeForceNodeSize(tabValues, proj);
                             curMetric[0] = n.optString("node_size_metric", METRICS[0]);
-                            curScale[0] = n.optString("node_size_scale", SCALES[0]);
+                            curScale[0] = n.optString("node_size_scale", DEFAULT_SCALE);
                             curMin[0] = n.optDouble("node_size_min", DEFAULT_MIN);
                             curMax[0] = n.optDouble("node_size_max", DEFAULT_MAX);
                             curContrast[0] = n.optDouble("node_size_contrast", DEFAULT_CONTRAST);

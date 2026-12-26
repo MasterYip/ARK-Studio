@@ -376,9 +376,10 @@ test("PDF lightbox falls back on cross-origin URL, pdfViewerEnabled=false, and A
   assert.ok(query(".iv-pdf-fallback"));
   lb.close();
 
-  // Browser with inline PDF viewer disabled.
+  // Browser with inline PDF viewer disabled (non-Chromium or mobile UA).
   reset();
   nav.pdfViewerEnabled = false;
+  nav.userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
   lb = openMediaLightbox({
     items: [{ id: 4, kind: "pdf", url: "/api/media/4/raw", caption: "local.pdf" }],
     index: 0,
@@ -389,6 +390,25 @@ test("PDF lightbox falls back on cross-origin URL, pdfViewerEnabled=false, and A
   assert.equal(query("iframe.iv-pdf"), null);
   assert.ok(query(".iv-pdf-fallback"));
   lb.close();
+
+  // Windows Tauri WebView2 (Edge/Chromium) reports pdfViewerEnabled=false yet renders <iframe> PDFs natively (T-1020).
+  reset();
+  nav.pdfViewerEnabled = false;
+  nav.userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0";
+  fetchImpl = async () => headResp({
+    ok: true,
+    headers: { "Content-Type": "application/pdf", "Content-Disposition": 'inline; filename="notes.pdf"', "Content-Length": "12345" },
+  });
+  lb = openMediaLightbox({
+    items: [{ id: 41, kind: "pdf", url: "/api/media/41/raw", caption: "notes.pdf" }],
+    index: 0,
+    srcOf: (m) => m.url,
+  });
+  await tick();
+  assert.ok(query("iframe.iv-pdf"), "Windows WebView2 mounts inline PDF iframe despite pdfViewerEnabled=false");
+  assert.equal(query(".iv-pdf-fallback"), null);
+  lb.close();
+  nav.userAgent = "";
 
   // Android WebView native bridge exposes one-tap open button.
   reset();

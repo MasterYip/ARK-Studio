@@ -60,6 +60,26 @@ func columns(ctx context.Context, q sqlitedb.Querier, table string) (map[string]
 	return out, err
 }
 
+// ensureCommentReviewGroupCol adds the nullable review_group_id column and
+// index on unit_comments (Go only, T-0997) so review group comments and
+// acceptance notes persist permanently on the group's first member unit.
+func ensureCommentReviewGroupCol(ctx context.Context, q sqlitedb.Querier) error {
+	cols, err := columns(ctx, q, "unit_comments")
+	if err != nil {
+		return err
+	}
+	if len(cols) == 0 {
+		return nil
+	}
+	if !cols["review_group_id"] {
+		if _, err := q.ExecContext(ctx, "ALTER TABLE unit_comments ADD COLUMN review_group_id TEXT"); err != nil {
+			return err
+		}
+	}
+	_, err = q.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS comments_review_group ON unit_comments(review_group_id)")
+	return err
+}
+
 // MetaGet is db.meta_get.
 func MetaGet(ctx context.Context, q sqlitedb.Querier, key string) (string, bool, error) {
 	r, ok, err := sqlitedb.QueryOne(ctx, q, "SELECT value FROM meta WHERE key=?", key)
@@ -123,6 +143,9 @@ func migrate(ctx context.Context, q sqlitedb.Querier) error {
 		if _, err := q.ExecContext(ctx, "ALTER TABLE topic_members ADD COLUMN w REAL"); err != nil {
 			return err
 		}
+	}
+	if err := ensureCommentReviewGroupCol(ctx, q); err != nil {
+		return err
 	}
 	steps := []struct {
 		flag string

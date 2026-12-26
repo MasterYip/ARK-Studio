@@ -415,9 +415,12 @@ func (s *Store) UpdateReviewGroup(ctx context.Context, ref string, patch *pyjson
 	return s.ReviewGroup(ctx, ref)
 }
 
-// closeGroup deletes the group (its members and comments go with it) and
-// logs the record.
+// closeGroup deletes the group (its members go with it; group comments live on
+// members[0] in unit_comments and survive permanently) and logs the record.
 func closeGroup(w *wtx, g sqlitedb.Row, outcome, actor, note string) error {
+	if err := migrateLegacyGroupComments(w, g.Int("id")); err != nil {
+		return err
+	}
 	members, err := sqlitedb.Query(w.ctx, w.q, `SELECT u.uid, m.outcome FROM review_group_members m JOIN units u ON u.id=m.unit_id
                    WHERE m.group_id=? ORDER BY m.position`, g.Int("id"))
 	if err != nil {
@@ -497,6 +500,9 @@ func (s *Store) DecideReviewGroup(ctx context.Context, ref string, data *pyjson.
 			return storeErr("say what is missing (note) when sending back")
 		}
 		now := clock.UTCNow()
+		if err := persistGroupAcceptNote(w, g, members, action, overrides, note, author, now); err != nil {
+			return err
+		}
 		allAccepted := true
 		results := []any{}
 		for _, m := range members {
@@ -642,71 +648,6 @@ func insertComment(w *wtx, unitID int64, author, kind, body, actor string) (int6
 		"comment_id", id, "kind", kind, "reply_to", nil, "excerpt", pytext.Excerpt(body, 120)))
 }
 
-// AddReviewGroupComment adds a comment to a group (people: comment; agents: agent_reply).
-func (s *Store) AddReviewGroupComment(ctx context.Context, ref string, body any, author, actor string) (*pyjson.Object, error) {
-	text, err := cleanText(body, "comment", maxComment)
-	if err != nil {
-		return nil, err
-	}
-	if text = pytext.Strip(text); text == "" {
-		return nil, storeErr("comment text is required")
-	}
-	kind := "comment"
-	if isAgent(actor) || author == "" {
-		author = actor
-	}
-	if isAgent(actor) {
-		kind = "agent_reply"
-	}
-	err = s.write(ctx, func(w *wtx) error {
-		g, err := groupRow(ctx, w.q, ref)
-		if err != nil {
-			return err
-		}
-		res, err := w.q.ExecContext(ctx, `INSERT INTO review_group_comments(group_id,round,author,kind,body,created_at)
-                   VALUES(?,?,?,?,?,?)`, g.Int("id"), g.Int("round"), author, kind, text, clock.UTCNow())
-		if err != nil {
-			return err
-		}
-		cid, _ := res.LastInsertId()
-		return w.log(actor, "review.group.comment", nil, pyjson.NewObject("review", groupRef(g.Int("id")),
-			"title", g.Get("title"), "created_by", g.Get("created_by"), "comment_id", cid, "author", author, "kind", kind, "body", text))
-	})
-	if err != nil {
-		return nil, err
-	}
-	return s.ReviewGroup(ctx, ref)
-}
-
-// ResolveReviewGroupComment marks a group comment resolved (or open again).
-func (s *Store) ResolveReviewGroupComment(ctx context.Context, ref string, commentID int64, resolved bool, actor string) (*pyjson.Object, error) {
-	err := s.write(ctx, func(w *wtx) error {
-		g, err := groupRow(ctx, w.q, ref)
-		if err != nil {
-			return err
-		}
-		var res interface{ RowsAffected() (int64, error) }
-		if resolved {
-			res, err = w.q.ExecContext(ctx, "UPDATE review_group_comments SET resolved_at=?, resolved_by=? WHERE id=? AND group_id=?",
-				clock.UTCNow(), actor, commentID, g.Int("id"))
-		} else {
-			res, err = w.q.ExecContext(ctx, "UPDATE review_group_comments SET resolved_at=NULL, resolved_by=NULL WHERE id=? AND group_id=?",
-				commentID, g.Int("id"))
-		}
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return storeErr("comment not found on this review group: %d", commentID)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return s.ReviewGroup(ctx, ref)
-}
-
 // ReviewGroup is one group with its members (title, type, status, note and
 // anchors, outcome, what changed since the baseline) and comments.
 func (s *Store) ReviewGroup(ctx context.Context, ref string) (*pyjson.Object, error) {
@@ -838,20 +779,9 @@ func (s *Store) groupObject(ctx context.Context, q sqlitedb.Querier, g sqlitedb.
 		}
 		list = append(list, item)
 	}
-	comments := []any{}
-	crows, err := sqlitedb.Query(ctx, q, "SELECT * FROM review_group_comments WHERE group_id=? ORDER BY created_at, id", id)
+	comments, open, err := loadGroupComments(ctx, q, g)
 	if err != nil {
 		return nil, err
-	}
-	open := int64(0)
-	for _, c := range crows {
-		resolved := pyjson.Truthy(c.Get("resolved_at"))
-		if !resolved && c.Str("kind") != "agent_reply" {
-			open++
-		}
-		comments = append(comments, pyjson.NewObject("id", c.Get("id"), "round", c.Get("round"), "author", c.Get("author"),
-			"kind", c.Get("kind"), "body", c.Get("body"), "created_at", c.Get("created_at"), "resolved", resolved,
-			"resolved_at", c.Get("resolved_at")))
 	}
 	groupAssignee := reviewGroupAssignee(memberAssignees, g.Str("created_by"))
 	return pyjson.NewObject("id", groupRef(id), "kind", "review_group", "review_kind", normalizeReviewKind(g.Str("kind")),

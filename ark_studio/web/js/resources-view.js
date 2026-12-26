@@ -11,11 +11,12 @@
 // wheel pan, right-click menu, drag a card to move it) and selection /
 // details behaviour (read mode: a click opens the details panel; edit mode:
 // a click only selects).  Each card's details fold like Mind's cards.
-import { h, clear } from "./dom.js";
+import { h, clear, copyText } from "./dom.js";
 import { t, hasKey } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api, cachedThenFresh, peekCached } from "./api.js";
 import { openContextMenu } from "./context-menu.js";
+import { pluginMenuItems, resourceMenuContext } from "./plugin-menus.js";
 import { mergeDevices } from "./device-merge.js";
 import { layeredLayout, routeNodeEdges } from "./node-graph-layout.js";
 import {
@@ -1097,12 +1098,13 @@ export function resourcesGraphPanel(ctx) {
     const multi = state.selectedIds.size > 1 ? h("p", { class: "muted" }, t("resources.selected_n", { n: state.selectedIds.size })) : null;
     // The whole card, expanded or not: every GPU, CPU & memory, every mount.
     const section = (titleKey, rows) => (rows.length ? h("div", { class: "resources-res" },
-      h("div", { class: "physics-name" }, t(titleKey)), ...rows.map((row) => detailBlock(row, device))) : null);
+      h("div", { class: "physics-name" }, t(titleKey)), ...rows.map((row) => detailBlock(row, device, card))) : null);
     const ofKind = (kind) => card.allRows.filter((row) => rowKind(row) === kind);
     const overview = res ? [] : [section("resources.gpus_title", ofKind("gpu")), section("resources.type.cpu", ofKind("cpu")),
       section("resources.storage.title", ofKind("storage"))];
+    const openDetailMenu = (row) => (event) => { event.preventDefault(); contextMenu(event, { device: card.id, card, resource: row }); };
     details.append(...[
-      h("div", { class: "resources-details-head" },
+      h("div", { class: "resources-details-head", oncontextmenu: openDetailMenu(res || null) },
         h("b", null, device.label),
         h("button", { class: "icon-btn", type: "button", "aria-label": t("action.close"),
           onclick: () => { openDetails(false); draw(); } }, icon("x", "sm"))),
@@ -1113,9 +1115,9 @@ export function resourcesGraphPanel(ctx) {
       h("p", { class: "muted" }, `${t(`resources.kind.${device.kind}`)} · ${device.scope === "personal"
         ? t("resources.personal_of", { name: device.owner?.display_name || device.owner?.username || "?" }) : t("resources.shared")}`),
       ...overview,
-      res ? h("div", { class: "resources-res" },
+      res ? h("div", { class: "resources-res", oncontextmenu: openDetailMenu(res) },
         h("div", { class: "physics-name" }, `${t(`resources.type.${res.kind}`)} · ${res.label}`),
-        rowKind(res) !== "line" ? detailBlock(res, device) : null,
+        rowKind(res) !== "line" ? detailBlock(res, device, card) : null,
         res.path && !res.metrics?.storage ? h("code", null, res.path) : res.redacted ? h("p", { class: "muted" }, t("resources.path_hidden")) : null,
         sizedPath(res) ? h("p", { class: "muted resources-size" }, sizeBadge(res.size, {
           onRefresh: !embedded && res.setup_key ? (button) => refreshSize(res, device, button) : null })) : null,
@@ -1136,12 +1138,13 @@ export function resourcesGraphPanel(ctx) {
       h("b", null, value));
   }
 
-  function detailBlock(res, device) {
+  function detailBlock(res, device, card = null) {
+    const onMenu = card ? (event) => { event.preventDefault(); event.stopPropagation(); contextMenu(event, { device: card.id, card, resource: res }); } : undefined;
     const kind = rowKind(res);
     if (kind === "gpu") {
       const d = gpuDetail(res);
       const meta = gpuMeta(d);
-      return h("div", { class: `resources-detail gpu${d.ours ? " ours" : ""}`, "data-resources-detail": res.id },
+      return h("div", { class: `resources-detail gpu${d.ours ? " ours" : ""}`, "data-resources-detail": res.id, oncontextmenu: onMenu },
         h("div", { class: "resources-detail-head" }, h("b", null, d.title), d.model ? h("span", null, d.model) : null,
           meta ? h("em", null, meta) : null),
         domBar(t("resources.bar.util"), d.util, d.utilTone, pctText(d.util)),
@@ -1157,14 +1160,14 @@ export function resourcesGraphPanel(ctx) {
       const d = cpuDetail(res);
       const meta = [d.load1 !== null ? t("resources.cpu.load", { load: d.load1 }) : "",
         d.cores ? t("resources.cpu.cores", { n: d.cores }) : ""].filter(Boolean).join(" · ");
-      return h("div", { class: "resources-detail cpu", "data-resources-detail": res.id },
+      return h("div", { class: "resources-detail cpu", "data-resources-detail": res.id, oncontextmenu: onMenu },
         h("div", { class: "resources-detail-head" }, h("b", null, res.label), meta ? h("em", null, meta) : null),
         domBar(t("resources.bar.cpu"), d.cpu, d.cpuTone, pctText(d.cpu)),
         domBar(t("resources.bar.ram"), d.ramPct, d.ramTone, memText(d.ramUsedMb, d.ramTotalMb)));
     }
     const d = storageDetail(res, device);
     const sizes = storageText(d);
-    return h("div", { class: `resources-detail storage${d.data ? " data" : ""}`, "data-resources-detail": res.id },
+    return h("div", { class: `resources-detail storage${d.data ? " data" : ""}`, "data-resources-detail": res.id, oncontextmenu: onMenu },
       h("div", { class: "resources-detail-head" },
         d.data ? h("span", { class: "resources-data-tag" }, t("resources.storage.data_tag")) : null,
         h("b", { class: "mono" }, d.label), h("em", null, sizes)),
@@ -1180,51 +1183,41 @@ export function resourcesGraphPanel(ctx) {
     await load();
   }
 
-  // ------------------------------------------------------ context menu
   function contextMenu(event, target) {
     const items = [];
     if (target) {
       if (!state.selectedIds.has(target.device)) select([target.device], { resource: target.resource, primary: target.device });
-      const card = target.card;
-      const many = state.selectedIds.size > 1;
+      const card = target.card, res = target.resource, many = state.selectedIds.size > 1;
       items.push({ label: t("resources.menu.open_details"), icon: "info", shortcut: "Enter",
-        onClick: () => { select([target.device], { additive: false, resource: target.resource, primary: target.device }); openDetails(true); draw(); } });
+        onClick: () => { select([target.device], { additive: false, resource: res, primary: target.device }); openDetails(true); draw(); } });
       if (card.collapsible) {
         const folding = !card.collapsed;
-        items.push({ label: t(many ? (folding ? "resources.collapse_selected" : "resources.expand_selected")
-          : (folding ? "resources.collapse" : "resources.expand")), icon: folding ? "chevronRight" : "chevron",
-        shortcut: folding ? "-" : "+", onClick: () => foldSelected(folding) });
+        items.push({ label: t(many ? (folding ? "resources.collapse_selected" : "resources.expand_selected") : (folding ? "resources.collapse" : "resources.expand")),
+          icon: folding ? "chevronRight" : "chevron", shortcut: folding ? "-" : "+", onClick: () => foldSelected(folding) });
       }
-      if (!embedded && card.device.actions?.includes("check") && state.payload?.probe?.enabled) {
-        items.push({ label: t("resources.check_now"), icon: "refresh", onClick: () => checkNow(card.device) });
-      }
-      if (card.device.kind === "gpu-server") {
-        items.push({ label: t("resources.open_gpu_board"), icon: "cpu", onClick: () => ctx.navigateWorkspace?.("execute", "gpu") });
-      }
-      // "Rename this device": the name in the person's own setup (rename-dialogs.js).
-      const renameItem = !embedded && !many && canCap(ctx.S?.session, "manage_project")
-        ? renameDeviceItem(ctx, { hostId: renameHostId(card.device), label: card.device.label, onDone: () => load() }) : null;
+      if (!embedded && card.device.actions?.includes("check") && state.payload?.probe?.enabled) items.push({ label: t("resources.check_now"), icon: "refresh", onClick: () => checkNow(card.device) });
+      if (card.device.kind === "gpu-server") items.push({ label: t("resources.open_gpu_board"), icon: "cpu", onClick: () => ctx.navigateWorkspace?.("execute", "gpu") });
+      const renameItem = !embedded && !many && canCap(ctx.S?.session, "manage_project") ? renameDeviceItem(ctx, { hostId: renameHostId(card.device), label: card.device.label, onDone: () => load() }) : null;
       if (renameItem) items.push(renameItem);
-      // A location opens in its folder; a card (or a row without a path) at the device.
-      const res = target.resource;
       const located = res && !res.redacted && typeof res.path === "string" && res.path;
+      if (located && !many) items.push({ label: t("editor.copy_path"), icon: "copy", onClick: async () => { const ok = await copyText(res.path); ctx.toast?.(t(ok ? "toast.copied" : "action.copy"), ok ? "ok" : "err"); } });
       const opens = embedded || many ? [] : openMenuItems(connections, { device: card.device, path: located ? res.path : null });
       if (opens.length) items.push({ separator: true }, ...opens);
-      items.push({ separator: true });
-      items.push({ label: t("graph.help.select_visible"), icon: "layers", shortcut: "Ctrl+A", onClick: () => selectAll() });
+      const { context: rCtx, payload: rPayload } = resourceMenuContext(card.device, res);
+      const pluginItems = many ? [] : pluginMenuItems("resource/context", rCtx, rPayload);
+      if (pluginItems.length) items.push({ separator: true }, ...pluginItems);
+      items.push({ separator: true }, { label: t("graph.help.select_visible"), icon: "layers", shortcut: "Ctrl+A", onClick: () => selectAll() });
     }
     items.push({ label: t("graph.menu.fit_graph"), icon: "fit", shortcut: "F", onClick: () => fit({ animate: true }) });
     if (!target) {
-      items.push({ label: t("resources.expand_all"), icon: "chevron", onClick: () => foldAll(false) });
-      items.push({ label: t("resources.collapse_all"), icon: "chevronRight", onClick: () => foldAll(true) });
-      items.push({ label: t("resources.reset_layout"), icon: "refresh", onClick: () => resetLayout() });
-      items.push({ separator: true });
-      items.push({ label: t("graph.menu.shortcuts"), icon: "info", shortcut: "?", onClick: () => toggleHelp(true) });
-      items.push({
-        label: t(state.mode === "read" ? "graph.menu.switch_to_edit" : "graph.menu.switch_to_read"),
-        icon: "settings", shortcut: state.mode === "read" ? "E" : "R",
-        onClick: () => setMode(state.mode === "read" ? "edit" : "read"),
-      });
+      items.push(
+        { label: t("resources.expand_all"), icon: "chevron", onClick: () => foldAll(false) },
+        { label: t("resources.collapse_all"), icon: "chevronRight", onClick: () => foldAll(true) },
+        { label: t("resources.reset_layout"), icon: "refresh", onClick: () => resetLayout() },
+        { separator: true },
+        { label: t("graph.menu.shortcuts"), icon: "info", shortcut: "?", onClick: () => toggleHelp(true) },
+        { label: t(state.mode === "read" ? "graph.menu.switch_to_edit" : "graph.menu.switch_to_read"), icon: "settings", shortcut: state.mode === "read" ? "E" : "R", onClick: () => setMode(state.mode === "read" ? "edit" : "read") },
+      );
     }
     renderDetails();
     draw();
@@ -1238,9 +1231,8 @@ export function resourcesGraphPanel(ctx) {
   }
 
   // ------------------------------------------------------- interaction
-  let drag = null;
+  let drag = null, pinch = null, lastRightAt = 0;
   const pointers = new Map();
-  let pinch = null;
   const local = (event) => {
     const rect = canvas.getBoundingClientRect();
     return { px: event.clientX - rect.left, py: event.clientY - rect.top };
@@ -1373,6 +1365,7 @@ export function resourcesGraphPanel(ctx) {
     drag = null;
     if (!current) return;
     if (current.right) {
+      lastRightAt = performance.now();
       const { px, py } = local(event);
       if (!current.moved && event.type !== "pointercancel") contextMenu(event, hit(px, py));
       return;
@@ -1398,7 +1391,12 @@ export function resourcesGraphPanel(ctx) {
   };
   canvas.addEventListener("pointerup", pointerUp);
   canvas.addEventListener("pointercancel", pointerUp);
-  canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+  canvas.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    if (drag?.right || performance.now() - lastRightAt < 120) return;
+    const { px, py } = local(event);
+    contextMenu(event, hit(px, py));
+  });
   canvas.addEventListener("dblclick", (event) => {
     const { px, py } = local(event);
     const target = hit(px, py);

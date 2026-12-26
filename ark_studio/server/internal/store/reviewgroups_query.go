@@ -142,7 +142,15 @@ func (s *Store) slimGroupObject(ctx context.Context, q sqlitedb.Querier, g sqlit
 		return nil, err
 	}
 	if len(crows) > 0 {
-		openCount = crows[0].Int("n")
+		openCount += crows[0].Int("n")
+	}
+	ucrows, uerr := sqlitedb.Query(ctx, q, `SELECT COUNT(*) AS n FROM unit_comments
+                   WHERE review_group_id=? AND (resolved_at IS NULL OR resolved_at='') AND kind NOT IN ('agent_reply','accepted')`, groupRef(id))
+	if uerr != nil && !isMissingReviewGroupColErr(uerr) {
+		return nil, uerr
+	}
+	if len(ucrows) > 0 {
+		openCount += ucrows[0].Int("n")
 	}
 	groupAssignee := reviewGroupAssignee(memberAssignees, g.Str("created_by"))
 	return pyjson.NewObject(

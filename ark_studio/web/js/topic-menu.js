@@ -7,6 +7,7 @@
 import { t } from "./i18n.js";
 import { appContext } from "./locate-map.js";
 import { openContextMenu } from "./context-menu.js";
+import { appendPluginMenuItems, topicMenuContext } from "./plugin-menus.js";
 
 /** The research lines of a node ("branch:" tags, kept as tags: a line's topic ref). */
 export function nodeLineTags(node) {
@@ -62,7 +63,8 @@ export function openTopicMenuItem(node, event = null) {
       group("self", t("topic_menu.this_topic"));
       group("topic", t("topic_menu.topics"));
       group("line", t("topic_menu.lines"));
-      openContextMenu({ x, y, items });
+      const { context: tc, payload: tp } = topicMenuContext({ topic: node });
+      openContextMenu({ x, y, items: appendPluginMenuItems(items, "topic/context", tc, tp) });
     },
   };
 }

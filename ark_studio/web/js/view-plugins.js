@@ -22,9 +22,10 @@ import {
   commentAddParams, commentResolveParams, reviewDecideParams,
   commandRegisterParams, commandExecuteParams, statusBarSetParams,
   configGetParams, configSetParams, splitOpenParams, splitCloseParams, viewsSplitParams,
+  PLUGIN_HOME_WIDGET_SCOPES, PLUGIN_HOME_WIDGET_HEIGHT_MODES, parseHomeWidgetsContrib,
 } from "./plugin-api.js";
 
-export { isUid };
+export { isUid, PLUGIN_HOME_WIDGET_SCOPES, PLUGIN_HOME_WIDGET_HEIGHT_MODES };
 
 export const PLUGIN_API_VERSION = 1;
 export const PLUGIN_LOCATIONS = [...CONTAINERS, "main", "top"];   // left | right | bottom | main | top
@@ -46,7 +47,10 @@ export const INSPECTOR_HIDE_SECTIONS = [
 ];
 
 // Manifest v2 extension point allow-lists (mirrors server/internal/plugins/manifest.go).
-export const PLUGIN_MENU_LOCATIONS = ["node/context", "inspector/title", "editor/title", "statusBar/menu"];
+export const PLUGIN_MENU_LOCATIONS = [
+  "node/context", "inspector/title", "editor/title", "statusBar/menu",
+  "resource/context", "session/context", "explorer/context", "topic/context", "home/widget/context",
+];
 export const PLUGIN_SLOT_TARGETS = [
   "inspector.header", "inspector.body", "inspector.comments", "inspector.media",
   "inspector.footer", "workbench.status", "workbench.panel",
@@ -405,6 +409,12 @@ function parseContributes(raw, fail) {
       }
       if (tabs.length) out.navTabs = tabs;
     }
+  }
+  if (raw.homeWidgets !== undefined) {
+    const hw = parseHomeWidgetsContrib(raw.homeWidgets, {
+      fail, validEntryPath, optionalIcon, parseIntField, maxItems: MAX_CONTRIB_ITEMS, maxTitle: MAX_TITLE, maxWhen: MAX_WHEN_LEN,
+    });
+    if (hw.length) out.homeWidgets = hw;
   }
   return Object.keys(out).length ? out : null;
 }

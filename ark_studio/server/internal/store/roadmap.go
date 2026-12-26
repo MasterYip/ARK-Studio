@@ -16,7 +16,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"math"
 	"regexp"
 	"strings"
 
@@ -254,57 +253,6 @@ func cleanRoadmap(doc *pyjson.Object) (*pyjson.Object, error) {
 		}
 	}
 	return pyjson.NewObject("goal", goal, "lanes", lanes, "points", points), nil
-}
-
-// RoadmapBudget is the suggested size of this project's roadmap.  It grows
-// with the square root of the project's evidence (experiments, decisions,
-// questions and claims), so a large project gets more room without the
-// picture growing as fast as the graph.  Measured on the production projects
-// (2026-12-18): about 880 evidence units give 10 lanes, 59 points and 4 side
-// branches; 350 give 6, 37 and 3; a new project 4, 12 and 2.
-type RoadmapBudget struct {
-	Evidence                int64
-	Lanes, Points, Branches int
-}
-
-func roadmapBudget(evidence int64) RoadmapBudget {
-	root := math.Sqrt(float64(evidence))
-	clamp := func(v float64, lo, hi int) int {
-		return min(max(int(math.Round(v)), lo), hi)
-	}
-	return RoadmapBudget{Evidence: evidence,
-		Lanes:    clamp(root/3, 4, RoadmapMaxLanes),
-		Points:   clamp(2*root, 12, RoadmapMaxPoints),
-		Branches: clamp(1+root/10, 2, RoadmapMaxBranches)}
-}
-
-func (b RoadmapBudget) limits() *pyjson.Object {
-	return pyjson.NewObject("lanes", int64(b.Lanes), "points", int64(b.Points), "branches", int64(b.Branches),
-		"evidence", b.Evidence, "soft", true,
-		"max", pyjson.NewObject("lanes", int64(RoadmapMaxLanes), "points", int64(RoadmapMaxPoints), "branches", int64(RoadmapMaxBranches)))
-}
-
-// warnings says where a (clean) roadmap is larger than the budget.
-func (b RoadmapBudget) warnings(doc *pyjson.Object) []string {
-	lanes, _ := doc.Value("lanes").([]any)
-	points, _ := doc.Value("points").([]any)
-	var out []string
-	if len(lanes) > b.Lanes {
-		out = append(out, fmt.Sprintf("%d lanes; about %d suit this project's size: merge questions that belong together", len(lanes), b.Lanes))
-	}
-	if len(points) > b.Points {
-		out = append(out, fmt.Sprintf("%d points; about %d suit this project's size: keep the turning points, merge the minor steps", len(points), b.Points))
-	}
-	deepest := int64(0)
-	for _, p := range points {
-		if n, _ := p.(*pyjson.Object).Value("branch").(int64); n > deepest {
-			deepest = n
-		}
-	}
-	if deepest > int64(b.Branches) {
-		out = append(out, fmt.Sprintf("side branch %d; up to %d suit this project's size", deepest, b.Branches))
-	}
-	return out
 }
 
 // roadmapTable creates the table, or adds the scope column to one made

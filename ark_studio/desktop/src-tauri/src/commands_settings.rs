@@ -160,6 +160,9 @@ pub(crate) fn save_settings(app: AppHandle, patch: Value) -> Result<Value, Strin
     if let Some(v) = patch.get("autoUpdateCheck").and_then(Value::as_bool) {
         s.auto_update_check = v;
     }
+    if let Some(v) = patch.get("analyticsEnabled").and_then(Value::as_bool) {
+        s.analytics_enabled = v;
+    }
     // Settings › Downloads: the folder ("" is the system's Downloads) and
     // "Ask where to save each file".
     if let Some(v) = patch.get("downloadDir").and_then(Value::as_str) {

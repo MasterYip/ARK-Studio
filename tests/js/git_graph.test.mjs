@@ -125,7 +125,8 @@ test("swimlanes keep branch colours and bend lanes like VS Code", () => {
   assert.equal(layout.rows[2].circleColor, layout.rows[0].output[1].color);
   assert.ok(layout.laneCount >= 2);
   const wide = gm.swimlaneLayout([{ hash: "root", parents: Array.from({ length: 40 }, (_, i) => `p${i}`) }]);
-  assert.ok(wide.laneCount <= 12);
+  assert.ok(wide.laneCount <= 24);
+  assert.ok(wide.rows[0].overflowParents > 0, "overflowParents reports collapsed lanes above cap");
 });
 
 test("branch filtering keeps only commits reachable from the branch tip", () => {
@@ -206,19 +207,30 @@ class El {
 }
 
 let testBody = null;
+let testDocListeners = null;
 
 async function panelFor(payload, options = {}) {
-  const documentEl = new El("document");
   const body = new El("body");
+  const docListeners = new Map();
+  const storage = options.storage || fakeStorage();
   testBody = body;
+  testDocListeners = docListeners;
   const context = vm.createContext({
+    localStorage: storage,
     document: {
       body,
       activeElement: null,
       createElement: (tag) => new El(tag, HTML_NS),
       createElementNS: (ns, tag) => new El(tag, ns),
-      addEventListener() {},
-      removeEventListener() {},
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      },
+      removeEventListener(type, fn) {
+        const list = docListeners.get(type) || [];
+        const idx = list.indexOf(fn);
+        if (idx >= 0) list.splice(idx, 1);
+      },
     },
     console, Date, Math, JSON, Number, String, Array, Object, Set, Map, Promise, Error, Intl,
   });
@@ -250,11 +262,34 @@ async function panelFor(payload, options = {}) {
   }, { context });
   const icons = new vm.SyntheticModule(["icon"], function () { this.setExport("icon", () => new El("svg")); }, { context });
   const api = new vm.SyntheticModule(["api"], function () {
-    this.setExport("api", { gitGraph: async () => payload });
+    this.setExport("api", {
+      gitGraph: async () => payload,
+      gitGraphCommit: async (path, hash) => (options.fetchCommit ? options.fetchCommit(path, hash) : null),
+      gitGraphDiff: async (path, hash, file, oldFile) => (options.fetchDiff ? options.fetchDiff(path, hash, file, oldFile) : null),
+    });
   }, { context });
   const model = new vm.SourceTextModule(await readFile(new URL("git-graph-model.js", WEB), "utf8"), { context });
   await model.link(() => { throw new Error("git-graph-model.js must remain dependency-free"); });
   await model.evaluate();
+  const detail = new vm.SourceTextModule(await readFile(new URL("git-graph-detail.js", WEB), "utf8"), { context });
+  await detail.link((specifier) => {
+    if (specifier === "./dom.js") return dom;
+    if (specifier === "./i18n.js") return i18n;
+    if (specifier === "./icons.js") return icons;
+    if (specifier === "./git-graph-model.js") return model;
+    throw new Error(`unexpected detail import ${specifier}`);
+  });
+  await detail.evaluate();
+  const diffMod = new vm.SourceTextModule(await readFile(new URL("git-graph-diff.js", WEB), "utf8"), { context });
+  await diffMod.link((specifier) => {
+    if (specifier === "./dom.js") return dom;
+    if (specifier === "./i18n.js") return i18n;
+    if (specifier === "./icons.js") return icons;
+    if (specifier === "./api.js") return api;
+    if (specifier === "./git-graph-model.js") return model;
+    throw new Error(`unexpected diff import ${specifier}`);
+  });
+  await diffMod.evaluate();
   const view = new vm.SourceTextModule(await readFile(new URL("git-graph-view.js", WEB), "utf8"), { context });
   await view.link((specifier) => {
     if (specifier === "./dom.js") return dom;
@@ -262,6 +297,8 @@ async function panelFor(payload, options = {}) {
     if (specifier === "./icons.js") return icons;
     if (specifier === "./api.js") return api;
     if (specifier === "./git-graph-model.js") return model;
+    if (specifier === "./git-graph-detail.js") return detail;
+    if (specifier === "./git-graph-diff.js") return diffMod;
     throw new Error(`unexpected import ${specifier}`);
   });
   await view.evaluate();
@@ -371,4 +408,328 @@ test("a non-git repository reports its own error without hiding the others", asy
   assert.match(panel.el.text, /gitgraph\.repo_error/);
   assert.match(panel.el.text, /not a Git repository/);
   assert.match(panel.el.text, /Beta one/);
+});
+
+test("T-1010 P1-1: clicking a commit expands inline VS Code detail beneath the row with continuous lanes and parent jump", async () => {
+  const detailByHash = {
+    a2: {
+      repo_path: "/work/alpha", hash: "a2", short: "a2", parents: ["a1"],
+      author: "Ann", author_email: "ann@example.com", date: "2026-01-02T00:00:00Z",
+      committer: "Ann C", committer_email: "ann-c@example.com", committer_date: "2026-01-02T00:00:00Z",
+      subject: "Alpha two", body: "Full commit body line 1.\nLine 2.",
+      stats: { files: 2, additions: 26, deletions: 6, truncated: false },
+      files: [
+        { path: "ark_studio/web/js/app.js", old_path: "", status: "M", additions: 20, deletions: 6, binary: false },
+        { path: "tests/js/app.test.mjs", old_path: "", status: "A", additions: 6, deletions: 0, binary: false },
+      ],
+    },
+    a1: {
+      repo_path: "/work/alpha", hash: "a1", short: "a1", parents: [],
+      author: "Ann", date: "2026-01-01T00:00:00Z", committer: "Ann",
+      subject: "Alpha one", body: "Root commit body.",
+      stats: { files: 1, additions: 10, deletions: 0, truncated: false },
+      files: [{ path: "README.md", old_path: "", status: "A", additions: 10, deletions: 0, binary: false }],
+    },
+  };
+  const panel = await panelFor({ limit: 100, repos: [alpha] }, {
+    fetchCommit: async (_path, hash) => detailByHash[hash],
+  });
+  // No fixed bottom detail host exists anymore.
+  assert.equal(panel.el.findAll((el) => el.className.includes("gg-detail-host")).length, 0);
+
+  const tbody = panel.el.findAll((el) => el.tagName === "TBODY")[0];
+  const firstRow = tbody.children[0];
+  firstRow.emit("click");
+  await new Promise((r) => setTimeout(r, 15));
+
+  // Detail row is inserted directly at index 1 (between commit a2 and commit a1).
+  assert.equal(tbody.children.length, 3);
+  assert.ok(tbody.children[1].className.includes("gg-detail-row"));
+  assert.equal(tbody.children[1].dataset.detailFor, "a2");
+  const contSvg = tbody.children[1].findAll((el) => el.tagName.toLowerCase() === "svg" && el.className.includes("gg-graph-cont"))[0];
+  assert.ok(contSvg && contSvg.namespaceURI === SVG_NS, "inline detail row continues swimlane SVG in SVG namespace");
+  assert.match(tbody.children[1].text, /Full commit body line 1/);
+  assert.match(tbody.children[1].text, /Ann C/);
+  assert.match(tbody.children[1].text, /app\.js/);
+  assert.match(tbody.children[1].text, /\+26/);
+
+  // Clicking the parent button jumps inline detail to parent commit a1.
+  const parentBtn = tbody.children[1].findAll((el) => el.className.includes("gg-parent-link"))[0];
+  assert.ok(parentBtn);
+  parentBtn.emit("click");
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(panel.state.selected, "/work/alpha\na1");
+  const detailRows = tbody.findAll((el) => el.className.includes("gg-detail-row"));
+  assert.equal(detailRows.length, 1);
+  assert.equal(detailRows[0].dataset.detailFor, "a1");
+  assert.match(detailRows[0].text, /Root commit body/);
+
+  // Opening fullscreen preserves the expanded selection state (P2-4).
+  const fsBtn = panel.el.findAll((el) => el.className.includes("gg-fs-open-btn"))[0];
+  fsBtn.emit("click");
+  await new Promise((r) => setTimeout(r, 15));
+  const fsOverlay = testBody.children[0];
+  assert.ok(fsOverlay.findAll((el) => el.className.includes("gg-detail-row") && el.dataset.detailFor === "a1").length === 1);
+});
+
+test("T-1010 P1-2/P1-3: multi-device same-repo unification with device switcher and unreachable repos at bottom", async () => {
+  const payload = {
+    limit: 100,
+    repos: [
+      {
+        name: "Aaa Offline Only", path: "C:\\work\\offline", root: "C:\\work\\offline",
+        resource: "project/offline", repo_key: "project/offline",
+        host_id: "remote-box", host_label: "Remote-Box", is_local: false,
+        ok: false, reachable: false, availability: "device_unreachable", error_kind: "device_unreachable",
+        error: "device unreachable from server", branches: [], commits: [],
+      },
+      {
+        ...alpha,
+        resource: "project/alpha", repo_key: "project/alpha",
+        host_id: "ws-local", host_label: "Lab-Workstation", is_local: true,
+        ok: true, reachable: true, availability: "ok",
+      },
+      {
+        name: "Alpha", path: "C:\\work\\alpha", root: "C:\\work\\alpha",
+        resource: "project/alpha", repo_key: "project/alpha",
+        host_id: "remote-box", host_label: "Remote-Box", is_local: false,
+        ok: false, reachable: false, availability: "device_unreachable", error_kind: "device_unreachable",
+        error: "device unreachable from server", branches: [], commits: [],
+      },
+    ],
+  };
+  const panel = await panelFor(payload);
+  const sections = panel.el.findAll((el) => el.className.split(" ").includes("gg-repo"));
+  // 3 raw entries unify into 2 repo items: Alpha (2 devices) first, Aaa Offline Only strictly last!
+  assert.equal(sections.length, 2);
+  assert.equal(sections[0].dataset.repoKey, "project/alpha");
+  assert.equal(sections[1].dataset.repoKey, "project/offline");
+  assert.ok(sections[1].className.includes("is-unreachable-repo"));
+  assert.ok(panel.el.findAll((el) => el.dataset.ggUnreachableDivider === "1").length === 1);
+
+  // Alpha has a device switcher with 2 buttons; clicking Remote-Box switches to that device's copy.
+  const devBtns = sections[0].findAll((el) => el.className.includes("gg-device-btn"));
+  assert.equal(devBtns.length, 2);
+  assert.match(devBtns[0].text, /Lab-Workstation/);
+  assert.match(devBtns[1].text, /Remote-Box/);
+  devBtns[1].emit("click");
+  const updatedAlpha = panel.el.findAll((el) => el.dataset.repoKey === "project/alpha")[0];
+  assert.match(updatedAlpha.text, /gitgraph\.device_unreachable_desc/);
+});
+
+test("T-1010 P1-4/P1-5/P2-2/P2-3: remote branches toggle, responsive auto columns, and CSS seam/sticky guards", async () => {
+  const withRemote = {
+    ...alpha,
+    remote_branches: [{ name: "origin/main", remote: "origin", tip: "a2", short: "a2" }],
+    commits: [
+      { ...alpha.commits[0], refs: [{ name: "main", kind: "branch" }, { name: "origin/main", kind: "remote", remote: "origin" }] },
+      alpha.commits[1],
+    ],
+  };
+  const panel = await panelFor({ limit: 100, repos: [withRemote] });
+  assert.ok(panel.el.findAll((el) => el.className.includes("gg-ref") && el.className.includes("remote")).length === 1);
+  const toggle = panel.el.findAll((el) => el.dataset.ggRemotesToggle === "1")[0];
+  toggle.checked = false;
+  toggle.emit("change");
+  assert.equal(panel.el.findAll((el) => el.className.includes("gg-ref") && el.className.includes("remote")).length, 0);
+
+  // Responsive column plan: wide vs medium vs narrow sidebar (no hardcoded 760px overflow).
+  const widePlan = gm.computeColumnPlan(1200, { laneCount: 2 });
+  assert.equal(widePlan.visibleColumns.length, 5);
+  assert.ok(widePlan.widths.graph <= 60, "2-lane graph column hugs lanes instead of wasting 126px");
+  assert.equal(widePlan.fluidDescription, true);
+
+  const narrowPlan = gm.computeColumnPlan(420, { laneCount: 2 });
+  assert.equal(narrowPlan.hidden.has("author"), true);
+  assert.equal(narrowPlan.hidden.has("date"), true);
+  assert.ok(narrowPlan.minTableWidth <= 420, `narrow table must not force horizontal overflow: ${narrowPlan.minTableWidth}`);
+
+  // CSS invariants: unified --gg-row-h, border-collapse: separate, layered sticky headers,
+  // bounded scrollable detail panes (no row occlusion), borderless graph rails, and sw.js cache.
+  const [css, sw] = await Promise.all([
+    readFile(new URL("../../ark_studio/web/css/git-graph.css", import.meta.url), "utf8"),
+    readFile(new URL("../../ark_studio/web/sw.js", import.meta.url), "utf8"),
+  ]);
+  assert.match(css, /--gg-row-h:\s*30px;/);
+  assert.match(css, /border-collapse:\s*separate;/);
+  assert.match(css, /\.gg-repo-head\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;/s);
+  assert.match(css, /\.gg-table th\s*\{[^}]*position:\s*sticky;[^}]*top:\s*var\(--gg-repo-head-h\);/s);
+  assert.match(css, /\.gg-detail-card\s*\{[^}]*overflow:\s*hidden;/s);
+  assert.match(css, /\.gg-detail-files\s*\{[^}]*max-height:\s*var\(--gg-detail-max-h[^}]*overflow:\s*hidden;/s);
+  assert.match(css, /\.gg-files-tree,\s*\.gg-files-flat\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/s);
+  assert.match(css, /\.gg-table tr\.gg-row td\.gg-graph-cell\s*\{\s*border-bottom:\s*0;\s*\}/);
+  assert.match(css, /\.gg-table tr\.gg-detail-row td\.gg-detail-graph-cell\s*\{[^}]*border-bottom:\s*0;/s);
+  assert.ok(sw.includes('"./js/git-graph-detail.js"'));
+
+  // Inline detail row's left graph cell MUST carry full-height CSS linear-gradient rail styles
+  // so WKWebView/Safari renders continuous 100%-tall branch rails without 10px SVG collapse.
+  const firstRow = panel.el.findAll((el) => el.tagName === "TR" && el.className.split(" ").includes("gg-row"))[0];
+  firstRow.emit("click");
+  const detailGraphTd = panel.el.findAll((el) => el.className.includes("gg-detail-graph-cell"))[0];
+  assert.ok(detailGraphTd, "expanded detail row renders left graph cell");
+  assert.match(String(detailGraphTd.style.backgroundImage || ""), /linear-gradient\(var\(--gg-lane-c\d+/);
+  assert.match(String(detailGraphTd.style.backgroundSize || ""), /2px 100%/);
+});
+
+test("T-1018: normalizeCommitFileDiff and buildSplitDiffRows align hunks and empty slots cleanly", () => {
+  const norm = gm.normalizeCommitFileDiff({
+    repo_path: "/work/alpha",
+    hash: "abcdef1234567890",
+    path: "src/app.js",
+    old_path: "",
+    status: "m",
+    binary: false,
+    truncated: true,
+    additions: 2,
+    deletions: 1,
+    hunks: [{
+      header: "@@ -1,3 +1,4 @@ function run()",
+      old_start: 1, old_count: 3, new_start: 1, new_count: 4,
+      lines: [
+        { type: "context", old_line: 1, new_line: 1, text: "const a = 1;" },
+        { type: "del", old_line: 2, new_line: null, text: "const b = 2;" },
+        { type: "add", old_line: null, new_line: 2, text: "const b = 20;" },
+        { type: "add", old_line: null, new_line: 3, text: "const c = 30;" },
+        { type: "context", old_line: 3, new_line: 4, text: "return a + b;" },
+      ],
+    }],
+  });
+  assert.equal(norm.status, "M");
+  assert.equal(norm.short, "abcdef123456");
+  assert.equal(norm.truncated, true);
+  assert.equal(norm.hunks.length, 1);
+
+  const split = gm.buildSplitDiffRows(norm.hunks);
+  assert.equal(split.length, 5);
+  assert.equal(split[0].kind, "hunk");
+  assert.equal(split[1].left.type, "context");
+  assert.equal(split[1].right.type, "context");
+  // Uneven change block (1 del + 2 adds): row 2 pairs del/add, row 3 has null left slot + second add.
+  assert.equal(split[2].left.type, "del");
+  assert.equal(split[2].left.line, 2);
+  assert.equal(split[2].right.type, "add");
+  assert.equal(split[2].right.line, 2);
+  assert.equal(split[3].left, null, "shorter left side gets empty filler slot");
+  assert.equal(split[3].right.type, "add");
+  assert.equal(split[3].right.line, 3);
+  assert.equal(split[4].left.line, 3);
+  assert.equal(split[4].right.line, 4);
+});
+
+test("T-1018: clicking commit file opens Diff modal with Split/Unified toggle, Prev/Next nav, binary/truncated states, and CSS/SW guards", async () => {
+  const storage = fakeStorage();
+  const files = [
+    { path: "src/app.js", old_path: "", status: "M", additions: 2, deletions: 1, binary: false },
+    { path: "assets/logo.png", old_path: "", status: "A", additions: 0, deletions: 0, binary: true },
+    { path: "docs/renamed.md", old_path: "docs/old.md", status: "R", additions: 1, deletions: 0, binary: false },
+  ];
+  const diffs = {
+    "src/app.js": {
+      repo_path: "/work/alpha", hash: "a2", short: "a2", path: "src/app.js", old_path: "", status: "M",
+      binary: false, truncated: true, additions: 2, deletions: 1,
+      hunks: [{
+        header: "@@ -1,2 +1,3 @@", old_start: 1, old_count: 2, new_start: 1, new_count: 3,
+        lines: [
+          { type: "context", old_line: 1, new_line: 1, text: "line1" },
+          { type: "del", old_line: 2, new_line: null, text: "oldLine" },
+          { type: "add", old_line: null, new_line: 2, text: "newLine1" },
+          { type: "add", old_line: null, new_line: 3, text: "newLine2" },
+        ],
+      }],
+    },
+    "assets/logo.png": {
+      repo_path: "/work/alpha", hash: "a2", short: "a2", path: "assets/logo.png", old_path: "", status: "A",
+      binary: true, truncated: false, additions: 0, deletions: 0, hunks: [],
+    },
+    "docs/renamed.md": {
+      repo_path: "/work/alpha", hash: "a2", short: "a2", path: "docs/renamed.md", old_path: "docs/old.md", status: "R",
+      binary: false, truncated: false, additions: 1, deletions: 0,
+      hunks: [{
+        header: "@@ -1 +1,2 @@", old_start: 1, old_count: 1, new_start: 1, new_count: 2,
+        lines: [
+          { type: "context", old_line: 1, new_line: 1, text: "# Title" },
+          { type: "add", old_line: null, new_line: 2, text: "Added line" },
+        ],
+      }],
+    },
+  };
+  const calls = [];
+  const panel = await panelFor({ limit: 100, repos: [alpha] }, {
+    storage,
+    fetchCommit: async () => ({
+      repo_path: "/work/alpha", hash: "a2", short: "a2", parents: ["a1"],
+      author: "Ann", date: "2026-01-02T00:00:00Z", committer: "Ann",
+      subject: "Alpha two", body: "",
+      stats: { files: 3, additions: 3, deletions: 1, truncated: false },
+      files,
+    }),
+    fetchDiff: async (path, hash, filePath, oldPath) => {
+      calls.push({ path, hash, filePath, oldPath });
+      return diffs[filePath];
+    },
+  });
+
+  // Expand commit a2.
+  const firstRow = panel.el.findAll((el) => el.tagName === "TR" && el.className.split(" ").includes("gg-row"))[0];
+  firstRow.emit("click");
+  await new Promise((r) => setTimeout(r, 15));
+
+  // Changed file rows are interactive buttons; click src/app.js.
+  const fileBtns = panel.el.findAll((el) => el.className.includes("gg-file-btn"));
+  assert.equal(fileBtns.length, 3);
+  const appBtn = fileBtns.find((el) => el.dataset.filePath === "src/app.js");
+  assert.ok(appBtn, "src/app.js file button exists");
+  appBtn.emit("click");
+  await new Promise((r) => setTimeout(r, 15));
+
+  const modal = testBody.findAll((el) => el.dataset.ggDiffModal === "1")[0];
+  assert.ok(modal, "diff modal is mounted on body");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].filePath, "src/app.js");
+  // Default mode is Split and shows truncated warning banner + split panes.
+  assert.equal(modal.findAll((el) => el.dataset.diffLayout === "split").length, 1);
+  assert.equal(modal.findAll((el) => el.dataset.diffTruncated === "1").length, 1);
+  assert.match(modal.text, /newLine1/);
+
+  // Switch to Unified view and verify preference is persisted.
+  const unifiedBtn = modal.findAll((el) => el.dataset.diffMode === "unified")[0];
+  assert.ok(unifiedBtn);
+  unifiedBtn.emit("click");
+  assert.equal(modal.findAll((el) => el.dataset.diffLayout === "unified").length, 1);
+  assert.equal(storage.getItem("ark.gitgraph.diffMode.v1"), "unified");
+
+  // Next file -> binary file renders binary notice cleanly.
+  const nextBtn = modal.findAll((el) => el.className.includes("gg-diff-next"))[0];
+  assert.ok(nextBtn);
+  nextBtn.emit("click");
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(modal.findAll((el) => el.dataset.diffBinary === "1").length, 1);
+
+  // Next file -> renamed file passes old_file and displays old -> new.
+  const nextBtn2 = modal.findAll((el) => el.className.includes("gg-diff-next"))[0];
+  nextBtn2.emit("click");
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(calls[2].filePath, "docs/renamed.md");
+  assert.equal(calls[2].oldPath, "docs/old.md");
+  assert.match(modal.text, /docs\/old\.md → docs\/renamed\.md/);
+
+  // Escape closes the diff modal cleanly.
+  for (const fn of [...(testDocListeners.get("keydown") || [])]) {
+    fn({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+  }
+  assert.equal(testBody.findAll((el) => el.dataset.ggDiffModal === "1").length, 0);
+
+  // CSS, index.html and SW guards.
+  const [diffCss, html, sw] = await Promise.all([
+    readFile(new URL("../../ark_studio/web/css/git-graph-diff.css", import.meta.url), "utf8"),
+    readFile(new URL("../../ark_studio/web/index.html", import.meta.url), "utf8"),
+    readFile(new URL("../../ark_studio/web/sw.js", import.meta.url), "utf8"),
+  ]);
+  assert.match(diffCss, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*minmax\(0,\s*1fr\)/);
+  assert.match(diffCss, /font-variant-numeric:\s*tabular-nums/);
+  assert.match(diffCss, /z-index:\s*5200/);
+  assert.ok(html.includes("./css/git-graph-diff.css"));
+  assert.ok(sw.includes('"./css/git-graph-diff.css"'));
+  assert.ok(sw.includes('"./js/git-graph-diff.js"'));
+  assert.match(sw, /ark-shell-v\d+/);
 });

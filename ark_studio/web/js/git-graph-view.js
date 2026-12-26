@@ -1,177 +1,174 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip).
 // SPDX-License-Identifier: AGPL-3.0-only
-// Workbench "Git Graph" view: the current project's registered repositories,
-// their branches and recent commits with lanes drawn as SVG from parent
-// hashes.  Read-only: the server answers /api/project/git-graph and this
-// module never runs Git or writes anything.
-//
-// The view is an official built-in, disabled until enabled in Settings ›
-// Plugins (git-graph-plugin.js, git-graph-model.js).
-
+// Workbench "Git Graph" view (T-0559 / T-1010):
+// - VS Code–style inline commit detail expanding directly beneath the clicked
+//   commit row with continuous output swimlane rails, clickable parent jump,
+//   full body, committer and changed files +/- stats;
+// - Multi-device same-repo unification with inline device switcher and
+//   unreachable repositories sorted strictly to the bottom;
+// - Remote branch refs toggle, search filter, ResizeObserver-driven auto
+//   column sizing, layered sticky headers, and stateful full-screen modal.
 import { h, clear, fmtDateTime } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
 import {
-  normalizeGitGraph, viewGroups, branchNames, swimlaneLayout, filterRepoCommits,
+  GIT_GRAPH_COLUMNS,
+  branchNames, computeColumnPlan, normalizeCommitDetail, normalizeGitGraph,
+  resolveGitGraphTarget, swimlaneLayout, unifyRepoGroups,
 } from "./git-graph-model.js";
+import {
+  buildDeviceSwitcher, buildInlineDetailRow, deviceLabel, laneSvg, refBadge, repoLabel, sourceLabel,
+} from "./git-graph-detail.js";
+import { openGitGraphDiffModal } from "./git-graph-diff.js";
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-const ROW_H = 30;
-const LANE_W = 14;
 const LIMITS = [50, 100, 200, 500];
-const COLUMN_KEY = "ark.gitgraph.columns.v1";
-const COLUMNS = [
-  { key: "graph", min: 70 },
-  { key: "description", min: 160 },
-  { key: "date", min: 100 },
-  { key: "author", min: 100 },
-  { key: "commit", min: 80 },
-];
+const COLUMN_KEY = "ark.gitgraph.columns.v2";
+const REMOTES_KEY = "ark.gitgraph.remotes.v1";
 
-// SVG elements MUST be created in SVG_NS via createElementNS; using HTML
-// createElement produces inert HTMLUnknownElements that paint nothing.
-function svgEl(tag, attrs = {}, ...children) {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === undefined || value === null || value === false) continue;
-    if (key === "style" && typeof value === "object") {
-      for (const [prop, raw] of Object.entries(value)) {
-        if (raw !== null && raw !== undefined) el.style[prop] = String(raw);
+function loadSavedWidths() {
+  const out = {};
+  try {
+    const saved = JSON.parse(localStorage.getItem(COLUMN_KEY) || "null");
+    if (saved && typeof saved === "object") {
+      for (const col of GIT_GRAPH_COLUMNS) {
+        const v = Number(saved[col.key]);
+        if (Number.isFinite(v) && v >= col.min) out[col.key] = Math.round(v);
       }
-    } else {
-      el.setAttribute(key, String(value));
     }
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child !== null && child !== undefined && child !== false) el.appendChild(child);
-  }
-  return el;
+  } catch { /* storage disabled */ }
+  return out;
 }
 
-function repoLabel(repo) {
-  return repo.name && repo.path && repo.name !== repo.path ? repo.name : repo.path;
-}
-
-function sourceLabel(source) {
-  const key = `gitgraph.source.${source}`;
-  const text = t(key);
-  return text === key ? source : text;
-}
-
-function refBadge(ref) {
-  return h("span", {
-    class: `gg-ref ${ref.kind === "tag" ? "tag" : "branch"}`,
-    title: `${ref.kind === "tag" ? t("gitgraph.ref.tag") : t("gitgraph.ref.branch")}: ${ref.name}`,
-  }, ref.kind === "tag" ? icon("check", "sm") : icon("git", "sm"), h("span", null, ref.name));
-}
-
-function laneSvg(row, laneCount) {
-  const gutter = 7;
-  const width = gutter * 2 + Math.max(1, laneCount) * LANE_W;
-  const mid = ROW_H / 2;
-  const x = (lane) => gutter + lane * LANE_W + LANE_W / 2;
-  const children = [];
-  const stroke = (d, color) => {
-    children.push(svgEl("path", {
-      class: `gg-lane gg-color-${color}`, d, fill: "none", "stroke-width": "2", "stroke-linecap": "round",
-    }));
-  };
-  const line = (lane, y1, y2, color) => {
-    if (Math.abs(y2 - y1) < 0.5) return;
-    stroke(`M${x(lane)} ${y1} L${x(lane)} ${y2}`, color);
-  };
-  const curve = (from, to, y1, y2, color) => {
-    if (from === to) { line(from, y1, y2, color); return; }
-    const x1 = x(from);
-    const x2 = x(to);
-    const bend = Math.max(6, (y2 - y1) * 0.55);
-    stroke(`M${x1} ${y1} C${x1} ${y1 + bend} ${x2} ${y2 - bend} ${x2} ${y2}`, color);
-  };
-
-  // Pass-through and shifting lanes: locate each continuing input lane in
-  // output directly so an inserted first-parent lane never desynchronises lanes
-  // to its right.
-  for (let i = 0; i < row.input.length; i += 1) {
-    const node = row.input[i];
-    if (node.id === row.commit.hash) continue;
-    const to = row.output.findIndex((item) => item.id === node.id);
-    if (to >= 0) {
-      if (to === i) line(i, 0, ROW_H, node.color);
-      else curve(i, to, 0, ROW_H, node.color);
-    } else {
-      line(i, 0, mid, node.color);
-    }
-  }
-
-  // Current commit: incoming segment above the dot, then outgoing segments to
-  // its first parent (curving if it merges into an existing lane) and any extra
-  // merge parents.
-  const inCurrent = row.circleIndex < row.input.length && row.input[row.circleIndex].id === row.commit.hash;
-  if (inCurrent) line(row.circleIndex, 0, mid, row.circleColor);
-  const parents = (row.commit.parents || []).filter(Boolean);
-  const firstParent = row.parentLanes[0];
-  if (firstParent && firstParent.lane >= 0) {
-    curve(row.circleIndex, firstParent.lane, mid, ROW_H, row.circleColor);
-  }
-  for (const parent of row.parentLanes.slice(1)) {
-    if (parent.lane >= 0) curve(row.circleIndex, parent.lane, mid, ROW_H, row.output[parent.lane]?.color ?? row.circleColor);
-  }
-  const isMerge = parents.length > 1;
-  children.push(svgEl("circle", {
-    class: `gg-dot${isMerge ? " gg-dot-merge" : ""} gg-color-${row.circleColor}`,
-    cx: x(row.circleIndex), cy: mid, r: isMerge ? "4.2" : "3.8",
-  }));
-  return svgEl("svg", {
-    class: "gg-graph", width, height: ROW_H, viewBox: `0 0 ${width} ${ROW_H}`,
-    style: { width: `${width}px`, height: `${ROW_H}px` },
-    "aria-hidden": "true", focusable: "false",
-  }, ...children);
+function loadShowRemotes(initial) {
+  if (typeof initial === "boolean") return initial;
+  try {
+    const v = localStorage.getItem(REMOTES_KEY);
+    if (v === "0") return false;
+    if (v === "1") return true;
+  } catch { /* storage disabled */ }
+  return true;
 }
 
 export function createGitGraphPanel({
-  fetchGraph = null, repoPath: initialRepo = "", branch: initialBranch = "", limit: initialLimit = 100,
-  fullscreen = false,
+  fetchGraph = null, fetchCommit = null, fetchDiff = null,
+  repoPath: initialRepo = "", branch: initialBranch = "", limit: initialLimit = 100,
+  fullscreen = false, initialSelectedKey = "", initialSelectedDevices = null,
+  initialShowRemotes = undefined, initialSearch = "", initialWidth = 0, initialTarget = null,
 } = {}) {
-  let data = normalizeGitGraph(null);
-  let loaded = false;
-  let loadedAt = 0;
-  let loading = false;
-  let error = "";
-  let limit = Number(initialLimit) || 100;
-  let repoPath = String(initialRepo || "");
-  let branch = String(initialBranch || "");
-  let selectedKey = "";
-  let rowEls = new Map();
-  let widths = loadColumnWidths();
+  let data = normalizeGitGraph(null), loaded = false, loadedAt = 0, loading = false, error = "";
+  let limit = Number(initialLimit) || 100, repoKey = String(initialRepo || ""), branch = String(initialBranch || "");
+  let showRemotes = loadShowRemotes(initialShowRemotes), search = String(initialSearch || "");
+  let selectedKey = String(initialSelectedKey || "");
+  let selectedDevices = initialSelectedDevices && typeof initialSelectedDevices === "object" ? { ...initialSelectedDevices } : {};
+  let pendingTarget = initialTarget && typeof initialTarget === "object" ? { ...initialTarget } : null;
+  let treeMode = true, userWidths = loadSavedWidths(), containerWidth = Number(initialWidth) || (fullscreen ? 1100 : 900);
+  let rowEls = new Map(), repoViews = new Map();
+  const detailCache = new Map();
 
   const root = h("div", { class: "gg-panel", role: "region", "aria-label": t("gitgraph.title") });
   const toolbarHost = h("div", { class: "gg-toolbar" });
   const statusHost = h("div", { class: "gg-status", role: "status", "aria-live": "polite" });
   const bodyHost = h("div", { class: "gg-body" });
-  const detailHost = h("div", { class: "gg-detail-host", "aria-live": "polite" });
-  root.append(toolbarHost, statusHost, bodyHost, detailHost);
+  root.append(toolbarHost, statusHost, bodyHost);
 
-  const load = fetchGraph || ((count) => api.gitGraph(count));
-  const repoPool = () => (repoPath ? data.repos.filter((repo) => repo.path === repoPath) : data.repos);
-  const branchPool = () => branchNames(repoPool());
+  const load = fetchGraph || ((count, remotes) => api.gitGraph(count, remotes));
+  const loadCommit = fetchCommit || ((path, hash) => (typeof api.gitGraphCommit === "function" ? api.gitGraphCommit(path, hash) : Promise.resolve(null)));
+  const loadDiff = fetchDiff || ((path, hash, file, oldFile) => (typeof api.gitGraphDiff === "function" ? api.gitGraphDiff(path, hash, file, oldFile) : Promise.resolve(null)));
+  let diffModal = null;
 
-  function selectedCommit() {
-    if (!selectedKey) return null;
-    const [path, hash] = selectedKey.split("\n");
-    const repo = data.repos.find((item) => item.path === path);
-    const commit = repo?.commits.find((item) => item.hash === hash);
-    return repo && commit ? { repo, commit } : null;
+  function openFileDiff(repo, commit, file, allFiles) {
+    diffModal?.close?.();
+    diffModal = openGitGraphDiffModal({
+      repo, commit, file, files: allFiles, fetchDiff: loadDiff,
+      onClose: () => { diffModal = null; },
+    });
   }
 
-  function select(row) {
-    selectedKey = `${row.repo.path}\n${row.commit.hash}`;
-    for (const [key, el] of rowEls) {
-      const on = key === selectedKey;
-      el.classList.toggle("on", on);
-      el.setAttribute("aria-selected", on ? "true" : "false");
+  function saveWidths() {
+    try {
+      if (Object.keys(userWidths).length) localStorage.setItem(COLUMN_KEY, JSON.stringify(userWidths));
+      else localStorage.removeItem(COLUMN_KEY);
+    } catch { /* storage disabled */ }
+  }
+
+  function saveRemotesPref() {
+    try { localStorage.setItem(REMOTES_KEY, showRemotes ? "1" : "0"); } catch { /* storage disabled */ }
+  }
+
+  function measureWidth() {
+    const w = Number(bodyHost.getBoundingClientRect?.()?.width || root.getBoundingClientRect?.()?.width) || 0;
+    if (w >= 200) containerWidth = Math.round(w);
+    return containerWidth;
+  }
+
+  function allUnifiedGroups() {
+    return unifyRepoGroups(data, { repoKey: "", branch: "", showRemotes, selectedDevices, search: "" });
+  }
+
+  function visibleGroups() {
+    return unifyRepoGroups(data, { repoKey, branch, showRemotes, selectedDevices, search });
+  }
+
+  function branchPool() {
+    const groups = unifyRepoGroups(data, { repoKey, branch: "", showRemotes, selectedDevices, search: "" });
+    return branchNames(groups.map((g) => g.repo), { showRemotes });
+  }
+
+  function ensureCommitDetail(repoPath, hash) {
+    const key = `${repoPath}\n${hash}`;
+    const existing = detailCache.get(key);
+    if (existing && (existing.loading || existing.data)) return;
+    detailCache.set(key, { loading: true, data: null, error: "" });
+    Promise.resolve()
+      .then(() => loadCommit(repoPath, hash))
+      .then((raw) => {
+        const normalized = normalizeCommitDetail(raw);
+        detailCache.set(key, { loading: false, data: normalized, error: "" });
+      })
+      .catch((err) => {
+        detailCache.set(key, { loading: false, data: null, error: err?.message || String(err) });
+      })
+      .finally(() => {
+        if (selectedKey === key) repaintRepoBody(repoPath);
+      });
+  }
+
+  function copyHash(hash, btn) {
+    const done = () => {
+      btn?.classList?.add?.("copied");
+      setTimeout(() => btn?.classList?.remove?.("copied"), 1200);
+    };
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(hash).then(done).catch(() => {});
+      }
+    } catch { /* clipboard unavailable */ }
+  }
+
+  function jumpToParent(repoPath, parentHash) {
+    const targetKey = `${repoPath}\n${parentHash}`;
+    const view = repoViews.get(repoPath);
+    if (!view || !view.layout.rows.some((r) => r.commit.hash === parentHash)) return;
+    selectedKey = targetKey;
+    ensureCommitDetail(repoPath, parentHash);
+    repaintRepoBody(repoPath);
+    const el = rowEls.get(targetKey);
+    el?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    el?.focus?.();
+  }
+
+  function selectCommit(repo, commit, { toggle = true } = {}) {
+    const key = `${repo.path}\n${commit.hash}`;
+    const prevPath = selectedKey ? selectedKey.split("\n")[0] : "";
+    if (toggle && selectedKey === key) {
+      selectedKey = "";
+    } else {
+      selectedKey = key;
+      ensureCommitDetail(repo.path, commit.hash);
     }
-    paintDetail();
+    if (prevPath && prevPath !== repo.path) repaintRepoBody(prevPath);
+    repaintRepoBody(repo.path);
   }
 
   function rowsInOrder() {
@@ -181,26 +178,61 @@ export function createGitGraphPanel({
   function focusRow(index) {
     const rows = rowsInOrder();
     if (!rows.length) return;
-    const at = Math.max(0, Math.min(rows.length - 1, index));
-    rows[at].focus();
+    rows[Math.max(0, Math.min(rows.length - 1, index))].focus();
   }
 
-  function rowFor(group, row, laneCount) {
-    const { repo, commit } = { repo: group.repo, commit: row.commit };
+  function applyTableColumns(view) {
+    const plan = computeColumnPlan(measureWidth(), { laneCount: view.layout.laneCount, userWidths });
+    view.plan = plan;
+    view.table.classList.toggle("is-narrow", plan.narrow);
+    view.table.classList.toggle("is-compact", plan.compact);
+    for (const col of GIT_GRAPH_COLUMNS) {
+      const hidden = plan.hidden.has(col.key);
+      const colEl = view.colEls.get(col.key);
+      if (colEl) {
+        colEl.hidden = hidden;
+        colEl.style.display = hidden ? "none" : "";
+        colEl.style.width = !hidden && plan.widths[col.key] ? `${plan.widths[col.key]}px` : "";
+      }
+      const thEl = view.thEls.get(col.key);
+      if (thEl) {
+        thEl.hidden = hidden;
+        thEl.style.display = hidden ? "none" : "";
+      }
+    }
+    view.table.style.minWidth = `${plan.minTableWidth}px`;
+    view.table.style.width = plan.fluidDescription ? "100%" : `${plan.minTableWidth}px`;
+    return plan;
+  }
+
+  function buildCommitRow(group, row, laneCount, plan) {
+    const repo = group.repo;
+    const commit = row.commit;
     const key = `${repo.path}\n${commit.hash}`;
+    const on = key === selectedKey;
     const refs = commit.refs.length
       ? h("span", { class: "gg-refs" }, ...commit.refs.slice(0, 6).map(refBadge))
       : null;
+    const overflowTag = row.overflowParents > 0
+      ? h("span", { class: "gg-lane-overflow", title: t("gitgraph.lane_overflow", { n: row.overflowParents }) }, `+${row.overflowParents}`)
+      : null;
+    const cellStyle = (colKey) => (plan.hidden.has(colKey) ? { display: "none" } : {});
     const tr = h("tr", {
-      class: "gg-row", tabindex: "0", role: "row",
-      "aria-selected": key === selectedKey ? "true" : "false",
+      class: `gg-row${on ? " on" : ""}`,
+      tabindex: "0",
+      role: "row",
+      "aria-selected": on ? "true" : "false",
+      "aria-expanded": on ? "true" : "false",
       "aria-label": `${commit.short} ${commit.subject || ""}`.trim(),
       dataset: { hash: commit.hash, repo: repo.path },
-      onclick: () => select({ repo, commit }),
+      onclick: () => selectCommit(repo, commit),
       onkeydown: (event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          select({ repo, commit });
+          selectCommit(repo, commit);
+        } else if (event.key === "Escape" && selectedKey === key) {
+          event.preventDefault();
+          selectCommit(repo, commit, { toggle: true });
         } else if (event.key === "ArrowDown") {
           event.preventDefault();
           focusRow(rowsInOrder().indexOf(tr) + 1);
@@ -220,30 +252,104 @@ export function createGitGraphPanel({
       h("td", { class: "gg-desc-cell", role: "gridcell" },
         h("div", { class: "gg-desc" },
           refs,
-          h("span", { class: "gg-subject" }, commit.subject || t("gitgraph.no_subject")))),
-      h("td", { class: "gg-date", role: "gridcell" }, h("time", { datetime: commit.date || "" }, fmtDateTime(commit.date))),
-      h("td", { class: "gg-author", role: "gridcell", title: commit.author_email || commit.author }, commit.author || "—"),
-      h("td", { class: "gg-commit", role: "gridcell" }, h("code", { class: "gg-hash", title: commit.hash }, commit.short)));
-    if (key === selectedKey) tr.classList.add("on");
+          h("span", { class: "gg-subject" }, commit.subject || t("gitgraph.no_subject")),
+          overflowTag)),
+      h("td", { class: "gg-date", role: "gridcell", style: cellStyle("date") },
+        h("time", { datetime: commit.date || "" }, fmtDateTime(commit.date))),
+      h("td", { class: "gg-author", role: "gridcell", title: commit.author_email || commit.author, style: cellStyle("author") },
+        commit.author || "—"),
+      h("td", { class: "gg-commit", role: "gridcell", style: cellStyle("commit") },
+        h("code", { class: "gg-hash", title: commit.hash }, commit.short)));
     rowEls.set(key, tr);
     return tr;
+  }
+
+  function buildTbodyRows(view) {
+    const plan = applyTableColumns(view);
+    const repo = view.group.repo;
+    const loadedHashes = new Set(view.layout.rows.map((r) => r.commit.hash));
+    // Drop stale rowEls for this repo before repopulating.
+    for (const key of [...rowEls.keys()]) {
+      if (key.startsWith(`${repo.path}\n`)) rowEls.delete(key);
+    }
+    const out = [];
+    for (const row of view.layout.rows) {
+      const tr = buildCommitRow(view.group, row, view.layout.laneCount, plan);
+      out.push(tr);
+      const key = `${repo.path}\n${row.commit.hash}`;
+      if (key === selectedKey) {
+        out.push(buildInlineDetailRow({
+          repo,
+          row,
+          laneCount: view.layout.laneCount,
+          colSpan: plan.colSpan,
+          detailState: detailCache.get(key) || null,
+          loadedHashes,
+          treeMode,
+          refBadge,
+          onClose: () => { selectedKey = ""; repaintRepoBody(repo.path); },
+          onJumpParent: (parentHash) => jumpToParent(repo.path, parentHash),
+          onCopyHash: copyHash,
+          onToggleTree: () => { treeMode = !treeMode; repaintRepoBody(repo.path); },
+          onOpenFileDiff: openFileDiff,
+        }));
+      }
+    }
+    return out;
+  }
+
+  function repaintRepoBody(repoPath) {
+    const view = repoViews.get(repoPath);
+    if (!view) return;
+    view.tbody.replaceChildren(...buildTbodyRows(view));
+  }
+
+  function syncAllTableColumns() {
+    for (const view of repoViews.values()) {
+      const prevHidden = view.plan ? [...view.plan.hidden].join(",") : "";
+      const nextPlan = applyTableColumns(view);
+      const nextHidden = [...nextPlan.hidden].join(",");
+      if (prevHidden !== nextHidden) {
+        view.tbody.replaceChildren(...buildTbodyRows(view));
+      }
+    }
+  }
+
+  function deviceSwitcherEl(group) {
+    return buildDeviceSwitcher(group, (id) => {
+      selectedDevices[group.repoKey] = id;
+      selectedKey = "";
+      paint();
+    });
   }
 
   function repoSection(group) {
     const repo = group.repo;
     const sources = (repo.sources || []).map((source) => h("span", { class: "gg-source" }, sourceLabel(source)));
+    const unreachableBadge = !repo.ok
+      ? h("span", { class: "gg-unreachable-badge" },
+        t(repo.availability === "device_unreachable" ? "gitgraph.device.unreachable" : "gitgraph.repo.unavailable"))
+      : null;
     const head = h("div", { class: "gg-repo-head" },
       h("span", { class: "gg-repo-icon" }, icon("git", "sm")),
       h("b", { class: "gg-repo-name" }, repoLabel(repo)),
-      h("span", { class: "gg-repo-branch", title: t("gitgraph.current_branch") },
+      repo.ok ? h("span", { class: "gg-repo-branch", title: t("gitgraph.current_branch") },
         icon("git", "sm"),
-        repo.branch || (repo.detached ? t("gitgraph.detached") : t("gitgraph.no_branch"))),
+        repo.branch || (repo.detached ? t("gitgraph.detached") : t("gitgraph.no_branch"))) : null,
+      unreachableBadge,
+      deviceSwitcherEl(group),
       ...sources,
       h("span", { class: "gg-repo-path", title: repo.path }, repo.path));
-    const section = h("section", { class: "gg-repo", dataset: { repo: repo.path } }, head);
+    const section = h("section", {
+      class: `gg-repo${group.anyReachable ? "" : " is-unreachable-repo"}${repo.ok ? "" : " is-device-offline"}`,
+      dataset: { repo: repo.path, repoKey: group.repoKey, reachable: repo.ok ? "1" : "0" },
+    }, head);
+
     if (!repo.ok) {
-      section.appendChild(h("div", { class: "gg-empty error" }, icon("alert", "sm"),
-        h("span", null, t("gitgraph.repo_error", { repo: repoLabel(repo), error: repo.error || t("gitgraph.unknown_error") }))));
+      const msg = repo.availability === "device_unreachable"
+        ? t("gitgraph.device_unreachable_desc", { device: deviceLabel(repo), path: repo.path })
+        : t("gitgraph.repo_error", { repo: repoLabel(repo), error: repo.error || t("gitgraph.unknown_error") });
+      section.appendChild(h("div", { class: "gg-empty error" }, icon("alert", "sm"), h("span", null, msg)));
       return section;
     }
     if (group.empty === "no_commits") {
@@ -255,37 +361,57 @@ export function createGitGraphPanel({
         h("span", null, t("gitgraph.empty.branch", { branch }))));
       return section;
     }
+    if (group.empty === "search") {
+      section.appendChild(h("div", { class: "gg-empty" }, icon("search", "sm"),
+        h("span", null, t("gitgraph.empty.search", { q: search }))));
+      return section;
+    }
+
     const layout = swimlaneLayout(group.commits);
-    const colWidth = (key) => {
-      if (key === "graph") return Math.max(widths.graph, layout.laneCount * LANE_W + 14);
-      return widths[key] || 0;
+    const colEls = new Map();
+    const thEls = new Map();
+    const columnHead = (key, label, cls = "") => {
+      const th = h("th", { scope: "col", class: cls, dataset: { col: key } },
+        label,
+        h("span", {
+          class: "gg-col-resizer",
+          role: "separator",
+          "aria-orientation": "vertical",
+          "aria-label": t("gitgraph.column_resize", { column: label }),
+          title: t("gitgraph.column_resize_hint"),
+          dataset: { col: key },
+          onpointerdown: (event) => startColumnResize(event, key),
+          ondblclick: (event) => { event.stopPropagation(); resetColumnWidth(key); },
+        }));
+      thEls.set(key, th);
+      return th;
     };
-    const columnHead = (key, label, cls = "") => h("th", { scope: "col", class: cls, dataset: { col: key } },
-      label,
-      h("span", {
-        class: "gg-col-resizer", role: "separator", "aria-orientation": "vertical",
-        "aria-label": t("gitgraph.column_resize", { column: label }),
-        dataset: { col: key }, onpointerdown: (event) => startColumnResize(event, key),
-      }));
-    const table = h("table", { class: "gg-table", role: "grid", "aria-label": t("gitgraph.table_aria", { repo: repoLabel(repo) }) },
-      h("colgroup", null, ...COLUMNS.map((col) => h("col", {
-        dataset: { col: col.key }, style: colWidth(col.key) ? { width: `${colWidth(col.key)}px` } : {},
-      }))),
+    const cols = GIT_GRAPH_COLUMNS.map((col) => {
+      const el = h("col", { dataset: { col: col.key } });
+      colEls.set(col.key, el);
+      return el;
+    });
+    const tbody = h("tbody");
+    const table = h("table", {
+      class: "gg-table",
+      role: "grid",
+      "aria-label": t("gitgraph.table_aria", { repo: repoLabel(repo) }),
+    },
+      h("colgroup", null, ...cols),
       h("thead", null, h("tr", null,
         columnHead("graph", t("gitgraph.column.graph"), "gg-graph-cell"),
         columnHead("description", t("gitgraph.column.description")),
         columnHead("date", t("gitgraph.column.date"), "gg-date"),
         columnHead("author", t("gitgraph.column.author"), "gg-author"),
         columnHead("commit", t("gitgraph.column.commit"), "gg-commit"))),
-      h("tbody", null, ...layout.rows.map((row) => rowFor(group, row, layout.laneCount))));
-    syncTableWidth(table);
+      tbody);
+    const view = { group, layout, table, tbody, colEls, thEls, plan: null };
+    repoViews.set(repo.path, view);
+    tbody.replaceChildren(...buildTbodyRows(view));
     section.appendChild(table);
     return section;
   }
 
-  // Full-screen floating graph: a second panel in a modal shell, so the
-  // small view keeps its state and the large one can fetch its own deeper
-  // limit.  Esc or the backdrop closes it.
   let fs = null;
   function closeFullscreen() {
     if (!fs) return;
@@ -301,7 +427,18 @@ export function createGitGraphPanel({
     if (fs || typeof document === "undefined" || !document.body) return;
     const previous = document.activeElement;
     const full = createGitGraphPanel({
-      fetchGraph: load, repoPath, branch, limit, fullscreen: true,
+      fetchGraph: load,
+      fetchCommit: loadCommit,
+      fetchDiff: loadDiff,
+      repoPath: repoKey,
+      branch,
+      limit,
+      fullscreen: true,
+      initialSelectedKey: selectedKey,
+      initialSelectedDevices: selectedDevices,
+      initialShowRemotes: showRemotes,
+      initialSearch: search,
+      initialTarget: pendingTarget,
     });
     const close = h("button", {
       class: "icon-btn", type: "button", title: t("gitgraph.fullscreen_close"),
@@ -330,37 +467,24 @@ export function createGitGraphPanel({
     Promise.resolve(full.shown()).catch(() => {});
   }
 
-  function loadColumnWidths() {
-    const base = { graph: 126, description: 0, date: 136, author: 150, commit: 92 };
-    try {
-      const saved = JSON.parse(localStorage.getItem(COLUMN_KEY) || "null");
-      for (const col of COLUMNS) if (Number(saved?.[col.key]) >= col.min) base[col.key] = Number(saved[col.key]);
-    } catch { /* storage disabled */ }
-    return base;
-  }
-
-  function saveColumnWidths() {
-    try { localStorage.setItem(COLUMN_KEY, JSON.stringify(widths)); } catch { /* storage disabled */ }
-  }
-
-  function syncTableWidth(table) {
-    const fixed = COLUMNS.reduce((sum, col) => sum + (widths[col.key] || 0), 0);
-    const min = Math.max(760, fixed + (widths.description ? 0 : 160));
-    table.style.minWidth = `${min}px`;
-    table.style.width = widths.description ? `${min}px` : "100%";
+  function resetColumnWidth(key = "") {
+    if (key) delete userWidths[key];
+    else userWidths = {};
+    saveWidths();
+    syncAllTableColumns();
+    paintToolbar();
   }
 
   function applyColumnWidth(key, px) {
-    const col = COLUMNS.find((item) => item.key === key);
+    const col = GIT_GRAPH_COLUMNS.find((item) => item.key === key);
     if (!col) return;
-    widths[key] = Math.max(col.min, Math.round(px));
-    for (const el of root.querySelectorAll(`col[data-col="${key}"]`)) el.style.width = `${widths[key]}px`;
-    for (const table of root.querySelectorAll("table.gg-table")) syncTableWidth(table);
-    saveColumnWidths();
+    userWidths[key] = Math.max(col.min, Math.min(col.max, Math.round(px)));
+    saveWidths();
+    syncAllTableColumns();
   }
 
   function startColumnResize(event, key) {
-    const th = event.currentTarget?.closest("th");
+    const th = event.currentTarget?.closest?.("th");
     if (!th) return;
     event.preventDefault();
     event.stopPropagation();
@@ -373,6 +497,7 @@ export function createGitGraphPanel({
       document.removeEventListener("pointerup", up, true);
       document.removeEventListener("pointercancel", up, true);
       document.body.classList.remove("gg-col-resizing");
+      paintToolbar();
     };
     document.body.classList.add("gg-col-resizing");
     document.addEventListener("pointermove", move, true);
@@ -380,49 +505,119 @@ export function createGitGraphPanel({
     document.addEventListener("pointercancel", up, true);
   }
 
-  function selectControl({ value, label, options, onchange, extraClass = "" }) {
-    const select = h("select", {
-      class: `input sm gg-select ${extraClass}`.trim(), "aria-label": label, value,
+  function selectControl({ value, label, options, groups = null, onchange, extraClass = "" }) {
+    const children = [];
+    for (const option of options || []) {
+      children.push(h("option", { value: option.value, selected: option.value === value, title: option.title || "" }, option.label));
+    }
+    for (const grp of groups || []) {
+      if (!grp.options?.length) continue;
+      children.push(h("optgroup", { label: grp.label }, ...grp.options.map((option) =>
+        h("option", { value: option.value, selected: option.value === value, title: option.title || "" }, option.label))));
+    }
+    return h("select", {
+      class: `input sm gg-select ${extraClass}`.trim(),
+      "aria-label": label,
+      value,
       onchange: (event) => onchange(event.target.value),
-    }, ...options.map((option) => h("option", {
-      value: option.value, selected: option.value === value, title: option.title || "",
-    }, option.label)));
-    return select;
+    }, ...children);
   }
 
   function paintToolbar() {
     clear(toolbarHost);
-    const repos = data.repos.map((repo) => ({
-      value: repo.path, label: repoLabel(repo), title: repo.path,
+    const allGroups = allUnifiedGroups();
+    const reachableOpts = allGroups.filter((g) => g.anyReachable).map((g) => ({
+      value: g.repoKey,
+      label: g.devices.length > 1 ? `${g.name} (${g.devices.length})` : g.name,
+      title: g.repo.path,
     }));
+    const unreachableOpts = allGroups.filter((g) => !g.anyReachable).map((g) => ({
+      value: g.repoKey,
+      label: `${g.name} · ${t("gitgraph.device.unreachable")}`,
+      title: g.repo.path,
+    }));
+    const repoGroups = unreachableOpts.length
+      ? [
+        ...(reachableOpts.length ? [{ label: t("gitgraph.group.reachable"), options: reachableOpts }] : []),
+        { label: t("gitgraph.group.unreachable"), options: unreachableOpts },
+      ]
+      : null;
     const branches = branchPool().map((name) => ({ value: name, label: name }));
+    const remotesToggle = h("label", { class: "gg-check-field", title: t("gitgraph.show_remotes_hint") },
+      h("input", {
+        type: "checkbox",
+        checked: showRemotes,
+        dataset: { ggRemotesToggle: "1" },
+        onchange: (ev) => {
+          showRemotes = Boolean(ev.target.checked);
+          saveRemotesPref();
+          if (branch && !branchPool().includes(branch)) branch = "";
+          paint();
+        },
+      }),
+      h("span", null, t("gitgraph.show_remotes")));
+
+    const searchInput = h("input", {
+      class: "input sm gg-search-input",
+      type: "search",
+      value: search,
+      placeholder: t("gitgraph.search_placeholder"),
+      "aria-label": t("gitgraph.search_placeholder"),
+      dataset: { ggSearch: "1" },
+      oninput: (ev) => {
+        search = String(ev.target.value || "");
+        paintBodyAndStatus();
+      },
+    });
+
+    const hasCustomCols = Object.keys(userWidths).length > 0;
     toolbarHost.append(...[
       h("label", { class: "gg-field" }, h("span", null, t("gitgraph.repo")),
         selectControl({
-          value: repoPath, label: t("gitgraph.repo"),
-          options: [{ value: "", label: t("gitgraph.all_repos") }, ...repos],
-          onchange: (value) => { repoPath = value; branch = ""; selectedKey = ""; paint(); },
+          value: repoKey,
+          label: t("gitgraph.repo"),
+          options: [{ value: "", label: t("gitgraph.all_repos") }, ...(repoGroups ? [] : reachableOpts)],
+          groups: repoGroups,
+          onchange: (value) => { repoKey = value; branch = ""; selectedKey = ""; paint(); },
         })),
       h("label", { class: "gg-field" }, h("span", null, t("gitgraph.branch")),
         selectControl({
-          value: branch, label: t("gitgraph.branch"),
+          value: branch,
+          label: t("gitgraph.branch"),
           options: [{ value: "", label: t("gitgraph.all_branches") }, ...branches],
           onchange: (value) => { branch = value; selectedKey = ""; paint(); },
         })),
       h("label", { class: "gg-field gg-limit" }, h("span", null, t("gitgraph.limit")),
         selectControl({
-          value: String(limit), label: t("gitgraph.limit"),
+          value: String(limit),
+          label: t("gitgraph.limit"),
           options: LIMITS.map((n) => ({ value: String(n), label: String(n) })),
           onchange: (value) => { limit = Number(value) || 100; refresh(true); },
         })),
+      remotesToggle,
+      searchInput,
       h("span", { class: "gg-spacer" }),
+      hasCustomCols ? h("button", {
+        class: "icon-btn gg-col-reset-btn",
+        type: "button",
+        title: t("gitgraph.columns_reset"),
+        "aria-label": t("gitgraph.columns_reset"),
+        onclick: () => resetColumnWidth(""),
+      }, icon("columns", "sm")) : null,
       fullscreen ? null : h("button", {
-        class: "icon-btn gg-fs-open-btn", type: "button", title: t("gitgraph.fullscreen_open"),
-        "aria-label": t("gitgraph.fullscreen_open"), onclick: openFullscreen,
+        class: "icon-btn gg-fs-open-btn",
+        type: "button",
+        title: t("gitgraph.fullscreen_open"),
+        "aria-label": t("gitgraph.fullscreen_open"),
+        onclick: openFullscreen,
       }, icon("maximize", "sm")),
       h("button", {
-        class: "icon-btn", type: "button", title: t("action.refresh"), "aria-label": t("action.refresh"),
-        disabled: loading, onclick: () => refresh(true),
+        class: "icon-btn",
+        type: "button",
+        title: t("action.refresh"),
+        "aria-label": t("action.refresh"),
+        disabled: loading,
+        onclick: () => refresh(true),
       }, icon("refresh", "sm")),
     ].filter(Boolean));
   }
@@ -435,14 +630,20 @@ export function createGitGraphPanel({
     }
     if (error) return;
     const count = groups.reduce((sum, group) => sum + group.commits.length, 0);
+    const offlineCount = groups.filter((g) => !g.anyReachable).length;
     statusHost.appendChild(h("span", null, t("gitgraph.repo_count", { n: groups.length })));
     statusHost.appendChild(h("span", { class: "gg-sep" }, "·"));
     statusHost.appendChild(h("span", null, t("gitgraph.commits_count", { n: count })));
+    if (offlineCount > 0) {
+      statusHost.appendChild(h("span", { class: "gg-sep" }, "·"));
+      statusHost.appendChild(h("span", { class: "gg-status-unreachable" }, t("gitgraph.unreachable_count", { n: offlineCount })));
+    }
   }
 
   function paintBody(groups) {
     clear(bodyHost);
     rowEls = new Map();
+    repoViews = new Map();
     if (error) {
       bodyHost.appendChild(h("div", { class: "gg-empty error" }, icon("alert", "sm"),
         h("div", null, h("b", null, t("gitgraph.error_title")), h("div", null, t("gitgraph.error", { error }))),
@@ -461,46 +662,35 @@ export function createGitGraphPanel({
       bodyHost.appendChild(h("div", { class: "gg-empty" }, icon("git", "sm"), h("span", null, t("gitgraph.empty.no_repo"))));
       return;
     }
-    for (const group of groups) bodyHost.appendChild(repoSection(group));
+    const reachableGroups = groups.filter((g) => g.anyReachable);
+    const unreachableGroups = groups.filter((g) => !g.anyReachable);
+    for (const group of reachableGroups) bodyHost.appendChild(repoSection(group));
+    if (unreachableGroups.length) {
+      bodyHost.appendChild(h("div", { class: "gg-unreachable-divider", dataset: { ggUnreachableDivider: "1" } },
+        icon("alert", "sm"),
+        h("span", null, t("gitgraph.unreachable_section", { n: unreachableGroups.length }))));
+      for (const group of unreachableGroups) bodyHost.appendChild(repoSection(group));
+    }
   }
 
-  function paintDetail() {
-    clear(detailHost);
-    const picked = selectedCommit();
-    if (!picked) {
-      detailHost.appendChild(h("div", { class: "gg-detail-empty" }, icon("info", "sm"), t("gitgraph.detail.none")));
-      return;
+  function paintBodyAndStatus() {
+    const groups = visibleGroups();
+    if (loaded && selectedKey) {
+      const [path, hash] = selectedKey.split("\n");
+      const activeGroup = groups.find((g) => g.repo.path === path);
+      if (!activeGroup || !activeGroup.commits.some((commit) => commit.hash === hash)) {
+        selectedKey = "";
+      } else {
+        ensureCommitDetail(path, hash);
+      }
     }
-    const { repo, commit } = picked;
-    const parentList = commit.parents.length
-      ? h("span", { class: "gg-parents" }, ...commit.parents.map((hash) => h("code", { title: hash }, hash.slice(0, 12))))
-      : h("span", { class: "muted" }, t("gitgraph.detail.no_parents"));
-    detailHost.appendChild(h("div", { class: "gg-detail" },
-      h("div", { class: "gg-detail-head" },
-        h("b", null, t("gitgraph.detail.title")),
-        h("span", { class: "gg-detail-repo" }, repoLabel(repo))),
-      h("div", { class: "gg-detail-subject" }, commit.subject || t("gitgraph.no_subject")),
-      h("dl", { class: "gg-detail-grid" },
-        h("dt", null, t("gitgraph.detail.hash")), h("dd", null, h("code", null, commit.hash)),
-        h("dt", null, t("gitgraph.detail.parents")), h("dd", null, parentList),
-        h("dt", null, t("gitgraph.detail.author")), h("dd", null, commit.author || "—",
-          commit.author_email ? h("span", { class: "muted" }, ` <${commit.author_email}>`) : null),
-        h("dt", null, t("gitgraph.detail.date")), h("dd", null, fmtDateTime(commit.date)),
-        h("dt", null, t("gitgraph.detail.refs")), h("dd", null,
-          commit.refs.length ? h("span", { class: "gg-refs" }, ...commit.refs.map(refBadge)) : h("span", { class: "muted" }, "—")))));
+    paintStatus(groups);
+    paintBody(groups);
   }
 
   function paint() {
-    const groups = viewGroups(data, { repoPath, branch });
-    if (selectedKey) {
-      const [path, hash] = selectedKey.split("\n");
-      const repo = data.repos.find((item) => item.path === path);
-      if (!repo || !filterRepoCommits(repo, branch).some((commit) => commit.hash === hash)) selectedKey = "";
-    }
     paintToolbar();
-    paintStatus(groups);
-    paintBody(groups);
-    paintDetail();
+    paintBodyAndStatus();
   }
 
   function refresh(force = false) {
@@ -510,12 +700,15 @@ export function createGitGraphPanel({
     error = "";
     paint();
     return Promise.resolve()
-      .then(() => load(limit))
+      .then(() => load(limit, true))
       .then((raw) => {
         data = normalizeGitGraph(raw);
         loaded = true;
         loadedAt = Date.now();
-        if (repoPath && !data.repos.some((repo) => repo.path === repoPath)) repoPath = "";
+        detailCache.clear();
+        applyPendingTarget();
+        const all = allUnifiedGroups();
+        if (repoKey && !all.some((g) => g.repoKey === repoKey || g.devices.some((d) => d.path === repoKey))) repoKey = "";
         if (branch && !branchPool().includes(branch)) branch = "";
         if (selectedKey) {
           const [path] = selectedKey.split("\n");
@@ -531,12 +724,42 @@ export function createGitGraphPanel({
       });
   }
 
+  function applyPendingTarget() {
+    if (!pendingTarget || !loaded) return;
+    const resolved = resolveGitGraphTarget(allUnifiedGroups(), pendingTarget);
+    if (resolved) {
+      repoKey = resolved.repoKey;
+      if (resolved.deviceId) selectedDevices[resolved.repoKey] = resolved.deviceId;
+      branch = "";
+      search = "";
+      selectedKey = "";
+    }
+    pendingTarget = null;
+  }
+
+  function focusRepo(target = null) {
+    if (!target || typeof target !== "object") return shown();
+    pendingTarget = { repoKey: String(target.repoKey || ""), path: String(target.path || ""), hostId: target.hostId != null ? String(target.hostId) : "" };
+    if (loaded) { applyPendingTarget(); paint(); return Promise.resolve(); }
+    return refresh(false);
+  }
+
   function shown() {
-    // First show loads; a view shown again later (or after a project switch)
-    // refreshes, but a quick tab switch keeps the current answer.
     if (!loaded) return refresh(false);
     if (error || Date.now() - loadedAt > 30_000) return refresh(true);
     return Promise.resolve();
+  }
+
+  let resizeObs = null;
+  if (typeof ResizeObserver === "function") {
+    resizeObs = new ResizeObserver((entries) => {
+      const w = Math.round(Number(entries?.[0]?.contentRect?.width) || 0);
+      if (w >= 200 && Math.abs(w - containerWidth) >= 8) {
+        containerWidth = w;
+        syncAllTableColumns();
+      }
+    });
+    resizeObs.observe(bodyHost);
   }
 
   paint();
@@ -545,7 +768,16 @@ export function createGitGraphPanel({
     el: root,
     refresh,
     shown,
+    focusRepo,
+    openFullscreen,
+    resize: (w) => { if (Number(w) >= 200) { containerWidth = Math.round(Number(w)); syncAllTableColumns(); } },
+    destroy: () => { resizeObs?.disconnect?.(); diffModal?.close?.(); closeFullscreen(); },
     get loaded() { return loaded; },
-    get state() { return { repoPath, branch, limit, selected: selectedKey, data }; },
+    get state() {
+      return {
+        repoPath: repoKey, repoKey, branch, limit, showRemotes, search,
+        selected: selectedKey, selectedDevices: { ...selectedDevices }, data,
+      };
+    },
   };
 }

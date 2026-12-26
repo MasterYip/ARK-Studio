@@ -45,7 +45,7 @@ echo "[Gate 3/7] Running Android Lint (direct & store)..."
 
 echo ""
 echo "[Gate 4/7] Building Direct & Store APKs + checking store manifest compliance..."
-(cd "${ANDROID_DIR}" && gradle ${GRADLE_FLAGS} :app:assembleDirectPreview :app:assembleDirectDebug :app:assembleStoreDebug)
+(cd "${ANDROID_DIR}" && gradle ${GRADLE_FLAGS} :app:clean :app:assembleDirectPreview :app:assembleDirectDebug :app:assembleStoreDebug)
 STORE_MANIFEST="${ANDROID_DIR}/app/build/intermediates/merged_manifests/storeDebug/AndroidManifest.xml"
 if [[ -f "${STORE_MANIFEST}" ]]; then
     if grep -qE "REQUEST_INSTALL_PACKAGES|InstallReceiver" "${STORE_MANIFEST}"; then

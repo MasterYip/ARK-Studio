@@ -37,15 +37,15 @@ func (m *Manager) registerPermissionRequest(s *Session, request *pyjson.Object) 
 	request = request.Copy()
 	requestID := pytext.Strip(strOr(request.Value("request_id")))
 	m.mu.Lock()
-	if requestID != "" {
-		if findApprovalLocked(s, requestID) != nil {
-			m.mu.Unlock()
-			return
-		}
+	resolvedID, proceed := resolveApprovalRequestIDLocked(s, requestID)
+	if !proceed {
+		m.mu.Unlock()
+		return
 	}
-	if requestID == "" {
-		requestID = "ap_" + rnd.Hex("sessions", 6)
-		request.Set("request_id", requestID)
+	requestID = resolvedID
+	request.Set("request_id", requestID)
+	if st := codexStateLocked(s); st != nil {
+		st.Delete("waiting_on_approval_at")
 	}
 	input := request.Value("input")
 	encoded := string(pyjson.Dumps(input))
@@ -57,9 +57,13 @@ func (m *Manager) registerPermissionRequest(s *Session, request *pyjson.Object) 
 		"tool", strOr(request.Value("tool")), "command", strOr(request.Value("command")),
 		"path", strOr(request.Value("path")), "description", strOr(request.Value("description")),
 		"input", input, "protocol", pyjson.Str(or(request.Value("protocol"), ApprovalProtocol)),
-		"native_id", strOr(request.Value("native_id")), "status", "pending", "decision", "", "scope", "",
+		"native_id", strOr(request.Value("native_id")), "run_turn", intOr(s.Meta.Value("turn"), 0),
+		"status", "pending", "decision", "", "scope", "",
 		"auto", false, "message", "", "mode", pyjson.Str(or(s.Meta.Value("access_mode"), "read_only")),
 		"requested_at", now, "decided_at", nil, "decided_by", "")
+	if request.Has("acp_options") && request.Value("acp_options") != nil {
+		record.Set("acp_options", request.Value("acp_options"))
+	}
 	approvals, ok := s.Meta.Value("approvals").([]any)
 	if !ok {
 		approvals = []any{}

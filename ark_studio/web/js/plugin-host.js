@@ -37,6 +37,10 @@ import {
 import { validateSplitTree } from "./split-layout-model.js";
 import { openSplitWorkspace, closeSplitWorkspace, closeAllSplitWorkspacesForPlugin } from "./split-layout-ui.js";
 import { syncShowcaseReviewPlugin } from "./plugin-showcase-review.js";
+import { registerPluginHomeWidgets } from "./plugin-home-widgets.js";
+import { setPluginMenuContextProvider, pluginMenuItems, pluginTitleActions, pluginUnitMenuItems } from "./plugin-menus.js";
+
+export { pluginMenuItems, pluginTitleActions, pluginUnitMenuItems };
 
 export const registry = createRegistry();
 export const PLUGINS_CHANGED = "ark:plugins-changed";
@@ -552,29 +556,17 @@ export async function loadUserPlugins() {
         executeCommand: (cmdId, ...args) => dispatchCommandToFrame(viewId, cmdId, args, pid),
         renderSlot,
       });
-      // Plugins with location "main" or "top" automatically register a top-bar tab unless they declared custom navTabs.
-      if ((item.manifest.location === "main" || item.manifest.location === "top")
-          && !(item.manifest.contributes?.navTabs?.length)) {
-        scope.registerNavTab({
-          id: "main",
-          title: pluginTitle(item.manifest, "en"),
-          titles: item.manifest.titles,
-          icon: item.manifest.icon,
-          entry: item.manifest.entry,
-        });
+      registerPluginHomeWidgets(item, scope, { mountPluginFrame, resolvePluginEntryHtml, safely });
+      if ((item.manifest.location === "main" || item.manifest.location === "top") && !(item.manifest.contributes?.navTabs?.length)) {
+        scope.registerNavTab({ id: "main", title: pluginTitle(item.manifest, "en"), titles: item.manifest.titles, icon: item.manifest.icon, entry: item.manifest.entry });
       }
-      // Docked sidebar/panel plugins register their workbench view.
       if (CONTAINERS.includes(item.manifest.location)) {
         registerViewPlugin(item.manifest, sandboxAdapter(item));
         userViews.add(viewId);
       }
-      // Contributed viewsContainers / views (Bug #4 fix)
       registerContributedViews(item, scope);
-      // Proactively activate plugins declaring onStartupFinished or "*"
       const act = Array.isArray(item.manifest.activationEvents) ? item.manifest.activationEvents : [];
-      if (act.includes("onStartupFinished") || act.includes("*")) {
-        activatePluginInBackground(item);
-      }
+      if (act.includes("onStartupFinished") || act.includes("*")) activatePluginInBackground(item);
     } catch (err) {
       console.error("[ark plugin]", item.manifest?.id, err);
     }
@@ -601,6 +593,7 @@ export function getPluginWhenContext(unitOverride = null) {
     lang: getLang(),
   };
 }
+setPluginMenuContextProvider(() => getPluginWhenContext());
 
 export function pluginPaletteCommands() {
   if (!pluginRegistry.hasActiveExtensions()) return [];
@@ -613,46 +606,12 @@ export function pluginPaletteCommands() {
   }));
 }
 
-export function pluginUnitMenuItems(unit) {
-  if (!pluginRegistry.hasActiveExtensions()) return [];
-  const ctxObj = getPluginWhenContext(unit);
-  const menus = pluginRegistry.getMenus("node/context", ctxObj);
-  if (!menus.length) return [];
-  return menus.map((item) => {
-    const cmd = pluginRegistry.getCommand(item.command);
-    return {
-      id: `plugin-menu:${item.uid}`,
-      label: item.title || cmd?.title || item.command,
-      icon: item.icon || cmd?.icon || "puzzle",
-      onClick: () => {
-        if (typeof item.handler === "function") item.handler(unit);
-        else pluginRegistry.executeCommand(item.command, unit);
-      },
-    };
-  });
-}
-
 export function pluginInspectorTitleActions(unit) {
-  if (!pluginRegistry.hasActiveExtensions()) return [];
-  const ctxObj = getPluginWhenContext(unit);
-  const menus = pluginRegistry.getMenus("inspector/title", ctxObj);
-  if (!menus.length) return [];
-  return menus.map((item) => {
-    const cmd = pluginRegistry.getCommand(item.command);
-    const label = item.title || cmd?.title || item.command;
-    const iconName = item.icon || cmd?.icon || "puzzle";
-    return h("button", {
-      class: "icon-btn plugin-inspector-action",
-      type: "button",
-      title: label,
-      "aria-label": label,
-      dataset: { pluginId: item.pluginId, command: item.command },
-      onclick: () => {
-        if (typeof item.handler === "function") item.handler(unit);
-        else pluginRegistry.executeCommand(item.command, unit);
-      },
-    }, icon(iconName, "sm"));
-  });
+  return pluginTitleActions("inspector/title", unit ? {
+    unitType: String(unit.type || ""),
+    unitStatus: String(unit.status || ""),
+    unitUid: String(unit.uid || ""),
+  } : null, unit, { className: "icon-btn plugin-inspector-action" });
 }
 
 export function pluginInspectorSlots(target, unit) {
@@ -1177,12 +1136,8 @@ function mountPluginFrame(container, item, {
   const viewId = pluginViewId(item.manifest);
   const key = frameKey || viewId;
   const isBackground = Boolean(extraState?.background);
-  const isSlot = Boolean(extraState?.slot);
-  // Tear down any background host when a visible main/sidebar frame mounts for the same plugin
-  // so there aren't two concurrent main iframes.
-  if (!isBackground && !isSlot && (!extraState?.view || !html || html === item.html)) {
-    cleanupBgHost(item.manifest.id);
-  }
+  const isSlot = Boolean(extraState?.slot || extraState?.homeWidget);
+  if (!isBackground && !isSlot && (!extraState?.view || !html || html === item.html)) cleanupBgHost(item.manifest.id);
   const plugin = {
     id: item.manifest.id, name: item.manifest.name, version: item.manifest.version, granted, viewId: key,
     storage: () => pluginStorage.scope(currentUser(), item.manifest.id, projectId()),
@@ -1199,6 +1154,7 @@ function mountPluginFrame(container, item, {
     const filtered = pluginState({ ...base, ...(extraState.visible !== undefined ? { visible: extraState.visible } : {}) }, granted);
     if (extraState && Object.keys(extraState).length) {
       if (extraState.slot) filtered.slot = extraState.slot;
+      if (extraState.homeWidget) filtered.homeWidget = extraState.homeWidget;
       if (extraState.navTab) filtered.navTab = extraState.navTab;
       if (extraState.view) filtered.view = extraState.view;
       if (extraState.container) filtered.container = extraState.container;

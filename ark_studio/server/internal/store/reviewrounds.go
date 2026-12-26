@@ -123,7 +123,7 @@ func ensureReviewTables(ctx context.Context, q sqlitedb.Querier) error {
 			}
 		}
 	}
-	return nil
+	return ensureCommentReviewGroupCol(ctx, q)
 }
 
 // normalizeReviewKind turns a stored/empty review kind into approval or acceptance.

@@ -32,10 +32,23 @@ const RoadmapTemplate = "roadmap"
 const LineRoadmapTemplate = "line-roadmaps"
 
 // roadmapPrompt is the built-in default prompt for the roadmap task.
-// Style (T-0834, T-0857, D-0724): plain, direct research wording (no git
-// jargon); supports research-line lanes, named branches with start purpose,
-// and explicit merge points.
+// Style (T-0834, T-0857, T-1005, D-0724): plain, direct research wording (no
+// git jargon); supports research-line lanes, named branches with start purpose,
+// explicit merge points, and linear->sqrt soft budget with topology-preserving
+// condensing instead of node deletion.
 const roadmapPrompt = "维护本项目的路线图（地图页的“路线图”）：一行是一条主要研究线路（泳道只作为空间），点是关键转折（start 开始、ok 有效、merge 合流、turn 改变方向、fail 无效或停止），从左到右按时间。\n" +
+	"1. 调用 get_roadmap 读取当前路线图、revision 和 limits。limits 是适合本项目规模的行数、点数和支线数（软建议而非硬上限：中小型阶段 scale_mode 为 linear 随规模偏线性增长，图足够大进入 sqrt 阶段后平滑收敛）。\n" +
+	"2. 用 branch_status、search_units 和 get_unit 找出上次更新之后的新结果：实验结论、做出的决定、方向的改变，以及新开出的探索支线或支线合流。只收关键转折，日常进展不收。\n" +
+	"3. 在原路线图上增量修改，已有点的 id 不要改：补上新的转折点，更新各条研究线路的 now 和 next。每个点的 sources 写 1 到 8 个真实节点，from 写它承接的、不晚于它的点。还没有路线图时，按主要研究线路建行（name 写线路名，question 或 purpose 写核心研究目的），从项目开始画起。\n" +
+	"4. 表达分叉与合流：当某条线路派生出独立的并行尝试或替代方案时，用支线表达——给这些点写上相同的 branch_id（简短稳定编号）、branch_name（简短平实的支线名，<=16 字）、branch_purpose（本支线的研究目的，画布会在该支线起点开头展示），并保留 branch（1..6）方便兼容；也可在 lane.branches 中登记支线名称、研究目的、parent（从哪条支线派生）与状态（active / merged / dropped）。当支线结论汇入主线或其他线路（同线路或跨线路）时，建一个 kind 为 merge 的合流点，from 至少列出 2 个汇入的上游点 id；被搁置不再推进的支线以 kind 为 fail 收尾。界面和内容只用“主线、支线、分叉、合流、搁置”等自然研究用语，不要堆砌版本控制行话。\n" +
+	"5. 严禁为了压点数而直接删除已有节点（避免破坏路线图的拓扑形状与因果链）。当规模接近或超过 limits（尤其是大图进入 scale_mode=sqrt 阶段）时，优先“缩并”而非删除：把同一主线或支线上连续的次要中间过程节点合并为一个阶段汇总节点——保留其中最早或核心节点的 id、把被缩并点的 sources 合并保留、并将下游节点的 from 无损接续到缩并后的节点；起点、分叉点、转向点（turn）、合流点（merge）与搁置终点（fail）必须完整保留，不得删除。\n" +
+	"6. 有改动时只调用一次 save_roadmap，roadmap 写完整文档，base_revision 用读到的 revision；它只生成待人工验收的路线图建议卡片（不会直接改动已生效路线图），由人在「地图 › 路线图」预览并接受后才生效；它返回 warnings 时按提示优先缩并不关键的连续中间节点后再调用，不要靠删节点凑数。没有新的转折就不要调用，只回复“路线图无需更新”。\n" +
+	"7. 最后总结：新增、修改与缩并了哪些点、支线与合流，各条研究线路现在的状态。\n" +
+	"用语：语言平实、直接，少用晦涩行话和自行编造的缩写。专有名词和通用领域术语（如 DAgger、BC、PPO 等）可以原样使用，不要强行翻译或回避。控制缩写：如果必须使用缩写，第一次出现时用括号写出全称或解释清楚（类似论文首次出现时给出全称）。路线图的行名、问题/研究目的、支线名、now/next，以及点的标题、说明和最后总结都按这个要求写。"
+
+// legacyRoadmapPromptV3 is the T-0857 default roadmap prompt before T-1005
+// introduced the linear->sqrt soft budget and explicit condense-not-delete rule.
+const legacyRoadmapPromptV3 = "维护本项目的路线图（地图页的“路线图”）：一行是一条主要研究线路（泳道只作为空间），点是关键转折（start 开始、ok 有效、merge 合流、turn 改变方向、fail 无效或停止），从左到右按时间。\n" +
 	"1. 调用 get_roadmap 读取当前路线图、revision 和 limits。limits 是适合本项目规模的行数、点数和支线数（随项目变大而放宽，是建议，不是硬上限）。\n" +
 	"2. 用 branch_status、search_units 和 get_unit 找出上次更新之后的新结果：实验结论、做出的决定、方向的改变，以及新开出的探索支线或支线合流。只收关键转折，日常进展不收。\n" +
 	"3. 在原路线图上增量修改，已有点的 id 不要改：补上新的转折点，更新各条研究线路的 now 和 next。每个点的 sources 写 1 到 8 个真实节点，from 写它承接的、不晚于它的点。还没有路线图时，按主要研究线路建行（name 写线路名，question 或 purpose 写核心研究目的），从项目开始画起。\n" +
@@ -137,9 +150,9 @@ func init() {
 			CoalesceWindowSec: DefaultCoalesceSecs,
 			Spec:              Spec{Kind: "hours", Every: 12, TZOffset: 480},
 			Prompt: "以编码会话心跳模式定期维护本项目路线图（衔接 F-0246）：\n" +
-				"1. 调用 GET /api/agent/v1/roadmap 读取当前 revision、roadmap 与 limits。\n" +
+				"1. 调用 GET /api/agent/v1/roadmap 读取当前 revision、roadmap 与 limits（中小型项目 scale_mode=linear 偏线性增长，大图进入 scale_mode=sqrt 后平滑收敛）。\n" +
 				"2. 读取近期新增或完成的实验结论、关键决策（D-*）与研究线变更，确认是否有值得收录的里程碑转折、支线分叉或合流；若无实质进展直接汇报“路线图无需更新”并结束。\n" +
-				"3. 若有新增里程碑，沿用已有节点 id 做增量更新：并行探索支线写明 branch_id / branch_name / branch_purpose（并保留 branch 1..6 兼容），多线汇入使用 kind=\"merge\" 且 from 至少包含 2 个上游点，搁置支线以 fail 收尾；使用平实研究用语并调用 POST /api/agent/v1/roadmap（携带 base_revision 乐观锁）。该接口只生成待人工确认的路线图验收卡片，不会直接改动已生效路线图，返回 {proposed:true, run, review_unit, ...}；若返回 409 ROADMAP_CHANGED 则重新拉取再合并。\n" +
+				"3. 若有新增里程碑，沿用已有节点 id 做增量更新：并行探索支线写明 branch_id / branch_name / branch_purpose（并保留 branch 1..6 兼容），多线汇入使用 kind=\"merge\" 且 from 至少包含 2 个上游点，搁置支线以 fail 收尾；严禁为压点数而直接删除已有节点破坏拓扑，超限时优先把同一线路/支线上连续的次要中间节点缩并为阶段汇总节点（合并 sources 并保持下游 from 连通）；使用平实研究用语并调用 POST /api/agent/v1/roadmap（携带 base_revision 乐观锁）。该接口只生成待人工确认的路线图验收卡片，不会直接改动已生效路线图，返回 {proposed:true, run, review_unit, ...}；若返回 409 ROADMAP_CHANGED 则重新拉取再合并。\n" +
 				"4. 严禁自动通过 review 节点或置 done，也不得调用任何接口接受路线图建议；最终由真人在「地图 › 路线图」预览并接受后生效；总结本次路线图建议内容与验收卡片 run。",
 		},
 		Template{

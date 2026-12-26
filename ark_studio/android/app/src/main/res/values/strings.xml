@@ -927,4 +927,11 @@
     <string name="pdf_too_large_hint">This PDF exceeds 64 MB for in-app preview. Download or open it with another app.</string>
     <string name="tablet_split_divider_desc">Drag to resize split panes; double-tap to reset to 50/50</string>
     <string name="tablet_split_ratio_reset">Split ratio reset to 50/50</string>
+    <string name="html_sandbox_badge">Sandboxed</string>
+    <string name="html_sandbox_hint">Sandboxed HTML preview: isolated origin, no ARK credentials or file access</string>
+    <string name="html_mode_preview">Preview</string>
+    <string name="html_mode_source">Source</string>
+    <string name="html_too_large_hint">This HTML file exceeds 10 MB for in-app preview. Download or open it with another app.</string>
+    <string name="analytics_setting_title">Anonymous usage stats</string>
+    <string name="analytics_setting_hint">Sends only a random install ID, app version, Android version and language once a day. Never collects server URLs, projects, files or account info.</string>
 </resources>

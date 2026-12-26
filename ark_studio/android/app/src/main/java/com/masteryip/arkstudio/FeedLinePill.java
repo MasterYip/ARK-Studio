@@ -7,6 +7,7 @@ package com.masteryip.arkstudio;
 
 import android.content.Context;
 import android.text.TextUtils;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -16,8 +17,8 @@ import com.masteryip.arkstudio.ui.Ui;
 import java.util.List;
 
 /**
- * T-0583: research-line pill shown on reading-feed cards and the article meta strip
- * in place of the project. Accent colours follow the day/night palette; long-press
+ * T-0583 / T-0999: research-line pill shown on reading-feed cards, decision/history/bookmark/needs
+ * cards, and the article meta strip. Accent colours follow the day/night palette; long-press
  * lists every line, a tap behaves like tapping the card.
  */
 final class FeedLinePill {
@@ -27,6 +28,16 @@ final class FeedLinePill {
     static TextView card(Context c, List<String> lines, Runnable onTap) {
         TextView tv = build(c, lines, 10.5f, 4, 5.5f, 1.5f);
         if (tv != null && onTap != null) Ui.clickable(tv, com.masteryip.arkstudio.ui.Async.click(onTap));
+        return tv;
+    }
+
+    /** Attaches a compact card pill to {@code row} when {@code lines} is non-empty. */
+    static TextView attachCard(Context c, LinearLayout row, List<String> lines,
+                               Runnable onTap, int marginStartDp, int marginEndDp) {
+        TextView tv = card(c, lines, onTap);
+        if (tv != null && row != null) {
+            row.addView(tv, Ui.margins(c, Ui.WRAP, Ui.WRAP, marginStartDp, 0, marginEndDp, 0));
+        }
         return tv;
     }
 

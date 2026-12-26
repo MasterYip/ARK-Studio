@@ -345,6 +345,7 @@ export function createPluginRegistry({ schedule = null } = {}) {
   const statusBar = new Map();       // fullKey (pluginId:id) -> entry
   const slots = new Map();           // uid -> entry
   const navTabs = new Map();         // uid -> entry
+  const homeWidgets = new Map();     // uid -> entry
   const views = new Map();           // uid -> entry
   const viewsContainers = new Map(); // uid -> entry
   const configs = new Map();         // pluginId -> config schema
@@ -539,104 +540,81 @@ export function createPluginRegistry({ schedule = null } = {}) {
         if (disposed || !tab?.id) return () => {};
         const uid = `navtab:${pid}:${String(tab.id)}`;
         const entry = {
-          uid,
-          id: String(tab.id),
-          pluginId: pid,
-          title: String(tab.title || ""),
+          uid, id: String(tab.id), pluginId: pid, title: String(tab.title || ""),
           titles: tab.titles && typeof tab.titles === "object" ? { ...tab.titles } : {},
-          icon: String(tab.icon || "puzzle"),
-          entry: String(tab.entry || ""),
+          icon: String(tab.icon || "puzzle"), entry: String(tab.entry || ""),
           order: Number.isFinite(Number(tab.order)) ? Number(tab.order) : 0,
-          when: String(tab.when || ""),
-          seq: ++seq,
+          when: String(tab.when || ""), seq: ++seq,
         };
         navTabs.set(uid, entry);
         notify();
-        return addCleanup(() => {
-          if (navTabs.get(uid) === entry) {
-            navTabs.delete(uid);
-            notify();
-          }
-        });
+        return addCleanup(() => { if (navTabs.get(uid) === entry) { navTabs.delete(uid); notify(); } });
+      },
+
+      registerHomeWidget(widget) {
+        if (disposed || !widget?.id) return () => {};
+        const uid = `plugin:${pid}:${String(widget.id)}`;
+        const entry = {
+          uid, id: String(widget.id), pluginId: pid, title: String(widget.title || ""),
+          titles: widget.titles && typeof widget.titles === "object" ? { ...widget.titles } : {},
+          icon: String(widget.icon || "puzzle"), entry: String(widget.entry || ""),
+          defaultW: Number(widget.defaultW) || 4, defaultH: Number(widget.defaultH) || 4,
+          minW: Number(widget.minW) || 2, maxW: Number(widget.maxW) || 12,
+          minH: Number(widget.minH) || 2, maxH: Number(widget.maxH) || 12,
+          minPxWidth: Number(widget.minPxWidth) || 220,
+          heightMode: widget.heightMode === "flow" ? "flow" : "scroll",
+          scopes: Array.isArray(widget.scopes) && widget.scopes.length ? [...widget.scopes] : ["project"],
+          when: String(widget.when || ""), seq: ++seq,
+        };
+        homeWidgets.set(uid, entry);
+        notify();
+        return addCleanup(() => { if (homeWidgets.get(uid) === entry) { homeWidgets.delete(uid); notify(); } });
       },
 
       registerView(view) {
         if (disposed || !view?.id) return () => {};
         const uid = `view:${pid}:${String(view.id)}`;
         const entry = {
-          uid,
-          id: String(view.id),
-          pluginId: pid,
-          name: String(view.name || view.id),
-          container: String(view.container || ""),
-          slot: String(view.slot || ""),
-          entry: String(view.entry || ""),
-          when: String(view.when || ""),
-          order: ++seq,
+          uid, id: String(view.id), pluginId: pid, name: String(view.name || view.id),
+          container: String(view.container || ""), slot: String(view.slot || ""),
+          entry: String(view.entry || ""), when: String(view.when || ""), order: ++seq,
         };
         views.set(uid, entry);
         notify();
-        return addCleanup(() => {
-          if (views.get(uid) === entry) {
-            views.delete(uid);
-            notify();
-          }
-        });
+        return addCleanup(() => { if (views.get(uid) === entry) { views.delete(uid); notify(); } });
       },
 
       registerViewContainer(vc) {
         if (disposed || !vc?.id) return () => {};
         const uid = `vc:${pid}:${String(vc.id)}`;
         const entry = {
-          uid,
-          id: String(vc.id),
-          pluginId: pid,
-          title: String(vc.title || vc.id),
+          uid, id: String(vc.id), pluginId: pid, title: String(vc.title || vc.id),
           icon: String(vc.icon || "puzzle"),
           location: ["left", "right", "bottom"].includes(vc.location) ? vc.location : "right",
           order: ++seq,
         };
         viewsContainers.set(uid, entry);
         notify();
-        return addCleanup(() => {
-          if (viewsContainers.get(uid) === entry) {
-            viewsContainers.delete(uid);
-            notify();
-          }
-        });
+        return addCleanup(() => { if (viewsContainers.get(uid) === entry) { viewsContainers.delete(uid); notify(); } });
       },
 
       registerConfig(config) {
         if (disposed || !config?.properties || typeof config.properties !== "object") return () => {};
-        const entry = {
-          pluginId: pid,
-          title: String(config.title || ""),
-          properties: { ...config.properties },
-        };
+        const entry = { pluginId: pid, title: String(config.title || ""), properties: { ...config.properties } };
         configs.set(pid, entry);
         notify();
-        return addCleanup(() => {
-          if (configs.get(pid) === entry) {
-            configs.delete(pid);
-            notify();
-          }
-        });
+        return addCleanup(() => { if (configs.get(pid) === entry) { configs.delete(pid); notify(); } });
       },
 
       registerContributions(manifest, { executeCommand = null, renderSlot = null } = {}) {
         const contrib = manifest?.contributes;
         if (!contrib || typeof contrib !== "object") return;
         for (const cmd of contrib.commands || []) {
-          scope.registerCommand({
-            ...cmd,
-            handler: executeCommand ? (...args) => executeCommand(cmd.id, ...args) : null,
-          });
+          scope.registerCommand({ ...cmd, handler: executeCommand ? (...args) => executeCommand(cmd.id, ...args) : null });
         }
         if (contrib.menus && typeof contrib.menus === "object") {
           for (const [location, list] of Object.entries(contrib.menus)) {
-            for (const item of Array.isArray(list) ? list : []) {
-              scope.registerMenu(location, item);
-            }
+            for (const item of Array.isArray(list) ? list : []) scope.registerMenu(location, item);
           }
         }
         for (const kb of contrib.keybindings || []) scope.registerKeybinding(kb);
@@ -645,14 +623,10 @@ export function createPluginRegistry({ schedule = null } = {}) {
         for (const sb of contrib.statusBar || []) scope.registerStatusBar(sb);
         if (contrib.configuration) scope.registerConfig(contrib.configuration);
         for (const slot of contrib.slots || []) {
-          scope.registerSlot({
-            ...slot,
-            render: renderSlot ? (ctx) => renderSlot(slot, ctx) : null,
-          });
+          scope.registerSlot({ ...slot, render: renderSlot ? (ctx) => renderSlot(slot, ctx) : null });
         }
-        for (const tab of contrib.navTabs || []) {
-          scope.registerNavTab(tab);
-        }
+        for (const tab of contrib.navTabs || []) scope.registerNavTab(tab);
+        for (const hw of contrib.homeWidgets || []) scope.registerHomeWidget(hw);
       },
 
       dispose() {
@@ -720,9 +694,13 @@ export function createPluginRegistry({ schedule = null } = {}) {
   }
 
   function getNavTabs(context = null) {
-    const list = [...navTabs.values()]
-      .sort((a, b) => (a.order - b.order) || (a.seq - b.seq));
+    const list = [...navTabs.values()].sort((a, b) => (a.order - b.order) || (a.seq - b.seq));
     return context ? list.filter((tab) => evaluateWhen(tab.when, context)) : list;
+  }
+
+  function getHomeWidgets(context = null) {
+    const list = [...homeWidgets.values()].sort((a, b) => a.seq - b.seq);
+    return context ? list.filter((hw) => evaluateWhen(hw.when, context)) : list;
   }
 
   function getViews(context = null) {
@@ -744,22 +722,16 @@ export function createPluginRegistry({ schedule = null } = {}) {
 
   function hasActiveExtensions() {
     return commands.size > 0 || menus.size > 0 || keybindings.size > 0
-      || statusBar.size > 0 || slots.size > 0 || navTabs.size > 0
+      || statusBar.size > 0 || slots.size > 0 || navTabs.size > 0 || homeWidgets.size > 0
       || views.size > 0 || viewsContainers.size > 0 || configs.size > 0;
   }
 
   function snapshot() {
     return {
-      commands: commands.size,
-      menus: menus.size,
-      keybindings: keybindings.size,
-      statusBar: statusBar.size,
-      slots: slots.size,
-      navTabs: navTabs.size,
-      views: views.size,
-      viewsContainers: viewsContainers.size,
-      configs: configs.size,
-      scopes: scopes.size,
+      commands: commands.size, menus: menus.size, keybindings: keybindings.size,
+      statusBar: statusBar.size, slots: slots.size, navTabs: navTabs.size,
+      homeWidgets: homeWidgets.size, views: views.size, viewsContainers: viewsContainers.size,
+      configs: configs.size, scopes: scopes.size,
     };
   }
 
@@ -769,24 +741,10 @@ export function createPluginRegistry({ schedule = null } = {}) {
   }
 
   return {
-    createScope,
-    disposePlugin,
-    getCommands,
-    getCommand,
-    executeCommand,
-    getMenus,
-    getKeybindings,
-    getStatusBarItems,
-    getSlots,
-    getNavTabs,
-    getViews,
-    getViewContainers,
-    getConfigSchema,
-    getAllConfigSchemas,
-    hasActiveExtensions,
-    snapshot,
-    onChange,
-    flushChanges,
+    createScope, disposePlugin, getCommands, getCommand, executeCommand,
+    getMenus, getKeybindings, getStatusBarItems, getSlots, getNavTabs,
+    getHomeWidgets, getViews, getViewContainers, getConfigSchema, getAllConfigSchemas,
+    hasActiveExtensions, snapshot, onChange, flushChanges,
   };
 }
 

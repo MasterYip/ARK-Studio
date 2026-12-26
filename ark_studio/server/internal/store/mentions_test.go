@@ -40,8 +40,10 @@ func TestReplyKeys(t *testing.T) {
 	}
 }
 
-// T-0366: review_group_comments @-mentions appear in ReplyCards ("rgm:<id>"),
-// disappear once answered, and review.group.* rows carry author + owner Writers.
+// T-0366 / T-0997: review group comments land on members[0] in unit_comments
+// with review_group_id set, emit comment.create carrying review + author +
+// review group owner Writers, surface in ReplyCards ("m:<id>"), and drop once
+// answered in the same review group thread (even without reply_to).
 func TestReviewGroupMentionsAndWriters(t *testing.T) {
 	ctx := context.Background()
 	st := chatStore(t)
@@ -65,6 +67,7 @@ func TestReviewGroupMentionsAndWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := pyjson.Str(rg.Value("id"))
+	u1UID := pyjson.Str(u1.Value("uid"))
 	_, top, err := st.ActivityHead(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -74,23 +77,29 @@ func TestReviewGroupMentionsAndWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. UpdatesSince attaches author and review group owner Writers.
+	// 1. UpdatesSince emits a single comment.create on members[0] carrying review + author + owner Writers.
 	batch, err := st.UpdatesSince(ctx, top, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(batch.Rows) != 1 || batch.Rows[0].Action != "review.group.comment" {
-		t.Fatalf("expected 1 review.group.comment row, got %+v", batch.Rows)
+	if len(batch.Rows) != 1 || batch.Rows[0].Action != "comment.create" {
+		t.Fatalf("expected 1 comment.create row, got %+v", batch.Rows)
 	}
 	row := batch.Rows[0]
+	if row.UID != u1UID {
+		t.Fatalf("expected comment landed on members[0]=%s, got %s", u1UID, row.UID)
+	}
+	if pyjson.Str(row.Detail.Value("review")) != ref {
+		t.Fatalf("expected review=%s in comment.create detail, got %v", ref, row.Detail.Value("review"))
+	}
 	if pyjson.Str(row.Detail.Value("author")) != "alice" {
-		t.Fatalf("expected author=alice in review.group.comment detail, got %v", row.Detail.Value("author"))
+		t.Fatalf("expected author=alice in comment.create detail, got %v", row.Detail.Value("author"))
 	}
 	if row.Writers == nil || row.Writers.Review.Session != "s_20261206120000abcdef" {
 		t.Fatalf("expected review group owner session on UpdateRow.Writers, got %+v", row.Writers)
 	}
 
-	// 2. ReplyCards surfaces the review_group @bob mention with key "rgm:<id>".
+	// 2. ReplyCards surfaces the @bob mention on members[0] with key "m:<id>".
 	readReplies := func() []ReplyCard {
 		var out []ReplyCard
 		if err := st.DB.Read(ctx, func(q sqlitedb.Querier) error {
@@ -108,11 +117,11 @@ func TestReviewGroupMentionsAndWriters(t *testing.T) {
 		t.Fatalf("expected 1 review group mention card for bob, got %+v", bobCards)
 	}
 	c := bobCards[0]
-	if !c.Mention || c.UID != ref || c.Type != "review_group" || !IsReplyKey(c.Key()) || c.Key()[:4] != ReviewGroupMentionPrefix {
+	if !c.Mention || c.UID != u1UID || c.Type != "task" || !IsReplyKey(c.Key()) || c.Key()[:2] != "m:" {
 		t.Fatalf("unexpected RG mention card: %+v key=%q", c, c.Key())
 	}
 
-	// 3. Once bob replies in the same review group, the mention card drops.
+	// 3. Once bob replies flat in the same review group (no reply_to), the mention card drops.
 	if _, err := st.AddReviewGroupComment(ctx, ref, "Checked, looks good!", "bob", "human:bob"); err != nil {
 		t.Fatal(err)
 	}

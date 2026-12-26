@@ -4,12 +4,38 @@
 // edit toolbar (presets, adaptive fill toggles, undo/redo, library, reset,
 // done), widget context menu, and widget library entries.
 import { h } from "./dom.js";
-import { t } from "./i18n.js";
+import { t, getLang } from "./i18n.js";
 import { icon } from "./icons.js";
 import {
   HOME_GRID_COLUMNS, HOME_GRID_MAX_HEIGHT, HOME_GRID_MAX_ROWS, HOME_LAYOUT_PRESET_IDS,
-  HOME_WIDGETS, minColsForWidth, widgetShapesFor,
+  isHomeWidgetInScope, listHomeWidgets, minColsForWidth, widgetShapesFor,
 } from "./home-layout-model.js";
+import { homeWidgetDisplayTitle } from "./home-widget-registry.js";
+import { openContextMenu } from "./context-menu.js";
+import { pluginMenuItems, homeWidgetMenuContext } from "./plugin-menus.js";
+
+export function isInteractiveTarget(target) {
+  const tag = String(target?.tagName || "").toUpperCase();
+  if (["BUTTON", "INPUT", "SELECT", "TEXTAREA", "A"].includes(tag)) return true;
+  return Boolean(target?.closest?.("button, input, select, textarea, a, .hw-widget-menu, .hw-widget-resize"));
+}
+
+export function isDragExcludedTarget(target) {
+  return Boolean(target?.closest?.(".hw-widget-menu, .hw-widget-menu-btn, .hw-widget-resize, [data-home-widget-menu], [data-home-widget-resize]"));
+}
+
+/** Check whether a mounted widget's inner content is self-hidden (e.g. collapsed starter / empty quota). */
+export function isContentSelfHidden(entry) {
+  if (!entry || entry.skipped) return true;
+  const child = entry.body?.firstElementChild;
+  if (!child) return true;
+  if (child.hidden || child.classList?.contains?.("collapsed")) return true;
+  if (entry.def?.id === "quota_health") {
+    const strip = child.querySelector?.(".hw-quota-strip");
+    if (strip && strip.hidden) return true;
+  }
+  return false;
+}
 
 const FILL_TOGGLE_SPECS = Object.freeze([
   {
@@ -227,6 +253,14 @@ export function buildWidgetMenuSections({
       disabled: def.hideable === false,
       title: def.hideable === false ? t("home.layout.feed_fixed") : t("home.layout.remove"),
     })));
+  const { context: hwCtx, payload: hwPayload } = homeWidgetMenuContext(id, def, zone);
+  const pluginItems = pluginMenuItems("home/widget/context", hwCtx, hwPayload);
+  if (pluginItems.length) {
+    sections.push(h("div", { class: "hw-widget-menu-section", role: "group", "aria-label": t("plugins.title") },
+      h("span", { class: "hw-widget-menu-label" }, t("plugins.title")),
+      ...pluginItems.filter((item) => !item.separator).map((item) =>
+        action(item.label, item.icon, { homeWidgetPluginAction: item.id }, () => item.onClick?.()))));
+  }
   return sections;
 }
 
@@ -243,19 +277,23 @@ export function buildWidgetTile({
   const grip = isFixed ? null : h("span", {
     class: "hw-widget-grip", dataset: { homeWidgetDrag: id }, title: t("home.layout.drag"), "aria-hidden": "true",
   }, icon("more", "sm"));
+  const displayTitle = homeWidgetDisplayTitle(def, { lang: getLang(), translate: t });
   const menuBtn = isFixed ? null : h("button", {
     class: "icon-btn sm hw-widget-menu-btn", type: "button",
-    title: t("home.layout.widget_menu", { name: t(def.labelKey) }),
-    "aria-label": t("home.layout.widget_menu", { name: t(def.labelKey) }),
+    title: t("home.layout.widget_menu", { name: displayTitle }),
+    "aria-label": t("home.layout.widget_menu", { name: displayTitle }),
     "aria-haspopup": "menu", "aria-expanded": "false", dataset: { homeWidgetMenu: id },
     onclick: (ev) => { ev?.stopPropagation?.(); onOpenMenu(id); },
   }, icon("more", "sm"));
   const barMeta = isExclusive
     ? h("span", { class: "hw-widget-pill" }, t("home.layout.feed_exclusive"))
     : (isFixed ? null : h("span", { class: "hw-widget-actions" }, menuBtn));
+  const sourceBadge = def.source === "plugin"
+    ? h("span", { class: "hw-widget-pill hw-widget-plugin-pill" }, def.pluginName || t("plugins.title"))
+    : null;
   const bar = def.builtInFullWidth ? null : h("header", { class: "hw-widget-bar", dataset: { homeWidgetBar: id } },
     grip,
-    h("span", { class: "hw-widget-title" }, icon(def.icon, "sm"), h("span", null, t(def.labelKey))),
+    h("span", { class: "hw-widget-title" }, icon(def.icon, "sm"), h("span", null, displayTitle), sourceBadge),
     barMeta);
   const resize = isFixed ? null : h("span", {
     class: "hw-widget-resize", dataset: { homeWidgetResize: id }, role: "button",
@@ -266,27 +304,48 @@ export function buildWidgetTile({
   });
   if (resizeGhost) resizeGhost.hidden = true;
   const wrapper = h("section", {
-    class: `hw-widget${isExclusive ? " is-exclusive-band" : ""}${def.builtInFullWidth ? " is-builtin-banner" : ""}`.trim(),
-    dataset: { homeWidget: id, heightMode: def.heightMode || "flow" },
-    "aria-label": t(def.labelKey),
+    class: `hw-widget${isExclusive ? " is-exclusive-band" : ""}${def.builtInFullWidth ? " is-builtin-banner" : ""}${def.custom ? " is-custom-widget" : ""}`.trim(),
+    dataset: { homeWidget: id, heightMode: def.heightMode || "flow", ...(def.pluginId ? { pluginId: def.pluginId } : {}) },
+    "aria-label": displayTitle,
+    oncontextmenu: (event) => {
+      if (event.defaultPrevented) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest?.("[data-unit-ref], input, textarea, select, [contenteditable='true']")) return;
+      const zone = wrapper.closest?.("[data-home-zone]")?.dataset?.homeZone || "";
+      const { context: hwCtx, payload: hwPayload } = homeWidgetMenuContext(id, def, zone);
+      const items = pluginMenuItems("home/widget/context", hwCtx, hwPayload);
+      if (!items.length) return;
+      event.preventDefault();
+      openContextMenu({ x: event.clientX, y: event.clientY, items, returnFocus: wrapper, target: wrapper });
+    },
   }, bar, body, resize, resizeGhost, sizeBadge, menu);
   if (editing && !isFixed) wrapper.setAttribute("tabindex", "0");
   return { isFixed, wrapper, bar, body, resize, resizeGhost, sizeBadge, menu, menuBtn };
 }
 
-export function buildLibraryItems({ layout, onAdd, supportedWidgets = null }) {
+export function buildLibraryItems({ layout, onAdd, supportedWidgets = null, boardScope = "project" }) {
   const supported = supportedWidgets == null
     ? null
     : (supportedWidgets instanceof Set ? supportedWidgets : new Set(supportedWidgets));
-  return HOME_WIDGETS.filter((def) => !def.hideInEdit && (!supported || supported.has(def.id))).map((def) => {
+  const lang = getLang();
+  return listHomeWidgets().filter((def) => {
+    if (def.hideInEdit) return false;
+    if (def.custom) return isHomeWidgetInScope(def, boardScope);
+    return !supported || supported.has(def.id);
+  }).map((def) => {
     const widget = layout.widgets.find((item) => item.id === def.id);
     const visible = def.id === "feed" || !widget?.hidden;
+    const label = homeWidgetDisplayTitle(def, { lang, translate: t });
+    const badge = def.source === "plugin"
+      ? h("span", { class: "hw-library-badge" }, def.pluginName || t("plugins.title"))
+      : null;
     return h("div", {
-      class: `hw-library-item${visible ? " is-on-board" : ""}`.trim(),
+      class: `hw-library-item${visible ? " is-on-board" : ""}${def.custom ? " is-custom" : ""}`.trim(),
       dataset: { homeWidgetLibraryItem: def.id },
     },
       icon(def.icon, "sm"),
-      h("span", { class: "hw-library-item-name" }, t(def.labelKey)),
+      h("span", { class: "hw-library-item-name" }, label),
+      badge,
       h("small", { class: "muted hw-library-min" }, `≥${def.minPxWidth}px`),
       h("button", {
         class: `btn sm ${visible ? "ghost" : "primary"}`.trim(), type: "button",

@@ -101,7 +101,7 @@ final class MarkerPickerSheet {
         List<NodeMarkers.Group> cached = PROJECT_GROUPS_CACHE.get(pid);
         if (cached != null) return cached;
         if (a != null && a.session != null && pid.equals(a.session.projectId)) {
-            SimpleFeedCache.Snapshot snap = SimpleFeedCache.peek(a.session);
+            SimpleFeedCache.Snapshot snap = SimpleFeedCache.peekFast(a.session);
             if (snap != null && snap.boot != null) {
                 JSONObject proj = snap.boot.optJSONObject("project");
                 JSONObject settings = proj == null ? null : proj.optJSONObject("settings");

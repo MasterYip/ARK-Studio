@@ -167,7 +167,7 @@ test("P1.1: Cordis PluginScope disposes 100% of commands, menus, keybindings, st
   assert.equal(reg.hasActiveExtensions(), false);
   assert.deepEqual(reg.snapshot(), {
     commands: 0, menus: 0, keybindings: 0, statusBar: 0,
-    slots: 0, navTabs: 0, views: 0, viewsContainers: 0, configs: 0, scopes: 0,
+    slots: 0, navTabs: 0, homeWidgets: 0, views: 0, viewsContainers: 0, configs: 0, scopes: 0,
   });
 });
 

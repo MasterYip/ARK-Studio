@@ -17,6 +17,23 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+try:
+    from scripts.dev.preflight_tap import (
+        is_optional_browser_e2e_skip,
+        parse_node_tap_counts,
+        parse_node_tap_skips,
+        relocate_in_repo_tmpdir,
+        tap_sigsegv_only_files,
+    )
+except ImportError:
+    from preflight_tap import (  # type: ignore[no-redef]
+        is_optional_browser_e2e_skip,
+        parse_node_tap_counts,
+        parse_node_tap_skips,
+        relocate_in_repo_tmpdir,
+        tap_sigsegv_only_files,
+    )
+
 ROOT = Path(__file__).resolve().parents[2]
 
 TOOL_INSTALL_HINTS = {
@@ -60,6 +77,7 @@ def build_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     for key in [k for k in env if k.startswith("ARK_") and k not in keep_ark]:
         env.pop(key, None)
     env.pop("ARKT", None)
+    relocate_in_repo_tmpdir(env, ROOT)
     path_parts = [p for p in env.get("PATH", "").split(os.pathsep) if p]
     home = Path.home()
     for candidate in (
@@ -434,22 +452,6 @@ def step_cargo(
                 sidecar.unlink()
 
     r.run_step("desktop-rust", _check)
-
-
-try:
-    from scripts.dev.preflight_tap import (
-        is_optional_browser_e2e_skip,
-        parse_node_tap_counts,
-        parse_node_tap_skips,
-        tap_sigsegv_only_files,
-    )
-except ImportError:
-    from preflight_tap import (  # type: ignore[no-redef]
-        is_optional_browser_e2e_skip,
-        parse_node_tap_counts,
-        parse_node_tap_skips,
-        tap_sigsegv_only_files,
-    )
 
 
 def _is_optional_browser_e2e_skip(entry: str) -> bool:

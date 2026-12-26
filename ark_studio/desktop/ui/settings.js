@@ -522,6 +522,7 @@ async function init() {
   $("local-root").placeholder = state.defaultRoot;
   $("local-port").value = s.localPort || state.defaultPort;
   $("close-to-tray").checked = !!s.closeToTray;
+  $("analytics-enabled").checked = s.analyticsEnabled !== false;
   renderWebkit();
   $("git-missing").classList.toggle("hidden", state.gitFound);
   $("server-missing").classList.toggle("hidden", state.serverFound);
@@ -623,6 +624,9 @@ async function init() {
   $("auto-check").addEventListener("change", async (e) => {
     state.settings = await invoke("save_settings", { patch: { autoUpdateCheck: e.target.checked } });
     state.update.autoCheck = !!state.settings.autoUpdateCheck;
+  });
+  $("analytics-enabled").addEventListener("change", async (e) => {
+    state.settings = await invoke("save_settings", { patch: { analyticsEnabled: e.target.checked } });
   });
 
   const view = params.get("view");

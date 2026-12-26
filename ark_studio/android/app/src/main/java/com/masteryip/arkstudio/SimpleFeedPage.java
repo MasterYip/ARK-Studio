@@ -85,6 +85,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
     };
 
     private static final int INITIAL_RENDER_BATCH = 12;
+    private static final int FIRST_FRAME_RENDER_BATCH = 4;
     private static final int CHUNK_RENDER_BATCH = 12;
     private static final int FEED_SOFT_CAP = 100;
     private static final int WATERFALL_INITIAL_PER_COL = 7;
@@ -175,8 +176,8 @@ final class SimpleFeedPage extends ShellActivity.Page {
     private ParsedFeed pendingSyncFeed;
     private LinearLayout syncBannerBar;
     private TextView syncBannerLabel;
-    private int lastProgressOffsetH = -1, pendingProgressOffsetH = -1, pendingRestoreY = -1, pendingRestoreGen = -1;
-    private final Runnable reloadRun = new FeedOp(this, 0), bgSyncRun = new FeedOp(this, 1), restoreScrollRun = new FeedOp(this, 2);
+    private int lastProgressOffsetH = -1, pendingProgressOffsetH = -1, pendingRestoreY = -1, pendingRestoreGen = -1, pendingChunkGen = -1;
+    private final Runnable reloadRun = new FeedOp(this, 0), bgSyncRun = new FeedOp(this, 1), restoreScrollRun = new FeedOp(this, 2), chunkRenderRun = new FeedOp(this, 9);
     private final AutoApprovalUi.FeedController autoApproval = new AutoApprovalUi.FeedController(a, reloadRun, bgSyncRun);
 
     SimpleFeedPage(ShellActivity activity) {
@@ -234,19 +235,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
             final boolean applyAsResume = hasNewerBoard || resumedFromAway;
             SimpleFeedCache.Snapshot warm = SimpleFeedCache.peekFast(a.session);
             if (warm != null) {
-                final int myGen = ++asyncSyncGeneration;
-                final AccountSession snapSession = a.session;
-                final String pid = snapSession.projectId, pname = snapSession.projectName;
-                SimpleFeedCache.runBackground(() -> {
-                    try {
-                        ParsedFeed parsed = parseSnapshotOffMain(warm, snapSession, pid, pname);
-                        Async.main().post(() -> {
-                            if (myGen != asyncSyncGeneration || a.isFinishing() || a.isDestroyed()) return;
-                            if (hasMutation) applyParsedFeed(parsed, true);
-                            else applyBackgroundSync(parsed, applyAsResume);
-                        });
-                    } catch (Throwable ignored) {}
-                });
+                SimpleFeedCache.runBackground(new WarmOp(this, warm, a.session, ++asyncSyncGeneration, hasMutation ? 1 : 2, applyAsResume));
             }
             if (hasMutation) load(true, false);
         }
@@ -257,23 +246,44 @@ final class SimpleFeedPage extends ShellActivity.Page {
 
     @Override
     void loading() {
-        SimpleFeedCache.Snapshot warm = SimpleFeedCache.peekFast(a.session);
-        if (warm != null) {
-            applySnapshot(warm, a.session.projectId, a.session.projectName);
-            warmPaintedInLoading = true;
-            return;
-        }
-        warmPaintedInLoading = false;
-        showFeedShimmerSkeleton();
+        warmPaintedInLoading = false; showFeedShimmerSkeleton();
         final AccountSession snapSession = a.session;
-        SimpleFeedCache.warmDiskAsync(a, snapSession, () -> {
-            if (loaded || a == null || a.isFinishing() || a.session != snapSession) return;
-            SimpleFeedCache.Snapshot hydrated = SimpleFeedCache.peekFast(snapSession);
-            if (hydrated != null) {
-                applySnapshot(hydrated, snapSession.projectId, snapSession.projectName);
-                warmPaintedInLoading = true;
+        SimpleFeedCache.Snapshot warm = SimpleFeedCache.peekFast(snapSession);
+        if (warm != null) { warmPaintedInLoading = true; scheduleWarmSnapshotPaint(warm, snapSession); return; }
+        SimpleFeedCache.warmDiskAsync(a, snapSession, new WarmOp(this, null, snapSession, asyncSyncGeneration, 3, false));
+    }
+
+    private void scheduleWarmSnapshotPaint(SimpleFeedCache.Snapshot warm, AccountSession snapSession) {
+        if (warm == null || snapSession == null) return;
+        SimpleFeedCache.runBackground(new WarmOp(this, warm, snapSession, ++asyncSyncGeneration, 0, false));
+    }
+
+    private static final class WarmOp implements Runnable {
+        private final SimpleFeedPage p; private final SimpleFeedCache.Snapshot snap; private final AccountSession s;
+        private final int gen, mode; private final boolean applyAsResume; private final long t0; private ParsedFeed parsed;
+        WarmOp(SimpleFeedPage p, SimpleFeedCache.Snapshot snap, AccountSession s, int gen, int mode, boolean applyAsResume) {
+            this.p = p; this.snap = snap; this.s = s; this.gen = gen; this.mode = mode; this.applyAsResume = applyAsResume;
+            this.t0 = SystemClock.elapsedRealtime();
+        }
+        @Override public void run() {
+            if (mode == 3) {
+                if (p.loaded || p.a == null || p.a.isFinishing() || p.a.session != s) return;
+                SimpleFeedCache.Snapshot hydrated = SimpleFeedCache.peekFast(s);
+                if (hydrated != null) p.scheduleWarmSnapshotPaint(hydrated, s);
+                return;
             }
-        });
+            if (parsed == null) {
+                try { parsed = parseSnapshotOffMain(snap, s, s.projectId, s.projectName); Async.main().post(this); } catch (Throwable ignored) {}
+                return;
+            }
+            if (gen != p.asyncSyncGeneration || p.a == null || p.a.isFinishing() || p.a.isDestroyed()) return;
+            if (mode == 0) {
+                if (p.loaded || p.a.session != s) return;
+                p.applyParsedFeed(parsed); p.rendered(); p.a.scheduleSimplePreload();
+                Log.i("ARK_PERF", "feed_load_ms=" + (SystemClock.elapsedRealtime() - t0) + " source=warm");
+            } else if (mode == 1) { p.applyParsedFeed(parsed, true); }
+            else { p.applyBackgroundSync(parsed, applyAsResume); }
+        }
     }
 
     private void showFeedShimmerSkeleton() {
@@ -482,7 +492,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
     @Override
     void invalidate() {
         com.masteryip.arkstudio.model.AssistantNoticesModel.clearAll(); super.invalidate();
-        Async.main().removeCallbacks(searchDebounceTask); resetChannelAnimation(); paintGeneration++;
+        Async.main().removeCallbacks(searchDebounceTask); resetChannelAnimation(); paintGeneration++; asyncSyncGeneration++;
         allItems = Collections.emptyList(); extraAllNodes = Collections.emptyList(); loadingAllNodes = false;
         projectOptions = Collections.emptyList(); searchQuery = "";
         searchBarHost = null; channelTabsHost = null;
@@ -490,7 +500,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
         filterActiveDot = null; searchInput = null; clearSearchBtn = null; dynamicBody = null;
         seenMutationVersion = -1L; seenLocalReadVersion = -1L; seenBoardVersion = -1L;
         resumedFromAway = false; warmPaintedInLoading = false;
-        lastProgressOffsetH = -1; pendingProgressOffsetH = -1; pendingRestoreY = -1;
+        lastProgressOffsetH = -1; pendingProgressOffsetH = -1; pendingRestoreY = -1; pendingChunkGen = -1;
         latestHomeBadge = null; pendingSyncFeed = null;
         renderedCardHandles.clear(); knownItemFingerprints.clear();
         autoApproval.clear(); hideSyncBanner();
@@ -505,31 +515,14 @@ final class SimpleFeedPage extends ShellActivity.Page {
         final String curProjId = snapSession.projectId, curProjName = snapSession.projectName;
         final long startMs = SystemClock.elapsedRealtime();
 
-        // Instant stale-while-revalidate paint when warm cache exists:
-        // paint and mark loaded (clearing spinners) BEFORE any silent background refresh.
         boolean paintedWarm = false;
         if (!user) {
             SimpleFeedCache.Snapshot warm = SimpleFeedCache.peekFast(snapSession);
             if (warm != null) {
-                if (warmPaintedInLoading) {
-                    warmPaintedInLoading = false;
-                    rendered();
-                    a.scheduleSimplePreload();
-                    paintedWarm = true;
-                    Log.i("ARK_PERF", "feed_load_ms="
-                            + (SystemClock.elapsedRealtime() - startMs) + " source=warm");
-                } else if (!loaded) {
-                    applySnapshot(warm, curProjId, curProjName);
-                    rendered();
-                    a.scheduleSimplePreload();
-                    paintedWarm = true;
-                    Log.i("ARK_PERF", "feed_load_ms="
-                            + (SystemClock.elapsedRealtime() - startMs) + " source=warm");
-                }
-                if (SimpleFeedCache.isFreshForFeed(snapSession)
-                        && seenBoardVersion == SimpleFeedCache.boardVersion()) {
-                    rendered();
-                    a.scheduleSimplePreload();
+                if (warmPaintedInLoading) { warmPaintedInLoading = false; paintedWarm = true; }
+                else if (!loaded) { scheduleWarmSnapshotPaint(warm, snapSession); paintedWarm = true; }
+                if (SimpleFeedCache.isFreshForFeed(snapSession) && seenBoardVersion == SimpleFeedCache.boardVersion()) {
+                    if (loaded) { rendered(); a.scheduleSimplePreload(); }
                     return;
                 }
             }
@@ -537,7 +530,6 @@ final class SimpleFeedPage extends ShellActivity.Page {
         warmPaintedInLoading = false;
 
         if (user) {
-            // Explicit pull-to-refresh: cancel any stale background sync banner/callbacks and reorder.
             com.masteryip.arkstudio.model.AssistantNoticesModel.clearAll();
             asyncSyncGeneration++; pendingSyncFeed = null; hideSyncBanner();
         }
@@ -549,6 +541,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
             SimpleFeedCache.Snapshot data = SimpleFeedCache.fetchParallel(api, snapSession, user, false, false);
             return parseSnapshotOffMain(data, snapSession, curProjId, curProjName);
         }, parsed -> {
+            asyncSyncGeneration++;
             if (preserveOrderOnResult) {
                 applyBackgroundSync(parsed, fromResume);
             } else {
@@ -1515,7 +1508,8 @@ final class SimpleFeedPage extends ShellActivity.Page {
             pagedRightRendered = rightEnd;
             pagedRendered = pagedLeftRendered + pagedRightRendered;
         } else {
-            int batch = pagedRendered == 0 ? INITIAL_RENDER_BATCH : CHUNK_RENDER_BATCH;
+            int batch = pagedRendered == 0 ? FIRST_FRAME_RENDER_BATCH
+                    : (pagedRendered < INITIAL_RENDER_BATCH ? FIRST_FRAME_RENDER_BATCH : CHUNK_RENDER_BATCH);
             int end = Math.min(limit, pagedRendered + batch);
             if (pagedHot) {
                 appendHotRange(pagedVisible, pagedRendered, end, pagedLightStream, pagedNowMs);
@@ -1523,10 +1517,14 @@ final class SimpleFeedPage extends ShellActivity.Page {
                 appendReadingRange(pagedVisible, pagedRendered, end, pagedShowRecommend, pagedLightStream, pagedNowMs);
             }
             pagedRendered = end;
+            if (pagedRendered < Math.min(limit, INITIAL_RENDER_BATCH)) {
+                pendingChunkGen = paintGeneration;
+                dynamicBody.post(chunkRenderRun);
+            }
         }
 
         int remaining = pagedVisible.size() - pagedRendered;
-        if (remaining > 0) {
+        if (remaining > 0 && (pagedWaterfall || pagedRendered >= Math.min(limit, INITIAL_RENDER_BATCH))) {
             boolean atSoftCap = pagedRendered >= pagedCap;
             String label = atSoftCap
                     ? a.getString(R.string.simple_history_cap_footer, pagedRendered, pagedVisible.size())
@@ -1903,7 +1901,9 @@ final class SimpleFeedPage extends ShellActivity.Page {
                     p.pendingRestoreY = -1; p.scroll.scrollTo(0, y); } break;
                 case 3: p.openStandaloneSearch(""); break; case 4: p.a.openSimpleQuickMenu(); break;
                 case 5: p.applyPendingSyncAndScrollTop(); break; case 6: p.syncHeaderPadding(); break;
-                case 7: p.syncDynamicBodyMinHeight(); break; default: p.onSearchQueryCommitted();
+                case 7: p.syncDynamicBodyMinHeight(); break;
+                case 9: if (p.pendingChunkGen == p.paintGeneration && p.pagedRendered < Math.min(p.pagedVisible.size(), Math.min(p.pagedCap, INITIAL_RENDER_BATCH))) p.appendNextFeedPage(); break;
+                default: p.onSearchQueryCommitted();
             }
         }
     }

@@ -113,6 +113,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void continueOnCreate(Bundle savedInstanceState) {
+        com.masteryip.arkstudio.platform.AppAnalytics.maybeReportLaunch(this);
         Notifications.sync(this);
         Notifications.checkSoon(this);
         com.masteryip.arkstudio.update.UpdateWorker.sync(this);

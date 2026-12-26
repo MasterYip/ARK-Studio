@@ -486,6 +486,14 @@ final class GlobalBoardView {
                 msg.isNew ? Ui.warnSoft(a) : Ui.codeBg(a)));
         row.addView(head);
 
+        java.util.List<String> lines = com.masteryip.arkstudio.model.feed.FeedResearchLines.fromItem(msg.item);
+        if (!lines.isEmpty()) {
+            TextView linePill = FeedLinePill.card(a, lines, null);
+            if (linePill != null) {
+                row.addView(linePill, Ui.margins(a, Ui.WRAP, Ui.WRAP, msg.isNew ? 13 : 0, 3, 0, 0));
+            }
+        }
+
         String excerpt = msg.item.optString("excerpt",
                 msg.item.optString("reason", msg.item.optString("body", "")));
         if (!excerpt.isEmpty()) {

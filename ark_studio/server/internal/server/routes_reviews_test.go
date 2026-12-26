@@ -7,6 +7,7 @@ package server
 // agent update feed items for them.
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -123,6 +124,99 @@ func TestReviewGroupRoutes(t *testing.T) {
 	// Never a unit: search and the graph do not know it.
 	if s := gpuCall(t, app, "GET", "/api/units?q=Delivery", nil, nil); strings.Contains(s.raw, "Delivery 1") {
 		t.Fatalf("listed as unit: %s", s.raw)
+	}
+}
+
+// TestReviewGroupCommentsPersistAndSearchAfterClose (T-0997, P12 standing gate)
+// verifies end-to-end HTTP persistence of review group comments and acceptance
+// notes on members[0], single agentwatch delivery, and full-text discovery via
+// /api/search/nodes after the review group closes.
+func TestReviewGroupCommentsPersistAndSearchAfterClose(t *testing.T) {
+	t.Parallel()
+	app := homeApp(t)
+	homeCreate(t, app, "RGCommentPersist", "")
+	agent := agentHeaders(app)
+
+	mk := func(kind, title string) string {
+		r := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/units", map[string]any{
+			"type": kind, "title": title, "body": "## Details\nok",
+		}, agent), "create "+title)
+		return r.body["unit"].(map[string]any)["uid"].(string)
+	}
+	u1 := mk("task", "Main Delivery Task")
+	u2 := mk("artifact", "Supporting Report")
+
+	rgRes := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/reviews", map[string]any{
+		"title":       "T-0997 Persistent Comments Batch",
+		"summary":     "Check persistence on members[0]",
+		"review_note": "Inspect [Details](" + u1 + "#details)",
+		"members":     []string{u1, u2},
+	}, agent), "create group")
+	rgID := rgRes.body["review"].(map[string]any)["id"].(string)
+	cursor := updatesCall(t, app, "").body["cursor"].(string)
+
+	// 1. Human comments on review group -> lands on u1, triggers single agent update.
+	cmtRes := mustOK(t, gpuCall(t, app, "POST", "/api/reviews/"+rgID+"/comments", map[string]any{
+		"body": "Keep_Unique_Token_Alpha997 for post-merge audit",
+	}, nil), "rg comment")
+	cmts := cmtRes.body["review"].(map[string]any)["comments"].([]any)
+	if len(cmts) != 1 {
+		t.Fatalf("expected 1 comment in review payload, got %s", cmtRes.raw)
+	}
+	cid := int64(cmts[0].(map[string]any)["id"].(float64))
+
+	upd := updatesCall(t, app, "?since="+cursor)
+	updItems := upd.body["items"].([]any)
+	commentUpdates := 0
+	for _, raw := range updItems {
+		it := raw.(map[string]any)
+		if it["kind"] == "comment" {
+			commentUpdates++
+			if it["uid"] != u1 {
+				t.Fatalf("expected agent update uid=%s, got %v", u1, it)
+			}
+			rev, _ := it["review"].(map[string]any)
+			if rev == nil || rev["id"] != rgID {
+				t.Fatalf("expected review context %s on comment update, got %v", rgID, it)
+			}
+		}
+	}
+	if commentUpdates != 1 {
+		t.Fatalf("expected exactly 1 comment wakeup, got %d (%s)", commentUpdates, upd.raw)
+	}
+
+	// 2. Resolve comment via review group endpoint, then accept with note -> group closes.
+	mustOK(t, gpuCall(t, app, "POST", "/api/reviews/"+rgID+"/comments/"+strconv.FormatInt(cid, 10)+"/resolve", map[string]any{
+		"resolved": true,
+	}, nil), "resolve rg comment")
+
+	done := mustOK(t, gpuCall(t, app, "POST", "/api/reviews/"+rgID+"/decide", map[string]any{
+		"action": "accept",
+		"note":   "Accept_Unique_Note_Beta997 deploy now",
+	}, nil), "accept group")
+	if done.body["closed"] != true {
+		t.Fatalf("expected closed=true, got %s", done.raw)
+	}
+
+	// 3. After group closure, comments + accept note remain on u1 with review_group_id=rgID.
+	u1Res := mustOK(t, gpuCall(t, app, "GET", "/api/units/"+u1, nil, nil), "get u1 after close")
+	u1Cmts := u1Res.body["unit"].(map[string]any)["comments"].([]any)
+	if len(u1Cmts) != 2 {
+		t.Fatalf("expected 2 comments persisted on %s after close, got %d: %s", u1, len(u1Cmts), u1Res.raw)
+	}
+	for _, raw := range u1Cmts {
+		m := raw.(map[string]any)
+		if m["review_group_id"] != rgID {
+			t.Fatalf("expected review_group_id=%s on %v", rgID, m)
+		}
+	}
+
+	// 4. Both the discussion comment and acceptance note are discoverable via /api/search/nodes.
+	for _, q := range []string{"Keep_Unique_Token_Alpha997", "Accept_Unique_Note_Beta997"} {
+		sres := mustOK(t, gpuCall(t, app, "GET", "/api/search/nodes?q="+q, nil, nil), "search "+q)
+		if !strings.Contains(sres.raw, u1) {
+			t.Fatalf("expected /api/search/nodes?q=%s to match %s, got %s", q, u1, sres.raw)
+		}
 	}
 }
 

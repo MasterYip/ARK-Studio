@@ -480,8 +480,12 @@ func TestCodexAppApprovals(t *testing.T) {
 	}
 	waitFor(t, "allowed", func() bool { return strings.Contains(logText(m, full), "approval: accept") })
 	m.mu.Lock()
-	rec := findApprovalLocked(full, "cx-1")
+	fullID1 := codexApprovalRequestIDLocked(full, 1)
+	rec := findApprovalLocked(full, fullID1)
 	m.mu.Unlock()
+	if !strings.HasPrefix(fullID1, "cx-") || !strings.HasSuffix(fullID1, "-1") || fullID1 == "cx-1" {
+		t.Fatalf("expected epoch-scoped codex approval id, got %q", fullID1)
+	}
 	if rec == nil || rec.Value("status") != "allowed" || rec.Value("kind") != "command" || rec.Value("command") != "touch x" {
 		t.Fatalf("approval record: %v", rec)
 	}
@@ -501,13 +505,15 @@ func TestCodexAppApprovals(t *testing.T) {
 	if _, err := m.Steer(nil, ro.ID, "approve again", nil); err != nil {
 		t.Fatal(err)
 	}
+	var roID2 string
 	waitFor(t, "pending", func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		r := findApprovalLocked(ro, "cx-2")
+		roID2 = codexApprovalRequestIDLocked(ro, 2)
+		r := findApprovalLocked(ro, roID2)
 		return r != nil && r.Value("status") == "pending"
 	})
-	if _, err := m.DecideApproval(ro.ID, "cx-2", "always", "", "carol"); err != nil {
+	if _, err := m.DecideApproval(ro.ID, roID2, "always", "", "carol"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "accepted for the session", func() bool { return strings.Contains(logText(m, ro), "approval: acceptForSession") })

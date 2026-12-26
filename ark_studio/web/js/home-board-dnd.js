@@ -478,3 +478,102 @@ export function startBoardWidgetDrag({
   targetWin.addEventListener?.("blur", onCancelEvent);
   if (document && document !== targetWin) document.addEventListener?.("keydown", onKeyDown);
 }
+
+/** Interactive corner-handle resize loop extracted from home-widget-board.js. */
+export function startBoardWidgetResize({
+  entry,
+  widget,
+  def,
+  zoneGrid,
+  gridMetrics,
+  rowUnitPx,
+  gapPx,
+  maxCols,
+  maxRows,
+  maxHeight,
+  columnsPixelWidth,
+  minColsForWidth,
+  atMinLabel,
+  onBusyChange,
+  onCommit,
+  onCancel,
+}) {
+  onBusyChange?.(true);
+  const maxW = Math.min(def.maxW || maxCols, maxCols);
+  const maxH = Math.min(def.maxH || maxHeight, maxRows - widget.y);
+  let target = { w: widget.w, h: widget.h };
+  const startRect = entry.wrapper.getBoundingClientRect?.() || { left: 0, top: 0 };
+
+  const applyLive = (size, metrics = gridMetrics(zoneGrid)) => {
+    target = size;
+    const liveX = Math.min(widget.x, maxCols - size.w);
+    const effMinW = minColsForWidth(def, metrics.width, metrics.gap);
+    const livePx = Math.round(columnsPixelWidth(size.w, metrics.width, metrics.gap));
+    const liveH = size.h * rowUnitPx + Math.max(0, size.h - 1) * gapPx;
+    entry.wrapper.style.gridColumn = `${liveX + 1} / span ${size.w}`;
+    if (def.heightMode === "scroll") entry.wrapper.style.setProperty("--hw-scroll-h", `${liveH}px`);
+    else if (size.h > (def.h || 0)) entry.wrapper.style.setProperty("--hw-flow-min-h", `${liveH}px`);
+    else entry.wrapper.style.removeProperty("--hw-flow-min-h");
+    if (entry.resizeGhost) {
+      entry.resizeGhost.style.width = `${livePx}px`;
+      entry.resizeGhost.style.height = `${liveH}px`;
+      entry.resizeGhost.dataset.resizeCells = `${size.w}×${size.h}`;
+      entry.resizeGhost.hidden = false;
+    }
+    entry.wrapper.dataset.widgetW = String(size.w);
+    entry.wrapper.dataset.widgetH = String(size.h);
+    const atMin = size.w <= effMinW || size.h <= def.minH;
+    entry.sizeBadge.textContent = atMin
+      ? `${size.w}×${size.h} (${livePx}×${liveH}px) · ${atMinLabel}`
+      : `${size.w}×${size.h} (${livePx}×${liveH}px)`;
+    entry.sizeBadge.classList.toggle("is-at-min", atMin);
+    entry.sizeBadge.hidden = false;
+  };
+
+  entry.wrapper.classList.add("is-resizing");
+  applyLive(target);
+
+  const onMove = (moveEv) => {
+    const metrics = gridMetrics(zoneGrid);
+    const effMinW = minColsForWidth(def, metrics.width, metrics.gap);
+    const stepX = metrics.colWidth + metrics.gap;
+    const stepY = metrics.rowHeight + metrics.gap;
+    const rawW = Math.round((Number(moveEv?.clientX || 0) - startRect.left + metrics.gap) / stepX);
+    const rawH = Math.round((Number(moveEv?.clientY || 0) - startRect.top + metrics.gap) / stepY);
+    const w = Math.max(effMinW, Math.min(maxW, rawW));
+    const hVal = Math.max(def.minH, Math.min(maxH, rawH));
+    if (w !== target.w || hVal !== target.h) applyLive({ w, h: hVal }, metrics);
+  };
+  const targetWin = typeof window !== "undefined" && typeof window.addEventListener === "function" ? window : document;
+  const cleanup = () => {
+    targetWin.removeEventListener?.("pointermove", onMove);
+    targetWin.removeEventListener?.("pointerup", onUp);
+    targetWin.removeEventListener?.("pointercancel", onUp);
+    targetWin.removeEventListener?.("keydown", onKey);
+    targetWin.removeEventListener?.("blur", onCancelEvent);
+    entry.wrapper.classList.remove("is-resizing");
+    if (entry.resizeGhost) entry.resizeGhost.hidden = true;
+    entry.sizeBadge.hidden = true;
+    onBusyChange?.(false);
+  };
+  const onCancelEvent = () => {
+    cleanup();
+    onCancel?.();
+  };
+  const onKey = (keyEv) => {
+    if (keyEv?.key !== "Escape") return;
+    keyEv.preventDefault?.();
+    onCancelEvent();
+  };
+  const onUp = (upEv) => {
+    const cancelled = upEv?.type === "pointercancel";
+    cleanup();
+    if (cancelled) { onCancel?.(); return; }
+    onCommit?.(target);
+  };
+  targetWin.addEventListener?.("pointermove", onMove);
+  targetWin.addEventListener?.("pointerup", onUp);
+  targetWin.addEventListener?.("pointercancel", onUp);
+  targetWin.addEventListener?.("keydown", onKey);
+  targetWin.addEventListener?.("blur", onCancelEvent);
+}

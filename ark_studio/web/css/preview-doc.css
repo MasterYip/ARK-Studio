@@ -191,3 +191,10 @@
   .iv-doc-html { padding: 8px 8px 10px; }
   .iv-pdf-bar { padding: 6px 8px; }
 }
+
+/* Desktop custom titlebar clearance for lightbox & fullscreen editor (T-1020). */
+html[data-desktop-shell="custom"] .iv-overlay { padding-top: var(--topbar, 58px); box-sizing: border-box; }
+html[data-desktop-shell="custom"] .iv-overlay .iv-dialog { max-height: calc(100vh - var(--topbar, 58px) - 24px); }
+html[data-desktop-shell="custom"] body.ed-fullscreen .ed-tabbar,
+html[data-desktop-shell="custom"] body.ed-fullscreen .ed-toolbar { padding-right: var(--ark-desktop-controls-reserve, calc(var(--ark-desktop-controls-space, 102px) + 8px)); }
+html[data-desktop-shell="custom"] body.ed-fullscreen #ark-desktop-controls { top: 4px; }

@@ -259,7 +259,7 @@ func (m *Manager) antigravityACPBegin(s *Session, text string, entries []*pyjson
 		from = 0
 	}
 	st := pyjson.NewObject(
-		"phase", "init",
+		"phase", "init", "epoch", newApprovalEpoch(),
 		"next_id", int64(1),
 		"pending", pyjson.NewObject(),
 		"superseded", pyjson.NewObject(),
@@ -1097,7 +1097,7 @@ func (m *Manager) agyACPRequest(s *Session, method string, id any, p *pyjson.Obj
 	cmd := firstString(rawIn, "CommandLine", "command")
 	path := firstString(rawIn, "Path", "TargetFile", "path", "file_path")
 	request := pyjson.NewObject(
-		"request_id", "ag-"+pyjson.Str(id),
+		"request_id", m.agyACPApprovalRequestID(s, id),
 		"protocol", antigravityACPProtocol,
 		"native_id", string(pyjson.Dumps(id)),
 		"kind", kind,

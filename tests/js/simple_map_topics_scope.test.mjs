@@ -288,6 +288,11 @@ test("topic-explorer.js in Simple mode switches S.mapScope, toggles back to Whol
     "./i18n.js": { t: tStub },
     "./icons.js": { icon: (name) => fakeH("svg", { "data-icon": name }) },
     "./context-menu.js": { openContextMenu: (opts) => { openedContextMenu = opts; } },
+    "./plugin-menus.js": {
+      appendPluginMenuItems: (items) => items,
+      pluginMenuItems: () => [],
+      topicMenuContext: (x) => ({ context: {}, payload: x }),
+    },
   });
   const uiModeMod = await loadModule("ui-mode.js", {
     "./setup-review-model.js": { isHostOnlyUserDraft: () => false },
@@ -308,6 +313,11 @@ test("topic-explorer.js in Simple mode switches S.mapScope, toggles back to Whol
     "./icons.js": { icon: (name) => fakeH("svg", { "data-icon": name }) },
     "./needs-ui.js": { branchBadge: () => fakeH("span", { class: "badge" }) },
     "./context-menu.js": { openContextMenu: (opts) => { openedContextMenu = opts; } },
+    "./plugin-menus.js": {
+      appendPluginMenuItems: (items) => items,
+      pluginMenuItems: () => [],
+      topicMenuContext: (x) => ({ context: {}, payload: x }),
+    },
     "./components.js": { toast: () => {} },
     "./needs-model.js": { branchTopicEntries: (x) => x },
     "./topic-model.js": { outlineMove: () => null, outlineDrop: () => null, dropPosition: () => "after", foldChord: () => null },

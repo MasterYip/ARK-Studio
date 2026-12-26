@@ -864,6 +864,8 @@ public class SimpleBookmarksActivity extends BaseActivity {
             typePill.setPadding(Ui.dp(this, 7), Ui.dp(this, 2.5f), Ui.dp(this, 7), Ui.dp(this, 2.5f));
             badgesRow.addView(typePill, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
         }
+        FeedLinePill.attachCard(this, badgesRow,
+                com.masteryip.arkstudio.model.feed.FeedResearchLines.fromTagList(entry.tags), null, 0, 6);
 
         badgeScroll.addView(badgesRow);
         topRow.addView(badgeScroll, Ui.lp(0, Ui.WRAP, 1f));

@@ -36,6 +36,7 @@ import { icon } from "../icons.js";
 import { api, authenticatedUrl, mediaUrl, appUrl } from "../api.js";
 import { confirmDialog, toast } from "../components.js";
 import { openContextMenu } from "../context-menu.js";
+import { appendPluginMenuItems, explorerMenuContext, pluginTitleActions, editorTitleContext } from "../plugin-menus.js";
 import { getShortcut, shortcutMatches, shortcutLabel, matchChord, FOLD_ACTIONS } from "../shortcuts.js";
 import { outlineFor, supportsOutline, itemIds, currentIndex, foldVisibility, foldAllIds, foldLevelIds, foldAt, revealIds } from "../outline-model.js";
 import { EDITOR_DOC, createOutlinePanel, createTimelinePanel } from "./editor-panels.js";
@@ -665,23 +666,12 @@ function tabBar(groupId) {
       onclick: () => focusGroupView(id),
     }, String(index + 1)))) : null;
   // Editor title button: split right (Alt/Shift+click splits down).
-  const splitBtn = isNarrow() ? null : h("button", {
-    class: "icon-btn ed-split-btn", type: "button", title: `${t("editor.split_right")} (Ctrl+\\) · ${t("editor.split_down_hint")}`,
-    "aria-label": t("editor.split_right"), disabled: !canSplit() || !getGroup(session.layout, groupId)?.active,
-    onclick: (event) => splitEditor(event.altKey || event.shiftKey ? "down" : "right", { groupId }),
-  }, icon("panel-right", "sm"));
-  const closeGroupBtn = order.length > 1 && !isNarrow() ? h("button", {
-    class: "icon-btn ed-group-close", type: "button", title: t("editor.close_group"), "aria-label": t("editor.close_group"),
-    onclick: () => closeGroup(groupId),
-  }, icon("x", "sm")) : null;
-  // Classic layout (no workbench panel): the terminal opens as a drawer.
-  const terminalToggle = shellActive() || (!first && !isNarrow()) ? null : h("button", {
-    class: `icon-btn ed-term-toggle ${session.termOpen ? "on" : ""}`.trim(), type: "button",
-    title: t("editor.terminal_toggle"), "aria-label": t("editor.terminal_toggle"),
-    "aria-pressed": session.termOpen ? "true" : "false",
-    onclick: () => setTerminalDrawer(!session.termOpen),
-  }, icon("terminal", "sm"));
-  return h("div", { class: "ed-tabbar" }, switcher, scroller, tabListButton(groupId), splitBtn, closeGroupBtn, terminalToggle);
+  const activeGroup = getGroup(session.layout, groupId);
+  const { context: etCtx, payload: etPayload } = editorTitleContext(activeGroup?.active ? findTab(activeGroup, activeGroup.active) : null, groupId);
+  const splitBtn = isNarrow() ? null : h("button", { class: "icon-btn ed-split-btn", type: "button", title: `${t("editor.split_right")} (Ctrl+\\) · ${t("editor.split_down_hint")}`, "aria-label": t("editor.split_right"), disabled: !canSplit() || !activeGroup?.active, onclick: (event) => splitEditor(event.altKey || event.shiftKey ? "down" : "right", { groupId }) }, icon("panel-right", "sm"));
+  const closeGroupBtn = order.length > 1 && !isNarrow() ? h("button", { class: "icon-btn ed-group-close", type: "button", title: t("editor.close_group"), "aria-label": t("editor.close_group"), onclick: () => closeGroup(groupId) }, icon("x", "sm")) : null;
+  const terminalToggle = shellActive() || (!first && !isNarrow()) ? null : h("button", { class: `icon-btn ed-term-toggle ${session.termOpen ? "on" : ""}`.trim(), type: "button", title: t("editor.terminal_toggle"), "aria-label": t("editor.terminal_toggle"), "aria-pressed": session.termOpen ? "true" : "false", onclick: () => setTerminalDrawer(!session.termOpen) }, icon("terminal", "sm"));
+  return h("div", { class: "ed-tabbar" }, switcher, scroller, ...pluginTitleActions("editor/title", etCtx, etPayload), tabListButton(groupId), splitBtn, closeGroupBtn, terminalToggle);
 }
 
 // --------------------------------------------------------------- dragging
@@ -2526,10 +2516,11 @@ function treeRows(path, depth, container) {
       ondblclick: () => { if (!isDir) openInEditor(session.ctx, { kind: "ws", path: entry.path }); },
       oncontextmenu: (event) => {
         event.preventDefault();
-        openContextMenu({ x: event.clientX, y: event.clientY, items: [
+        const { context: exCtx, payload: exPayload } = explorerMenuContext(entry);
+        openContextMenu({ x: event.clientX, y: event.clientY, items: appendPluginMenuItems([
           { label: t("terminal.open_here"), icon: "terminal", onClick: () => openTerminalAt(isDir ? entry.path : parentDir(entry.path)) },
           { label: t("editor.copy_path"), icon: "copy", onClick: () => navigator.clipboard?.writeText(entry.path) },
-        ] });
+        ], "explorer/context", exCtx, exPayload) });
       },
       onmousedown: (event) => { if (event.detail > 1) event.preventDefault(); },
     },

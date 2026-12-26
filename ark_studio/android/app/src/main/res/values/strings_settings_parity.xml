@@ -158,8 +158,8 @@
     <string name="setp_gd_ns_max">Maximum node radius: %1$s</string>
     <string name="setp_gd_ns_contrast">Mapping contrast: %1$s</string>
     <string-array name="setp_gd_ns_presets_items">
-        <item>Balanced</item>
         <item>High-contrast hubs</item>
+        <item>Balanced</item>
         <item>Uniform compact</item>
     </string-array>
     <string-array name="setp_gd_ns_metric_items">

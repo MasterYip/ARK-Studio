@@ -103,6 +103,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         final boolean isReviewGroup;
         final String reviewKind;
         final List<ReviewHistoryModel.MemberInfo> members;
+        final List<String> branches;
 
         HistoryEntry(String projectId, String projectName, String kind, String outcome,
                      String uid, String title, String unitType,
@@ -118,6 +119,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
             this.projectId = projectId == null ? "" : projectId.trim();
             String cleanProjName = projectName == null ? "" : projectName.trim();
             this.projectName = cleanProjName.isEmpty() ? this.projectId : cleanProjName;
+            this.branches = com.masteryip.arkstudio.model.feed.FeedResearchLines.fromItem(rawJson);
             this.kind = kind == null ? FILTER_REVIEW : kind;
             this.outcome = outcome == null ? "" : outcome;
             this.uid = uid == null ? "" : uid.trim();
@@ -761,6 +763,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
             topRow.addView(SimpleReviewHistoryUi.buildOutcomePill(this, entry.outcome, entry.reviewKind),
                     Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
         }
+        FeedLinePill.attachCard(this, topRow, entry.branches, null, 0, 6);
 
         topRow.addView(new View(this), Ui.lp(0, 1, 1f));
 

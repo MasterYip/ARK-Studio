@@ -377,7 +377,22 @@ func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard,
 			return nil, err
 		}
 		for _, gc := range gcounts {
-			groupComments[gc.Int("group_id")] = gc.Int("n")
+			groupComments[gc.Int("group_id")] += gc.Int("n")
+		}
+		refs := make([]any, 0, len(groupIDs))
+		for _, gid := range groupIDs {
+			refs = append(refs, groupRef(gid))
+		}
+		ucounts, uerr := groupRows(ctx, q,
+			"SELECT review_group_id, COUNT(*) AS n FROM unit_comments WHERE review_group_id IN ({marks}) AND kind != 'accepted' GROUP BY review_group_id",
+			refs)
+		if uerr != nil && !isMissingReviewGroupColErr(uerr) {
+			return nil, uerr
+		}
+		for _, uc := range ucounts {
+			if gid, perr := parseGroupRef(uc.Str("review_group_id")); perr == nil {
+				groupComments[gid] += uc.Int("n")
+			}
 		}
 	}
 	for gid, idx := range groupCardIdx {

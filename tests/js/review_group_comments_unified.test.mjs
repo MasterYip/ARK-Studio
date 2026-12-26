@@ -373,7 +373,9 @@ async function loadReviewCommentsHarness() {
 
   const rcMod = await load(new URL("js/review-comments.js", WEB));
   await rcMod.evaluate();
-  return { ...rcMod.namespace, dom, records };
+  const cmtMod = await load(new URL("js/comments.js", WEB));
+  await cmtMod.evaluate();
+  return { ...rcMod.namespace, commentsSection: cmtMod.namespace.commentsSection, dom, records };
 }
 
 test("review group comments render full Markdown (headings, bold, code blocks, lists, links, images)", async () => {
@@ -571,4 +573,45 @@ test("static wiring across api.js, needs-ui.js, simple-home.js, and sw.js", asyn
 
   // sw.js registers review-comments.js in SHELL_ASSETS.
   assert.match(swSrc, /"\.\/js\/review-comments\.js"/);
+});
+
+test("T-0997: unit comments show .comment-rg-tag when review_group_id is present and hide it inside the same RG modal", async () => {
+  const { commentsSection, reviewGroupCommentsSection } = await loadReviewCommentsHarness();
+  const ctx = {
+    projectId: "prj_1",
+    S: { project: { id: "prj_1" } },
+    canEdit: () => true,
+    api: {
+      addComment: async () => ({ comment: null }),
+      resolveComment: async () => ({ comment: null }),
+      reviewGroupComment: async () => ({ review: { comments: [] } }),
+      resolveReviewGroupComment: async () => ({ review: { comments: [] } }),
+    },
+  };
+
+  const unit = {
+    uid: "T-0997",
+    comments: [
+      { id: 1, author: "MasterYip", kind: "comment", body: "Discussed in RG", created_at: "2026-12-26T01:00:00Z", resolved: false, review_group_id: "RG-339" },
+      { id: 2, author: "MasterYip", kind: "comment", body: "Regular unit comment", created_at: "2026-12-26T01:01:00Z", resolved: false },
+    ],
+  };
+  const unitSec = commentsSection(unit, { ctx });
+  const c1 = unitSec.querySelector('article[data-comment-id="1"]');
+  const c2 = unitSec.querySelector('article[data-comment-id="2"]');
+  const badge1 = c1.querySelector(".comment-rg-tag");
+  assert.ok(badge1, "unit comment carrying review_group_id renders .comment-rg-tag");
+  assert.match(badge1.textContent, /RG-339/);
+  assert.equal(c2.querySelector(".comment-rg-tag"), null, "normal unit comment does not render .comment-rg-tag");
+
+  // Inside the RG-339 comment panel itself, redundant RG-339 badge is suppressed.
+  const group = {
+    id: "RG-339",
+    title: "RG 339",
+    comments: [
+      { id: 1, author: "MasterYip", kind: "comment", body: "Discussed in RG", created_at: "2026-12-26T01:00:00Z", resolved: false, review_group_id: "RG-339" },
+    ],
+  };
+  const rgSec = reviewGroupCommentsSection(ctx, group);
+  assert.equal(rgSec.querySelector('article[data-comment-id="1"] .comment-rg-tag'), null, "suppresses duplicate badge inside same RG panel");
 });

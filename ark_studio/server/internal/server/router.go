@@ -155,6 +155,8 @@ func init() {
 		exact(roadmapPath, (*reqCtx).roadmapGet),
 		// Go only (routes_gitgraph.go: Git Graph, read-only).
 		exact(gitGraphPath, (*reqCtx).gitGraphGet),
+		exact(gitGraphCommitPath, (*reqCtx).gitGraphCommitGet),
+		exact(gitGraphDiffPath, (*reqCtx).gitGraphDiffGet),
 		// Go only (routes_schedules.go: scheduled Assistant & coding-session heartbeat tasks).
 		exact(schedulesPath, (*reqCtx).schedulesGet),
 		exact(scheduleTranscript, (*reqCtx).scheduleTranscriptGet),

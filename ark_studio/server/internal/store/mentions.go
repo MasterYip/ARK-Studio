@@ -57,6 +57,7 @@ func ParseMentions(body string) []string {
 func mentionCards(ctx context.Context, q sqlitedb.Querier, cutoff string) ([]ReplyCard, error) {
 	var out []ReplyCard
 	rows, err := sqlitedb.Query(ctx, q, `SELECT c.id, c.author, c.body, c.created_at, c.unit_id,
+            COALESCE(c.review_group_id, '') AS review_group_id,
             COALESCE(p.author, '') AS parent_author, u.uid, u.title, u.type
         FROM unit_comments c
         JOIN units u ON u.id=c.unit_id
@@ -71,9 +72,15 @@ func mentionCards(ctx context.Context, q sqlitedb.Querier, cutoff string) ([]Rep
 		answered := map[int64]map[string]bool{}
 		ids := make([]any, 0, len(rows))
 		marks := make([]string, 0, len(rows))
+		rgRefs := make([]any, 0)
+		seenRG := map[string]bool{}
 		for _, r := range rows {
 			ids = append(ids, r.Int("id"))
 			marks = append(marks, "?")
+			if rg := strings.TrimSpace(r.Str("review_group_id")); rg != "" && !seenRG[rg] {
+				seenRG[rg] = true
+				rgRefs = append(rgRefs, rg)
+			}
 		}
 		later, err := sqlitedb.Query(ctx, q, `SELECT reply_to, author FROM unit_comments WHERE reply_to IN (`+strings.Join(marks, ",")+`)`, ids...)
 		if err != nil {
@@ -86,11 +93,34 @@ func mentionCards(ctx context.Context, q sqlitedb.Querier, cutoff string) ([]Rep
 			}
 			answered[id][strings.ToLower(r.Str("author"))] = true
 		}
+		// For comments posted inside a review group (flat thread without
+		// reply_to), any later comment by the mentioned person in the same
+		// review_group_id also answers the mention.
+		latestByRGAuthor := map[string]map[string]int64{}
+		if len(rgRefs) > 0 {
+			rgLater, err := sqlitedb.Query(ctx, q, `SELECT review_group_id, id, author FROM unit_comments WHERE review_group_id IN (`+sqlitedb.Marks(len(rgRefs))+`)`, rgRefs...)
+			if err != nil {
+				return nil, err
+			}
+			for _, r := range rgLater {
+				rg := strings.TrimSpace(r.Str("review_group_id"))
+				if latestByRGAuthor[rg] == nil {
+					latestByRGAuthor[rg] = map[string]int64{}
+				}
+				key := strings.ToLower(strings.TrimSpace(r.Str("author")))
+				if r.Int("id") > latestByRGAuthor[rg][key] {
+					latestByRGAuthor[rg][key] = r.Int("id")
+				}
+			}
+		}
 		for _, r := range rows {
 			author, parent := r.Str("author"), r.Str("parent_author")
+			rg := strings.TrimSpace(r.Str("review_group_id"))
+			cid := r.Int("id")
 			var w Writer
 			for _, name := range ParseMentions(r.Str("body")) {
-				if sameUsername(name, author) || sameUsername(name, parent) || answered[r.Int("id")][strings.ToLower(name)] {
+				low := strings.ToLower(name)
+				if sameUsername(name, author) || sameUsername(name, parent) || answered[cid][low] || (rg != "" && latestByRGAuthor[rg][low] > cid) {
 					continue
 				}
 				if w == (Writer{}) {
@@ -98,7 +128,7 @@ func mentionCards(ctx context.Context, q sqlitedb.Querier, cutoff string) ([]Rep
 						return nil, err
 					}
 				}
-				out = append(out, ReplyCard{ID: r.Int("id"), UID: r.Str("uid"), Title: r.Str("title"), Type: r.Str("type"),
+				out = append(out, ReplyCard{ID: cid, UID: r.Str("uid"), Title: r.Str("title"), Type: r.Str("type"),
 					Author: author, To: name, Body: r.Str("body"), Since: markTime(r.Get("created_at")), Mention: true, Writer: w})
 			}
 		}

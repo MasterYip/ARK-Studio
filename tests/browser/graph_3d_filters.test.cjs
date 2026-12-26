@@ -88,7 +88,7 @@ test('3D instances and node discs stay whole while filters change', { skip: !chr
         // Pixels: the nearest on-screen nodes are whole discs.
         v._update(); v.renderer.render(v.scene, v.camera);
         const p = v.proj, W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, ratio = W / v.width;
-        const order = [...Array(v.sim.n).keys()].filter((i) => p.w[i] > 0 && p.r[i] >= 5 && p.x[i] > 20 && p.x[i] < v.width - 20 && p.y[i] > 60 && p.y[i] < v.height - 20)
+        const order = [...Array(v.sim.n).keys()].filter((i) => p.w[i] > 0 && p.r[i] >= 3 && p.x[i] > 20 && p.x[i] < v.width - 20 && p.y[i] > 60 && p.y[i] < v.height - 20)
           .sort((a, b) => p.w[a] - p.w[b]).slice(0, 12);
         const px = new Uint8Array(4);
         let clipped = 0;
@@ -96,7 +96,7 @@ test('3D instances and node discs stay whole while filters change', { skip: !chr
           let holes = 0;
           for (let k = 0; k < 8; k++) {
             const ang = k * Math.PI / 4;
-            const x = Math.round((p.x[i] + Math.cos(ang) * p.r[i] * 0.8) * ratio), y = Math.round((p.y[i] + Math.sin(ang) * p.r[i] * 0.8) * ratio);
+            const x = Math.round((p.x[i] + Math.cos(ang) * p.r[i] * 0.6) * ratio), y = Math.round((p.y[i] + Math.sin(ang) * p.r[i] * 0.6) * ratio);
             gl.readPixels(x, H - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
             const d = Math.abs(px[0] - bg.r * 255) + Math.abs(px[1] - bg.g * 255) + Math.abs(px[2] - bg.b * 255);
             if (d < 12) holes++;

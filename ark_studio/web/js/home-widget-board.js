@@ -11,13 +11,17 @@ import {
   HOME_GRID_COLUMNS, HOME_GRID_MAX_HEIGHT, HOME_GRID_MAX_ROWS,
   activePreset, addHomeWidget, applyHomeWidgetShape, canRedoHomeLayoutHistory,
   canUndoHomeLayoutHistory, columnsPixelWidth, commitHomeLayoutHistory, createHomeLayoutHistory,
-  dropHomeWidget, homeLayoutWidget, homeWidgetZone, minColsForWidth, moveHomeWidget, moveHomeWidgetBy,
-  moveHomeWidgetToZone, normalizeHomeLayout, presetHomeLayout, projectAdaptiveBoard,
-  redoHomeLayoutHistory, removeHomeWidget, resizeHomeWidget, sameHomeLayout, setHomeFillOptions,
-  snapHomeGridPosition, undoHomeLayoutHistory,
+  dropHomeWidget, homeLayoutWidget, homeWidgetZone, isHomeWidgetInScope, minColsForWidth,
+  moveHomeWidgetBy, moveHomeWidgetToZone, normalizeHomeLayout, onHomeWidgetsChanged, presetHomeLayout,
+  projectAdaptiveBoard, redoHomeLayoutHistory, removeHomeWidget, resizeHomeWidget, sameHomeLayout,
+  setHomeFillOptions, snapHomeGridPosition, undoHomeLayoutHistory,
 } from "./home-layout-model.js";
-import { captureTileRects, playFlipAnimation, resetFlipStyles, startBoardWidgetDrag } from "./home-board-dnd.js";
-import { buildBoardToolbar, buildLibraryItems, buildWidgetMenuSections, buildWidgetTile } from "./home-widget-board-chrome.js";
+import { captureTileRects, playFlipAnimation, resetFlipStyles, startBoardWidgetDrag, startBoardWidgetResize } from "./home-board-dnd.js";
+import {
+  buildBoardToolbar, buildLibraryItems, buildWidgetMenuSections, buildWidgetTile,
+  isContentSelfHidden, isDragExcludedTarget, isInteractiveTarget,
+} from "./home-widget-board-chrome.js";
+import { mountCustomHomeWidget } from "./home-widget-registry.js";
 
 const ROW_UNIT_PX = 56;
 const GAP_PX = 12;
@@ -26,36 +30,17 @@ function widgetOf(layout, id) {
   return layout.widgets.find((widget) => widget.id === id) || null;
 }
 
-function isInteractiveTarget(target) {
-  const tag = String(target?.tagName || "").toUpperCase();
-  if (["BUTTON", "INPUT", "SELECT", "TEXTAREA", "A"].includes(tag)) return true;
-  return Boolean(target?.closest?.("button, input, select, textarea, a, .hw-widget-menu, .hw-widget-resize"));
-}
-
-function isDragExcludedTarget(target) {
-  return Boolean(target?.closest?.(".hw-widget-menu, .hw-widget-menu-btn, .hw-widget-resize, [data-home-widget-menu], [data-home-widget-resize]"));
-}
-
-/** Check whether a mounted widget's inner content is self-hidden (e.g. collapsed starter / empty quota). */
-function isContentSelfHidden(entry) {
-  if (!entry || entry.skipped) return true;
-  const child = entry.body?.firstElementChild;
-  if (!child) return true;
-  if (child.hidden || child.classList?.contains?.("collapsed")) return true;
-  // Monitor wrapper around a single hidden strip (quota_health with 0 accounts).
-  if (entry.def?.id === "quota_health") {
-    const strip = child.querySelector?.(".hw-quota-strip");
-    if (strip && strip.hidden) return true;
-  }
-  return false;
-}
-
 /** Build the Full Home dual-zone adaptive widget board. */
-export function createHomeWidgetBoard(ctx, initialLayout, { buildWidget, onLayoutChange = null, saveLayout = saveHomeLayout, debounceMs = 350, supportedWidgets = null } = {}) {
+export function createHomeWidgetBoard(ctx, initialLayout, { buildWidget, onLayoutChange = null, saveLayout = saveHomeLayout, debounceMs = 350, supportedWidgets = null, boardScope = "project" } = {}) {
   const supportedSet = supportedWidgets == null
     ? null
     : (supportedWidgets instanceof Set ? supportedWidgets : new Set(supportedWidgets));
-  const isSupported = (id) => !supportedSet || supportedSet.has(id);
+  const isSupported = (id) => {
+    const def = homeLayoutWidget(id);
+    if (!def || def.legacy) return false;
+    if (def.custom) return isHomeWidgetInScope(def, boardScope);
+    return !supportedSet || supportedSet.has(id);
+  };
   let layout = normalizeHomeLayout(initialLayout || homeLayoutFor());
   let history = createHomeLayoutHistory(layout);
   let editing = false;
@@ -156,23 +141,51 @@ export function createHomeWidgetBoard(ctx, initialLayout, { buildWidget, onLayou
     entry.observer = obs;
   }
 
+  function destroyEntryContent(entry) {
+    if (!entry) return;
+    if (typeof entry.customDestroy === "function") {
+      try { entry.customDestroy(); } catch { /* ignore */ }
+      entry.customDestroy = null;
+    }
+  }
+
   function widgetNode(id) {
     const existing = entries.get(id);
-    if (existing) return existing;
     const def = homeLayoutWidget(id);
+    if (existing && existing.def === def) return existing;
+    if (existing) {
+      destroyEntryContent(existing);
+      existing.observer?.disconnect?.();
+      existing.wrapper?.parentNode?.removeChild(existing.wrapper);
+      entries.delete(id);
+    }
     if (!def || def.legacy) return null;
     const { isFixed, wrapper, bar, body, resize, resizeGhost, sizeBadge, menu, menuBtn } = buildWidgetTile({
       id, def, editing, onOpenMenu: openMenu,
     });
     if (!isFixed) attachHandlers(wrapper, bar, resize, id);
-    const entry = { def, wrapper, body, menu, menuBtn, resizeGhost, sizeBadge, contentBuilt: false, skipped: false, observer: null };
+    const entry = { def, wrapper, body, menu, menuBtn, resizeGhost, sizeBadge, contentBuilt: false, skipped: false, observer: null, customDestroy: null };
     entries.set(id, entry);
     return entry;
   }
 
+  function buildEntryContent(entry, id) {
+    destroyEntryContent(entry);
+    const custom = typeof buildWidget === "function" ? buildWidget(id) : null;
+    if (custom) return custom;
+    if (entry.def?.custom && typeof entry.def.build === "function") {
+      const mounted = mountCustomHomeWidget(entry.def, { ctx, boardScope });
+      if (mounted?.element) {
+        entry.customDestroy = mounted.destroy;
+        return mounted.element;
+      }
+    }
+    return null;
+  }
+
   function ensureContent(entry, id) {
     if (entry.contentBuilt && !entry.skipped) return true;
-    const content = typeof buildWidget === "function" ? buildWidget(id) : null;
+    const content = buildEntryContent(entry, id);
     entry.contentBuilt = true;
     if (!content) {
       entry.skipped = true;
@@ -241,6 +254,7 @@ export function createHomeWidgetBoard(ctx, initialLayout, { buildWidget, onLayou
     libraryList.replaceChildren(...buildLibraryItems({
       layout,
       supportedWidgets: supportedSet,
+      boardScope,
       onAdd: (id) => commit(addHomeWidget(layout, id)),
     }));
   }
@@ -282,12 +296,19 @@ export function createHomeWidgetBoard(ctx, initialLayout, { buildWidget, onLayou
     for (const widget of layout.widgets) {
       if (!isSupported(widget.id)) {
         const existing = entries.get(widget.id);
-        if (existing?.wrapper?.parentNode) existing.wrapper.parentNode.removeChild(existing.wrapper);
+        if (existing) {
+          destroyEntryContent(existing);
+          existing.contentBuilt = false;
+          if (existing.wrapper?.parentNode) existing.wrapper.parentNode.removeChild(existing.wrapper);
+        }
         continue;
       }
       if (widget.hidden && widget.id !== "feed") {
         const existing = entries.get(widget.id);
-        if (existing?.wrapper?.parentNode) existing.wrapper.parentNode.removeChild(existing.wrapper);
+        if (existing) {
+          if (existing.customDestroy) { destroyEntryContent(existing); existing.contentBuilt = false; }
+          if (existing.wrapper?.parentNode) existing.wrapper.parentNode.removeChild(existing.wrapper);
+        }
         continue;
       }
       const entry = widgetNode(widget.id);
@@ -514,10 +535,6 @@ export function createHomeWidgetBoard(ctx, initialLayout, { buildWidget, onLayou
     } catch { return false; }
   }
 
-  function pointerTarget() {
-    return typeof window !== "undefined" && typeof window.addEventListener === "function" ? window : document;
-  }
-
   function hideDropPreviews() {
     upperPreview.hidden = true;
     lowerPreview.hidden = true;
@@ -536,19 +553,10 @@ export function createHomeWidgetBoard(ctx, initialLayout, { buildWidget, onLayou
     ev?.preventDefault?.();
     closeMenu();
     const baseLayout = layout;
-    const startZone = homeWidgetZone(baseLayout, id);
     startBoardWidgetDrag({
-      id,
-      ev,
-      entry,
-      widget,
-      baseLayout,
-      startZone,
-      boardEl: element,
-      upperGrid,
-      lowerGrid,
-      feedSlot,
-      entries,
+      id, ev, entry, widget, baseLayout,
+      startZone: homeWidgetZone(baseLayout, id),
+      boardEl: element, upperGrid, lowerGrid, feedSlot, entries,
       onBusyChange: (busy) => { interactionBusy = busy; },
       onPreviewLayout: (previewLayout, opts) => applyLiveDragPreview(previewLayout, id, opts),
       onCommit: (nextLayout) => {
@@ -578,88 +586,29 @@ export function createHomeWidgetBoard(ctx, initialLayout, { buildWidget, onLayou
     ev?.preventDefault?.();
     ev?.stopPropagation?.();
     closeMenu();
-    interactionBusy = true;
     const zoneGrid = homeWidgetZone(layout, id) === "lower" ? lowerGrid : upperGrid;
-    const maxW = Math.min(def.maxW || HOME_GRID_COLUMNS, HOME_GRID_COLUMNS);
-    const maxH = Math.min(def.maxH || HOME_GRID_MAX_HEIGHT, HOME_GRID_MAX_ROWS - widget.y);
-    let target = { w: widget.w, h: widget.h };
-    const startRect = entry.wrapper.getBoundingClientRect?.() || { left: 0, top: 0 };
-
-    const applyLive = (size, metrics = gridMetrics(zoneGrid)) => {
-      target = size;
-      const liveX = Math.min(widget.x, HOME_GRID_COLUMNS - size.w);
-      const effMinW = minColsForWidth(def, metrics.width, metrics.gap);
-      const livePx = Math.round(columnsPixelWidth(size.w, metrics.width, metrics.gap));
-      const liveH = size.h * ROW_UNIT_PX + Math.max(0, size.h - 1) * GAP_PX;
-      entry.wrapper.style.gridColumn = `${liveX + 1} / span ${size.w}`;
-      if (def.heightMode === "scroll") entry.wrapper.style.setProperty("--hw-scroll-h", `${liveH}px`);
-      else if (size.h > (def.h || 0)) entry.wrapper.style.setProperty("--hw-flow-min-h", `${liveH}px`);
-      else entry.wrapper.style.removeProperty("--hw-flow-min-h");
-      if (entry.resizeGhost) {
-        entry.resizeGhost.style.width = `${livePx}px`;
-        entry.resizeGhost.style.height = `${liveH}px`;
-        entry.resizeGhost.dataset.resizeCells = `${size.w}×${size.h}`;
-        entry.resizeGhost.hidden = false;
-      }
-      entry.wrapper.dataset.widgetW = String(size.w);
-      entry.wrapper.dataset.widgetH = String(size.h);
-      const atMin = size.w <= effMinW || size.h <= def.minH;
-      entry.sizeBadge.textContent = atMin
-        ? `${size.w}×${size.h} (${livePx}×${liveH}px) · ${t("home.layout.at_min")}`
-        : `${size.w}×${size.h} (${livePx}×${liveH}px)`;
-      entry.sizeBadge.classList.toggle("is-at-min", atMin);
-      entry.sizeBadge.hidden = false;
-    };
-
-    entry.wrapper.classList.add("is-resizing");
-    applyLive(target);
-
-    const onMove = (moveEv) => {
-      const metrics = gridMetrics(zoneGrid);
-      const effMinW = minColsForWidth(def, metrics.width, metrics.gap);
-      const stepX = metrics.colWidth + metrics.gap;
-      const stepY = metrics.rowHeight + metrics.gap;
-      const rawW = Math.round((Number(moveEv?.clientX || 0) - startRect.left + metrics.gap) / stepX);
-      const rawH = Math.round((Number(moveEv?.clientY || 0) - startRect.top + metrics.gap) / stepY);
-      const w = Math.max(effMinW, Math.min(maxW, rawW));
-      const hVal = Math.max(def.minH, Math.min(maxH, rawH));
-      if (w !== target.w || hVal !== target.h) applyLive({ w, h: hVal }, metrics);
-    };
-    const targetWin = pointerTarget();
-    const cleanup = () => {
-      targetWin.removeEventListener?.("pointermove", onMove);
-      targetWin.removeEventListener?.("pointerup", onUp);
-      targetWin.removeEventListener?.("pointercancel", onUp);
-      targetWin.removeEventListener?.("keydown", onKey);
-      targetWin.removeEventListener?.("blur", onCancel);
-      entry.wrapper.classList.remove("is-resizing");
-      if (entry.resizeGhost) entry.resizeGhost.hidden = true;
-      entry.sizeBadge.hidden = true;
-      interactionBusy = false;
-    };
-    const onCancel = () => {
-      cleanup();
-      pendingRelayout = false;
-      applyLayout(layout);
-    };
-    const onKey = (keyEv) => {
-      if (keyEv?.key !== "Escape") return;
-      keyEv.preventDefault?.();
-      onCancel();
-    };
-    const onUp = (upEv) => {
-      const cancelled = upEv?.type === "pointercancel";
-      cleanup();
-      pendingRelayout = false;
-      if (cancelled) { applyLayout(layout); return; }
-      if (target.w !== widget.w || target.h !== widget.h) commit(resizeHomeWidget(layout, id, target.w, target.h));
-      else applyLayout(layout);
-    };
-    targetWin.addEventListener("pointermove", onMove);
-    targetWin.addEventListener("pointerup", onUp);
-    targetWin.addEventListener("pointercancel", onUp);
-    targetWin.addEventListener?.("keydown", onKey);
-    targetWin.addEventListener?.("blur", onCancel);
+    startBoardWidgetResize({
+      entry,
+      widget,
+      def,
+      zoneGrid,
+      gridMetrics,
+      rowUnitPx: ROW_UNIT_PX,
+      gapPx: GAP_PX,
+      maxCols: HOME_GRID_COLUMNS,
+      maxRows: HOME_GRID_MAX_ROWS,
+      maxHeight: HOME_GRID_MAX_HEIGHT,
+      columnsPixelWidth,
+      minColsForWidth,
+      atMinLabel: t("home.layout.at_min"),
+      onBusyChange: (busy) => { interactionBusy = busy; },
+      onCancel: () => { pendingRelayout = false; applyLayout(layout); },
+      onCommit: (target) => {
+        pendingRelayout = false;
+        if (target.w !== widget.w || target.h !== widget.h) commit(resizeHomeWidget(layout, id, target.w, target.h));
+        else applyLayout(layout);
+      },
+    });
   }
 
   function onWidgetKey(id, ev) {
@@ -676,11 +625,30 @@ export function createHomeWidgetBoard(ctx, initialLayout, { buildWidget, onLayou
     wrapper.addEventListener?.("keydown", (ev) => onWidgetKey(id, ev));
   }
 
+  const stopWidgetRegistry = onHomeWidgetsChanged(() => {
+    for (const [id, entry] of [...entries.entries()]) {
+      const def = homeLayoutWidget(id);
+      if (!def || def !== entry.def) {
+        destroyEntryContent(entry);
+        entry.observer?.disconnect?.();
+        entry.wrapper?.parentNode?.removeChild(entry.wrapper);
+        entries.delete(id);
+      }
+    }
+    layout = normalizeHomeLayout(layout);
+    history = { ...history, present: layout };
+    scheduleRelayout();
+  });
+
   function detachGlobal() {
     document.removeEventListener?.("pointerdown", onDocPointer);
     document.removeEventListener?.("keydown", onDocKey);
+    stopWidgetRegistry?.();
     resizeObs?.disconnect?.();
-    for (const entry of entries.values()) entry.observer?.disconnect?.();
+    for (const entry of entries.values()) {
+      destroyEntryContent(entry);
+      entry.observer?.disconnect?.();
+    }
   }
 
   const onDocPointer = (ev) => {
@@ -734,7 +702,7 @@ export function createHomeWidgetBoard(ctx, initialLayout, { buildWidget, onLayou
       if (interactionBusy) { pendingRelayout = true; continue; }
       const wasSkipped = entry.skipped;
       const wasSelfHidden = widget.id !== "feed" && isContentSelfHidden(entry);
-      const content = typeof buildWidget === "function" ? buildWidget(widget.id) : null;
+      const content = buildEntryContent(entry, widget.id);
       entry.contentBuilt = true;
       if (!content) {
         entry.skipped = true;

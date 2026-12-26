@@ -298,7 +298,7 @@ func migrateLegacyPrompts(f *File) bool {
 	migrated := false
 	for i := range f.Tasks {
 		t := &f.Tasks[i]
-		if t.Template == RoadmapTemplate && (t.Prompt == legacyRoadmapPrompt || t.Prompt == legacyRoadmapPromptV2) {
+		if t.Template == RoadmapTemplate && (t.Prompt == legacyRoadmapPrompt || t.Prompt == legacyRoadmapPromptV2 || t.Prompt == legacyRoadmapPromptV3) {
 			t.Prompt = roadmapPrompt
 			migrated = true
 		}

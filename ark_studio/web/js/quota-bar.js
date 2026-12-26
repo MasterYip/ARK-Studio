@@ -51,7 +51,10 @@ export function quotaBar(item = {}, { onRefresh = null, unsupportedHint = "model
       refreshBtn);
   }
 
-  const rows = model.bars.map((bar) => h("div", { class: "quota-bar-row", "data-quota-health": bar.health },
+  const rows = model.bars.map((bar) => h("div", {
+    class: bar.meter === false ? "quota-bar-row is-no-meter" : "quota-bar-row",
+    "data-quota-health": bar.health,
+  },
     h("span", { class: "quota-bar-label" }, bar.label),
     bar.meter === false ? null : h("span", { class: "quota-bar-track", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(bar.percent)) },
       h("span", { class: `quota-bar-fill ${bar.health}`, style: { width: `${Math.max(0, Math.min(100, bar.percent))}%` } })),

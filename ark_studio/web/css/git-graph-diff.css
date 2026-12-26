@@ -1,0 +1,344 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+/* Git Graph Commit File Diff Viewer modal (T-1018):
+ * VS Code–style Unified & 50/50 Split Diff Viewer compatible with light,
+ * dark, soft-dark and high-contrast themes. */
+
+body.gg-diff-open { overflow: hidden; }
+
+.gg-diff-overlay {
+  --gg-diff-add-bg: color-mix(in srgb, var(--sem-ok, #16a34a) 13%, var(--bg));
+  --gg-diff-add-gutter: color-mix(in srgb, var(--sem-ok, #16a34a) 22%, var(--bg));
+  --gg-diff-del-bg: color-mix(in srgb, var(--sem-error, #dc2626) 13%, var(--bg));
+  --gg-diff-del-gutter: color-mix(in srgb, var(--sem-error, #dc2626) 22%, var(--bg));
+  --gg-diff-hunk-bg: color-mix(in srgb, var(--sem-info, #2563eb) 10%, var(--bg2));
+  --gg-diff-empty-bg: color-mix(in srgb, var(--line-soft) 45%, var(--bg));
+  --gg-diff-row-h: 22px;
+  position: fixed;
+  inset: 0;
+  z-index: 5200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2.5vh 2.5vw;
+  background: color-mix(in srgb, var(--bg) 62%, rgba(0, 0, 0, .42));
+  backdrop-filter: blur(3px);
+}
+
+.gg-diff-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1360px, 94vw);
+  height: min(880px, 90vh);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .34);
+}
+
+html[data-desktop-shell="custom"] .gg-diff-overlay {
+  padding-top: max(var(--topbar, 58px), 2.5vh);
+}
+html[data-desktop-shell="custom"] .gg-diff-dialog {
+  height: min(880px, 90vh, calc(100vh - max(var(--topbar, 58px), 2.5vh) - 2.5vh));
+}
+
+.gg-diff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg2);
+  flex: 0 0 auto;
+}
+
+.gg-diff-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.gg-diff-path {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.gg-diff-commit {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line-soft);
+  background: var(--bg);
+  color: var(--sem-seen);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+}
+
+.gg-diff-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.gg-diff-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gg-diff-counter {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--sem-seen);
+  min-width: 36px;
+  text-align: center;
+}
+
+.gg-diff-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--line-soft);
+  background: var(--bg);
+}
+
+.gg-diff-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--sub, var(--sem-seen));
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.gg-diff-mode-btn:hover { color: var(--ink); background: var(--chip-bg); }
+.gg-diff-mode-btn.on {
+  color: var(--ink);
+  background: var(--card, var(--bg2));
+  border-color: var(--line);
+  font-weight: var(--fw-semibold);
+}
+
+.gg-diff-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.gg-diff-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  font-size: var(--fs-xs);
+  border-bottom: 1px solid var(--sem-warn-border);
+  background: var(--sem-warn-bg);
+  color: var(--sem-warn);
+  flex: 0 0 auto;
+}
+
+.gg-diff-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 36px 20px;
+  color: var(--sem-seen);
+  font-size: var(--fs-sm);
+}
+.gg-diff-state.is-error { color: var(--sem-error); }
+
+/* Unified Diff table */
+.gg-diff-unified {
+  flex: 1 0 auto;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.gg-diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: var(--gg-diff-row-h);
+}
+
+.gg-diff-hunk-cell {
+  padding: 2px 10px;
+  height: 26px;
+  background: var(--gg-diff-hunk-bg);
+  color: var(--sem-info);
+  border-top: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--line-soft);
+  white-space: pre;
+  font-size: var(--fs-2xs);
+}
+
+.gg-diff-ln {
+  width: 48px;
+  min-width: 44px;
+  padding: 0 8px 0 6px;
+  text-align: right;
+  color: var(--sem-seen);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  border-right: 1px solid var(--line-soft);
+  vertical-align: top;
+}
+
+.gg-diff-sign {
+  width: 18px;
+  min-width: 18px;
+  text-align: center;
+  user-select: none;
+  color: var(--sem-seen);
+  vertical-align: top;
+}
+
+.gg-diff-code {
+  padding: 0 12px 0 4px;
+  white-space: pre;
+  tab-size: 4;
+  color: var(--ink);
+  width: 100%;
+}
+
+.gg-diff-line.is-add td { background: var(--gg-diff-add-bg); }
+.gg-diff-line.is-add td.gg-diff-ln { background: var(--gg-diff-add-gutter); }
+.gg-diff-line.is-add td.gg-diff-sign { color: var(--sem-ok); font-weight: var(--fw-semibold); }
+
+.gg-diff-line.is-del td { background: var(--gg-diff-del-bg); }
+.gg-diff-line.is-del td.gg-diff-ln { background: var(--gg-diff-del-gutter); }
+.gg-diff-line.is-del td.gg-diff-sign { color: var(--sem-error); font-weight: var(--fw-semibold); }
+
+.gg-diff-line.is-no-newline td {
+  color: var(--sem-seen);
+  font-style: italic;
+  background: var(--bg2);
+}
+
+/* Side-by-side 50/50 Split Diff panes with independent horizontal scrolling */
+.gg-diff-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  flex: 1 0 auto;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+
+.gg-diff-pane {
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.gg-diff-pane.is-left { border-right: 1px solid var(--line); }
+
+.gg-diff-pane-inner {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+}
+
+.gg-diff-shunk {
+  height: 26px;
+  line-height: 24px;
+  padding: 0 10px;
+  background: var(--gg-diff-hunk-bg);
+  color: var(--sem-info);
+  border-top: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--line-soft);
+  white-space: pre;
+  font-size: var(--fs-2xs);
+  box-sizing: border-box;
+}
+
+.gg-diff-srow {
+  display: flex;
+  align-items: stretch;
+  height: var(--gg-diff-row-h);
+  line-height: var(--gg-diff-row-h);
+  min-width: 100%;
+  box-sizing: border-box;
+}
+
+.gg-diff-sln {
+  flex: 0 0 46px;
+  padding: 0 7px 0 4px;
+  text-align: right;
+  color: var(--sem-seen);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  border-right: 1px solid var(--line-soft);
+  box-sizing: border-box;
+}
+
+.gg-diff-ssign {
+  flex: 0 0 18px;
+  text-align: center;
+  user-select: none;
+  color: var(--sem-seen);
+}
+
+.gg-diff-scode {
+  flex: 1 0 auto;
+  padding: 0 12px 0 2px;
+  white-space: pre;
+  tab-size: 4;
+  color: var(--ink);
+}
+
+.gg-diff-srow.is-add { background: var(--gg-diff-add-bg); }
+.gg-diff-srow.is-add .gg-diff-sln { background: var(--gg-diff-add-gutter); }
+.gg-diff-srow.is-add .gg-diff-ssign { color: var(--sem-ok); font-weight: var(--fw-semibold); }
+
+.gg-diff-srow.is-del { background: var(--gg-diff-del-bg); }
+.gg-diff-srow.is-del .gg-diff-sln { background: var(--gg-diff-del-gutter); }
+.gg-diff-srow.is-del .gg-diff-ssign { color: var(--sem-error); font-weight: var(--fw-semibold); }
+
+.gg-diff-srow.is-empty { background: var(--gg-diff-empty-bg); }
+.gg-diff-srow.is-empty .gg-diff-sln { background: var(--gg-diff-empty-bg); }
+
+.gg-diff-srow.is-no-newline {
+  background: var(--bg2);
+  color: var(--sem-seen);
+  font-style: italic;
+}
+
+@media (max-width: 760px) {
+  .gg-diff-overlay { padding: 0; }
+  .gg-diff-dialog { width: 100vw; height: 100vh; border-radius: 0; border: 0; }
+  .gg-diff-head { padding: 8px 10px; }
+}

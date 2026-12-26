@@ -254,14 +254,20 @@ public class SettingsParityTest {
 
     @Test
     public void forceNodeSizeNormalizationAndPresetsMatchWeb() throws Exception {
+        // T-1007 / T-1006: built-in default aligns to high-contrast hubs preset and hubs leads preset order
+        assertEquals(SettingsGraphNodeSize.PRESET_HUBS, SettingsGraphNodeSize.PRESET_IDS[0]);
+        assertEquals(SettingsGraphNodeSize.PRESET_BALANCED, SettingsGraphNodeSize.PRESET_IDS[1]);
+        assertEquals(SettingsGraphNodeSize.PRESET_UNIFORM, SettingsGraphNodeSize.PRESET_IDS[2]);
+
         JSONObject def = SettingsGraphNodeSize.normalizeForceNodeSize(null, null);
         assertEquals("degree", def.optString("node_size_metric"));
-        assertEquals("sqrt", def.optString("node_size_scale"));
-        assertEquals(7.0, def.optDouble("node_size_min"), 0.001);
-        assertEquals(28.0, def.optDouble("node_size_max"), 0.001);
-        assertEquals(1.0, def.optDouble("node_size_contrast"), 0.001);
-        assertEquals(SettingsGraphNodeSize.PRESET_BALANCED, SettingsGraphNodeSize.matchingPreset(def));
+        assertEquals("linear", def.optString("node_size_scale"));
+        assertEquals(4.0, def.optDouble("node_size_min"), 0.001);
+        assertEquals(34.0, def.optDouble("node_size_max"), 0.001);
+        assertEquals(0.90, def.optDouble("node_size_contrast"), 0.001);
+        assertEquals(SettingsGraphNodeSize.PRESET_HUBS, SettingsGraphNodeSize.matchingPreset(def));
 
+        // Personal -> project -> default override precedence remains intact
         JSONObject proj =
                 new JSONObject()
                         .put("node_size_metric", "importance")
@@ -284,6 +290,14 @@ public class SettingsParityTest {
         assertEquals("", SettingsGraphNodeSize.matchingPreset(clamped));
 
         JSONObject draft = new JSONObject();
+        assertTrue(SettingsGraphNodeSize.applyPreset(draft, SettingsGraphNodeSize.PRESET_BALANCED));
+        assertEquals("degree", draft.optString("node_size_metric"));
+        assertEquals("sqrt", draft.optString("node_size_scale"));
+        assertEquals(7.0, draft.optDouble("node_size_min"), 0.001);
+        assertEquals(28.0, draft.optDouble("node_size_max"), 0.001);
+        assertEquals(1.0, draft.optDouble("node_size_contrast"), 0.001);
+        assertEquals(SettingsGraphNodeSize.PRESET_BALANCED, SettingsGraphNodeSize.matchingPreset(draft));
+
         assertTrue(SettingsGraphNodeSize.applyPreset(draft, SettingsGraphNodeSize.PRESET_HUBS));
         assertEquals("degree", draft.optString("node_size_metric"));
         assertEquals("linear", draft.optString("node_size_scale"));

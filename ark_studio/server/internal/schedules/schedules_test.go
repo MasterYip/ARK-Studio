@@ -225,6 +225,7 @@ func TestRoadmapTemplatePromptStyle(t *testing.T) {
 		"专有名词", "通用领域术语", "DAgger", "BC", "PPO",
 		"第一次出现时", "全称", "标题", "说明", "总结",
 		"merge", "合流", "branch_purpose", "研究目的", "支线",
+		"缩并", "严禁为了压点数而直接删除", "sqrt", "linear",
 	} {
 		if !strings.Contains(tpl.Prompt, want) {
 			t.Errorf("roadmap prompt missing %q", want)
@@ -363,5 +364,29 @@ func TestRoadmapPromptV2MigrationOnLoad(t *testing.T) {
 	}
 	if f.Tasks[0].Prompt != tpl.Prompt {
 		t.Fatalf("legacyRoadmapPromptV2 was not migrated on Load")
+	}
+}
+
+func TestRoadmapPromptV3MigrationOnLoad(t *testing.T) {
+	tpl, _ := TemplateByID(RoadmapTemplate)
+	dir := t.TempDir()
+	v3Task := Task{
+		ID: "st_v3", Name: tpl.Name, Prompt: legacyRoadmapPromptV3, Template: RoadmapTemplate,
+		Spec: tpl.Spec, Mode: "suggest", Owner: "owner",
+	}
+	customTask := Task{
+		ID: "st_custom", Name: tpl.Name, Prompt: legacyRoadmapPromptV3 + "\n自定义", Template: RoadmapTemplate,
+		Spec: tpl.Spec, Mode: "suggest", Owner: "owner",
+	}
+	writeScheduleFile(t, dir, &File{Tasks: []Task{v3Task, customTask}, State: map[string]State{}})
+	f, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Tasks[0].Prompt != tpl.Prompt {
+		t.Fatalf("legacyRoadmapPromptV3 was not migrated on Load")
+	}
+	if f.Tasks[1].Prompt != customTask.Prompt {
+		t.Fatalf("customized roadmap prompt was unexpectedly overwritten")
 	}
 }

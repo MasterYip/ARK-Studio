@@ -8,6 +8,14 @@ import { t } from "./i18n.js";
 import { openModal } from "./components.js";
 import { closeAgentSession, deleteAgentSession, sendSessionMessage, stopAgentSession } from "./session-stream.js";
 import { sessionProjectId } from "./session-sidebar-model.js";
+import { appendPluginMenuItems, sessionMenuContext } from "./plugin-menus.js";
+
+/** Append `session/context` plugin menu items for a session. */
+export function appendSessionPluginMenuItems(items, session) {
+  if (!session) return Array.isArray(items) ? items : [];
+  const { context, payload } = sessionMenuContext(session);
+  return appendPluginMenuItems(items, "session/context", context, payload);
+}
 
 /** Ask before deleting; resolves to null (cancelled) or { withFiles }. */
 export function confirmDeleteSession(title) {
@@ -63,7 +71,7 @@ export function sessionRowMenuItems(ctx, session, {
 } = {}) {
   if (!session) return [];
   const label = title || session.title || session.id || "";
-  return [
+  return appendSessionPluginMenuItems([
     label ? { heading: label } : null,
     onRename ? { label: t("session.menu.rename"), icon: "edit", onClick: () => onRename(session) } : null,
     storedContext && onViewTranscript ? { label: t("ctx.view"), icon: "file", onClick: () => onViewTranscript(storedContext) } : null,
@@ -76,7 +84,7 @@ export function sessionRowMenuItems(ctx, session, {
       },
     } : null,
     ...closeDeleteItems(ctx, session, label),
-  ].filter(Boolean);
+  ].filter(Boolean), session);
 }
 
 /**

@@ -913,4 +913,11 @@
     <string name="pdf_too_large_hint">此 PDF 超过 64 MB，暂不支持内置预览，请下载或使用其他应用打开。</string>
     <string name="tablet_split_divider_desc">拖动调整分栏比例，双击恢复对半分</string>
     <string name="tablet_split_ratio_reset">分栏比例已恢复为各占一半</string>
+    <string name="html_sandbox_badge">安全沙箱</string>
+    <string name="html_sandbox_hint">安全沙箱渲染：隔离源运行，禁止访问 ARK 凭据与本地文件</string>
+    <string name="html_mode_preview">预览</string>
+    <string name="html_mode_source">源码</string>
+    <string name="html_too_large_hint">此 HTML 文件超过 10 MB，暂不支持内置预览，请下载或使用其他应用打开。</string>
+    <string name="analytics_setting_title">匿名使用统计</string>
+    <string name="analytics_setting_hint">每天最多上报一次随机安装 ID、版本号、系统版本与语言，绝不采集服务器地址、项目、文件或账号信息。</string>
 </resources>

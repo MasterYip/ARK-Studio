@@ -539,11 +539,14 @@ public final class MediaDownload {
             case "application/json": return "json";
             case "text/plain": return "txt";
             case "text/markdown": return "md";
+            case "text/html": return "html";
+            case "application/xhtml+xml": return "xhtml";
             case "text/csv": return "csv";
             default:
                 if ("image".equalsIgnoreCase(kind)) return "png";
                 if ("video".equalsIgnoreCase(kind)) return "mp4";
                 if ("audio".equalsIgnoreCase(kind)) return "mp3";
+                if ("html".equalsIgnoreCase(kind)) return "html";
                 return "";
         }
     }
@@ -571,6 +574,9 @@ public final class MediaDownload {
             case "zip": return "application/zip";
             case "json": return "application/json";
             case "md": return "text/markdown";
+            case "html":
+            case "htm": return "text/html";
+            case "xhtml": return "application/xhtml+xml";
             case "txt": return "text/plain";
             case "csv": return "text/csv";
             default: return "";

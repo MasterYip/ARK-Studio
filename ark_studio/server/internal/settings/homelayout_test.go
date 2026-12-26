@@ -79,15 +79,15 @@ func TestHomeLayoutPrefsStrictRejects(t *testing.T) {
 	if _, err := HomeLayoutPrefs(mustLoad(t, tooMany), true); err == nil {
 		t.Error("more than 64 order entries accepted")
 	}
-	// Total JSON size above 4 KB: 64 order + 64 hidden of 32-character ids.
+	// Total JSON size above 8 KB: 64 order + 64 hidden of 68-character plugin ids.
 	bigOrder, bigHidden := make([]string, 0, maxHomeLayoutEntries), make([]string, 0, maxHomeLayoutEntries)
 	for i := 0; i < maxHomeLayoutEntries; i++ {
-		bigOrder = append(bigOrder, fmt.Sprintf(`"o%031d"`, i))
-		bigHidden = append(bigHidden, fmt.Sprintf(`"h%031d"`, i))
+		bigOrder = append(bigOrder, fmt.Sprintf(`"plugin:aaaaaaaaaaaaaaaaaaaaaaaaaaaa0a:o%031d"`, i))
+		bigHidden = append(bigHidden, fmt.Sprintf(`"plugin:aaaaaaaaaaaaaaaaaaaaaaaaaaaa0a:h%031d"`, i))
 	}
 	tooBig := `{"v": 1, "order": [` + strings.Join(bigOrder, ",") + `], "hidden": [` + strings.Join(bigHidden, ",") + `]}`
 	if _, err := HomeLayoutPrefs(mustLoad(t, tooBig), true); err == nil {
-		t.Error("layout over 4096 bytes accepted")
+		t.Error("layout over 8192 bytes accepted")
 	}
 }
 
@@ -120,8 +120,8 @@ func TestHomeLayoutPrefsLenientCleans(t *testing.T) {
 	bigOrder := make([]string, 0, maxHomeLayoutEntries)
 	bigHidden := make([]string, 0, maxHomeLayoutEntries)
 	for i := 0; i < maxHomeLayoutEntries; i++ {
-		bigOrder = append(bigOrder, fmt.Sprintf(`"o%031d"`, i))
-		bigHidden = append(bigHidden, fmt.Sprintf(`"h%031d"`, i))
+		bigOrder = append(bigOrder, fmt.Sprintf(`"plugin:aaaaaaaaaaaaaaaaaaaaaaaaaaaa0a:o%031d"`, i))
+		bigHidden = append(bigHidden, fmt.Sprintf(`"plugin:aaaaaaaaaaaaaaaaaaaaaaaaaaaa0a:h%031d"`, i))
 	}
 	text := `{"v": 1, "order": [` + strings.Join(bigOrder, ",") + `], "hidden": [` + strings.Join(bigHidden, ",") + `]}`
 	out, err = HomeLayoutPrefs(mustLoad(t, text), false)
@@ -263,5 +263,50 @@ func TestUpdateHomeLayoutClears(t *testing.T) {
 	}
 	if got := string(pyjson.Dumps(out.Value("hidden"))); got != `[]` {
 		t.Fatalf("hidden = %s", got)
+	}
+}
+
+func TestHomeLayoutPrefsV2PluginWidgets(t *testing.T) {
+	in := mustLoad(t, `{"v": 2, "widgets": [
+		{"id": "hero", "x": 0, "y": 0, "w": 7, "h": 3, "hidden": false},
+		{"id": "plugin:weather-hub:today_card", "x": 7, "y": 0, "w": 5, "h": 4, "hidden": false},
+		{"id": "feed", "x": 0, "y": 4, "w": 12, "h": 6, "hidden": false},
+		{"id": "plugin:weather-hub:forecast-7d", "x": 0, "y": 10, "w": 6, "h": 5, "hidden": true}],
+		"feed": {"simple": "reading", "full": "lines"}, "preset": "custom"}`)
+	out, err := HomeLayoutPrefs(in, true)
+	if err != nil {
+		t.Fatalf("valid plugin widgets rejected: %v", err)
+	}
+	want := `{"v": 2, "widgets": [{"id": "hero", "x": 0, "y": 0, "w": 7, "h": 3, "hidden": false}, {"id": "plugin:weather-hub:today_card", "x": 7, "y": 0, "w": 5, "h": 4, "hidden": false}, {"id": "feed", "x": 0, "y": 4, "w": 12, "h": 6, "hidden": false}, {"id": "plugin:weather-hub:forecast-7d", "x": 0, "y": 10, "w": 6, "h": 5, "hidden": true}], "feed": {"simple": "reading", "full": "lines"}, "preset": "custom"}`
+	if got := layoutJSON(t, out); got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+
+	// Strict rejects malformed plugin widget ids and out-of-envelope bounds.
+	bad := []string{
+		`{"v": 2, "widgets": [{"id": "plugin:ab:card", "x": 0, "y": 0, "w": 4, "h": 4}]}`,
+		`{"v": 2, "widgets": [{"id": "plugin:BadPlugin:card", "x": 0, "y": 0, "w": 4, "h": 4}]}`,
+		`{"v": 2, "widgets": [{"id": "plugin:weather-hub:BadCard", "x": 0, "y": 0, "w": 4, "h": 4}]}`,
+		`{"v": 2, "widgets": [{"id": "plugin:weather-hub:", "x": 0, "y": 0, "w": 4, "h": 4}]}`,
+		`{"v": 2, "widgets": [{"id": "plugin:weather-hub:a:b", "x": 0, "y": 0, "w": 4, "h": 4}]}`,
+		`{"v": 2, "widgets": [{"id": "plugin:weather-hub:today", "x": 0, "y": 0, "w": 1, "h": 4}]}`,
+		`{"v": 2, "widgets": [{"id": "plugin:weather-hub:today", "x": 0, "y": 0, "w": 4, "h": 13}]}`,
+	}
+	for _, text := range bad {
+		if _, err := HomeLayoutPrefs(mustLoad(t, text), true); err == nil {
+			t.Errorf("%s: strict accepted invalid plugin widget", text)
+		}
+	}
+
+	// Lenient drops bad plugin widget ids while clamping valid ones into bounds.
+	cleaned, err := HomeLayoutPrefs(mustLoad(t, `{"v": 2, "widgets": [
+		{"id": "plugin:bad:x:y", "x": 0, "y": 0, "w": 4, "h": 4},
+		{"id": "plugin:weather-hub:today", "x": 11, "y": 0, "w": 1, "h": 20}]}`), false)
+	if err != nil {
+		t.Fatalf("lenient failed: %v", err)
+	}
+	wantCleaned := `{"v": 2, "widgets": [{"id": "plugin:weather-hub:today", "x": 10, "y": 0, "w": 2, "h": 12, "hidden": false}], "feed": {"simple": "reading", "full": "lines"}}`
+	if got := layoutJSON(t, cleaned); got != wantCleaned {
+		t.Fatalf("lenient got  %s\nwant %s", got, wantCleaned)
 	}
 }

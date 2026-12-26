@@ -3,7 +3,44 @@
 """TAP output parsers and Node test helpers for preflight_steps.py."""
 from __future__ import annotations
 
+import os
+from pathlib import Path
 import re
+
+
+def relocate_in_repo_tmpdir(env: dict[str, str], repo_root: Path) -> None:
+    """Relocate TMPDIR/TEMP/TMP outside repo_root so git check-ignore never skips temp fixtures (T-1004)."""
+    root_resolved = repo_root.resolve()
+    outside: str | None = None
+    candidates: list[Path] = []
+    if os.name != "nt":
+        candidates.append(Path("/tmp"))
+    for raw in (os.environ.get("XDG_RUNTIME_DIR"), "/var/tmp"):
+        if raw:
+            candidates.append(Path(raw))
+    for cand in candidates:
+        try:
+            resolved = cand.resolve()
+            if resolved != root_resolved and not resolved.is_relative_to(root_resolved):
+                if resolved.is_dir() and os.access(resolved, os.W_OK | os.X_OK):
+                    outside = str(resolved)
+                    break
+        except OSError:
+            continue
+    for key in ("TMPDIR", "TEMP", "TMP"):
+        raw = env.get(key, "").strip()
+        if not raw:
+            continue
+        try:
+            p = Path(raw).resolve()
+            in_repo = p == root_resolved or p.is_relative_to(root_resolved)
+        except OSError:
+            in_repo = False
+        if in_repo:
+            if outside:
+                env[key] = outside
+            else:
+                env.pop(key, None)
 
 
 def parse_node_tap_counts(stdout: str) -> dict[str, int]:

@@ -186,6 +186,12 @@ export function commentsSection(unit, {
       dataset: { commentAction: "reply" },
       onclick: () => openReply(comment, threadEl),
     }, icon("reply", "sm"), t("comments.reply")) : null;
+    const rgBadge = (comment.review_group_id && adapter?.id !== comment.review_group_id)
+      ? h("span", {
+        class: "comment-rg-tag",
+        title: t("comments.from_review_group", { id: comment.review_group_id }),
+      }, t("comments.review_group_badge", { id: comment.review_group_id }))
+      : null;
     return h("article", {
       class: `comment author-${who} kind-${comment.kind}${open ? " open" : ""}${comment.resolved ? " resolved" : ""}${reply ? " reply" : ""}`,
       dataset: { commentId: comment.id, kind: comment.kind },
@@ -198,6 +204,7 @@ export function commentsSection(unit, {
             ? (who === "user" ? userName(name) : comment.author_label ? agentNameEl(ctx, name, comment) : name)
             : t(`comments.author.${who}`)),
         h("span", { class: `comment-kind kind-${comment.kind}` }, t(`comments.kind.${comment.kind}`)),
+        rgBadge,
         comment.resolved ? h("span", { class: "comment-state", title: fmtDateTime(comment.resolved_at) }, t("comments.resolved")) : null,
         h("time", { class: "comment-time", title: fmtDateTime(comment.created_at) }, relativeTime(comment.created_at)),
         unreadBtn, replyBtn, resolveBtn),

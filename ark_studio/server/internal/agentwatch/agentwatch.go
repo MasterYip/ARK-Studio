@@ -437,6 +437,11 @@ func (v Viewer) classify(r store.UpdateRow, messages map[int64]*pyjson.Object, a
 	// explicitly mention this session/agent (or generic @agent when eligible)
 	// bypass the v.Mine gate so cross-unit @mentions still reach the target.
 	mine := v.mine(r) || v.owns(r)
+	if !mine && r.Action == "comment.create" && r.Detail != nil {
+		if creator := pyjson.Str(r.Detail.Value("review_created_by")); creator != "" {
+			mine = v.ownAgent(creator) || (v.User != "" && strings.EqualFold(creator, "human:"+v.User))
+		}
+	}
 	if v.Mine && !mine && !strings.HasPrefix(r.Action, "setup.") && !v.commentBypassesMine(r, rowCommentBody(r)) {
 		return nil
 	}
@@ -462,8 +467,20 @@ func (v Viewer) classify(r store.UpdateRow, messages map[int64]*pyjson.Object, a
 				kind, verb = KindMention, "mentioned you on"
 			}
 		}
-		it := v.item(r, kind, fmt.Sprintf("%s %s %s: %s", c.Author, verb, unitLabel(r), excerpt(c.Body)))
+		targetLabel := unitLabel(r)
+		var reviewObj *pyjson.Object
+		if r.Detail != nil {
+			if ref := pyjson.Str(r.Detail.Value("review")); ref != "" {
+				revTitle := pyjson.Str(r.Detail.Value("review_title"))
+				reviewObj = pyjson.NewObject("id", ref, "title", revTitle)
+				targetLabel = fmt.Sprintf("review group %s (saved on %s)", ref, unitLabel(r))
+			}
+		}
+		it := v.item(r, kind, fmt.Sprintf("%s %s %s: %s", c.Author, verb, targetLabel, excerpt(c.Body)))
 		it.Set("actor", c.Author)
+		if reviewObj != nil {
+			it.Set("review", reviewObj)
+		}
 		var replyTo any
 		if c.ReplyTo != 0 {
 			replyTo = c.ReplyTo

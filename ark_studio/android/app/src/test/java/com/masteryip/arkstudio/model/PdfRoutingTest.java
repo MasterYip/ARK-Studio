@@ -177,4 +177,32 @@ public class PdfRoutingTest {
         assertTrue(PdfRouting.WEB_PDF_FALLBACK_JS.contains("topic-art-frame"));
         assertTrue(PdfRouting.WEB_PDF_FALLBACK_JS.contains("sandbox"));
     }
+
+    @Test
+    public void htmlRoutingClassifiesWorkspaceMediaAndSessionLinksToAttachmentViewer() {
+        assertEquals(PdfRouting.MODE_HTML,
+                PdfRouting.classifyMediaViewerMode("html", "/api/media/9/raw", "dashboard"));
+        assertEquals(PdfRouting.MODE_HTML,
+                PdfRouting.classifyMediaViewerMode("", "/api/workspace/raw?path=site%2Findex.html", ""));
+        assertEquals(PdfRouting.ROUTE_HTML, PdfRouting.classifyWorkspacePreview("site/report.html"));
+        assertEquals(PdfRouting.ROUTE_HTML, PdfRouting.classifyWorkspacePreview("demo.HTM"));
+        assertEquals(PdfRouting.ROUTE_TEXT, PdfRouting.classifyWorkspacePreview("notes.md"));
+        assertTrue(PdfRouting.isNonMediaAttachment(false, "html", "", "text/html", "/api/media/9/raw", "demo.html"));
+        assertEquals("HTML", PdfRouting.extractExtensionHint("demo.html", "", "/api/media/9/raw", "text/html"));
+
+        String server = "https://ark.example.com";
+        PdfRouting.SimpleLinkAction wsHtml = PdfRouting.resolveServerApiLink(
+                server, "/api/workspace/file?path=site%2Findex.html", "prj_1");
+        assertNotNull(wsHtml);
+        assertEquals(PdfRouting.LINK_ATTACHMENT, wsHtml.type);
+        assertEquals("html", wsHtml.ext);
+        assertTrue(wsHtml.relativePath.startsWith("/api/workspace/raw?path="));
+
+        PdfRouting.SimpleLinkAction sessHtml = PdfRouting.resolveServerApiLink(
+                server, "/api/agent-sessions/s_20261226010101abcdef/artifacts/read?path=out%2Freport.html", "prj_1");
+        assertNotNull(sessHtml);
+        assertEquals(PdfRouting.LINK_ATTACHMENT, sessHtml.type);
+        assertEquals("html", sessHtml.ext);
+        assertTrue(sessHtml.relativePath.contains("/artifacts/download?path="));
+    }
 }

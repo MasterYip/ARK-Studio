@@ -176,6 +176,26 @@ func (s *Store) UpdatesSince(ctx context.Context, after int64, limit int) (*Upda
 				Priority: strOrEmpty(r.Get("importance"))}
 			if id, ok := r.Get("unit_id").(int64); ok {
 				row.UnitID, row.Creator, row.Writers = id, creators[id], writers[id]
+				if row.Action == "comment.create" && row.Detail != nil {
+					if ref := pyjson.Str(row.Detail.Value("review")); ref != "" {
+						if gw := groupWriters[ref]; gw != nil {
+							merged := &UnitWriters{}
+							if row.Writers != nil {
+								*merged = *row.Writers
+							}
+							if gw.Review.Known() {
+								merged.Review = gw.Review
+							}
+							if !merged.Edited.Known() && gw.Edited.Known() {
+								merged.Edited = gw.Edited
+							}
+							if !merged.Created.Known() && gw.Created.Known() {
+								merged.Created = gw.Created
+							}
+							row.Writers = merged
+						}
+					}
+				}
 			} else if strings.HasPrefix(row.Action, "review.group.") {
 				if ref := pyjson.Str(row.Detail.Value("review")); ref != "" {
 					row.Writers = groupWriters[ref]
@@ -286,7 +306,8 @@ func unitWriters(ctx context.Context, q sqlitedb.Querier, units map[int64]string
 func reviewGroupWriters(ctx context.Context, q sqlitedb.Querier, rows []sqlitedb.Row) (map[string]*UnitWriters, error) {
 	refs := map[string]bool{}
 	for _, r := range rows {
-		if !strings.HasPrefix(r.Str("action"), "review.group.") {
+		action := r.Str("action")
+		if !strings.HasPrefix(action, "review.group.") && action != "comment.create" {
 			continue
 		}
 		d := parseDetail(r.Get("detail_json"))

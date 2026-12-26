@@ -101,11 +101,15 @@ func commentDict(r sqlitedb.Row) *pyjson.Object {
 	if r.Str("kind") == "agent_reply" {
 		authorKind = "agent"
 	}
-	return pyjson.NewObject("id", r.Get("id"), "unit_id", r.Get("unit_id"), "author", r.Get("author"),
+	out := pyjson.NewObject("id", r.Get("id"), "unit_id", r.Get("unit_id"), "author", r.Get("author"),
 		"author_kind", authorKind, "kind", r.Get("kind"), "body", r.Get("body"),
 		"created_at", r.Get("created_at"), "reply_to", r.Get("reply_to"),
 		"resolved", pyjson.Truthy(r.Get("resolved_at")), "resolved_at", r.Get("resolved_at"),
 		"resolved_by", r.Get("resolved_by"))
+	if rg := strings.TrimSpace(r.Str("review_group_id")); rg != "" {
+		out.Set("review_group_id", rg)
+	}
+	return out
 }
 
 func commentsOf(ctx context.Context, q sqlitedb.Querier, unitID int64) ([]any, error) {

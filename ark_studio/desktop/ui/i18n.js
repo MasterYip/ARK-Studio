@@ -174,6 +174,8 @@ const EN = {
   "offline.retry": "Try again",
   "offline.settings": "Settings",
   "offline.home": "Back to this computer",
+  "about.analytics_enabled": "Share anonymous usage statistics",
+  "about.analytics_hint": "Sends only a random install ID, app version, OS/arch and language once a day. Never collects server URLs, project names, files, prompts or account info.",
 };
 
 const ZH = {
@@ -349,6 +351,8 @@ const ZH = {
   "offline.retry": "重试",
   "offline.settings": "设置",
   "offline.home": "回到本机",
+  "about.analytics_enabled": "分享匿名使用统计",
+  "about.analytics_hint": "每天最多上报一次随机安装 ID、版本号、系统架构与语言，绝不采集服务器地址、项目名、文件、对话内容或账号信息。",
 };
 
 const table = /^zh\b/i.test(navigator.language || "") ? ZH : EN;

@@ -234,21 +234,25 @@ final class FeedReadStateResolver {
         String downloadName = !filename.isEmpty() ? filename : displayTitle;
         String ext = com.masteryip.arkstudio.model.PdfRouting.extractExtensionHint(filename, caption, absUrl, mime);
         String resolvedKind = MediaFormat.isPdfHint(mime, downloadName, ext)
-                ? "pdf" : (kind.isEmpty() ? "file" : kind);
+                ? "pdf"
+                : (com.masteryip.arkstudio.model.HtmlPreview.isHtmlHint(mime, downloadName, ext)
+                        ? "html" : (kind.isEmpty() ? "file" : kind));
         openNonMediaAttachment(host, absUrl, displayTitle, downloadName, resolvedKind, ext, host.activeMediaProjectId());
         return true;
     }
 
-    /** Routes a graph/map WebView {@code media} event to PDF attachment viewer or {@link MediaActivity}. */
+    /** Routes a graph/map WebView {@code media} event to PDF/HTML attachment viewer or {@link MediaActivity}. */
     static void openMediaEvent(BaseActivity host, JSONObject event) {
         if (host == null || event == null) return;
         String url = event.optString("url", "");
         if (!(url.startsWith("/api/media/") || url.startsWith("http://") || url.startsWith("https://"))) return;
         String cap = event.optString("caption", "");
         String kind = event.optString("kind", "");
-        if (com.masteryip.arkstudio.model.PdfRouting.classifyMediaViewerMode(kind, url, cap)
-                == com.masteryip.arkstudio.model.PdfRouting.MODE_PDF) {
+        int mode = com.masteryip.arkstudio.model.PdfRouting.classifyMediaViewerMode(kind, url, cap);
+        if (mode == com.masteryip.arkstudio.model.PdfRouting.MODE_PDF) {
             openNonMediaAttachment(host, Links.absolute(host, url), cap, cap, "pdf", "PDF", host.activeMediaProjectId());
+        } else if (mode == com.masteryip.arkstudio.model.PdfRouting.MODE_HTML) {
+            openNonMediaAttachment(host, Links.absolute(host, url), cap, cap, "html", "HTML", host.activeMediaProjectId());
         } else {
             host.startActivity(MediaActivity.intent(host, url, cap, kind));
         }

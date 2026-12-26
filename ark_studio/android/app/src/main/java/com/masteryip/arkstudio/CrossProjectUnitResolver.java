@@ -100,6 +100,7 @@ final class CrossProjectUnitResolver {
                 JSONObject resp = primaryClient.get("/api/units/" + ArkClient.enc(requestedUid));
                 JSONObject unit = extractMatchingUnit(resp, requestedUid);
                 if (unit != null) {
+                    DetailScopeStrip.enrichParentUnitsForScope(primaryClient, unit);
                     res.unit = unit;
                     res.resolvedProjectId = initialPid;
                     res.resolvedProjectName = initialPname;
@@ -276,9 +277,10 @@ final class CrossProjectUnitResolver {
         out.resolvedProjectName = (projectName == null || projectName.isEmpty()) ? projectId : projectName;
         out.rebound = true;
         rememberMarkers(host, projectId, requestedUid, unit);
+        ArkClient scoped = host.api.forProject(projectId).copyWithTimeouts(4000, 6000);
+        DetailScopeStrip.enrichParentUnitsForScope(scoped, unit);
         try {
-            out.review = host.api.forProject(projectId).copyWithTimeouts(4000, 6000)
-                    .get("/api/units/" + ArkClient.enc(requestedUid) + "/review");
+            out.review = scoped.get("/api/units/" + ArkClient.enc(requestedUid) + "/review");
         } catch (ApiException ignored) {}
     }
 

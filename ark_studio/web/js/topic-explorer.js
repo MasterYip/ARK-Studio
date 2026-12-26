@@ -15,6 +15,7 @@ import { t, typeLabel, statusLabel } from "./i18n.js";
 import { icon } from "./icons.js";
 import { branchBadge } from "./needs-ui.js";
 import { openContextMenu } from "./context-menu.js";
+import { appendPluginMenuItems, pluginMenuItems, topicMenuContext } from "./plugin-menus.js";
 import { toast } from "./components.js";
 import { branchTopicEntries } from "./needs-model.js";
 import { outlineMove, outlineDrop, dropPosition, foldChord } from "./topic-model.js";
@@ -327,7 +328,7 @@ function createExplorer(ctx) {
       const open = searching || !folded.topics.has(row.key);
       // The lines associated with this topic; the badge opens the first.
       const linked = linesOf.get(topic.uid) || [];
-      host.append(treeRow({
+      const rowEl = treeRow({
         depth: row.depth, hasChildren: row.children > 0, open, on: rowActive("topics", row, activeRef),
         onFold: () => toggleFold("topics", row.key),
         onClick: () => hooks.openTopic(topic),
@@ -342,7 +343,9 @@ function createExplorer(ctx) {
         ],
         data: { key: row.key, topicRow: topic.uid, unitRef: topic.uid, topicDefault: topic.default || "" },
         title: `${hooks.titleOf(topic)} · ${topic.uid}`,
-      }));
+      });
+      rowEl.menuExtras = () => { const { context: tc, payload: tp } = topicMenuContext({ topic }); return pluginMenuItems("topic/context", tc, tp); };
+      host.append(rowEl);
     }
   }
 
@@ -420,19 +423,14 @@ function createExplorer(ctx) {
       const canRename = canCap(S.session, "edit_graph");
       const openRefs = multi.length ? multi : lineRefs(activeRef);
       const run = {
-        "copy-name": () => copyNow(row.key),
-        "copy-tag": () => copyNow(ref),
-        rename: async () => {
-          const { openLineRename } = await import("./views/settings-lines.js");
-          openLineRename(ctx, row.key, () => { S.branches = null; load({ force: true }); });
-        },
+        "copy-name": () => copyNow(row.key), "copy-tag": () => copyNow(ref),
+        rename: async () => { const { openLineRename } = await import("./views/settings-lines.js"); openLineRename(ctx, row.key, () => { S.branches = null; load({ force: true }); }); },
         open: () => pickLine({ ...row, ref }, null),
         combine: () => { anchor = ref; applySelection(toggleLineSelection(selectionBase(multi, activeRef), ref)); },
       };
-      const items = lineMenuItems(row, { ref, canRename, openRefs, allowCombine: !isSimple() }).map((entry) => (entry.separator ? entry : {
-        ...entry, label: t(entry.label), title: entry.title ? t(entry.title) : undefined, onClick: run[entry.id],
-      }));
-      openContextMenu({ x: event.clientX, y: event.clientY, items, returnFocus: item });
+      const items = lineMenuItems(row, { ref, canRename, openRefs, allowCombine: !isSimple() }).map((entry) => (entry.separator ? entry : { ...entry, label: t(entry.label), title: entry.title ? t(entry.title) : undefined, onClick: run[entry.id] }));
+      const { context: tc, payload: tp } = topicMenuContext({ line: row, topic: row.line?.topic || null, ref });
+      openContextMenu({ x: event.clientX, y: event.clientY, items: appendPluginMenuItems(items, "topic/context", tc, tp), returnFocus: item });
     });
   }
 

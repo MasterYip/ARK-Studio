@@ -9,6 +9,7 @@ follows decision D-0003.
 | `ark_studio/web/js/view-plugins.js` | manifest validation, the registry, the bridge methods and permission gate (pure; `tests/js/view_plugins.test.mjs`) |
 | `ark_studio/web/js/plugin-api.js` | the pure parts of the newer calls: parameter checks, the `node:write` plan (validation, summary, once/session grants, applying a batch), plugin storage with its cap, event subscriptions, rate limits, what plugins see of a node and the theme (same tests) |
 | `ark_studio/web/js/plugin-host.js` | registers plugins with the workbench, runs their lifecycle, the sandbox adapter, the bridge handlers and the confirmation dialogs |
+| `ark_studio/web/js/plugin-menus.js` | unified context-menu and title-action host bridge (`pluginMenuItems`, `pluginTitleActions`) for all menu extension points |
 | `ark_studio/web/js/plugin-bundle.js` | turns a .zip / .html / .js import into one HTML document (pure) |
 | `ark_studio/web/js/plugin-store.js` | installed user plugins in IndexedDB, per user; the per-browser opt-in; the plugins' key/value data (`ark-plugin-data`) |
 | `ark_studio/web/js/plugins-panel.js` | Settings → Personal → Plugins |
@@ -285,6 +286,109 @@ count):
 
 User plugins and their data are stored only in the browser (IndexedDB
 `ark-plugins`, `ark-plugin-data`); no server route stores plugin code.
+
+## Menu extension points (`contributes.menus`)
+
+Manifest v2 plugins and official built-in extensions can contribute entries to
+host context menus and header toolbars via `contributes.menus` (or
+`scope.registerMenu(location, item)` on the Cordis `PluginScope`). The Go
+manifest validator (`AllowedMenuLocations`) and Web validator
+(`PLUGIN_MENU_LOCATIONS`) enforce the same allow-list:
+
+| Location | Surface | Extra `when` context variables | Payload passed to command |
+| --- | --- | --- | --- |
+| `node/context` | Unit card/row & graph node right-click menu | `unitType`, `unitStatus`, `unitUid` | `unit` |
+| `inspector/title` | Inspector header action bar | `inspectorOpen`, `unitType`, `unitStatus`, `unitUid` | `unit` |
+| `editor/title` | Editor tab bar title actions | `fileExt`, `filePath`, `isDir`, `editorKind` | `{ tab, path, groupId }` |
+| `statusBar/menu` | Workbench status bar menu | host globals (`tab`, `layoutMode`, `theme`, `lang`) | host context |
+| `resource/context` | Resources graph node & detail right-click menu | `resourceKind`, `resourceReachable`, `deviceOnline`, `deviceKind`, `deviceId`, `resourceHasPath` | `{ device, resource, repoKey, path, hostId, hostLabel, kind }` |
+| `session/context` | Agent session row & header right-click menu | `sessionPlatform`, `sessionStatus`, `sessionClosed`, `sessionId`, `sessionHasTask` | `{ session, sessionId, platform }` |
+| `explorer/context` | Workspace file tree right-click menu | `fileExt`, `isDir`, `filePath`, `fileName` | `{ entry, path, name, isDir }` |
+| `topic/context` | Topic & research-line explorer right-click menu | `topicId`, `topicKind`, `topicRef` | `{ topic, line, topicId, ref }` |
+| `home/widget/context` | Home dashboard widget menu & header right-click menu | `widgetId`, `widgetZone`, `widgetSource`, `widgetPluginId` | `{ widgetId, def, zone }` |
+
+All locations also inherit host globals (`inspectorOpen`, `unitType`,
+`unitStatus`, `unitUid`, `view`, `tab`, `layoutMode`, `theme`, `lang`). Items
+support `group` (e.g. `"navigation@1"`, with automatic separators between
+distinct groups), `when` (evaluated safely by `evaluateWhen` without `eval`),
+and fall back to the referenced command's `title` and `icon`.
+
+```json
+{
+  "manifest_version": 2,
+  "id": "repo-tools",
+  "name": "Repo Tools",
+  "version": "1.0.0",
+  "titles": { "en": "Repo Tools", "zh": "仓库工具" },
+  "entry": "index.html",
+  "permissions": ["commands:register"],
+  "contributes": {
+    "commands": [
+      { "id": "repo-tools.inspect", "title": "Inspect Repo", "icon": "git" }
+    ],
+    "menus": {
+      "resource/context": [
+        {
+          "command": "repo-tools.inspect",
+          "when": "resourceKind == 'repository' || resourceKind == 'task_space'",
+          "group": "navigation@1"
+        }
+      ]
+    }
+  }
+}
+```
+
+## Home dashboard widgets (`contributes.homeWidgets`)
+
+Manifest v2 plugins can contribute custom dashboard widgets that users add,
+drag, resize, hide, and persist in both single-project Home and the Global
+Board ("All unified") view via the unified dynamic Home widget registry
+(`ark_studio/web/js/home-widget-registry.js`, `registerHomeWidget` /
+`unregisterHomeWidget` / `listHomeWidgets`):
+
+```json
+{
+  "manifest_version": 2,
+  "id": "ops-radar",
+  "name": "Ops Radar",
+  "version": "1.0.0",
+  "titles": { "en": "Ops Radar", "zh": "运维雷达" },
+  "entry": "index.html",
+  "permissions": ["project:read"],
+  "contributes": {
+    "homeWidgets": [
+      {
+        "id": "deploy_status",
+        "titles": { "en": "Deploy Status", "zh": "部署状态" },
+        "icon": "layers",
+        "entry": "widgets/deploy.html",
+        "defaultW": 6,
+        "defaultH": 4,
+        "minW": 3,
+        "maxW": 12,
+        "minH": 2,
+        "maxH": 8,
+        "minPxWidth": 240,
+        "heightMode": "scroll",
+        "scopes": ["project", "global"]
+      }
+    ]
+  }
+}
+```
+
+- **Board ID & persistence**: Each contributed widget is registered under
+  `plugin:<plugin-id>:<widget-id>` (validated symmetrically by Go
+  `settings.HomeLayoutPrefs` and Web `home-layout-model.js`, with bounds
+  `2..12` cols × `2..12` rows and `defaultHidden: true`). Saved positions
+  survive page refresh and temporary plugin disablement without breaking the
+  board.
+- **Sandboxing & scope**: Every plugin widget renders inside
+  `plugin-frame.html` (`sandbox="allow-scripts"`, `PluginCSP`), receives
+  `state.homeWidget = { id, fullId, scope }` (`"project"` | `"global"`), uses
+  only the plugin's granted permissions, and is cleanly torn down on widget
+  hide, plugin disable, or board unmount via Cordis `PluginScope`.
 
 ## Examples
 

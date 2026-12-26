@@ -5,9 +5,12 @@
 // single-column Feed band, strict per-widget minimum supported shapes,
 // vertical zero-gap compaction and adaptive horizontal auto-layout (via
 // home-board-packer.js). Pure: no DOM or network, tested in Node.
-import { columnsPixelWidth, minColsForWidth, packWidgetGroup, projectAdaptiveZone, rectsOverlap, resolveBoardDrop } from "./home-board-packer.js";
+import {
+  HOME_WIDGET_SCOPES, PLUGIN_HOME_WIDGET_ID_RE, columnsPixelWidth, minColsForWidth,
+  normalizeCustomHomeWidgetSpec, packWidgetGroup, projectAdaptiveZone, rectsOverlap, resolveBoardDrop,
+} from "./home-board-packer.js";
 
-export { columnsPixelWidth, minColsForWidth };
+export { HOME_WIDGET_SCOPES, PLUGIN_HOME_WIDGET_ID_RE, columnsPixelWidth, minColsForWidth };
 
 export const HOME_LAYOUT_KEY = "ark.homeLayout.v1";
 export const HOME_LAYOUT_PENDING_KEY = "ark.homeLayout.pending.v1";
@@ -22,6 +25,10 @@ export const HOME_GRID_COLUMNS = 12;
 export const HOME_GRID_MAX_ROWS = 400;
 export const HOME_GRID_MAX_HEIGHT = 24;
 export const HOME_LAYOUT_HISTORY_LIMIT = 50;
+const DORMANT_PLUGIN_DEF = Object.freeze({
+  minW: 2, maxW: 12, minH: 2, maxH: 12, x: 0, y: 0, w: 4, h: 4,
+  minPxWidth: 220, heightMode: "scroll", hideable: true, defaultHidden: true, custom: true, dormant: true,
+});
 
 export const HOME_WIDGETS = [
   { id: "hero", container: "top", labelKey: "home.layout.widget.hero", icon: "home", x: 0, y: 0, w: 7, h: 4, minW: 2, maxW: 12, minH: 2, maxH: 5, minPxWidth: 250, heightMode: "flow", shapes: [[3, 2], [4, 3], [6, 3], [7, 4], [12, 3]] },
@@ -54,6 +61,8 @@ export const HOME_LAYOUT_GROUPS = [
 ];
 
 const WIDGET_BY_ID = new Map(HOME_WIDGETS.map((widget) => [widget.id, widget]));
+const CUSTOM_WIDGETS = new Map();
+const CUSTOM_WIDGET_LISTENERS = new Set();
 const LEGACY_MONITORS_WIDGET = Object.freeze({
   id: HOME_LEGACY_MONITOR_ID, legacy: true, container: "page",
   labelKey: "home.layout.widget.monitors", icon: "activity", hideable: false,
@@ -69,19 +78,81 @@ const V1_DEFAULT_ORDER = [
 const clampInt = (value, min, max) => Math.max(min, Math.min(max, value));
 const toInt = (value, fallback) => (typeof value === "number" && Number.isFinite(value) ? Math.round(value) : fallback);
 const DEFAULT_FEED = Object.freeze({ simple: "reading", full: "lines" });
-const orderIndex = (id) => HOME_WIDGET_IDS.indexOf(id);
-const defOf = (id) => WIDGET_BY_ID.get(id);
+const defOf = (id) => WIDGET_BY_ID.get(id) || CUSTOM_WIDGETS.get(id) || null;
+export const isPluginHomeWidgetId = (id) => typeof id === "string" && PLUGIN_HOME_WIDGET_ID_RE.test(id);
+const knownOrDormantDef = (id) => defOf(id) || (isPluginHomeWidgetId(id) ? { ...DORMANT_PLUGIN_DEF, id } : null);
+const orderIndex = (id) => {
+  const idx = HOME_WIDGET_IDS.indexOf(id);
+  if (idx >= 0) return idx;
+  let pos = 1000;
+  for (const key of CUSTOM_WIDGETS.keys()) {
+    if (key === id) return pos;
+    pos += 1;
+  }
+  return 2000;
+};
+
+function notifyCustomWidgets(detail) {
+  for (const fn of [...CUSTOM_WIDGET_LISTENERS]) {
+    try { fn(detail); } catch { /* listener errors stay local */ }
+  }
+}
+
+export function onHomeWidgetsChanged(fn) {
+  if (typeof fn !== "function") return () => {};
+  CUSTOM_WIDGET_LISTENERS.add(fn);
+  return () => CUSTOM_WIDGET_LISTENERS.delete(fn);
+}
+
+export function registerHomeWidget(spec) {
+  const def = normalizeCustomHomeWidgetSpec(spec, {
+    isReserved: (id) => WIDGET_BY_ID.has(id) || id === HOME_LEGACY_MONITOR_ID,
+  });
+  CUSTOM_WIDGETS.set(def.id, def);
+  notifyCustomWidgets({ action: "register", id: def.id, def });
+  return () => {
+    if (CUSTOM_WIDGETS.get(def.id) === def) unregisterHomeWidget(def.id);
+  };
+}
+
+export function unregisterHomeWidget(id) {
+  const key = String(id || "");
+  if (!CUSTOM_WIDGETS.has(key)) return false;
+  CUSTOM_WIDGETS.delete(key);
+  notifyCustomWidgets({ action: "unregister", id: key });
+  return true;
+}
+
+export function clearCustomHomeWidgets() {
+  if (!CUSTOM_WIDGETS.size) return;
+  const ids = [...CUSTOM_WIDGETS.keys()];
+  CUSTOM_WIDGETS.clear();
+  notifyCustomWidgets({ action: "clear", ids });
+}
+
+export function isHomeWidgetInScope(defOrId, scope = "project") {
+  const def = typeof defOrId === "string" ? defOf(defOrId) : defOrId;
+  if (!def) return false;
+  if (!def.custom) return true;
+  const s = HOME_WIDGET_SCOPES.includes(scope) ? scope : "project";
+  return Array.isArray(def.scopes) ? def.scopes.includes(s) : s === "project";
+}
+
+export function listHomeWidgets({ scope = "" } = {}) {
+  const all = [...HOME_WIDGETS, ...CUSTOM_WIDGETS.values()];
+  return scope ? all.filter((def) => isHomeWidgetInScope(def, scope)) : all;
+}
 
 export function homeLayoutWidget(id) {
-  return WIDGET_BY_ID.get(id) || (id === HOME_LEGACY_MONITOR_ID ? LEGACY_MONITORS_WIDGET : null);
+  return defOf(id) || (id === HOME_LEGACY_MONITOR_ID ? LEGACY_MONITORS_WIDGET : null);
 }
 
 export function minColsForWidget(id, containerWidth = 0, gap = 12) {
-  return minColsForWidth(WIDGET_BY_ID.get(id), containerWidth, gap);
+  return minColsForWidth(defOf(id), containerWidth, gap);
 }
 
 export function widgetShapesFor(id, { containerWidth = 0, gap = 12 } = {}) {
-  const def = WIDGET_BY_ID.get(id);
+  const def = defOf(id);
   if (!def) return [];
   const effMinW = minColsForWidth(def, containerWidth, gap);
   const raw = (def.shapes || [[def.w, def.h]]).map(([w, h]) => ({ w, h }));
@@ -106,15 +177,24 @@ const cloneWidget = (widget) => ({ id: widget.id, x: widget.x, y: widget.y, w: w
 
 function canonicalWidgets(widgets) {
   const byId = new Map();
+  const dormant = [];
   for (const widget of Array.isArray(widgets) ? widgets : []) {
-    if (widget && WIDGET_BY_ID.has(widget.id) && !byId.has(widget.id)) byId.set(widget.id, widget);
+    if (!widget || typeof widget.id !== "string" || byId.has(widget.id)) continue;
+    if (defOf(widget.id)) byId.set(widget.id, widget);
+    else if (isPluginHomeWidgetId(widget.id)) {
+      byId.set(widget.id, widget);
+      dormant.push(widget.id);
+    }
   }
-  return HOME_WIDGETS.map((def) => cloneWidget(byId.get(def.id) || defaultWidgetFor(def)));
+  const out = HOME_WIDGETS.map((def) => cloneWidget(byId.get(def.id) || defaultWidgetFor(def)));
+  for (const def of CUSTOM_WIDGETS.values()) out.push(cloneWidget(byId.get(def.id) || defaultWidgetFor(def)));
+  for (const id of dormant) out.push(cloneWidget(byId.get(id)));
+  return out;
 }
 
 function readingOrder(widgets) {
   return [...widgets]
-    .sort((a, b) => (a.y - b.y) || (a.x - b.x) || (orderIndex(a.id) - orderIndex(b.id)))
+    .sort((a, b) => (a.y - b.y) || (a.x - b.x) || (orderIndex(a.id) - orderIndex(b.id)) || a.id.localeCompare(b.id))
     .map((widget) => widget.id);
 }
 
@@ -133,7 +213,7 @@ function makeLayout(widgets, feed, preset = "custom", { autoFillWidth = true, au
     autoFillWidth: autoFillWidth !== false,
     autoFillHeight: autoFillHeight !== false,
     order: readingOrder(canon),
-    hidden: HOME_WIDGET_IDS.filter((id) => canon.find((w) => w.id === id)?.hidden),
+    hidden: canon.filter((w) => w.hidden).map((w) => w.id),
   };
 }
 
@@ -152,7 +232,7 @@ export function homeWidgetsOverlap(a, b) {
   return rectsOverlap(a, b);
 }
 
-export function clampHomeWidgetRect(widget, def = WIDGET_BY_ID.get(widget?.id)) {
+export function clampHomeWidgetRect(widget, def = knownOrDormantDef(widget?.id)) {
   if (!def) return null;
   const fixedFull = Boolean(def.exclusiveRow || def.builtInFullWidth);
   const maxW = Math.min(def.maxW || HOME_GRID_COLUMNS, HOME_GRID_COLUMNS);
@@ -167,13 +247,14 @@ export function clampHomeWidgetRect(widget, def = WIDGET_BY_ID.get(widget?.id)) 
 
 export function resolveHomeWidgetOverlaps(widgets, { pinned = null, compact = true } = {}) {
   const entries = widgets.map((widget) => {
-    const def = WIDGET_BY_ID.get(widget.id);
+    const def = knownOrDormantDef(widget.id);
     return def ? clampHomeWidgetRect(widget, def) : { ...widget };
   });
   const byId = new Map(entries.map((widget) => [widget.id, widget]));
+  const isDormant = (id) => !defOf(id) && isPluginHomeWidgetId(id);
   const feed = byId.get("feed");
   if (!feed) {
-    packWidgetGroup(entries.filter((item) => !item.hidden), {
+    packWidgetGroup(entries.filter((item) => !item.hidden && !isDormant(item.id)), {
       startY: 0, pinned: pinned && !byId.get(pinned)?.hidden ? pinned : null, compact, orderOf: orderIndex,
     });
     return widgets.map((widget) => byId.get(widget.id));
@@ -185,7 +266,7 @@ export function resolveHomeWidgetOverlaps(widgets, { pinned = null, compact = tr
   const upper = [];
   const lower = [];
   for (const item of entries) {
-    if (item.id === "feed" || item.hidden) continue;
+    if (item.id === "feed" || item.hidden || isDormant(item.id)) continue;
     if (item.id === pinned ? item.y < feedMid : item.y < feed.y) upper.push(item);
     else lower.push(item);
   }
@@ -280,7 +361,7 @@ export function homeWidgetZone(layout, id) {
 export function moveHomeWidget(layout, id, x, y) {
   const normalized = normalizeHomeLayout(layout);
   const widget = normalized.widgets.find((item) => item.id === id);
-  const def = WIDGET_BY_ID.get(id);
+  const def = defOf(id);
   if (!widget || !def || def.exclusiveRow || def.builtInFullWidth) return normalized;
   const target = clampHomeWidgetRect({ ...widget, x: toInt(x, widget.x), y: toInt(y, widget.y) }, def);
   if (target.x === widget.x && target.y === widget.y) return normalized;
@@ -291,7 +372,7 @@ export function moveHomeWidget(layout, id, x, y) {
 export function moveHomeWidgetBy(layout, id, dx, dy) {
   const normalized = normalizeHomeLayout(layout);
   const widget = normalized.widgets.find((item) => item.id === id);
-  const def = WIDGET_BY_ID.get(id);
+  const def = defOf(id);
   if (!widget || !def || def.exclusiveRow || def.builtInFullWidth) return normalized;
   const feed = normalized.widgets.find((item) => item.id === "feed");
   const stepY = toInt(dy, 0);
@@ -307,7 +388,7 @@ export function moveHomeWidgetToZone(layout, id, zone) {
   const normalized = normalizeHomeLayout(layout);
   const widget = normalized.widgets.find((item) => item.id === id);
   const feed = normalized.widgets.find((item) => item.id === "feed");
-  const def = WIDGET_BY_ID.get(id);
+  const def = defOf(id);
   if (!widget || !feed || !def || def.exclusiveRow || def.builtInFullWidth) return normalized;
   if (zone === "upper") {
     const targetY = Math.max(0, feed.y - 1);
@@ -345,7 +426,7 @@ export function dropHomeWidget(layout, id, intent = {}) {
 export function resizeHomeWidget(layout, id, w, h) {
   const normalized = normalizeHomeLayout(layout);
   const widget = normalized.widgets.find((item) => item.id === id);
-  const def = WIDGET_BY_ID.get(id);
+  const def = defOf(id);
   if (!widget || !def || def.exclusiveRow || def.builtInFullWidth) return normalized;
   const maxW = Math.min(def.maxW || HOME_GRID_COLUMNS, HOME_GRID_COLUMNS);
   const nextW = clampInt(toInt(w, widget.w), def.minW, maxW);
@@ -373,7 +454,7 @@ export function setHomeFillOptions(layout, { autoFillWidth, autoFillHeight } = {
 export function addHomeWidget(layout, id, rect = {}) {
   const normalized = normalizeHomeLayout(layout);
   const widget = normalized.widgets.find((item) => item.id === id);
-  const def = WIDGET_BY_ID.get(id);
+  const def = defOf(id);
   if (!widget || !def) return normalized;
   if (!widget.hidden && !Object.keys(rect).length) return normalized;
   const target = clampHomeWidgetRect({
@@ -387,7 +468,7 @@ export function addHomeWidget(layout, id, rect = {}) {
 export function removeHomeWidget(layout, id) {
   const normalized = normalizeHomeLayout(layout);
   const widget = normalized.widgets.find((item) => item.id === id);
-  const def = WIDGET_BY_ID.get(id);
+  const def = defOf(id);
   if (!widget || !def || def.hideable === false || widget.hidden) return normalized;
   const widgets = normalized.widgets.map((item) => (item.id === id ? { ...item, hidden: true } : { ...item }));
   return makeLayout(resolveHomeWidgetOverlaps(widgets), normalized.feed, "custom", fillOptsOf(normalized));
@@ -396,7 +477,7 @@ export function removeHomeWidget(layout, id) {
 export function isWidgetVisible(layout, id) {
   if (id === "feed") return true;
   if (id === HOME_LEGACY_MONITOR_ID) return HOME_MONITOR_WIDGET_IDS.some((child) => isWidgetVisible(layout, child));
-  const def = WIDGET_BY_ID.get(id);
+  const def = defOf(id);
   if (!def) return false;
   if (def.hideable === false) return true;
   return !normalizeHomeLayout(layout).widgets.find((widget) => widget.id === id)?.hidden;
@@ -404,7 +485,7 @@ export function isWidgetVisible(layout, id) {
 
 export function setWidgetVisible(layout, id, visible) {
   const normalized = normalizeHomeLayout(layout);
-  const def = WIDGET_BY_ID.get(id);
+  const def = defOf(id);
   if (!def || def.hideable === false) return normalized;
   return visible ? addHomeWidget(normalized, id) : removeHomeWidget(normalized, id);
 }
@@ -466,12 +547,18 @@ function migrateV1HomeLayout(raw) {
 
 function normalizeV2HomeLayout(raw) {
   const entries = new Map();
+  const dormantIds = [];
   let legacyHidden = false;
   for (const item of Array.isArray(raw.widgets) ? raw.widgets : []) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     if (item.id === HOME_LEGACY_MONITOR_ID) { if (item.hidden) legacyHidden = true; continue; }
-    if (typeof item.id !== "string" || !WIDGET_BY_ID.has(item.id) || entries.has(item.id)) continue;
-    entries.set(item.id, item);
+    if (typeof item.id !== "string" || entries.has(item.id)) continue;
+    if (defOf(item.id)) {
+      entries.set(item.id, item);
+    } else if (isPluginHomeWidgetId(item.id)) {
+      entries.set(item.id, item);
+      dormantIds.push(item.id);
+    }
   }
   const widgets = HOME_WIDGETS.map((def) => {
     const source = entries.get(def.id);
@@ -479,6 +566,14 @@ function normalizeV2HomeLayout(raw) {
     const hidden = def.id === "feed" ? false : Boolean(source.hidden) || (legacyHidden && HOME_MONITOR_WIDGET_IDS.includes(def.id));
     return clampHomeWidgetRect({ ...source, id: def.id, hidden }, def);
   });
+  for (const def of CUSTOM_WIDGETS.values()) {
+    const source = entries.get(def.id);
+    widgets.push(source ? clampHomeWidgetRect({ ...source, id: def.id, hidden: Boolean(source.hidden) }, def) : defaultWidgetFor(def));
+  }
+  for (const id of dormantIds) {
+    const source = entries.get(id);
+    widgets.push(clampHomeWidgetRect({ ...source, id, hidden: Boolean(source.hidden) }, { ...DORMANT_PLUGIN_DEF, id }));
+  }
   const preset = ["original", "current", "compact", "custom"].includes(raw.preset) ? raw.preset : "custom";
   const autoFillWidth = typeof raw.autoFillWidth === "boolean" ? raw.autoFillWidth : true;
   const autoFillHeight = typeof raw.autoFillHeight === "boolean" ? raw.autoFillHeight : true;
@@ -499,8 +594,10 @@ export function normalizeHomeLayout(raw) {
   return defaultHomeLayout();
 }
 
+const persistedWidgetsOf = (layout) => layout.widgets.filter((w) => WIDGET_BY_ID.has(w.id) || !w.hidden);
+
 const layoutContentKey = (layout) => JSON.stringify({
-  widgets: layout.widgets,
+  widgets: persistedWidgetsOf(layout),
   feed: layout.feed,
   autoFillWidth: layout.autoFillWidth !== false,
   autoFillHeight: layout.autoFillHeight !== false,
@@ -513,7 +610,7 @@ export function homeLayoutEntry(layout) {
   if (homeLayoutIsDefault(normalized)) return null;
   const entry = {
     v: HOME_LAYOUT_VERSION,
-    widgets: normalized.widgets.map(cloneWidget),
+    widgets: persistedWidgetsOf(normalized).map(cloneWidget),
     feed: { ...normalized.feed },
     autoFillWidth: normalized.autoFillWidth,
     autoFillHeight: normalized.autoFillHeight,
@@ -528,7 +625,7 @@ export function homeLayoutFromPrefs(prefs) {
 }
 
 export const layoutFeed = (layout, surface = "full") => (surface === "simple" ? normalizeHomeLayout(layout).feed.simple : normalizeHomeLayout(layout).feed.full);
-export const orderForContainer = (layout, container) => normalizeHomeLayout(layout).order.filter((id) => WIDGET_BY_ID.get(id)?.container === container);
+export const orderForContainer = (layout, container) => normalizeHomeLayout(layout).order.filter((id) => defOf(id)?.container === container);
 export const visibleContainerWidgets = (layout, container) => orderForContainer(layout, container).filter((id) => isWidgetVisible(layout, id));
 export const moveWidget = (layout, id, direction) => moveHomeWidgetBy(layout, id, 0, Number(direction) < 0 ? -1 : 1);
 export const presetHomeLayout = (name) => normalizeHomeLayout(HOME_LAYOUT_PRESETS[name] || HOME_LAYOUT_PRESETS.original);

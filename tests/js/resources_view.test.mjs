@@ -91,7 +91,7 @@ async function mount({ payload, dashboard = null, permission = "write" } = {}) {
     performance: { now: () => 0 }, setInterval: () => 1, clearInterval() {}, setTimeout: () => 0,
     Date, Math, JSON, Number, String, Array, Object, Set, Map, Promise, Error,
   });
-  const domModule = new vm.SyntheticModule(["h", "clear"], function () {
+  const domModule = new vm.SyntheticModule(["h", "clear", "copyText"], function () {
     this.setExport("h", (tag, props, ...children) => {
       const el = new El(tag);
       if (tag === "canvas") el.getContext = () => ctx2d;
@@ -109,6 +109,7 @@ async function mount({ payload, dashboard = null, permission = "write" } = {}) {
       return el;
     });
     this.setExport("clear", (el) => { el.children = []; });
+    this.setExport("copyText", async () => true);
   }, { context });
   const i18n = new vm.SyntheticModule(["t", "hasKey"], function () {
     this.setExport("t", (key, vars) => (key === "resources.storage.data_tag" ? "data"
@@ -162,8 +163,12 @@ async function mount({ payload, dashboard = null, permission = "write" } = {}) {
   const capabilities = new vm.SourceTextModule(
     await readFile(new URL("../../ark_studio/web/js/capabilities.js", import.meta.url), "utf8"), { context });
   await capabilities.link(() => { throw new Error("capabilities.js must remain dependency-free"); });
+  const pluginMenus = new vm.SyntheticModule(["pluginMenuItems", "resourceMenuContext"], function () {
+    this.setExport("pluginMenuItems", () => []);
+    this.setExport("resourceMenuContext", (device, resource) => ({ context: {}, payload: { device, resource } }));
+  }, { context });
   const modules = { "./dom.js": domModule, "./i18n.js": i18n, "./icons.js": icons, "./api.js": api,
-    "./context-menu.js": menu, "./node-graph-layout.js": layout, "./resources-model.js": model,
+    "./context-menu.js": menu, "./plugin-menus.js": pluginMenus, "./node-graph-layout.js": layout, "./resources-model.js": model,
     "./location-size-model.js": sizeModel, "./location-size.js": sizeDom, "./resource-open.js": resourceOpen,
     "./device-merge.js": deviceMerge, "./rename-dialogs.js": renameDialogs, "./support-model.js": supportModel,
     "./mind-settings.js": mindSettings, "./capabilities.js": capabilities };

@@ -451,31 +451,32 @@ func TestNudgeT0366CrossUserReviewGroupAndMentions(t *testing.T) {
 		}
 	}
 
-	// 2. P1: Ana sees the RG-1 @ana mention in /api/needs/replies and /api/notifications,
-	// and can mark rgm:<id> seen with HTTP 200.
+	// 2. P1 / T-0997: RG-1 comments land on members[0] (u1), so Ana sees the
+	// @ana mention on u1 (key "m:<id>") in /api/needs/replies and /api/notifications,
+	// and can mark it seen with HTTP 200.
 	rep := mustOK(t, gpuCall(t, app, "GET", "/api/needs/replies", nil, anaWeb), "ana replies")
 	repItems, _ := rep.body["items"].([]any)
 	rgKey := ""
 	for _, raw := range repItems {
 		it := raw.(map[string]any)
-		if it["uid"] == rgID && it["type"] == "review_group" && it["kind"] == "mention" {
+		if it["uid"] == u1 && it["kind"] == "mention" && strings.Contains(it["body"].(string), rgID) {
 			rgKey, _ = it["key"].(string)
 		}
 	}
-	if !strings.HasPrefix(rgKey, "rgm:") {
-		t.Fatalf("expected rgm:<id> review_group mention in /api/needs/replies, got %s", rep.raw)
+	if !strings.HasPrefix(rgKey, "m:") {
+		t.Fatalf("expected m:<id> mention on members[0] (%s) in /api/needs/replies, got %s", u1, rep.raw)
 	}
 	feed := readFeed(t, app, "", sessionCookie(app, "ana"))
 	foundNotify := false
 	for _, it := range feed.Items {
-		if it.Kind == "reply" && strings.HasPrefix(it.ID, "rgmention:") && it.Link["type"] == "review_group" && it.Link["ref"] == rgID {
+		if it.Kind == "reply" && strings.HasPrefix(it.ID, "reply:") && it.Link["type"] == "unit" && it.Link["ref"] == u1 && strings.Contains(it.Body, rgID) {
 			foundNotify = true
 		}
 	}
 	if !foundNotify {
-		t.Fatalf("expected rgmention notification for ana in /api/notifications: %+v", feed.Items)
+		t.Fatalf("expected mention notification for ana on %s in /api/notifications: %+v", u1, feed.Items)
 	}
-	mustOK(t, gpuCall(t, app, "POST", "/api/needs/seen", map[string]any{"items": []string{rgKey}}, anaWeb), "mark rgm seen")
+	mustOK(t, gpuCall(t, app, "POST", "/api/needs/seen", map[string]any{"items": []string{rgKey}}, anaWeb), "mark rg mention seen")
 
 	// 3. P2: Ana (write member, not admin) hand-typing @<sOwnerPriv> must NOT wake Owner's private session.
 	_, top2, err := d.Top(ctx, team)

@@ -476,6 +476,9 @@ public class ShellActivity extends BaseActivity {
             com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge live =
                     ((SimpleFeedPage) pages[SIMPLE_TAB_FEED]).latestHomeBadgeFor(snap != null ? snap.board : null);
             if (live != null) return live;
+            // Avoid synchronous cross-project board JSON parsing on the main thread during initial
+            // ShellActivity.onResume(); SimpleFeedPage parses off-main and pushes latestHomeBadge immediately.
+            if (current == SIMPLE_TAB_FEED && !pages[SIMPLE_TAB_FEED].loaded) return fallback;
         }
         if (session != null && snap != null && (snap.board != null || snap.boot != null)) {
             java.util.Set<String> hidden = UiModeStore.getHiddenFeedProjectIds(this, session);

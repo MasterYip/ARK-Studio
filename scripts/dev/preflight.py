@@ -78,7 +78,19 @@ GO_CORE_FAST_SERVER_TEST_RE = (
     "TestProjectModelAccountImportPersonalSecurityAndCleanup|"
     "TestSecurityReadOnlyBoundarySessionsAndDevices|"
     "TestSecurityShellPresetAndPersonalAgentOverrides|"
-    "TestSessionArtifactDownloadInlinePDF"
+    "TestSessionArtifactDownloadInlinePDF|"
+    "TestReviewGroupCommentsPersistAndSearchAfterClose|"
+    "TestProfileHomeLayoutPrefs|"
+    "TestGitGraph"
+)
+GO_CORE_FAST_SESSIONS_TEST_RE = (
+    "TestTurnInspect|"
+    "TestWaitingOn|"
+    "TestRecheck|"
+    "TestCodexAppApproval|"
+    "TestAntigravityACPApproval|"
+    "TestRegisterPermissionRequestNeverDrops|"
+    "TestCodexAppBeginClearsStaleSteer"
 )
 GATES_SPEC = [
     {
@@ -254,7 +266,7 @@ def _step_go_deploy_core(r: Runner) -> None:
     r.run_cmd_step("go-vet", ["go", "vet", "./..."], cwd=srv, extra_env=ge)
     r.run_cmd_step("go-arch-and-docs", ["go", "test", "-count=1", "./internal/archtest", "./internal/agentdocs"], cwd=srv, extra_env=ge)
     r.run_cmd_step("go-core-race", ["go", "test", "-race", "./internal/chat", "./internal/resources", "./internal/api/gpu", "./internal/modelaccounts"], cwd=srv, extra_env=ge)
-    r.run_cmd_step("go-sessions-race", ["go", "test", "-race", "-run", "TestTurnInspect|TestWaitingOn|TestRecheck", "./internal/sessions"], cwd=srv, extra_env=ge)
+    r.run_cmd_step("go-sessions-race", ["go", "test", "-race", "-run", GO_CORE_FAST_SESSIONS_TEST_RE, "./internal/sessions"], cwd=srv, extra_env=ge)
     r.run_cmd_step("go-gpu-race", ["go", "test", "-race", "./internal/gpu"], cwd=srv, extra_env=ge)
     r.run_cmd_step("go-server-integration", ["go", "test", "-race", "-run", GO_CORE_FAST_SERVER_TEST_RE, "./internal/server"], cwd=srv, extra_env=ge)
     r.run_cmd_step("go-perf-ratchet", ["go", "test", "-run", "TestPerfRatchet", "./internal/sessions", "./internal/server"], cwd=srv, extra_env=ge)
@@ -371,7 +383,7 @@ def run_push(r: Runner, base_arg: str | None) -> set[str]:
         if other_pkgs:
             r.run_cmd_step("go-affected-short", ["go", "test", "-short", "-race", *other_pkgs], cwd=srv, extra_env=go_env)
         if "./internal/sessions" in pkgs:
-            r.run_cmd_step("go-sessions-fast-race", ["go", "test", "-race", "-run", "TestTurnInspect|TestWaitingOn|TestRecheck|TestTranscriptVectors", "./internal/sessions"], cwd=srv, extra_env=go_env)
+            r.run_cmd_step("go-sessions-fast-race", ["go", "test", "-race", "-run", GO_CORE_FAST_SESSIONS_TEST_RE + "|TestTranscriptVectors", "./internal/sessions"], cwd=srv, extra_env=go_env)
         if "./internal/server" in pkgs:
             r.run_cmd_step("go-server-fast-race", ["go", "test", "-race", "-run", GO_CORE_FAST_SERVER_TEST_RE, "./internal/server"], cwd=srv, extra_env=go_env)
 

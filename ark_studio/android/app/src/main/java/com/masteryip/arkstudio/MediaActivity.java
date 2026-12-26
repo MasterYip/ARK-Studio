@@ -67,7 +67,7 @@ import java.util.regex.Pattern;
  * video player streaming {@code /api/media/{id}/raw} with Range seeking, landscape toggle, and
  * auto-hiding translucent overlay controls.
  */
-public class MediaActivity extends BaseActivity {
+public class MediaActivity extends BaseActivity implements View.OnClickListener {
     private static final String EXTRA_URL = "url";
     private static final String EXTRA_CAPTION = "caption";
     private static final String EXTRA_KIND = "kind";
@@ -227,8 +227,10 @@ public class MediaActivity extends BaseActivity {
                     ? galleryKinds.get(galleryIndex) : kind;
         }
         int mode = com.masteryip.arkstudio.model.PdfRouting.classifyMediaViewerMode(kind, url, caption);
-        if (mode == com.masteryip.arkstudio.model.PdfRouting.MODE_PDF && !hasGallery()) {
-            openPdfAndFinish(url == null ? "" : url, caption == null ? "" : caption);
+        if ((mode == com.masteryip.arkstudio.model.PdfRouting.MODE_PDF
+                || mode == com.masteryip.arkstudio.model.PdfRouting.MODE_HTML) && !hasGallery()) {
+            openDocumentAndFinish(url == null ? "" : url, caption == null ? "" : caption,
+                    mode == com.masteryip.arkstudio.model.PdfRouting.MODE_HTML ? "html" : "pdf");
             return;
         }
         isVideoMode = mode == com.masteryip.arkstudio.model.PdfRouting.MODE_VIDEO;
@@ -258,13 +260,14 @@ public class MediaActivity extends BaseActivity {
         applyFullscreenState();
     }
 
-    private void openPdfAndFinish(String url, String caption) {
+    private void openDocumentAndFinish(String url, String caption, String ext) {
         String rel = FeedReadStateResolver.relativeServerPath(
                 session == null ? "" : session.serverUrl, url);
+        String kind = "html".equalsIgnoreCase(ext) ? "html" : "pdf";
         if (!rel.isEmpty()) {
-            startActivity(AttachmentActivity.intent(this, rel, caption, mediaProjectId, caption, "pdf"));
+            startActivity(AttachmentActivity.intent(this, rel, caption, mediaProjectId, caption, kind));
         } else if (url != null && !url.trim().isEmpty()) {
-            MediaDownload.openWith(this, url, caption, "pdf", mediaProjectId);
+            MediaDownload.openWith(this, url, caption, kind, mediaProjectId);
         }
         finish();
     }
@@ -556,7 +559,7 @@ public class MediaActivity extends BaseActivity {
         topOverlay.setPadding(Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8));
         topOverlay.setMinimumHeight(Ui.dp(this, 52));
 
-        topOverlay.addView(overlayIcon(R.drawable.ic_web_back, getString(R.string.back), com.masteryip.arkstudio.ui.Async.finish(this)),
+        topOverlay.addView(overlayIcon(R.drawable.ic_web_back, getString(R.string.back), 0),
                 Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
 
         overlayTitleView = Ui.oneLine(Ui.mediumLabel(this, title, 14.5f, Color.WHITE));
@@ -573,20 +576,37 @@ public class MediaActivity extends BaseActivity {
 
         fullscreenBtn = overlayIcon(
                 fullscreen ? R.drawable.ic_web_exit_fullscreen : R.drawable.ic_web_fullscreen,
-                getString(fullscreen ? R.string.ni_exit_fullscreen : R.string.ni_fullscreen),
-                v -> toggleFullscreen());
+                getString(fullscreen ? R.string.ni_exit_fullscreen : R.string.ni_fullscreen), 1);
         topOverlay.addView(fullscreenBtn, Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
 
         if (url != null && !url.isEmpty()) {
-            topOverlay.addView(overlayIcon(R.drawable.ic_web_download, getString(R.string.media_action_download),
-                    v -> MediaDownload.download(this, mediaUrl, mediaCaption, mediaKind, mediaProjectId)),
+            topOverlay.addView(overlayIcon(R.drawable.ic_web_download, getString(R.string.media_action_download), 2),
                     Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
-            topOverlay.addView(overlayIcon(R.drawable.ic_web_more, getString(R.string.media_action_more),
-                    v -> openMediaMenu()),
+            topOverlay.addView(overlayIcon(R.drawable.ic_web_more, getString(R.string.media_action_more), 3),
                     Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
         }
 
         viewerRoot.addView(topOverlay, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.TOP));
+    }
+
+    @Override
+    public void onClick(View v) {
+        Object tag = v == null ? null : v.getTag();
+        if (!(tag instanceof Integer)) return;
+        int op = (Integer) tag;
+        if (op == 0) finish();
+        else if (op == 1) toggleFullscreen();
+        else if (op == 2) MediaDownload.download(this, mediaUrl, mediaCaption, mediaKind, mediaProjectId);
+        else if (op == 3) openMediaMenu();
+        else if (op == 4) { if (canSwipeGallery(-1)) stepGalleryAnimated(-1); }
+        else if (op == 5) { if (canSwipeGallery(1)) stepGalleryAnimated(1); }
+        else if (op == 6) { if (activeImageZoom != null) activeImageZoom.fit(); }
+        else if (op == 7) { if (video != null) video.resetZoom(); }
+        else if (op == 8 && video != null) {
+            if (video.isPlaying()) { video.pause(); viewerRoot.removeCallbacks(hideChrome); }
+            else { video.start(); video.removeCallbacks(progressTick); video.post(progressTick); scheduleAutoHide(); }
+            syncPlayIcon();
+        }
     }
 
     private void openMediaMenu() {
@@ -596,7 +616,7 @@ public class MediaActivity extends BaseActivity {
                 mediaUrl, mediaCaption, mediaKind, "", false, null, null, mediaProjectId));
     }
 
-    private ImageView overlayIcon(int iconRes, String desc, View.OnClickListener click) {
+    private ImageView overlayIcon(int iconRes, String desc, int op) {
         ImageView view = new ImageView(this);
         view.setImageResource(iconRes);
         view.setColorFilter(Color.WHITE);
@@ -605,7 +625,8 @@ public class MediaActivity extends BaseActivity {
         view.setPadding(pad, pad, pad, pad);
         view.setContentDescription(desc);
         view.setTooltipText(desc);
-        Ui.clickable(view, click);
+        view.setTag(op);
+        Ui.clickable(view, this);
         return view;
     }
 
@@ -639,6 +660,10 @@ public class MediaActivity extends BaseActivity {
             if (kind == MediaFormat.Kind.PDF) {
                 return new DecodedMedia(kind, null, null);
             }
+            if (kind == MediaFormat.Kind.OTHER && (com.masteryip.arkstudio.model.HtmlPreview.isHtmlHint(payload.contentType, caption, url)
+                    || com.masteryip.arkstudio.model.HtmlPreview.looksLikeHtmlBytes(payload.data))) {
+                return new DecodedMedia(kind, new byte[]{1}, null);
+            }
             if (kind == MediaFormat.Kind.SVG) {
                 return new DecodedMedia(kind, payload.data, null);
             }
@@ -649,7 +674,11 @@ public class MediaActivity extends BaseActivity {
             mediaStage.removeView(spinner);
             if (decoded == null) return;
             if (decoded.kind == MediaFormat.Kind.PDF) {
-                openPdfAndFinish(url, caption);
+                openDocumentAndFinish(url, caption, "pdf");
+                return;
+            }
+            if (decoded.kind == MediaFormat.Kind.OTHER && decoded.svgBytes != null) {
+                openDocumentAndFinish(url, caption, "html");
                 return;
             }
             if (decoded.kind == MediaFormat.Kind.SVG && decoded.svgBytes != null) {
@@ -660,9 +689,7 @@ public class MediaActivity extends BaseActivity {
             image.setScaleType(ImageView.ScaleType.MATRIX);
             image.setContentDescription(getString(R.string.image));
             mediaStage.addView(image, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-            mediaZoomPill = buildZoomResetPill(56, () -> {
-                if (activeImageZoom != null) activeImageZoom.fit();
-            });
+            mediaZoomPill = buildZoomResetPill(56, 6);
             ZoomImageController zoom = new ZoomImageController(
                     image,
                     () -> setChromeVisible(!chromeVisible),
@@ -725,9 +752,8 @@ public class MediaActivity extends BaseActivity {
         TextView btn = Ui.label(this, label, 22f, Color.WHITE, true);
         btn.setGravity(Gravity.CENTER);
         btn.setBackground(Ui.rounded(0x99090D14, 0x44FFFFFF, this, 999));
-        Ui.clickable(btn, v -> {
-            if (canSwipeGallery(delta)) stepGalleryAnimated(delta);
-        });
+        btn.setTag(delta < 0 ? 4 : 5);
+        Ui.clickable(btn, this);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40), gravity);
         lp.setMargins(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
         mediaStage.addView(btn, lp);
@@ -749,12 +775,13 @@ public class MediaActivity extends BaseActivity {
         return next >= 0 && next < galleryUrls.size();
     }
 
-    private TextView buildZoomResetPill(int bottomMarginDp, Runnable onReset) {
+    private TextView buildZoomResetPill(int bottomMarginDp, int op) {
         TextView pill = Ui.oneLine(Ui.mediumLabel(this, "", 12f, Color.WHITE));
         pill.setBackground(Ui.rounded(0xCC0F172A, 0x44FFFFFF, this, 999));
         pill.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
         pill.setVisibility(View.GONE);
-        Ui.clickable(pill, v -> onReset.run());
+        pill.setTag(op);
+        Ui.clickable(pill, this);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 Ui.WRAP, Ui.WRAP, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         lp.setMargins(0, 0, 0, Ui.dp(this, bottomMarginDp));
@@ -796,9 +823,7 @@ public class MediaActivity extends BaseActivity {
         mediaStage.addView(loading, new FrameLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40), Gravity.CENTER));
 
         buildVideoControls();
-        mediaZoomPill = buildZoomResetPill(72, () -> {
-            if (video != null) video.resetZoom();
-        });
+        mediaZoomPill = buildZoomResetPill(72, 7);
         video.setOnScaleChangeListener(this::updateZoomPill);
         video.setGestures(
                 () -> {
@@ -926,19 +951,7 @@ public class MediaActivity extends BaseActivity {
         videoControls.setBackgroundColor(0xC8090D14);
         videoControls.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 12));
 
-        playPauseBtn = overlayIcon(R.drawable.ic_web_pause, getString(R.string.video), v -> {
-            if (video == null) return;
-            if (video.isPlaying()) {
-                video.pause();
-                viewerRoot.removeCallbacks(hideChrome);
-            } else {
-                video.start();
-                video.removeCallbacks(progressTick);
-                video.post(progressTick);
-                scheduleAutoHide();
-            }
-            syncPlayIcon();
-        });
+        playPauseBtn = overlayIcon(R.drawable.ic_web_pause, getString(R.string.video), 8);
         videoControls.addView(playPauseBtn, Ui.lp(Ui.dp(this, 40), Ui.dp(this, 40)));
 
         timeNow = Ui.label(this, "00:00", 11.5f, Color.WHITE, false);
@@ -976,8 +989,7 @@ public class MediaActivity extends BaseActivity {
 
         videoFullscreenBtn = overlayIcon(
                 fullscreen ? R.drawable.ic_web_exit_fullscreen : R.drawable.ic_web_fullscreen,
-                getString(fullscreen ? R.string.ni_exit_fullscreen : R.string.ni_fullscreen),
-                v -> toggleFullscreen());
+                getString(fullscreen ? R.string.ni_exit_fullscreen : R.string.ni_fullscreen), 1);
         videoControls.addView(videoFullscreenBtn, Ui.lp(Ui.dp(this, 40), Ui.dp(this, 40)));
 
         mediaStage.addView(videoControls, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));

@@ -7,7 +7,7 @@
 // The shell list is intentionally explicit.  A Python test compares it with the
 // files under web/js so a new module cannot silently be missing from offline
 // mode.  Bump CACHE_VERSION whenever the shell changes.
-const CACHE_VERSION = "ark-shell-v821";
+const CACHE_VERSION = "ark-shell-v828";
 const SHELL_ASSETS = [
   "./vendor/dompurify/purify.es.js",
   "./vendor/marked/marked.esm.js",
@@ -64,6 +64,7 @@ const SHELL_ASSETS = [
   "./css/color-tokens.css",
   "./css/app.css",
   "./css/git-graph.css",
+  "./css/git-graph-diff.css",
   "./css/bookmarks.css",
   "./css/dsbot-features.css",
   "./css/notifications.css",
@@ -105,9 +106,13 @@ const SHELL_ASSETS = [
   "./js/view-plugins.js",
   "./js/plugin-bundle.js",
   "./js/plugin-store.js",
+  "./js/plugin-home-widgets.js",
+  "./js/plugin-menus.js",
   "./js/plugin-host.js",
   "./js/plugins-panel.js",
   "./js/git-graph-model.js",
+  "./js/git-graph-detail.js",
+  "./js/git-graph-diff.js",
   "./js/git-graph-view.js",
   "./js/git-graph-plugin.js",
   "./plugin-frame.html",
@@ -195,6 +200,7 @@ const SHELL_ASSETS = [
   "./js/home-board-packer.js",
   "./js/home-layout-model.js",
   "./js/home-layout-ui.js",
+  "./js/home-widget-registry.js",
   "./js/home-widget-board-chrome.js",
   "./js/home-widget-board.js",
   "./js/myboard-widget-board.js",

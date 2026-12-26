@@ -502,3 +502,66 @@ export function projectAdaptiveZone(items, { containerWidth = 1200, gap = 12, de
   }
   return { items: projected, rowCount: rowCursor, adapted };
 }
+
+export const HOME_WIDGET_SCOPES = Object.freeze(["project", "global"]);
+export const PLUGIN_HOME_WIDGET_ID_RE = /^plugin:[a-z][a-z0-9-]{1,28}[a-z0-9]:[a-z][a-z0-9_-]{0,31}$/;
+const CUSTOM_HOME_WIDGET_ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+const clampIntLocal = (v, min, max) => Math.max(min, Math.min(max, v));
+const toIntLocal = (v, fb) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : fb);
+
+function defaultCustomShapes(w, h, minW, maxW, minH, maxH) {
+  const seen = new Set();
+  const out = [];
+  for (const [cw, ch] of [[w, h], [4, 4], [6, 4], [12, Math.min(maxH, Math.max(minH, h))], [minW, minH]]) {
+    const rw = clampIntLocal(cw, minW, maxW);
+    const rh = clampIntLocal(ch, minH, maxH);
+    const key = `${rw}x${rh}`;
+    if (!seen.has(key)) { seen.add(key); out.push([rw, rh]); }
+  }
+  return out;
+}
+
+/** Validate and normalize a custom or plugin Home widget definition (T-1008). */
+export function normalizeCustomHomeWidgetSpec(spec, { isReserved } = {}) {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new Error("home widget spec must be an object");
+  const id = String(spec.id || "").trim();
+  if (!id || isReserved?.(id)) throw new Error(`invalid or reserved home widget id: ${id}`);
+  const isPlugin = PLUGIN_HOME_WIDGET_ID_RE.test(id);
+  if (!isPlugin && !CUSTOM_HOME_WIDGET_ID_RE.test(id)) throw new Error(`invalid home widget id: ${id}`);
+  const minW = clampIntLocal(toIntLocal(spec.minW, 2), 2, 12);
+  const maxW = clampIntLocal(toIntLocal(spec.maxW, 12), minW, 12);
+  const minH = clampIntLocal(toIntLocal(spec.minH, 2), 2, 12);
+  const maxH = clampIntLocal(toIntLocal(spec.maxH, 12), minH, 12);
+  const w = clampIntLocal(toIntLocal(spec.defaultW ?? spec.w, 4), minW, maxW);
+  const h = clampIntLocal(toIntLocal(spec.defaultH ?? spec.h, 4), minH, maxH);
+  const minPxWidth = clampIntLocal(toIntLocal(spec.minPxWidth, 220), 160, 800);
+  const heightMode = spec.heightMode === "flow" ? "flow" : "scroll";
+  const rawScopes = Array.isArray(spec.scopes) ? spec.scopes.filter((s) => HOME_WIDGET_SCOPES.includes(s)) : [];
+  const scopes = Object.freeze(rawScopes.length ? [...new Set(rawScopes)] : ["project"]);
+  const rawShapes = Array.isArray(spec.shapes) && spec.shapes.length
+    ? spec.shapes.filter((s) => Array.isArray(s) && s.length === 2).map(([sw, sh]) => [clampIntLocal(toIntLocal(sw, w), minW, maxW), clampIntLocal(toIntLocal(sh, h), minH, maxH)])
+    : defaultCustomShapes(w, h, minW, maxW, minH, maxH);
+  return Object.freeze({
+    id,
+    custom: true,
+    source: spec.source === "plugin" || isPlugin ? "plugin" : "custom",
+    pluginId: String(spec.pluginId || ""),
+    pluginName: String(spec.pluginName || ""),
+    container: String(spec.container || "custom"),
+    labelKey: String(spec.labelKey || ""),
+    title: String(spec.title || ""),
+    titles: spec.titles && typeof spec.titles === "object" ? Object.freeze({ ...spec.titles }) : Object.freeze({}),
+    icon: String(spec.icon || "puzzle"),
+    x: clampIntLocal(toIntLocal(spec.x, 0), 0, 12 - w),
+    y: Math.max(0, toIntLocal(spec.y, 0)),
+    w, h, minW, maxW, minH, maxH, minPxWidth, heightMode,
+    hideable: true,
+    exclusiveRow: false,
+    builtInFullWidth: false,
+    defaultHidden: spec.defaultHidden !== false,
+    scopes,
+    when: String(spec.when || ""),
+    shapes: Object.freeze(rawShapes),
+    build: typeof spec.build === "function" ? spec.build : null,
+  });
+}

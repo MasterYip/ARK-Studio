@@ -89,6 +89,13 @@ pub struct Settings {
     /// Page zoom per window label ("main", "settings"); missing: 100 %.
     /// Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel (shell.js, `page_zoom`).
     pub page_zoom: std::collections::BTreeMap<String, f64>,
+    /// Anonymous usage statistics via GA4 Measurement Protocol (default on;
+    /// toggleable in Settings › About; T-1019).
+    pub analytics_enabled: bool,
+    /// Random per-install anonymous UUID for usage statistics (no hardware IDs).
+    pub analytics_client_id: String,
+    /// Unix seconds of the last anonymous launch report (24h throttle).
+    pub analytics_last_sent: u64,
     /// Not stored: there was no `desktop.json` (a fresh install).
     #[serde(skip)]
     pub fresh: bool,
@@ -118,6 +125,9 @@ impl Default for Settings {
             download_dir: String::new(),
             download_ask: false,
             page_zoom: std::collections::BTreeMap::new(),
+            analytics_enabled: true,
+            analytics_client_id: String::new(),
+            analytics_last_sent: 0,
             fresh: false,
         }
     }

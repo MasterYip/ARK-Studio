@@ -35,11 +35,21 @@ function stub(role) {
 test('page buttons keep clear of the desktop window controls', { skip: !chromium, timeout: 60000 }, async () => {
   const cfg = { version: 'test', platform: 'windows', chrome: 'custom', label: 'main', controls: ['minimize', 'maximize', 'close'], insetLeft: 0 };
   const shell = (await readFile(shellSource, 'utf8')).replace('__ARK_SHELL_CONFIG__', JSON.stringify(cfg));
+  const overlayPage = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="/css/app.css"><link rel="stylesheet" href="/css/preview-doc.css"><link rel="stylesheet" href="/css/git-graph.css">
+    <body class="ed-fullscreen">
+      <div class="ed-shell"><div class="ed-toolbar"><div class="ed-crumb">Doc</div><div class="spacer"></div><button class="icon-btn ed-fullscreen-btn">F</button></div>
+        <iframe id="child-pdf" src="/child" style="width:100%;height:260px;border:0"></iframe>
+      </div>
+      <div class="gg-fs-overlay"><div class="gg-fs-dialog"><div class="gg-fs-head"><b>Git Graph</b><span class="gg-fs-hint">Esc</span><button class="icon-btn">X</button></div></div></div>
+    </body>
+    <script>document.documentElement.setAttribute('data-desktop-shell', 'custom');</script>`;
+  const childPage = `<!doctype html><meta charset="utf-8"><div id="child-ok">embedded</div>`;
   const server = createServer(async (request, response) => {
     const pathname = new URL(request.url, 'http://localhost').pathname;
-    if (pathname === '/topbar' || pathname === '/signin') {
+    if (pathname === '/topbar' || pathname === '/signin' || pathname === '/overlay' || pathname === '/child') {
       response.setHeader('Content-Type', 'text/html');
-      response.end(pathname === '/topbar' ? topbarPage : signInPage);
+      response.end(pathname === '/topbar' ? topbarPage : pathname === '/signin' ? signInPage : pathname === '/overlay' ? overlayPage : childPage);
       return;
     }
     const file = path.resolve(web, '.' + pathname);
@@ -77,6 +87,26 @@ test('page buttons keep clear of the desktop window controls', { skip: !chromium
         }
       }
     }
+    // T-1020 regression: child iframes receive ZERO duplicate #ark-desktop-controls,
+    // fullscreen modals sit strictly below #ark-desktop-controls, and fullscreen editor
+    // toolbar keeps horizontal clearance from #ark-desktop-controls.
+    const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+    await ctx2.addInitScript(stub('local') + '\n' + shell);
+    const tab2 = await ctx2.newPage();
+    await tab2.goto(base + '/overlay');
+    await tab2.waitForFunction(() => document.querySelectorAll('#ark-desktop-controls button').length === 3);
+    await tab2.waitForTimeout(100);
+    const childControls = await tab2.frameLocator('#child-pdf').locator('#ark-desktop-controls').count();
+    assert.equal(childControls, 0, 'child iframe must never receive duplicate #ark-desktop-controls');
+    const geom = await tab2.evaluate(() => {
+      const ctl = document.getElementById('ark-desktop-controls').getBoundingClientRect();
+      const dlg = document.querySelector('.gg-fs-dialog').getBoundingClientRect();
+      const edBtn = document.querySelector('.ed-fullscreen-btn').getBoundingClientRect();
+      return { ctlBottom: ctl.bottom, dlgTop: dlg.top, ctlLeft: ctl.left, edRight: edBtn.right };
+    });
+    assert.ok(geom.dlgTop >= geom.ctlBottom, `gg-fs-dialog top (${geom.dlgTop}) must clear desktop controls bottom (${geom.ctlBottom})`);
+    assert.ok(geom.ctlLeft - geom.edRight >= 7.5, `fullscreen editor toolbar must clear desktop controls: gap=${geom.ctlLeft - geom.edRight}px`);
+    await ctx2.close();
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));
