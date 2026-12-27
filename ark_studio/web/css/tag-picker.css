@@ -1,0 +1,106 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+/* Anchored floating tag editor popover for Inspector Read & Edit modes (T-1021). */
+.tag-picker-pop {
+  position: fixed;
+  z-index: 1200;
+  width: min(292px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--lane, var(--bg2));
+  color: var(--ink);
+  box-shadow: var(--shadow, 0 14px 36px rgba(0, 0, 0, .24));
+  animation: fadein .1s ease-out;
+}
+
+.tag-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tag-picker-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-sm);
+  outline: none;
+  transition: border-color .12s, box-shadow .12s;
+}
+
+.tag-picker-input::placeholder {
+  color: var(--mute);
+}
+
+.tag-picker-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.tag-picker-submit {
+  flex: 0 0 auto;
+  height: 30px;
+}
+
+.tag-picker-hint {
+  font-size: var(--fs-2xs);
+  line-height: 1.4;
+  color: var(--mute);
+}
+
+.tag-picker-hint.is-err {
+  color: var(--sem-error, var(--red, #dc2626));
+}
+
+.tag-picker-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 152px;
+  overflow-y: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.tag-picker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: var(--card, var(--bg));
+  color: var(--sub, var(--ink));
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: border-color .12s, background .12s, color .12s;
+}
+
+.tag-picker-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-2, var(--accent));
+}
+
+.tag-picker-chip .icon {
+  flex: 0 0 auto;
+  opacity: .75;
+}

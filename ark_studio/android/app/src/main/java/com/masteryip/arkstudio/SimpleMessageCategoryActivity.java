@@ -25,6 +25,7 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.masteryip.arkstudio.data.AccountSession;
+import com.masteryip.arkstudio.model.MessageActionLabels;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.ui.Async;
@@ -320,19 +321,6 @@ public class SimpleMessageCategoryActivity extends BaseActivity {
         }
     }
 
-    private int prefixResForCategory() {
-        switch (category) {
-            case SimpleFeedModel.MSG_CATEGORY_MENTION:
-                return R.string.simple_msg_mention_prefix;
-            case SimpleFeedModel.MSG_CATEGORY_WAITING:
-                return R.string.simple_msg_waiting_prefix;
-            case SimpleFeedModel.MSG_CATEGORY_ERROR:
-                return R.string.simple_msg_error_prefix;
-            default:
-                return R.string.simple_msg_reply_prefix;
-        }
-    }
-
     private void render() {
         SimpleFeedModel.MessageQueues parsed = SimpleFeedModel.parseMessageQueues(boardJson);
         currentQueues = parsed != null ? parsed : SimpleFeedModel.MessageQueues.EMPTY;
@@ -524,7 +512,8 @@ public class SimpleMessageCategoryActivity extends BaseActivity {
         row.addView(header, Ui.lp(Ui.MATCH, Ui.WRAP));
 
         // 2. Content line (6dp below): action prefix + rich-rendered 15sp item.body (up to 6 lines)
-        CharSequence bodyLine = buildActionBodyText(item);
+        MessageActionLabels.PrefixKind prefixKind = MessageActionLabels.classify(item);
+        CharSequence bodyLine = buildActionBodyText(this, item, prefixKind);
         if (bodyLine.length() > 0) {
             TextView bodyView = Ui.label(this, bodyLine, 15f, ZhihuReviewCardView.zhihuTitle(this), false);
             bodyView.setMaxLines(6);
@@ -533,11 +522,15 @@ public class SimpleMessageCategoryActivity extends BaseActivity {
             row.addView(bodyView, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
         }
 
-        // 3. Quoted parent comment (ONLY if !item.parentBody.isEmpty(), 6dp below)
+        // 3. Quoted parent comment/message (ONLY if !item.parentBody.isEmpty(), 6dp below)
         String parentBody = safe(item.parentBody);
         if (!parentBody.isEmpty()) {
-            TextView parentView = Ui.label(this, formatParentQuote(parentBody), 13.5f,
-                    ZhihuReviewCardView.zhihuMuted(this), false);
+            TextView parentView = Ui.label(
+                    this,
+                    formatParentQuote(this, parentBody),
+                    13.5f,
+                    ZhihuReviewCardView.zhihuMuted(this),
+                    false);
             parentView.setMaxLines(3);
             parentView.setEllipsize(TextUtils.TruncateAt.END);
             parentView.setLineSpacing(Ui.dp(this, 2.5f), 1f);
@@ -567,6 +560,16 @@ public class SimpleMessageCategoryActivity extends BaseActivity {
                     Color.WHITE,
                     ZhihuReviewCardView.zhihuBlue(this),
                     true,
+                    () -> openMessageItem(item, false)),
+                    Ui.lp(Ui.WRAP, Ui.WRAP));
+        } else if (prefixKind.isViewOnlyAction()) {
+            footer.addView(ZhihuReviewCardView.iconActionPill(
+                    this,
+                    0,
+                    getString(R.string.open),
+                    ZhihuReviewCardView.zhihuTitle(this),
+                    ZhihuReviewCardView.zhihuPillBg(this),
+                    false,
                     () -> openMessageItem(item, false)),
                     Ui.lp(Ui.WRAP, Ui.WRAP));
         } else {
@@ -850,71 +853,6 @@ public class SimpleMessageCategoryActivity extends BaseActivity {
 
     // --------------------------------------------------------- Text Formatting Helpers
 
-    private CharSequence buildActionBodyText(SimpleFeedModel.MessageItem item) {
-        String body = safe(item.body);
-        CharSequence richBody = body.isEmpty() ? "" : MarkdownView.spannedPreview(this, body);
-        int prefixRes = prefixResForCategory();
-        String rawPrefix = getString(prefixRes);
-
-        SpannableStringBuilder sb = new SpannableStringBuilder();
-        String placeholder = rawPrefix.contains("%1$s") ? "%1$s"
-                : (rawPrefix.contains("%s") ? "%s" : null);
-        if (placeholder != null) {
-            int idx = rawPrefix.indexOf(placeholder);
-            String before = rawPrefix.substring(0, idx);
-            String after = rawPrefix.substring(idx + placeholder.length());
-            if (!before.isEmpty()) {
-                sb.append(before);
-                sb.setSpan(new ForegroundColorSpan(ZhihuReviewCardView.zhihuMuted(this)),
-                        0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-            if (richBody.length() > 0) {
-                sb.append(richBody);
-            }
-            if (!after.isEmpty()) {
-                int start = sb.length();
-                sb.append(after);
-                sb.setSpan(new ForegroundColorSpan(ZhihuReviewCardView.zhihuMuted(this)),
-                        start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-            return sb;
-        }
-
-        if (!rawPrefix.isEmpty()) {
-            sb.append(rawPrefix);
-            if (richBody.length() > 0 && !rawPrefix.endsWith(":") && !rawPrefix.endsWith("：")) {
-                char last = rawPrefix.charAt(rawPrefix.length() - 1);
-                sb.append(last > 127 ? "：" : ": ");
-            } else if (richBody.length() > 0 && rawPrefix.endsWith(":")) {
-                sb.append(' ');
-            }
-            sb.setSpan(new ForegroundColorSpan(ZhihuReviewCardView.zhihuMuted(this)),
-                    0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        }
-        if (richBody.length() > 0) {
-            sb.append(richBody);
-        }
-        return sb;
-    }
-
-    private CharSequence formatParentQuote(String parentBody) {
-        CharSequence richParent = MarkdownView.spannedPreview(this, parentBody);
-        String raw = getString(R.string.simple_msg_parent_quote);
-        String placeholder = raw.contains("%1$s") ? "%1$s"
-                : (raw.contains("%s") ? "%s" : null);
-        SpannableStringBuilder sb = new SpannableStringBuilder();
-        if (placeholder != null) {
-            int idx = raw.indexOf(placeholder);
-            sb.append(raw.substring(0, idx));
-            sb.append(richParent);
-            sb.append(raw.substring(idx + placeholder.length()));
-            return sb;
-        }
-        if (!raw.isEmpty()) sb.append(raw);
-        sb.append(richParent);
-        return sb;
-    }
-
     private static String buildTargetMeta(SimpleFeedModel.MessageItem item) {
         StringBuilder sb = new StringBuilder();
         String proj = safe(item.projectName);
@@ -952,6 +890,65 @@ public class SimpleMessageCategoryActivity extends BaseActivity {
         lp.setMarginStart(Ui.dp(this, startDp));
         line.setLayoutParams(lp);
         return line;
+    }
+
+    private static final int[] PREFIX_RES = {
+            R.string.simple_msg_reply_prefix, R.string.simple_msg_mention_prefix, R.string.notify_tag_reply,
+            R.string.simple_msg_waiting_prefix, R.string.simple_msg_error_prefix, R.string.needs_outcome_decided,
+            R.string.needs_outcome_accepted, R.string.needs_approved, R.string.needs_outcome_accepted,
+            R.string.needs_approved, R.string.needs_outcome_sent_back, R.string.needs_outcome_sent_back,
+            R.string.simple_card_status_handled
+    };
+
+    private static SpannableStringBuilder spliceTemplate(String raw, CharSequence inner, int muted, boolean tintOuter) {
+        String ph = raw.contains("%1$s") ? "%1$s" : (raw.contains("%s") ? "%s" : null);
+        if (ph == null) return null;
+        int idx = raw.indexOf(ph), afterStart = idx + ph.length();
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        if (idx > 0) {
+            sb.append(raw, 0, idx);
+            if (tintOuter) sb.setSpan(new ForegroundColorSpan(muted), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        if (inner.length() > 0) sb.append(inner);
+        if (afterStart < raw.length()) {
+            int s = sb.length();
+            sb.append(raw, afterStart, raw.length());
+            if (tintOuter) sb.setSpan(new ForegroundColorSpan(muted), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return sb;
+    }
+
+    private static CharSequence buildActionBodyText(Context ctx, SimpleFeedModel.MessageItem item, MessageActionLabels.PrefixKind k) {
+        String body = safe(item == null ? null : item.body);
+        CharSequence richBody = body.isEmpty() ? "" : MarkdownView.spannedPreview(ctx, body);
+        int ord = k == null ? 0 : k.ordinal();
+        String rawPrefix = ctx.getString(ord >= 0 && ord < PREFIX_RES.length ? PREFIX_RES[ord] : R.string.simple_msg_reply_prefix);
+        if (k == MessageActionLabels.PrefixKind.OWNER_AUTO_ACCEPTED || k == MessageActionLabels.PrefixKind.OWNER_AUTO_APPROVED) {
+            rawPrefix += " · " + ctx.getString(R.string.simple_msg_assistant);
+        } else if (k == MessageActionLabels.PrefixKind.OWNER_SENT_BACK_APPROVAL) {
+            rawPrefix += " · " + ctx.getString(R.string.notify_tag_approval);
+        }
+        int muted = ZhihuReviewCardView.zhihuMuted(ctx);
+        SpannableStringBuilder sb = spliceTemplate(rawPrefix, richBody, muted, true);
+        if (sb != null) return sb;
+        sb = new SpannableStringBuilder();
+        if (!rawPrefix.isEmpty()) {
+            sb.append(rawPrefix);
+            if (richBody.length() > 0) {
+                char last = rawPrefix.charAt(rawPrefix.length() - 1);
+                if (last == ':') sb.append(' ');
+                else if (last != '：') sb.append(last > 127 ? "：" : ": ");
+            }
+            sb.setSpan(new ForegroundColorSpan(muted), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return richBody.length() > 0 ? sb.append(richBody) : sb;
+    }
+
+    private static CharSequence formatParentQuote(Context ctx, String parentBody) {
+        CharSequence richParent = MarkdownView.spannedPreview(ctx, parentBody);
+        String raw = ctx.getString(R.string.simple_msg_parent_quote);
+        SpannableStringBuilder spliced = spliceTemplate(raw, richParent, 0, false);
+        return spliced != null ? spliced : new SpannableStringBuilder(raw).append(richParent);
     }
 
     private static String safe(String s) {

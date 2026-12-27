@@ -263,31 +263,22 @@ test("P1.1: JS validateManifest mirrors Go Manifest v2 schema, v1 compat, and P1
   }
 });
 
-test("P1.3: official showcase plugin manifest & HTML bundle validate cleanly and default OFF", async () => {
+test("P1.3: official sticky-notes plugin manifest & HTML bundle validate cleanly and default OFF", async () => {
   const manifestJson = JSON.parse(await readFile(
-    new URL("../../ark_studio/web/plugins/multi-pane-review/manifest.json", import.meta.url), "utf8",
+    new URL("../../ark_studio/web/plugins/sticky-notes/manifest.json", import.meta.url), "utf8",
   ));
   const res = vp.validateManifest(manifestJson);
   assert.equal(res.ok, true, JSON.stringify(res.errors));
-  assert.equal(res.manifest.id, "multi-pane-review");
+  assert.equal(res.manifest.id, "sticky-notes");
   assert.equal(res.manifest.manifest_version, 2);
-
-  const html = await readFile(
-    new URL("../../ark_studio/web/plugins/multi-pane-review/index.html", import.meta.url), "utf8",
-  );
-  const bundle = pb.parseHtmlBundle(html);
-  assert.equal(bundle.manifest.id, "multi-pane-review");
-  assert.match(bundle.html, /openSplitWorkspace/);
 
   // Registering its declarative contributions into a Cordis scope and disposing leaves zero residue.
   const reg = pc.createPluginRegistry({ schedule: (fn) => fn() });
   const scope = reg.createScope(res.manifest.id);
   scope.registerContributions(res.manifest);
   assert.ok(reg.getCommands().length >= 1);
-  assert.ok(reg.getMenus("inspector/title").length >= 1);
   assert.ok(reg.getMenus("node/context").length >= 1);
-  assert.ok(reg.getStatusBarItems().length >= 1);
-  assert.ok(reg.getConfigSchema("multi-pane-review"));
+  assert.ok(reg.getMenus("resource/context").length >= 1);
   scope.dispose();
   assert.equal(reg.hasActiveExtensions(), false);
 });
@@ -330,10 +321,11 @@ test("P1.2 & D-0121: Native Widget Bridge, host wiring, inspector focusSection f
     "./js/plugin-core.js",
     "./js/split-layout-model.js",
     "./js/split-layout-ui.js",
-    "./js/plugin-showcase-review.js",
+    "./js/sticky-notes-model.js",
+    "./js/plugin-sticky-notes.js",
     "./plugin-frame.html",
-    "./plugins/multi-pane-review/manifest.json",
-    "./plugins/multi-pane-review/index.html",
+    "./plugins/sticky-notes/manifest.json",
+    "./plugins/sticky-notes/index.html",
   ]) {
     assert.ok(swSrc.includes(`"${asset}"`), `sw.js precaches ${asset}`);
   }

@@ -254,7 +254,15 @@ func loadGroupComments(ctx context.Context, q sqlitedb.Querier, g sqlitedb.Row) 
 				"resolved_at", c.Get("resolved_at"), "review_group_id", rgRef),
 		})
 	}
-	ucrows, uerr := sqlitedb.Query(ctx, q, "SELECT * FROM unit_comments WHERE review_group_id=? AND kind!='accepted' ORDER BY created_at, id", rgRef)
+	// Include descendant reply_to rows even if created before AddComment started
+	// inheriting review_group_id (e.g. T-1022#1927 replying to #1926 on RG-360).
+	ucrows, uerr := sqlitedb.Query(ctx, q, `WITH RECURSIVE rg_thread(id) AS (
+			SELECT id FROM unit_comments WHERE review_group_id=?
+			UNION
+			SELECT c.id FROM unit_comments c JOIN rg_thread t ON c.reply_to=t.id
+		)
+		SELECT c.* FROM unit_comments c JOIN rg_thread t ON t.id=c.id
+		WHERE c.kind!='accepted' ORDER BY c.created_at, c.id`, rgRef)
 	if uerr != nil && !isMissingReviewGroupColErr(uerr) {
 		return nil, 0, uerr
 	}

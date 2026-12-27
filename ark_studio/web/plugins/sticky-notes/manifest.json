@@ -1,0 +1,80 @@
+{
+  "manifest_version": 2,
+  "id": "sticky-notes",
+  "name": "Sticky Notes Board",
+  "version": "1.0.0",
+  "icon": "pin",
+  "location": "main",
+  "titles": {
+    "en": "Sticky Notes Board",
+    "zh": "便签看板"
+  },
+  "description": "Default-off official plugin: pin project nodes and living documents from right-click menus into a dense WYSIWYG bento sticky-notes panel on Home.",
+  "entry": "index.html",
+  "permissions": [
+    "selection:read",
+    "graph:read",
+    "commands:register"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onCommand:sticky-notes.toggle-pin"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "sticky-notes.toggle-pin",
+        "title": "Pin / Unpin on Sticky Notes",
+        "icon": "pin",
+        "category": "Notes"
+      },
+      {
+        "id": "sticky-notes.refresh",
+        "title": "Refresh Sticky Notes",
+        "icon": "refresh",
+        "category": "Notes"
+      }
+    ],
+    "menus": {
+      "node/context": [
+        {
+          "command": "sticky-notes.toggle-pin",
+          "icon": "pin",
+          "title": "Pin / Unpin Sticky Note",
+          "group": "notes@10"
+        }
+      ],
+      "resource/context": [
+        {
+          "command": "sticky-notes.toggle-pin",
+          "icon": "pin",
+          "title": "Pin / Unpin Sticky Note",
+          "group": "notes@10"
+        }
+      ]
+    },
+    "homeWidgets": [
+      {
+        "id": "board",
+        "title": "Sticky Notes",
+        "titles": {
+          "en": "Sticky Notes",
+          "zh": "便签看板"
+        },
+        "icon": "pin",
+        "entry": "index.html",
+        "defaultW": 12,
+        "defaultH": 4,
+        "minW": 3,
+        "maxW": 12,
+        "minH": 2,
+        "maxH": 10,
+        "minPxWidth": 280,
+        "heightMode": "flow",
+        "scopes": [
+          "project"
+        ]
+      }
+    ]
+  }
+}

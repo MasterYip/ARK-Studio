@@ -58,6 +58,7 @@ import {
   AGENT_IDS, projectListed, projectPayload, addable,
 } from "../agent-list-model.js";
 import { mobileTunnelPanel } from "./mobile-tunnel-panel.js";
+import { tunnelDevicesListPanel } from "../tunnel-devices-panel.js";
 import {
   mobilePairingFlowState, pendingPollIntervalMs, relinkNotice,
   tunnelBusy, tunnelPollIntervalMs, tunnelStateView,
@@ -90,6 +91,7 @@ import { costBudgetsPanel, webhooksPanel } from "./pm-wave2-panels.js";
 import { publicSharesPanel, templatesPanel, mcpOAuthPanel } from "./pm-wave3-panels.js";
 import { appearancePanel } from "../appearance-panel.js";
 import { styleEditorPanel } from "../style-editor-panel.js";
+import { tokenCurveSettingsPanel } from "../token-curve-settings-ui.js";
 import { agentMessagesEnabled, setAgentMessagesEnabled } from "../agent-messages.js";
 import { getLang } from "../i18n.js";
 import { themePref } from "../profile.js";
@@ -1536,7 +1538,7 @@ export function renderSettings(host, ctx) {
       body: [mobileFacts, mobileConnectionNote, mobileTunnelBox] }),
     pairs: foldSection({ id: "mobile-pairs", title: t("settings.mobile.active_pairs"), body: mobilePairsHost }),
     apps: foldSection({ id: "mobile-apps", title: t("settings.mobile.apps_title"),
-      summary: h("span", null, t("settings.fold.apps")), open: true,
+      summary: h("span", null, t("settings.fold.apps")), open: false,
       body: [mobilePwaRow, h("p", { class: "settings-lead" }, ...tNodes("settings.mobile.apps_lead", {
         release: h("a", { href: RELEASE_PAGE, target: "_blank", rel: "noopener noreferrer" }, t("settings.mobile.apps_release")),
       })),
@@ -1559,19 +1561,29 @@ export function renderSettings(host, ctx) {
     h("div", { class: "mobile-step-body" },
       h("p", { class: "physics-hint", style: { margin: 0 } }, t("settings.mobile.step_install_desc")),
       mobileFolds.apps.el));
+  const mobilePairOptsSummary = h("span", { class: "mobile-pair-opts-summary" });
+  const syncMobileOptsSummary = () => {
+    const pText = permissionSelect.value === "full" ? t("settings.mobile.full_access") : t("settings.mobile.permission_read_only");
+    const sOpt = sessionSelect.options?.[sessionSelect.selectedIndex]?.textContent || "";
+    const eOpt = expirySelect.options?.[expirySelect.selectedIndex]?.textContent || "";
+    mobilePairOptsSummary.textContent = [pText, sOpt, eOpt].filter(Boolean).join(" · ");
+  };
+  for (const sel of [permissionSelect, sessionSelect, expirySelect]) sel.addEventListener("change", syncMobileOptsSummary);
+  syncMobileOptsSummary();
   const mobileStepQr = h("div", { class: "mobile-pair-step", "data-mobile-step": "qr" },
     h("div", { class: "mobile-step-head" },
       mobileStepQrNum,
       h("span", { class: "mobile-step-title" }, t("settings.mobile.step_qr_title"))),
     h("div", { class: "mobile-step-body" },
-      h("p", { class: "physics-hint", style: { margin: 0 } }, t("settings.mobile.step_qr_desc")),
       mobileRelinkHost,
       mobileTunnelFields,
-      h("div", { class: "settings-grid-3" },
-        h("div", { class: "field" }, h("label", null, t("settings.mobile.permission")), permissionSelect),
-        h("div", { class: "field" }, h("label", null, t("settings.mobile.session")), sessionSelect),
-        h("div", { class: "field" }, h("label", null, t("settings.mobile.qr_valid_for")), expirySelect)),
-      h("div", { class: "assistant-api-actions" }, generateQrBtn),
+      h("div", { class: "mobile-pair-opts-row" }, generateQrBtn, mobilePairOptsSummary),
+      h("details", { class: "my-devices-adv mobile-pair-adv" },
+        h("summary", null, t("settings.mobile.pair_options")),
+        h("div", { class: "settings-grid-3" },
+          h("div", { class: "field" }, h("label", null, t("settings.mobile.permission")), permissionSelect),
+          h("div", { class: "field" }, h("label", null, t("settings.mobile.session")), sessionSelect),
+          h("div", { class: "field" }, h("label", null, t("settings.mobile.qr_valid_for")), expirySelect))),
       mobileError,
       mobileQrHost));
   const mobileStepConfirm = h("div", { class: "mobile-pair-step hidden", "data-mobile-step": "confirm" },
@@ -3321,7 +3333,7 @@ export function renderSettings(host, ctx) {
       askSwitch,
     })],
     uiTheme: [styleEditorPanel(ctx, { registerSave, setDirty }).panel],
-    homeLayout: [homeLayoutPanel(ctx)],
+    homeLayout: [homeLayoutPanel(ctx), tokenCurveSettingsPanel()],
     homeFilter: [homeFilterPanel(ctx)],
     graph: [graphLayout],
     shortcuts: [editorPrefsPanel, shortcutPanel, shortcutGuidePanel, tagShortcutPanel],
@@ -3332,7 +3344,7 @@ export function renderSettings(host, ctx) {
     othersReviews: [othersReviewsPanel(ctx)],
     myProjects: [projectsListPanel(ctx)],
     agentAccess: [agentTokensPanel(ctx), mcpOAuthPanel(ctx), inboxTokensPanel()],
-    mobile: [mobilePanel],
+    mobile: pairedDevice ? [mobilePanel] : [tunnelDevicesListPanel(ctx, { compact: true }), mobilePanel],
     // Project (the "Just me" view of a page holds this person's values)
     markers: projectOnly([markerSettingsPanel(ctx, { registerSave, setDirty,
       readOnly: !canCap(ctx.S.session, "manage_project") })]),

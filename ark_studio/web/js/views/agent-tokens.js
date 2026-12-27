@@ -11,6 +11,7 @@ import { icon } from "../icons.js";
 import { api } from "../api.js";
 import { openModal, toast } from "../components.js";
 import { clearStarterTokens } from "../starter-token-store.js";
+import { groupAgentTokens, staleCandidateTokens, SESSION_PREFIX } from "./agent-tokens-model.js";
 
 try { clearStarterTokens(globalThis.localStorage); } catch { /* storage disabled */ }
 
@@ -20,6 +21,21 @@ export const HOME_PROMPT_LABEL = "Home starter prompt";
 const LABEL_SEPARATOR = " – ";
 /* i18n-ignore-end */
 const EXPIRY_CHOICES = [0, 30, 90];
+const STALE_DAY_CHOICES = [30, 90, 180];
+const GROUP_OPEN_KEY = "ark.tokenGroups.v1";
+
+function loadGroupOpen() {
+  const defaults = { personal: true, starter: false, session: false };
+  try {
+    const saved = JSON.parse(globalThis.localStorage?.getItem(GROUP_OPEN_KEY) || "null");
+    if (saved && typeof saved === "object") return { ...defaults, ...saved };
+  } catch { /* storage unavailable */ }
+  return defaults;
+}
+
+function saveGroupOpen(open) {
+  try { globalThis.localStorage?.setItem(GROUP_OPEN_KEY, JSON.stringify(open)); } catch { /* ignore */ }
+}
 
 function tokenDate(value) {
   return value ? fmtDateTime(value) : "";
@@ -76,10 +92,53 @@ export function agentTokensPanel(ctx) {
     h("option", { value: "read" }, t("tokens.scope.read")));
   const expiry = h("select", { class: "select" },
     ...EXPIRY_CHOICES.map((days) => h("option", { value: String(days) }, t(`tokens.expiry.${days}`))));
+  const search = h("input", {
+    class: "input agent-tokens-search", type: "search", placeholder: t("tokens.search_placeholder"),
+    "aria-label": t("tokens.search_placeholder"), oninput: () => render(),
+  });
+  const hideExp = h("input", { type: "checkbox", onchange: () => render() });
   const reveal = h("div");
-  const list = h("div", { class: "agent-token-list" });
+  const list = h("div", { class: "agent-token-groups" });
   const count = h("span", { class: "pill" });
+  const groupOpen = loadGroupOpen();
+  const expandedSessions = new Set();
   let state = { tokens: [] };
+
+  const tokenRow = (item) => h("div", {
+    class: `agent-token-row ${item.expired ? "expired" : ""}`.trim(),
+    "data-token-id": item.id,
+  },
+    h("div", { class: "agent-token-row-main" },
+      h("b", { title: item.label }, item.label),
+      h("code", null, `${item.prefix}…`),
+      h("span", { class: `pill ${item.scope === "write" ? "ok" : ""}`.trim() }, t(`tokens.scope.${item.scope}`))),
+    h("div", { class: "agent-token-row-meta" },
+      h("span", null, t("tokens.created_at", { date: tokenDate(item.created_at) })),
+      h("span", null, t("tokens.last_used", {
+        date: item.last_used_at ? relativeTime(item.last_used_at) : t("tokens.never_used"),
+      })),
+      h("span", { class: item.expired ? "bad" : "" },
+        item.expired ? t("tokens.expired") : t("tokens.expires", { date: expiryText(item) }))),
+    h("button", {
+      class: "btn sm ghost danger", type: "button",
+      onclick: () => confirmRevoke(item, (data) => { state = data; render(); paintCleanup(); }),
+    }, icon("ban", "sm"), t("tokens.revoke")));
+
+  const collapsibleGroup = (key, title, summaryText, contentNodes) => {
+    const isOpen = Boolean(search.value.trim()) || Boolean(groupOpen[key]);
+    const body = h("div", { class: "agent-token-group-body", hidden: !isOpen }, ...contentNodes);
+    const chevron = icon(isOpen ? "chevron" : "chevronRight", "sm");
+    const head = h("button", {
+      class: "agent-token-group-head", type: "button", "aria-expanded": isOpen ? "true" : "false",
+      dataset: { tokenGroupToggle: key },
+      onclick: () => {
+        groupOpen[key] = !groupOpen[key];
+        saveGroupOpen(groupOpen);
+        render();
+      },
+    }, chevron, h("span", null, title), h("span", { class: "agent-token-group-summary" }, summaryText));
+    return h("div", { class: "agent-token-group", dataset: { tokenGroup: key } }, head, body);
+  };
 
   const render = () => {
     clear(list);
@@ -89,25 +148,131 @@ export function agentTokensPanel(ctx) {
       list.appendChild(h("div", { class: "empty sm" }, t("tokens.empty")));
       return;
     }
-    for (const item of state.tokens) {
-      list.appendChild(h("div", { class: `agent-token-item ${item.expired ? "expired" : ""}`.trim(),
-        "data-token-id": item.id },
-        h("div", { class: "agent-token-main" },
-          h("b", null, item.label),
-          h("code", null, `${item.prefix}…`),
-          h("span", { class: `pill ${item.scope === "write" ? "ok" : ""}`.trim() },
-            t(`tokens.scope.${item.scope}`))),
-        h("div", { class: "agent-token-meta muted" },
-          h("span", null, t("tokens.created_at", { date: tokenDate(item.created_at) })),
-          h("span", null, t("tokens.last_used", {
-            date: item.last_used_at ? relativeTime(item.last_used_at) : t("tokens.never_used") })),
-          h("span", { class: item.expired ? "bad" : "" }, t("tokens.expires", { date: expiryText(item) }))),
-        h("button", {
-          class: "ghost-btn danger sm", type: "button",
-          onclick: () => confirmRevoke(item, (data) => { state = data; render(); paintCleanup(); }),
-        }, icon("ban", "sm"), t("tokens.revoke"))));
+    const grouped = groupAgentTokens(state.tokens, { query: search.value, hideExpired: hideExp.checked });
+    const emptyMsg = () => h("div", { class: "muted", style: { fontSize: "var(--fs-xs)", padding: "4px 6px" } }, t("tokens.group.empty"));
+
+    list.appendChild(collapsibleGroup(
+      "personal",
+      t("tokens.group.personal"),
+      t("tokens.group.summary", { count: grouped.personal.length }),
+      grouped.personal.length ? grouped.personal.map(tokenRow) : [emptyMsg()],
+    ));
+    if (grouped.starter.length || state.tokens.some((x) => String(x.label || "").startsWith(HOME_PROMPT_LABEL))) {
+      list.appendChild(collapsibleGroup(
+        "starter",
+        t("tokens.group.starter"),
+        t("tokens.group.summary", { count: grouped.starter.length }),
+        grouped.starter.length ? grouped.starter.map(tokenRow) : [emptyMsg()],
+      ));
+    }
+    if (grouped.sessionGroups.length || state.tokens.some((x) => String(x.label || "").startsWith(SESSION_PREFIX))) {
+      const sessionNodes = grouped.sessionGroups.length ? grouped.sessionGroups.map((sg) => {
+        if (sg.tokens.length === 1) return tokenRow(sg.tokens[0]);
+        const subOpen = expandedSessions.has(sg.sessionId);
+        const subBody = h("div", { class: "agent-token-session-body", hidden: !subOpen }, sg.tokens.map(tokenRow));
+        const subHead = h("button", {
+          class: "agent-token-session-head", type: "button", "aria-expanded": subOpen ? "true" : "false",
+          onclick: () => {
+            if (expandedSessions.has(sg.sessionId)) expandedSessions.delete(sg.sessionId);
+            else expandedSessions.add(sg.sessionId);
+            render();
+          },
+        },
+          icon(subOpen ? "chevron" : "chevronRight", "sm"),
+          h("b", null, sg.sessionId),
+          h("span", { class: "pill" }, `×${sg.tokens.length}`),
+          h("span", { class: "muted" }, t("tokens.last_used", { date: sg.latestAt ? relativeTime(sg.latestAt) : t("tokens.never_used") })));
+        return h("div", { class: "agent-token-session-group" }, subHead, subBody);
+      }) : [emptyMsg()];
+      list.appendChild(collapsibleGroup(
+        "session",
+        t("tokens.group.session"),
+        t("tokens.group.session_summary", { tokens: grouped.session.length, sessions: grouped.sessionGroups.length }),
+        sessionNodes,
+      ));
     }
   };
+
+  const openStaleCleanup = () => {
+    const daysSel = h("select", { class: "select" },
+      ...STALE_DAY_CHOICES.map((d) => h("option", { value: String(d), selected: d === 90 }, t("tokens.cleanup_days_opt", { days: d }))));
+    const incExp = h("input", { type: "checkbox", checked: true });
+    const sessOnly = h("input", { type: "checkbox", checked: true });
+    const incPersonal = h("input", { type: "checkbox", checked: false, disabled: true });
+    const previewList = h("div", { class: "agent-token-cleanup-list" });
+    const selected = new Set();
+    let candidates = [];
+    const syncButtons = () => {
+      incPersonal.disabled = sessOnly.checked;
+      if (sessOnly.checked) incPersonal.checked = false;
+    };
+    const repaint = () => {
+      syncButtons();
+      candidates = staleCandidateTokens(state.tokens, {
+        days: Number(daysSel.value),
+        includeExpired: incExp.checked,
+        sessionOnly: sessOnly.checked,
+        includePersonal: incPersonal.checked,
+      });
+      selected.clear();
+      for (const c of candidates) selected.add(c.id);
+      clear(previewList);
+      if (!candidates.length) {
+        previewList.appendChild(h("div", { class: "empty sm" }, t("tokens.cleanup_empty")));
+        return;
+      }
+      for (const item of candidates) {
+        const cb = h("input", {
+          type: "checkbox", checked: true,
+          onchange: () => { if (cb.checked) selected.add(item.id); else selected.delete(item.id); },
+        });
+        previewList.appendChild(h("label", { class: "agent-token-cleanup-item" },
+          cb,
+          h("span", null, item.label),
+          h("code", null, `${item.prefix}…`),
+          h("span", { class: "muted" }, item.expired ? t("tokens.expired") : (item.last_used_at ? relativeTime(item.last_used_at) : t("tokens.never_used")))));
+      }
+    };
+    daysSel.addEventListener("change", repaint);
+    incExp.addEventListener("change", repaint);
+    sessOnly.addEventListener("change", repaint);
+    incPersonal.addEventListener("change", repaint);
+    repaint();
+    openModal({
+      title: t("tokens.cleanup_title"),
+      wide: true,
+      body: h("div", { class: "stack" },
+        h("div", { class: "agent-token-cleanup-controls" },
+          h("label", { class: "agent-token-cleanup-opt" }, h("span", null, t("tokens.cleanup_days")), daysSel),
+          h("label", { class: "agent-token-cleanup-opt" }, incExp, t("tokens.cleanup_include_expired")),
+          h("label", { class: "agent-token-cleanup-opt" }, sessOnly, t("tokens.cleanup_session_only")),
+          h("label", { class: "agent-token-cleanup-opt" }, incPersonal, t("tokens.cleanup_include_personal"))),
+        previewList),
+      actions: [
+        { label: t("action.cancel"), ghost: true },
+        {
+          label: t("tokens.revoke"), ghost: true, danger: true,
+          onClick: async () => {
+            const ids = [...selected];
+            if (!ids.length) return;
+            let ok = 0;
+            let failed = 0;
+            for (const id of ids) {
+              try { state = await api.revokeAgentToken(id); ok += 1; }
+              catch { failed += 1; }
+            }
+            toast(failed ? t("tokens.cleanup_partial", { ok, failed }) : t("tokens.cleanup_done", { ok }), failed ? "warn" : "ok");
+            render();
+            paintCleanup();
+          },
+        },
+      ],
+    });
+  };
+  const cleanupStaleBtn = h("button", {
+    class: "btn sm ghost danger", type: "button", dataset: { cleanupStaleTokens: "1" },
+    onclick: openStaleCleanup,
+  }, icon("trash", "sm"), t("tokens.cleanup_stale"));
   // Home starter-prompt tokens that Copy prompt no longer hands out (every
   // project's current one is kept): one action revokes them all.
   const cleanup = h("div", { class: "assistant-api-actions", "data-starter-cleanup": "" });
@@ -117,7 +282,7 @@ export function agentTokensPanel(ctx) {
     clear(cleanup);
     if (!old) return;
     cleanup.appendChild(h("button", {
-      class: "ghost-btn danger sm", type: "button",
+      class: "btn sm ghost danger", type: "button",
       onclick: () => openModal({
         title: t("tokens.starter_cleanup_title"),
         body: h("p", null, t("tokens.starter_cleanup_body", { count: old })),
@@ -168,6 +333,10 @@ export function agentTokensPanel(ctx) {
       h("div", { class: "field" }, h("label", null, t("tokens.expiry")), expiry)),
     h("div", { class: "assistant-api-actions" }, create),
     reveal,
+    h("div", { class: "agent-tokens-toolbar" },
+      search,
+      h("label", { class: "agent-tokens-hide-exp" }, hideExp, t("tokens.hide_expired")),
+      cleanupStaleBtn),
     list,
     cleanup,
     h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, t("tokens.whoami_hint"))));

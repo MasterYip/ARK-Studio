@@ -404,7 +404,7 @@ export function commentsSection(unit, {
       // text typed above is the accept note, the send-back reason or the
       // comment (`review`: { accept(text, clear), sendBack(text, clear) }).
       h("div", { class: "comments-actions", dataset: review ? { reviewActions: unit.uid } : {} },
-        decideButton(unit, review, input, addBtn, changed, client),
+        ...decideButtons(unit, review, input, addBtn, changed, client),
         // Accept / Send back reopen the panel: the draft goes too, or the new
         // box would bring the text back.
         ...commentActionButtons(review, addBtn, () => input.value.trim(), () => dropDraft(input)))));
@@ -442,33 +442,40 @@ export function commentBody(body = "", { cls = "comment-body", project = "" } = 
 }
 
 /**
- * An open decision gets "Mark decided" before Add comment: the text typed
- * above (optional) is recorded as the decision and the node is closed.
+ * An open decision gets "Mark decided" and "Dismiss" before Add comment:
+ * typed text (optional) is recorded as decided/sent_back and the node closes.
  */
-function decideButton(unit, review, input, addBtn, changed, client = api) {
-  if (review || unit.type !== "decision" || unit.status === "done") return null;
-  const button = h("button", { class: "btn sm primary", type: "button", dataset: { commentAction: "decide" } },
-    icon("check", "sm"), t("needs.decide"));
-  addBtn.classList.remove("primary");
-  button.addEventListener("click", async () => {
-    button.disabled = true;
+function decideButtons(unit, review, input, addBtn, changed, client = api) {
+  if (review || unit.type !== "decision" || unit.status === "done" || unit.status === "abandoned") return [];
+  const runDecision = async (btn, otherBtn, kind, status, toastKey) => {
+    btn.disabled = true;
+    otherBtn.disabled = true;
     try {
       const text = input.value.trim();
       let comments = unit.comments || [];
-      if (text) comments = (await client.addComment(unit.id, { body: text, kind: "decided" })).comments || comments;
-      await client.updateUnit(unit.id, { status: "done" });
-      unit.status = "done";
+      if (text) comments = (await client.addComment(unit.id, { body: text, kind })).comments || comments;
+      await client.updateUnit(unit.id, { status });
+      unit.status = status;
       dropDraft(input);
-      button.remove();
+      btn.remove();
+      otherBtn.remove();
       addBtn.classList.add("primary");
       changed(comments);
-      toast(t("needs.decided", { uid: unit.uid }), "ok");
+      toast(t(toastKey, { uid: unit.uid }), "ok");
     } catch (err) {
       toast(err.message, "err");
-      button.disabled = false;
+      btn.disabled = false;
+      otherBtn.disabled = false;
     }
-  });
-  return button;
+  };
+  const decideBtn = h("button", { class: "btn sm primary", type: "button", dataset: { commentAction: "decide" } },
+    icon("check", "sm"), t("needs.decide"));
+  const abandonBtn = h("button", { class: "btn sm", type: "button", dataset: { commentAction: "abandon" } },
+    icon("x", "sm"), t("needs.abandon"));
+  addBtn.classList.remove("primary");
+  decideBtn.addEventListener("click", () => runDecision(decideBtn, abandonBtn, "decided", "done", "needs.decided"));
+  abandonBtn.addEventListener("click", () => runDecision(abandonBtn, decideBtn, "sent_back", "abandoned", "needs.abandoned"));
+  return [decideBtn, abandonBtn];
 }
 
 /** The buttons of the comment row, in order (Accept, Send back, Add comment). */

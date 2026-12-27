@@ -594,7 +594,7 @@ final class ReviewUi {
     }
 
     /** One comment row of kind {@code kind} (when there is text), then the status. */
-    private static void apply(BaseActivity a, String uid, String text, String kind, String status, String toast, Done done) {
+    static void apply(BaseActivity a, String uid, String text, String kind, String status, String toast, Done done) {
         a.call(() -> {
             if (!text.isEmpty()) {
                 a.api.post("/api/units/" + ArkClient.enc(uid) + "/comments", new JSONObject().put("body", text).put("kind", kind));
@@ -867,9 +867,10 @@ final class ReviewUi {
         content.addView(box);
         MentionPicker.attach(a, box, a.session.projectId);
         content.addView(Ui.small(a, a.getString(R.string.review_comment_hint)));
-        boolean inReview = "review".equals(unit.optString("status"));
+        String unitStatus = unit.optString("status");
+        boolean inReview = "review".equals(unitStatus);
         boolean openDecision = !inReview && "decision".equals(unit.optString("type"))
-                && !"done".equals(unit.optString("status"));
+                && !"done".equals(unitStatus) && !"abandoned".equals(unitStatus);
         List<Action> actions = new ArrayList<>();
         Done after = () -> {
             box.setText("");
@@ -883,6 +884,7 @@ final class ReviewUi {
         } else if (openDecision) {
             actions.add(new Action(R.drawable.ic_pulse_check, a.getString(R.string.needs_decide), true,
                     v -> { if (a.commentReady()) decide(a, uid, after); }));
+            actions.add(SimpleDetailReviewActions.reviewAbandonAction(a, uid, box, after));
         }
         final Action[] addRef = new Action[1];
         Action add = new Action(R.drawable.ic_web_send, a.getString(R.string.needs_add_comment),

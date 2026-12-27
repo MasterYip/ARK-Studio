@@ -218,3 +218,123 @@ func EditorPrefsLenient(value any) *pyjson.Object { return lenientSwitches(edito
 func ExperimentPrefsLenient(value any) *pyjson.Object {
 	return lenientSwitches(experimentSwitches, value)
 }
+
+var (
+	tokenCurveYScales = map[string]bool{"linear": true, "sqrt": true, "log": true}
+	tokenCurveStyles  = map[string]bool{"monotone": true, "linear": true}
+	tokenCurveWindows = map[string]bool{"6h": true, "24h": true, "3d": true, "7d": true}
+	tokenCurveAllKeys = []string{"smoothing", "y_scale", "curve_style", "show_total", "max_lines", "default_window"}
+)
+
+func parseCurveInt(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case float64:
+		if n != float64(int64(n)) {
+			return 0, false
+		}
+		return int64(n), true
+	default:
+		return 0, false
+	}
+}
+
+func parseCurveFloat(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case int64:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	default:
+		return 0, false
+	}
+}
+
+// TokenCurvePrefs validates prefs.token_curve (T-1059, synced across Web,
+// Desktop, and Android APK).
+func TokenCurvePrefs(value any) (*pyjson.Object, error) {
+	v, ok := value.(*pyjson.Object)
+	if !ok || !onlyKeys(v, tokenCurveAllKeys...) {
+		return nil, SyncPrefsError{"token_curve must be an object with smoothing, y_scale, curve_style, show_total, max_lines, default_window"}
+	}
+	out := pyjson.NewObject()
+	if raw := v.Value("smoothing"); raw != nil {
+		f, ok := parseCurveFloat(raw)
+		if !ok || f < 0 || f > 0.95 {
+			return nil, SyncPrefsError{"token_curve smoothing must be between 0 and 0.95"}
+		}
+		out.Set("smoothing", f)
+	}
+	if raw := v.Value("y_scale"); raw != nil {
+		s, ok := raw.(string)
+		if !ok || !tokenCurveYScales[s] {
+			return nil, SyncPrefsError{"token_curve y_scale must be linear, sqrt, or log"}
+		}
+		out.Set("y_scale", s)
+	}
+	if raw := v.Value("curve_style"); raw != nil {
+		s, ok := raw.(string)
+		if !ok || !tokenCurveStyles[s] {
+			return nil, SyncPrefsError{"token_curve curve_style must be monotone or linear"}
+		}
+		out.Set("curve_style", s)
+	}
+	if raw := v.Value("show_total"); raw != nil {
+		b, ok := raw.(bool)
+		if !ok {
+			return nil, SyncPrefsError{"token_curve show_total must be true or false"}
+		}
+		out.Set("show_total", b)
+	}
+	if raw := v.Value("max_lines"); raw != nil {
+		n, ok := parseCurveInt(raw)
+		if !ok || n < 3 || n > 12 {
+			return nil, SyncPrefsError{"token_curve max_lines must be an integer between 3 and 12"}
+		}
+		out.Set("max_lines", n)
+	}
+	if raw := v.Value("default_window"); raw != nil {
+		s, ok := raw.(string)
+		if !ok || !tokenCurveWindows[s] {
+			return nil, SyncPrefsError{"token_curve default_window must be 6h, 24h, 3d, or 7d"}
+		}
+		out.Set("default_window", s)
+	}
+	return out, nil
+}
+
+// TokenCurvePrefsLenient cleans a stored prefs.token_curve (nil when absent).
+func TokenCurvePrefsLenient(value any) *pyjson.Object {
+	v, ok := value.(*pyjson.Object)
+	if !ok {
+		return nil
+	}
+	out := pyjson.NewObject()
+	if f, ok := parseCurveFloat(v.Value("smoothing")); ok && f >= 0 && f <= 0.95 {
+		out.Set("smoothing", f)
+	}
+	if s, ok := v.Value("y_scale").(string); ok && tokenCurveYScales[s] {
+		out.Set("y_scale", s)
+	}
+	if s, ok := v.Value("curve_style").(string); ok && tokenCurveStyles[s] {
+		out.Set("curve_style", s)
+	}
+	if b, ok := v.Value("show_total").(bool); ok {
+		out.Set("show_total", b)
+	}
+	if n, ok := parseCurveInt(v.Value("max_lines")); ok && n >= 3 && n <= 12 {
+		out.Set("max_lines", n)
+	}
+	if s, ok := v.Value("default_window").(string); ok && tokenCurveWindows[s] {
+		out.Set("default_window", s)
+	}
+	if out.Len() == 0 {
+		return nil
+	}
+	return out
+}

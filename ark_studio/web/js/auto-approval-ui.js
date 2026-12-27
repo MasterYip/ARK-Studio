@@ -18,10 +18,13 @@ import {
 } from "./auto-approval-api.js";
 import {
   classifyRecordBadge,
+  effectiveRecordReviewKind,
   filterVisibleRecords,
   formatCooldownRemaining,
   formatMatchChips,
   indexRecordsByTarget,
+  isRecordKindAllowed,
+  liveItemReviewStage,
   buildFallbackSuggestion,
   matchChosenDecisionOption,
   resolveSuggestedAction,
@@ -425,7 +428,20 @@ export function createAutoApprovalRecordTracker() {
       const pid = String(item.projectId || fallbackProjectId || "");
       const ref = String(item.unitUid || (item.targetKind === "review_group" ? item.reviewGroupId : "") || item.uid || "").trim();
       if (!ref) return null;
-      return byProject.get(pid)?.byRef?.get(ref) || null;
+      const entry = byProject.get(pid);
+      if (!entry) return null;
+      const liveStage = liveItemReviewStage(item);
+      if (!liveStage) return entry.byRef?.get(ref) || null;
+      const candidates = (entry.records || []).filter((r) => {
+        if (!r || String(r.target_ref || "").trim() !== ref) return false;
+        if (r.status === "shadow") {
+          if (effectiveRecordReviewKind(r) !== liveStage) return false;
+          if (entry.config && !isRecordKindAllowed(entry.config, r)) return false;
+        }
+        return true;
+      });
+      if (!candidates.length) return null;
+      return indexRecordsByTarget(candidates).get(ref) || null;
     },
     recentExecuted(projectId = "") {
       const entry = byProject.get(String(projectId || ""));

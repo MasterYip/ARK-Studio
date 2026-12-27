@@ -136,40 +136,112 @@ public final class FeedMediaExtractor {
                     out.add(new MediaRef(resolved, "", isVideo));
                     continue;
                 }
-                if (!(entry instanceof JSONObject)) continue;
-                JSONObject m = (JSONObject) entry;
-                String resolved = resolveMediaObjectUrl(m);
-                if (resolved.isEmpty() || !seen.add(resolved)) continue;
-
-                String previewKind = str(m, "preview_kind");
-                String kind = str(m, "kind");
-                String mime = firstNonEmpty(str(m, "mime"), str(m, "mime_type"), str(m, "content_type"));
-                String caption = firstNonEmpty(str(m, "caption"), str(m, "title"),
-                        str(m, "filename"), str(m, "name"));
-                String poster = firstNonEmpty(
-                        str(m, "poster_url"),
-                        str(m, "thumbnail_url"),
-                        str(m, "thumb_url"),
-                        str(m, "cover_url"));
-
-                boolean isVideo = isVideoMedia(kind, previewKind, mime, resolved)
-                        || isVideoMedia("", "", "", caption);
-                boolean unlabelledMediaApi = previewKind.isEmpty() && kind.isEmpty() && mime.isEmpty()
-                        && RAW_MEDIA_API_URL.matcher(resolved).matches();
-                boolean isImage = !isVideo && (m.optBoolean("is_image", false)
-                        || strictImageArray
-                        || unlabelledMediaApi
-                        || isImageMedia(kind, previewKind, mime, resolved)
-                        || isImageMedia("", "", "", caption));
-                if (!isImage && !isVideo) continue;
-                long mediaId = m.optLong("media_id", m.optLong("id", -1L));
-                if (mediaId <= 0L) mediaId = parseMediaIdFromUrl(resolved);
-                String createdAt = firstNonEmpty(
-                        str(m, "created_at"), str(m, "uploaded_at"), str(m, "updated_at"));
-                boolean isNew = m.optBoolean("new", m.optBoolean("is_new", false));
-                out.add(new MediaRef(resolved, caption, isVideo, poster, mediaId, createdAt, isNew));
+                if (entry instanceof JSONObject) {
+                    appendMediaObject((JSONObject) entry, strictImageArray, seen, out);
+                }
             }
         }
+        for (String ak : new String[]{"anchors", "review_anchors"}) {
+            JSONArray anchors = item.optJSONArray(ak);
+            if (anchors == null) continue;
+            for (int i = 0; i < anchors.length(); i++) {
+                JSONObject a = anchors.optJSONObject(i);
+                if (a != null) appendMediaObject(a.optJSONObject("media_item"), false, seen, out);
+            }
+        }
+    }
+
+    private static void appendMediaObject(JSONObject m, boolean strictImageArray, Set<String> seen, List<MediaRef> out) {
+        if (m == null) return;
+        String resolved = resolveMediaObjectUrl(m);
+        if (resolved.isEmpty() || !seen.add(resolved)) return;
+
+        String previewKind = str(m, "preview_kind");
+        String kind = str(m, "kind");
+        String mime = firstNonEmpty(str(m, "mime"), str(m, "mime_type"), str(m, "content_type"));
+        String caption = firstNonEmpty(str(m, "caption"), str(m, "title"),
+                str(m, "filename"), str(m, "name"));
+        String poster = firstNonEmpty(
+                str(m, "poster_url"),
+                str(m, "thumbnail_url"),
+                str(m, "thumb_url"),
+                str(m, "cover_url"));
+
+        boolean isVideo = isVideoMedia(kind, previewKind, mime, resolved)
+                || isVideoMedia("", "", "", caption);
+        boolean unlabelledMediaApi = previewKind.isEmpty() && kind.isEmpty() && mime.isEmpty()
+                && RAW_MEDIA_API_URL.matcher(resolved).matches();
+        boolean isImage = !isVideo && (m.optBoolean("is_image", false)
+                || strictImageArray
+                || unlabelledMediaApi
+                || isImageMedia(kind, previewKind, mime, resolved)
+                || isImageMedia("", "", "", caption));
+        if (!isImage && !isVideo) return;
+        long mediaId = m.optLong("media_id", m.optLong("id", -1L));
+        if (mediaId <= 0L) mediaId = parseMediaIdFromUrl(resolved);
+        String createdAt = firstNonEmpty(
+                str(m, "created_at"), str(m, "uploaded_at"), str(m, "updated_at"));
+        boolean isNew = m.optBoolean("new", m.optBoolean("is_new", false));
+        out.add(new MediaRef(resolved, caption, isVideo, poster, mediaId, createdAt, isNew));
+    }
+
+    /**
+     * Extracts deduplicated visual media for a delivery/review group or auto-group from top-level
+     * fields, structured {@code anchors[].media_item}, and every member in {@code members[]}
+     * (aligning Home Reading Feed &amp; Waterfall covers with {@code SimpleFeedDetailActivity}).
+     */
+    public static List<MediaRef> extractGroupMedia(JSONObject item, String... markdownTexts) {
+        List<MediaRef> out = extractMedia(item, markdownTexts);
+        if (item == null) return out;
+        JSONArray members = item.optJSONArray("members");
+        if (members == null || members.length() == 0) return out;
+        for (int i = 0; i < members.length(); i++) {
+            JSONObject m = members.optJSONObject(i);
+            if (m == null) continue;
+            List<MediaRef> memberMedia = extractMedia(
+                    m, str(m, "note"), str(m, "review_note"), str(m, "excerpt"), str(m, "body"));
+            if (!memberMedia.isEmpty()) {
+                out = mergeUniqueMedia(out, memberMedia);
+            }
+        }
+        return out.isEmpty() ? out : annotateNewRoundAndSortNewestFirst(out, null, item, item);
+    }
+
+    /** Merges board + hydrated/bootstrap media preserving richer metadata and newest-first order on groups. */
+    public static List<MediaRef> mergeEnrichedMedia(
+            List<MediaRef> base, List<MediaRef> rich, boolean isGroup, JSONObject baseRaw, JSONObject richRaw) {
+        if (rich == null || rich.isEmpty()) return base == null ? new ArrayList<>() : base;
+        if (base == null || base.isEmpty()) {
+            return isGroup ? annotateNewRoundAndSortNewestFirst(rich, null, richRaw, baseRaw) : rich;
+        }
+        List<MediaRef> merged = mergeUniqueMedia(rich, base);
+        return isGroup ? annotateNewRoundAndSortNewestFirst(merged, null, richRaw != null ? richRaw : baseRaw, baseRaw) : merged;
+    }
+
+    /** Copies rich review-group fields ({@code members}, {@code anchors}, {@code summary}, {@code review_note}, etc.) into board raw JSON. */
+    public static JSONObject mergeReviewGroupRaw(JSONObject base, JSONObject rich) {
+        if (rich == null) return base;
+        JSONObject out = new JSONObject();
+        try {
+            if (base != null) {
+                for (java.util.Iterator<String> it = base.keys(); it.hasNext(); ) {
+                    String k = it.next();
+                    out.put(k, base.opt(k));
+                }
+            }
+            for (java.util.Iterator<String> it = rich.keys(); it.hasNext(); ) {
+                String f = it.next();
+                Object src = rich.opt(f);
+                if (src == null || src == JSONObject.NULL) continue;
+                Object cur = out.opt(f);
+                boolean empty = cur == null || cur == JSONObject.NULL
+                        || (cur instanceof JSONArray && ((JSONArray) cur).length() == 0)
+                        || (cur instanceof String && ((String) cur).trim().isEmpty())
+                        || (cur instanceof Number && ((Number) cur).intValue() <= 0);
+                if (empty && !"new".equals(f) && !"unread".equals(f)) out.put(f, src);
+            }
+        } catch (org.json.JSONException ignored) {}
+        return out;
     }
 
     private static String resolveMediaObjectUrl(JSONObject m) {

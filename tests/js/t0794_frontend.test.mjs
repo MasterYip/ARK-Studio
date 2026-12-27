@@ -13,9 +13,9 @@ test("roadmap empty state exposes the scheduled-task settings action", () => {
   assert.match(roadmap, /graph\.roadmap\.open_settings/);
 });
 
-test("inspector tag editor uses the standard input and add button", () => {
+test("inspector tag editor uses the floating tag picker and add button (T-1021)", () => {
   const inspector = read("../../ark_studio/web/js/inspector.js");
-  assert.match(inspector, /class: "tag-input"/);
+  assert.doesNotMatch(inspector, /class: "tag-input"/);
   assert.match(inspector, /class: "btn sm ghost tag-add"/);
-  assert.match(inspector, /const addTag = \(\) =>/);
+  assert.match(inspector, /openTagPicker\(/);
 });

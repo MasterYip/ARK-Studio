@@ -285,3 +285,209 @@ func TestReviewGroupCommentQueryErrorsPropagate(t *testing.T) {
 		t.Fatal("withCardDetails() silently swallowed review-group unit_comments SQL error")
 	}
 }
+
+// T-1023: Replies created via AddComment(..., reply_to=<rg-comment>) must
+// inherit the parent's review_group_id so they appear in the review-group
+// popup, AND loadGroupComments / ReviewGroupsQuery must include pre-fix
+// descendant reply rows whose review_group_id is NULL.
+func TestReviewGroupRepliesInheritIDAndLoadLegacyNullReplies(t *testing.T) {
+	ctx := context.Background()
+	st := chatStore(t)
+
+	u1, err := st.CreateUnit(ctx, pyjson.NewObject("type", "task", "title", "RG Reply M0", "body", "## Summary\nok"), "agent:alice", Who{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u2, err := st.CreateUnit(ctx, pyjson.NewObject("type", "artifact", "title", "RG Reply M1", "body", "## Summary\nok"), "agent:alice", Who{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u1UID := pyjson.Str(u1.Value("uid"))
+	rg, err := st.CreateReviewGroup(ctx, pyjson.NewObject(
+		"title", "T-1023 Reply Thread Group",
+		"summary", "Verify replies appear in review-group modal",
+		"review_note", "Check [Summary](#summary)",
+		"members", []any{u1UID, pyjson.Str(u2.Value("uid"))},
+	), "agent:alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := pyjson.Str(rg.Value("id"))
+
+	// Human posts review-group comment on RG-x (persisted on u1 with review_group_id=ref).
+	afterCmt, err := st.AddReviewGroupComment(ctx, ref, "Auto-dismiss on blur please", "masteryip", "human:masteryip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootID := afterCmt.Value("comments").([]any)[0].(*pyjson.Object).Value("id").(int64)
+
+	// 1. Agent replies via unit AddComment(..., reply_to=rootID): MUST inherit review_group_id.
+	agentReply, err := st.AddComment(ctx, u1UID, "Done in 1e5c3cce", "agent_reply", rootID, "", "agent:alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replyID := agentReply.Value("id").(int64)
+	if got := pyjson.Str(agentReply.Value("review_group_id")); got != ref {
+		t.Fatalf("agent reply review_group_id = %q, want %q", got, ref)
+	}
+
+	// 2. Human replies to the agent reply (depth 2): MUST also inherit review_group_id.
+	humanFollowUp, err := st.AddComment(ctx, u1UID, "Looks good, thanks!", "comment", replyID, "masteryip", "human:masteryip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pyjson.Str(humanFollowUp.Value("review_group_id")); got != ref {
+		t.Fatalf("nested human reply review_group_id = %q, want %q", got, ref)
+	}
+
+	// 3. Simulate pre-fix historical rows with review_group_id = NULL at depth 1 and depth 2.
+	var legacyR1, legacyR2 int64
+	if err := st.DB.Write(ctx, func(q sqlitedb.Querier) error {
+		u1ID := u1.Value("id").(int64)
+		res1, err := q.ExecContext(ctx, `INSERT INTO unit_comments(unit_id,author,kind,body,created_at,reply_to,review_group_id)
+			VALUES(?,?,?,?,?,?,NULL)`, u1ID, "agent:alice", "agent_reply", "legacy reply 1", "2026-12-26T13:50:00+00:00", rootID)
+		if err != nil {
+			return err
+		}
+		legacyR1, _ = res1.LastInsertId()
+		res2, err := q.ExecContext(ctx, `INSERT INTO unit_comments(unit_id,author,kind,body,created_at,reply_to,review_group_id)
+			VALUES(?,?,?,?,?,?,NULL)`, u1ID, "masteryip", "comment", "legacy nested human reply", "2026-12-26T13:51:00+00:00", legacyR1)
+		if err != nil {
+			return err
+		}
+		legacyR2, _ = res2.LastInsertId()
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// ReviewGroup must return root + inherited replies + both legacy NULL-rg replies (5 total).
+	gotRG, err := st.ReviewGroup(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	comments, _ := gotRG.Value("comments").([]any)
+	seen := map[int64]bool{}
+	for _, item := range comments {
+		seen[item.(*pyjson.Object).Value("id").(int64)] = true
+	}
+	for _, want := range []int64{rootID, replyID, humanFollowUp.Value("id").(int64), legacyR1, legacyR2} {
+		if !seen[want] {
+			t.Fatalf("ReviewGroup(%s) missing comment %d in thread: %v", ref, want, comments)
+		}
+	}
+	if len(comments) != 5 {
+		t.Fatalf("ReviewGroup(%s) expected 5 thread comments, got %d", ref, len(comments))
+	}
+	// open count excludes the 2 agent_reply rows -> 3 open human comments (root + followUp + legacyR2).
+	if gotOpen := gotRG.Value("comments_open").(int64); gotOpen != 3 {
+		t.Fatalf("ReviewGroup(%s) comments_open = %d, want 3", ref, gotOpen)
+	}
+	slim, err := st.ReviewGroupsQuery(ctx, ReviewGroupsOptions{Slim: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundSlim := false
+	for _, item := range slim.Groups {
+		g := item.(*pyjson.Object)
+		if pyjson.Str(g.Value("id")) == ref {
+			foundSlim = true
+			if got := g.Value("comments_open").(int64); got != 3 {
+				t.Fatalf("ReviewGroupsQuery slim comments_open = %d, want 3", got)
+			}
+		}
+	}
+	if !foundSlim {
+		t.Fatalf("ReviewGroupsQuery slim missing %s", ref)
+	}
+}
+
+// T-1049: Sending back multiple members of a review group must persist only ONE
+// sent_back comment — on the first sent-back member in position order — tagged
+// with review_group_id so replies inherit it without fanning out duplicates.
+func TestReviewGroupSendBackPersistsSingleCommentWithGroupID(t *testing.T) {
+	ctx := context.Background()
+	st := chatStore(t)
+
+	mk := func(title string) string {
+		u, err := st.CreateUnit(ctx, pyjson.NewObject(
+			"type", "artifact", "title", title, "body", "## Summary\nok",
+			"status", "review", "review_note", "Check [Summary](#summary)",
+		), "agent:alice", Who{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pyjson.Str(u.Value("uid"))
+	}
+	u1, u2, u3 := mk("M0"), mk("M1"), mk("M2")
+
+	// 1. Full-group send_back: comment lands ONLY on u1 (members[0]) with review_group_id.
+	rg1, err := st.CreateReviewGroup(ctx, pyjson.NewObject(
+		"title", "Full Send Back", "summary", "3 members",
+		"review_note", "Check [Summary](#summary)", "members", []any{u1, u2, u3},
+	), "agent:alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref1 := pyjson.Str(rg1.Value("id"))
+	if _, err := st.DecideReviewGroup(ctx, ref1, pyjson.NewObject(
+		"action", "send_back", "note", "stale draft",
+	), "masteryip", "human:masteryip", Who{}); err != nil {
+		t.Fatal(err)
+	}
+	c1, err := st.Comments(ctx, u1)
+	if err != nil || len(c1) != 1 {
+		t.Fatalf("u1 expected 1 sent_back comment, got %v (err=%v)", c1, err)
+	}
+	root := c1[0].(*pyjson.Object)
+	if pyjson.Str(root.Value("kind")) != "sent_back" || pyjson.Str(root.Value("review_group_id")) != ref1 {
+		t.Fatalf("unexpected u1 sent_back comment: %v", root)
+	}
+	for _, uid := range []string{u2, u3} {
+		cm, err := st.Comments(ctx, uid)
+		if err != nil || len(cm) != 0 {
+			t.Fatalf("%s expected 0 duplicate sent_back comments, got %v (err=%v)", uid, cm, err)
+		}
+		uu, err := st.GetUnit(ctx, uid)
+		if err != nil || pyjson.Str(uu.Value("status")) != "active" {
+			t.Fatalf("%s expected status active after send_back, got %v (err=%v)", uid, uu.Value("status"), err)
+		}
+	}
+	// Reply to the single sent_back comment inherits review_group_id.
+	reply, err := st.AddComment(ctx, u1, "Replaced with RG-2", "agent_reply", root.Value("id").(int64), "", "agent:alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pyjson.Str(reply.Value("review_group_id")); got != ref1 {
+		t.Fatalf("reply review_group_id = %q, want %q", got, ref1)
+	}
+
+	// 2. Partial send_back (u5 accepted, u6 & u7 sent back): single sent_back comment lands on u6 (first sent-back member).
+	u5, u6, u7 := mk("P0"), mk("P1"), mk("P2")
+	rg2, err := st.CreateReviewGroup(ctx, pyjson.NewObject(
+		"title", "Partial Send Back", "summary", "3 members",
+		"review_note", "Check [Summary](#summary)", "members", []any{u5, u6, u7},
+	), "agent:alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref2 := pyjson.Str(rg2.Value("id"))
+	if _, err := st.DecideReviewGroup(ctx, ref2, pyjson.NewObject(
+		"action", "send_back", "note", "fix charts",
+		"members", pyjson.NewObject(u5, "accept"),
+	), "masteryip", "human:masteryip", Who{}); err != nil {
+		t.Fatal(err)
+	}
+	c5, _ := st.Comments(ctx, u5)
+	c6, _ := st.Comments(ctx, u6)
+	c7, _ := st.Comments(ctx, u7)
+	if len(c5) != 1 || pyjson.Str(c5[0].(*pyjson.Object).Value("kind")) != "accepted" {
+		t.Fatalf("u5 (accepted members[0]) expected 1 accepted note and 0 sent_back comments, got %v", c5)
+	}
+	if len(c6) != 1 || pyjson.Str(c6[0].(*pyjson.Object).Value("kind")) != "sent_back" || pyjson.Str(c6[0].(*pyjson.Object).Value("review_group_id")) != ref2 {
+		t.Fatalf("u6 expected 1 sent_back comment with %s, got %v", ref2, c6)
+	}
+	if len(c7) != 0 {
+		t.Fatalf("u7 expected 0 duplicate sent_back comments, got %v", c7)
+	}
+}

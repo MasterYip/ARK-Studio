@@ -241,6 +241,7 @@ func (c *reqCtx) storePatch(p *project.Project, path string, body *pyjson.Object
 		if uStatus == "review" || (uType == "decision" && !store.IsClosedStatus(uStatus)) {
 			c.app.onUnitNeedsReview(p, unit, c.actor())
 		} else {
+			c.app.clearStaleAutoApprovalForTarget(p, optStr(unit, "uid"), "")
 			if uType == "decision" && uStatus == "done" {
 				c.budgetOverrideAnswered(p, ref, "")
 			}

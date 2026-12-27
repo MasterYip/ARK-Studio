@@ -224,6 +224,7 @@ func (s *Store) AddComment(ctx context.Context, ref string, body any, kind strin
 			return err
 		}
 		var parent any
+		var parentRG string
 		if replyTo != nil && replyTo != "" {
 			parentID, err := PyInt(replyTo)
 			if err != nil {
@@ -237,9 +238,21 @@ func (s *Store) AddComment(ctx context.Context, ref string, body any, kind strin
 				return storeErr("comment not found on this unit: %d", parentID)
 			}
 			parent = p.Get("id")
+			if rg := strings.TrimSpace(p.Str("review_group_id")); rg != "" {
+				if err := ensureCommentReviewGroupCol(ctx, q); err != nil {
+					return err
+				}
+				parentRG = rg
+			}
 		}
-		res, err := q.ExecContext(ctx, "INSERT INTO unit_comments(unit_id,author,kind,body,created_at,reply_to) VALUES(?,?,?,?,?,?)",
-			row.Int("id"), author, kind, text, clock.UTCNow(), parent)
+		var res interface{ LastInsertId() (int64, error) }
+		if parentRG != "" {
+			res, err = q.ExecContext(ctx, "INSERT INTO unit_comments(unit_id,author,kind,body,created_at,reply_to,review_group_id) VALUES(?,?,?,?,?,?,?)",
+				row.Int("id"), author, kind, text, clock.UTCNow(), parent, parentRG)
+		} else {
+			res, err = q.ExecContext(ctx, "INSERT INTO unit_comments(unit_id,author,kind,body,created_at,reply_to) VALUES(?,?,?,?,?,?)",
+				row.Int("id"), author, kind, text, clock.UTCNow(), parent)
+		}
 		if err != nil {
 			return err
 		}

@@ -5,14 +5,14 @@
 // attachment; choosing preferred devices only tells the agent the task is
 // closely related to those device(s).
 
-import { h, clear, copyText } from "./dom.js";
+import { h, clear, copyText, relativeTime } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
 import { toast } from "./components.js";
-import { tunnelConnectCommand, normalizePreferredDevices } from "./deploy-command-model.js";
+import { tunnelConnectCommand, normalizePreferredDevices, visibleWorkerOptions } from "./deploy-command-model.js";
 
-export { tunnelConnectCommand, normalizePreferredDevices };
+export { tunnelConnectCommand, normalizePreferredDevices, visibleWorkerOptions };
 
 /**
  * Render a soft multi-select preferred device picker (chip toggles).
@@ -57,7 +57,7 @@ export function renderPreferredDevicesPicker({ devices = [], selected = [], onCh
  * (online & offline persisted entries) with one-click connect command & forget action.
  */
 export function tunnelDevicesListPanel(ctx, { compact = false } = {}) {
-  const host = h("section", { class: compact ? "tunnel-devices-compact" : "panel settings-panel", "data-tunnel-devices-panel": "1" });
+  const host = h("section", { class: compact ? "panel settings-panel my-devices-section" : "panel settings-panel", "data-tunnel-devices-panel": "1" });
   const listHost = h("div", { class: "tunnel-devices-list" });
   const origin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "https://ark.example.com";
   let devices = [];
@@ -83,10 +83,12 @@ export function tunnelDevicesListPanel(ctx, { compact = false } = {}) {
       const gpuCount = d.telemetry?.gpus?.length || 0;
       const metaParts = [
         `${d.os || "?"}/${d.arch || "?"}`,
-        d.mode || "device",
-        d.scope || "personal",
+        d.root_name ? d.root_name : "",
+        d.client_version ? `v${String(d.client_version).replace(/^v/, "")}` : "",
+        typeof d.synced_files === "number" ? t("devices.meta_files", { n: d.synced_files }) : "",
+        d.last_seen_at ? t("devices.meta_last_seen", { when: relativeTime(d.last_seen_at) }) : "",
         gpuCount ? `${gpuCount} GPU` : "",
-        caps.length ? caps.join(", ") : "",
+        !compact && caps.length ? caps.join(", ") : "",
       ].filter(Boolean);
       const forgetBtn = !d.online ? h("button", {
         class: "ghost-btn sm",
@@ -104,17 +106,16 @@ export function tunnelDevicesListPanel(ctx, { compact = false } = {}) {
         },
       }, t("devices.forget")) : null;
 
-      listHost.appendChild(h("div", { class: "shortcut-row tunnel-device-row", "data-device-id": d.id },
-        h("div", null,
-          h("div", { class: "physics-name" },
+      listHost.appendChild(h("div", { class: "tunnel-device-row", "data-device-id": d.id },
+        h("div", { class: "tunnel-device-main" },
+          h("div", { class: "tunnel-device-title" },
+            h("span", { class: `device-dot ${d.online ? "is-online" : "is-offline"}`, "aria-hidden": "true" }),
+            h("strong", null, d.name || d.id),
             h("span", { class: `pill ${d.online ? "ok" : ""}`.trim() },
               t(d.online ? "tasks.launcher.worker_state_online" : "tasks.launcher.worker_state_offline")),
-            " ",
-            h("strong", null, d.name || d.id),
-            " ",
             h("code", { class: "small muted" }, d.id)),
-          h("div", { class: "physics-hint" }, metaParts.join(" · "))),
-        h("div", { class: "row tight" }, forgetBtn)));
+          h("div", { class: "tunnel-device-meta" }, metaParts.join(" · "))),
+        forgetBtn ? h("div", { class: "row tight" }, forgetBtn) : null));
     }
   };
 
@@ -132,33 +133,41 @@ export function tunnelDevicesListPanel(ctx, { compact = false } = {}) {
     }
   };
 
+  const mintBtn = h("button", {
+    class: "ghost-btn sm", type: "button",
+    onclick: async () => {
+      try {
+        const res = await api.workerToken({ name: "tunnel" });
+        mintedToken = res?.token || "";
+        syncCmd();
+        toast(t("session.sidebar.worker_token_ready"), "ok");
+      } catch (err) {
+        toast(err?.message || String(err), "err");
+      }
+    },
+  }, t("session.sidebar.worker_mint_cmd"));
+  const copyBtn = h("button", {
+    class: "ghost-btn sm", type: "button",
+    onclick: async () => {
+      const ok = await copyText(cmdPre.textContent || "");
+      toast(ok ? t("action.copied") : t("action.copy"), ok ? "ok" : "err");
+    },
+  }, icon("copy", "sm"), t("action.copy"));
+  const refreshBtn = h("button", { class: "ghost-btn sm", type: "button", onclick: refresh }, icon("refresh", "sm"), t("action.refresh"));
+
   host.appendChild(h("div", { class: "panel-head" },
     h("h3", null, t("devices.panel_title")),
-    h("div", { class: "row tight" },
-      h("button", {
-        class: "ghost-btn sm", type: "button",
-        onclick: async () => {
-          try {
-            const res = await api.workerToken({ name: "tunnel" });
-            mintedToken = res?.token || "";
-            syncCmd();
-            toast(t("session.sidebar.worker_token_ready"), "ok");
-          } catch (err) {
-            toast(err?.message || String(err), "err");
-          }
-        },
-      }, t("session.sidebar.worker_mint_cmd")),
-      h("button", {
-        class: "ghost-btn sm", type: "button",
-        onclick: async () => {
-          const ok = await copyText(cmdPre.textContent || "");
-          toast(ok ? t("action.copied") : t("action.copy"), ok ? "ok" : "err");
-        },
-      }, icon("copy", "sm"), t("action.copy")),
-      h("button", { class: "ghost-btn sm", type: "button", onclick: refresh }, icon("refresh", "sm"), t("action.refresh")))));
+    h("div", { class: "row tight" }, compact ? null : mintBtn, compact ? null : copyBtn, refreshBtn)));
   host.appendChild(h("p", { class: "settings-lead" }, t("devices.panel_lead")));
-  host.appendChild(cmdPre);
   host.appendChild(listHost);
+  if (compact) {
+    host.appendChild(h("details", { class: "my-devices-adv" },
+      h("summary", null, t("devices.add_new_computer")),
+      h("div", { class: "my-devices-adv-actions" }, mintBtn, copyBtn),
+      cmdPre));
+  } else {
+    host.appendChild(cmdPre);
+  }
   refresh();
   return host;
 }

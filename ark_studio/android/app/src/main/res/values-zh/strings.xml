@@ -360,6 +360,7 @@
     <string name="needs_comment">批注</string>
     <string name="needs_add_comment">添加批注</string>
     <string name="needs_decide">标记已决定</string>
+    <string name="needs_abandon">弃用</string>
     <string name="needs_accept_title">接受 %1$s</string>
     <string name="needs_send_back_title">退回 %1$s</string>
     <string name="needs_comment_title">批注 %1$s</string>

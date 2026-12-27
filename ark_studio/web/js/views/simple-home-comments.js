@@ -36,3 +36,51 @@ export function updateCardCommentButtonInCard(cardEl, cnt) {
   }
   return true;
 }
+
+/** Deterministic signature for comment list changes (new replies, edits, resolved flips). */
+export function commentsSignature(comments) {
+  if (!Array.isArray(comments) || !comments.length) return "0";
+  return comments.map((c) => [
+    c?.id ?? "",
+    c?.reply_to ?? "",
+    c?.kind ?? "",
+    c?.resolved || c?.resolved_at ? 1 : 0,
+    c?.resolved_at ?? "",
+    c?.body ?? "",
+  ].join("\x1f")).join("\x1e");
+}
+
+function isTypingInModal(modalEl, activeEl) {
+  if (!modalEl || !activeEl) return false;
+  if (!modalEl.contains?.(activeEl)) return false;
+  const tag = String(activeEl.tagName || "").toUpperCase();
+  return tag === "TEXTAREA" || tag === "INPUT";
+}
+
+/**
+ * Reconciles a background-revalidated unit into an open Simple Home comments/attachments
+ * modal without discarding active typing or overwriting newer local writes (T-1045).
+ */
+export function applyRevalidatedUnit({
+  prevUnit = null,
+  freshUnit = null,
+  isClosed = false,
+  staleWrite = false,
+  modalEl = null,
+  activeEl = null,
+  onSync = null,
+  onRerender = null,
+} = {}) {
+  if (isClosed || staleWrite || !freshUnit) return false;
+  const commentsChanged = !prevUnit
+    || commentsSignature(prevUnit.comments) !== commentsSignature(freshUnit.comments);
+  const mediaChanged = !prevUnit
+    || (Array.isArray(prevUnit.media) ? prevUnit.media.length : 0)
+      !== (Array.isArray(freshUnit.media) ? freshUnit.media.length : 0);
+  onSync?.(freshUnit);
+  if (!prevUnit || ((commentsChanged || mediaChanged) && !isTypingInModal(modalEl, activeEl))) {
+    onRerender?.(freshUnit);
+    return true;
+  }
+  return false;
+}

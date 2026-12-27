@@ -389,3 +389,45 @@ func TestRoutingT0366Hardening(t *testing.T) {
 		t.Fatalf("human @alice mention must still wake ARK owner s1: %s", pyjson.Dumps(it))
 	}
 }
+
+// T-1040: non-terminal external_watch / unified queue events (KindQueueJobEvent)
+// must be annotated as AudienceSession with for_you=true for the owning session
+// even under MultiSession=true, and stay hidden from sibling sessions.
+func TestQueueJobEventRoutesToOwningSessionInMultiSession(t *testing.T) {
+	s1 := "s_20261227000000111111"
+	s2 := "s_20261227000000222222"
+	alive := func(id string) bool { return id == s1 || id == s2 }
+	evRow := store.UpdateRow{
+		ID:     42,
+		Action: store.GPUJobEventAction,
+		Actor:  store.GPUJobActor,
+		Detail: pyjson.NewObject(
+			"job", "gpu_ext_1",
+			"name", "optx-v28-nb",
+			"provider", "inspire",
+			"execution_mode", "external_watch",
+			"event", "started",
+			"rule", "started",
+			"prev_status", "queued",
+			"status", "running",
+			"owner", "alice",
+			"session", s1,
+			"token", "tok_sess1",
+		),
+	}
+	vS1 := Viewer{User: "alice", Session: s1, Self: store.Writer{Session: s1}, Mine: true, MultiSession: true, SessionAlive: alive}
+	vS2 := Viewer{User: "alice", Session: s2, Self: store.Writer{Session: s2}, Mine: true, MultiSession: true, SessionAlive: alive}
+	it := routed(t, vS1, evRow)
+	if pyjson.Str(it.Value("kind")) != KindQueueJobEvent || it.Value("for_you") != true || it.Value("audience") != AudienceSession {
+		t.Fatalf("owning session must receive queue_job_event as AudienceSession for_you=true: %s", pyjson.Dumps(it))
+	}
+	if got := Items([]store.UpdateRow{evRow}, vS2, nil); len(got) != 0 {
+		t.Fatalf("sibling session must not receive queue_job_event: %v", got)
+	}
+	// Watcher polling with the owning session token (Session == "") also gets for_you=true.
+	vTok := Viewer{User: "alice", TokenID: "tok_sess1", Mine: true, MultiSession: true, SessionAlive: alive}
+	itTok := routed(t, vTok, evRow)
+	if itTok.Value("for_you") != true || itTok.Value("audience") != AudienceSession {
+		t.Fatalf("owning token watcher must receive queue_job_event as AudienceSession for_you=true: %s", pyjson.Dumps(itTok))
+	}
+}

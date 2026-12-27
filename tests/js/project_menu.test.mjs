@@ -28,5 +28,5 @@ test("the project dialog has new-only and open-only modes", async () => {
 test("Due & blocked: empty groups are skipped, never appended as null", async () => {
   const src = await readFile(new URL("views/overview.js", web), "utf8");
   const body = src.slice(src.indexOf("function duePanel"), src.indexOf("function blockerText"));
-  assert.match(body, /panel\.append\(\.\.\.\[[\s\S]*\]\.filter\(Boolean\)\)/);
+  assert.match(body, /body\.append\(\.\.\.\[[\s\S]*\]\.filter\(Boolean\)\)/);
 });

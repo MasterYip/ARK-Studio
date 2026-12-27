@@ -11,6 +11,7 @@ test("VERSION is the single source: every copy agrees", () => {
   assert.match(readVersion(), /^\d+\.\d+\.\d+/);
   assert.deepEqual(mismatches(), []);
   assert.ok(TARGETS.some(([file]) => file === "ark_studio/desktop/src-tauri/tauri.conf.json"));
+  assert.equal(TARGETS.filter(([file]) => file === "ark_studio/desktop/package-lock.json").length, 2);
 });
 
 test("tauri.conf.json bundles the ark-server sidecar and carries the updater public key", () => {

@@ -672,7 +672,7 @@ export function needsRow(ctx, item, { select = null, lines = [], plus = false, i
     : h("button", { class: "btn sm primary", type: "button", onclick: () => acceptUnit(ctx, item) }, icon("check", "sm"), t(reviewAcceptLabelKey(item)));
   const aaStrip = roadmapProposal ? null : attachNeedsAutoApproval(ctx, { uid: item.uid }, primaryBtn, kind === "decision" ? "decide" : "accept", { toast, onChanged: () => refreshNeeds(ctx) });
   const actions = roadmapProposal ? [primaryBtn] : inline ? [inlineComposer(ctx, item, kind, open)] : kind === "decision"
-    ? [primaryBtn, comment, askAboutDecisionButton(item), h("button", { class: "btn sm ghost", type: "button", onclick: open }, t("needs.open"))]
+    ? [primaryBtn, h("button", { class: "btn sm ghost", type: "button", dataset: { needsAction: "abandon" }, onclick: () => abandonDecisionUnit(ctx, item) }, icon("x", "sm"), t("needs.abandon")), comment, askAboutDecisionButton(item), h("button", { class: "btn sm ghost", type: "button", onclick: open }, t("needs.open"))]
     : [primaryBtn, h("button", { class: "btn sm ghost", type: "button", onclick: () => sendBackUnit(ctx, item) }, icon("arrowLeft", "sm"), t("needs.send_back")), comment, h("button", { class: "btn sm ghost", type: "button", onclick: open }, t("needs.open"))];
   const media = (item.media || []).filter((m) => previewKind(m));
   // Unresolved user comments: what the agent still has to act on.
@@ -826,7 +826,7 @@ export function inlineComposer(ctx, item, kind, open) {
   const primaryInlineBtn = decision ? btn(t("needs.decide"), primary, { cls: "primary", iconName: "check", action: "decide" }) : btn(t(reviewAcceptLabelKey(item)), primary, { cls: "primary", iconName: "check", action: "accept" });
   attachNeedsAutoApproval(ctx, { uid: item.uid }, primaryInlineBtn, decision ? "decide" : "accept");
   const wrap = h("div", { class: "needs-inline" }, picks, note, h("div", { class: "needs-inline-actions" }, primaryInlineBtn,
-    decision ? null : btn(t("needs.send_back"), () => write("sent_back", reviewSendBackStatus(item), "needs.sent_back", { required: true }), { iconName: "arrowLeft", action: "send-back" }),
+    decision ? btn(t("needs.abandon"), () => write("sent_back", "abandoned", "needs.abandoned", { optional: true }), { iconName: "x", action: "abandon" }) : btn(t("needs.send_back"), () => write("sent_back", reviewSendBackStatus(item), "needs.sent_back", { required: true }), { iconName: "arrowLeft", action: "send-back" }),
     btn(t("needs.comment"), () => write("comment", null, "needs.commented", { required: true }), { iconName: "pen", action: "comment" }),
     decision ? askAboutDecisionButton(item, { compact: true }) : null, utils,
     h("span", { class: "needs-inline-hint muted" }, t("hc.submit_hint"))));
@@ -1035,6 +1035,7 @@ export async function sendBackUnit(ctx, item, { initial = "", onDone = null } = 
   });
 }
 
+export const abandonDecisionUnit = (ctx, item, opts = {}) => noteDialog(ctx, item, { title: t("needs.abandon_title", { uid: item.uid }), action: t("needs.abandon"), label: t("needs.abandon_reason"), kind: "sent_back", status: "abandoned", done: "needs.abandoned", optional: true, ...opts });
 export async function decideUnit(ctx, item) {
   let unit = null;
   try { unit = (await apiFor(ctx).unit(item.uid)).unit; } catch { /* quick picks are optional */ }

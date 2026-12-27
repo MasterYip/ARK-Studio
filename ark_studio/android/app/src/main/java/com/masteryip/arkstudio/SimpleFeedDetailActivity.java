@@ -129,7 +129,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     static final String ACTION_APPROVE = "approve";
     static final String ACTION_ACCEPT = "accept";
     static final String ACTION_SEND_BACK = "send_back";
-    static final String ACTION_DECIDE = "decide";
+    static final String ACTION_DECIDE = "decide", ACTION_ABANDON = "abandon";
     static final String ACTION_REPLY = "reply";
 
     /** Bumped after any mutation so feed/review pages refresh on resume. */
@@ -955,7 +955,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         return out;
     }
 
-    private boolean isAutoGroupApproval(List<JSONObject> pending) {
+    boolean isAutoGroupApproval(List<JSONObject> pending) {
         if (pending != null && !pending.isEmpty()) {
             boolean anyApproval = false;
             boolean allApproval = true;
@@ -1082,9 +1082,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             postActionIfAlive(unitActionOp(approval ? R.string.needs_approve : R.string.simple_action_accept, R.string.needs_accept_note, true, "accepted", approval ? "active" : "done", null, ""), 140);
         } else if (ACTION_SEND_BACK.equals(action)) {
             postActionIfAlive(unitActionOp(R.string.needs_send_back, R.string.needs_send_back_reason, false, "sent_back", approval ? "open" : "active", null, ""), 140);
-        } else if (ACTION_DECIDE.equals(action)) {
-            List<String> options = InlineReview.options(unit.optString("body", ""));
-            postActionIfAlive(unitActionOp(R.string.needs_kind_decision, R.string.needs_decide_answer, false, "decided", "done", options, ""), 140);
+        } else if (ACTION_DECIDE.equals(action) || ACTION_ABANDON.equals(action)) {
+            postActionIfAlive(SimpleDetailReviewActions.detailDecisionOp(this, unit.optString("body", ""), ACTION_ABANDON.equals(action)), 140);
         }
     }
 
@@ -1178,7 +1177,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         return "";
     }
 
-    private String resolveInitialReviewKind() {
+    String resolveInitialReviewKind() {
         if (!initialReviewKind.isEmpty()) return initialReviewKind;
         if (initialRawItem != null) {
             String rawRk = safe(initialRawItem.optString("review_kind", ""));
@@ -1832,7 +1831,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         String reviewKind = unit != null ? unit.optString("review_kind", "") : resolveInitialReviewKind();
         String bodyForOptions = unit != null ? unit.optString("body", "") : initialBody;
         boolean openDecision = ("decision".equals(type) || SimpleFeedModel.KIND_DECISION.equals(initialKind))
-                && !"done".equals(status);
+                && !"done".equals(status) && !"abandoned".equals(status);
         boolean inReview = !openDecision && "review".equals(status);
         boolean approval = "approval".equalsIgnoreCase(reviewKind)
                 || SimpleFeedModel.KIND_APPROVAL.equals(initialKind);
@@ -1861,16 +1860,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     unitActionOp(R.string.needs_send_back, R.string.needs_send_back_reason, false, "sent_back", approval ? "open" : "active", null, "")),
                     Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 8, 0));
         } else if (openDecision) {
-            List<String> options = InlineReview.options(bodyForOptions);
-            View decideCapsule = zhihuCapsule(
-                    R.drawable.ic_zhihu_upvote,
-                    getString(R.string.needs_kind_decision),
-                    ZhihuReviewCardView.zhihuBlue(this),
-                    ZhihuReviewCardView.zhihuBlueSoft(this),
-                    true,
-                    unitActionOp(R.string.needs_kind_decision, R.string.needs_decide_answer, false, "decided", "done", options, ""));
+            View decideCapsule = zhihuCapsule(R.drawable.ic_zhihu_upvote, getString(R.string.needs_kind_decision), ZhihuReviewCardView.zhihuBlue(this), ZhihuReviewCardView.zhihuBlueSoft(this), true, SimpleDetailReviewActions.detailDecisionOp(this, bodyForOptions, false));
             autoApproval.bindPrimaryAction(decideCapsule, "decide");
             stickyBar.addView(decideCapsule, Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 8, 0));
+            stickyBar.addView(SimpleDetailReviewActions.detailAbandonCapsule(this), Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 8, 0));
         } else if (SimpleFeedModel.KIND_QUESTION.equals(initialKind) || "question".equals(type)) {
             stickyBar.addView(zhihuCapsule(
                     R.drawable.ic_zhihu_reply,
@@ -2320,7 +2313,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }
         @Override public void onClick(View v) { run(); }
     }
-    private ReviewOp unitActionOp(int t, int h, boolean opt, String ck, String ns, List<String> o, String pf) { return new ReviewOp(this, t, h, opt, ck, ns, o, pf); }
+    ReviewOp unitActionOp(int t, int h, boolean opt, String ck, String ns, List<String> o, String pf) { return new ReviewOp(this, t, h, opt, ck, ns, o, pf); }
 
     private void showUnitActionDialog(
             int titleRes,

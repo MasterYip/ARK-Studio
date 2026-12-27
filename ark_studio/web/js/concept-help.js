@@ -351,7 +351,7 @@ export function buildSessionTypeHelpIcon({ closeDelayMs = 140 } = {}) {
  * Graph/Subgraph, Timeline) in an instant inline popover, with an optional
  * "Ask AI" follow-up capsule inside.
  */
-export function buildMapViewsHelpCapsule() {
+export function buildMapViewsHelpCapsule({ compact = false } = {}) {
   const entry = CONCEPT_HELP.map_views;
   let popover = null;
   const close = () => {
@@ -370,10 +370,11 @@ export function buildMapViewsHelpCapsule() {
   };
   const btn = h("button", {
     type: "button",
-    class: "concept-capsule map-help-capsule",
+    class: compact ? "concept-capsule map-help-capsule is-compact" : "concept-capsule map-help-capsule",
     "data-concept-help": "map_views",
+    "aria-label": compact ? t(entry.pillKey) : undefined,
     "aria-expanded": "false",
-    title: t(entry.titleKey),
+    title: compact ? t(entry.pillKey) : t(entry.titleKey),
     onclick: (event) => {
       event.stopPropagation();
       if (popover) { close(); return; }
@@ -392,7 +393,7 @@ export function buildMapViewsHelpCapsule() {
       document.addEventListener("pointerdown", onOutside, true);
       document.addEventListener("keydown", onKey, true);
     },
-  }, icon("info", "sm"), h("span", null, t(entry.pillKey)));
+  }, icon("info", "sm"), compact ? null : h("span", null, t(entry.pillKey)));
   const wrap = h("span", { class: "map-help-anchor" }, btn);
   return wrap;
 }

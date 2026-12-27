@@ -278,8 +278,9 @@ final class TokenCurveView extends View {
         canvas.drawRoundRect(frameRect, radius, radius, frameBgPaint);
         canvas.drawRoundRect(frameRect, radius, radius, frameBorderPaint);
 
-        long rawPeak = TokenCurveScale.computeRawPeak(series);
-        TokenCurveScale.YScale yScale = TokenCurveScale.yAxisTicks(rawPeak);
+        TokenCurveScale.CurvePrefs cp = PulseWindowStore.curvePrefs(getContext());
+        long rawPeak = TokenCurveScale.computeRawPeak(series, cp);
+        TokenCurveScale.YScale yScale = TokenCurveScale.yAxisTicks(rawPeak, cp.yScale);
 
         float maxYLabelW = 0f;
         for (TokenCurveScale.YTick tk : yScale.ticks) {
@@ -336,17 +337,17 @@ final class TokenCurveView extends View {
             int alphaScale = loading ? 140 : 255;
             long scaleMax = yScale.scaleMax;
             List<HomePulseModel.TokenSessionSeries> sessions = series.sessions;
-            int limit = Math.min(TokenCurveScale.MAX_CURVE_LINES, sessions.size());
+            int limit = Math.min(cp.maxLines, sessions.size());
 
-            if (limit > 1 && series.buckets.length > 0) {
+            if (cp.showTotal && limit > 1 && series.buckets.length > 0) {
                 totalPaint.setAlpha(loading ? 80 : (dark ? 145 : 125));
-                drawSeries(canvas, series.buckets, scaleMax, padLeft, innerW, innerH, bottom,
+                drawSeries(canvas, series.buckets, scaleMax, cp, padLeft, innerW, innerH, bottom,
                         totalPaint, false, 0, alphaScale);
             }
             if (limit == 0 && series.buckets.length > 0) {
                 int color = HomePulseModel.seriesColor(0, dark);
                 linePaint.setColor(ColorUtils.setAlphaComponent(color, alphaScale));
-                drawSeries(canvas, series.buckets, scaleMax, padLeft, innerW, innerH, bottom,
+                drawSeries(canvas, series.buckets, scaleMax, cp, padLeft, innerW, innerH, bottom,
                         linePaint, true, color, alphaScale);
             } else {
                 boolean showArea = limit == 1;
@@ -355,7 +356,7 @@ final class TokenCurveView extends View {
                     if (s.buckets.length == 0) continue;
                     int color = HomePulseModel.seriesColor(s.colorIndex, dark);
                     linePaint.setColor(ColorUtils.setAlphaComponent(color, alphaScale));
-                    drawSeries(canvas, s.buckets, scaleMax, padLeft, innerW, innerH, bottom,
+                    drawSeries(canvas, s.buckets, scaleMax, cp, padLeft, innerW, innerH, bottom,
                             linePaint, showArea, color, alphaScale);
                 }
             }
@@ -417,7 +418,7 @@ final class TokenCurveView extends View {
     }
 
     private void drawSeries(
-            Canvas canvas, long[] buckets, long scaleMax,
+            Canvas canvas, long[] buckets, long scaleMax, TokenCurveScale.CurvePrefs cp,
             float padLeft, float innerW, float innerH, float bottom,
             Paint stroke, boolean fillArea, int dotColor, int alphaScale) {
         int n = buckets.length;
@@ -425,26 +426,28 @@ final class TokenCurveView extends View {
         path.reset();
         area.reset();
 
+        double[] vals = TokenCurveScale.smoothBuckets(buckets, cp.smoothing);
         float[] xs = new float[n];
         float[] ys = new float[n];
         float step = n > 1 ? innerW / (n - 1) : 0f;
-        float invMax = 1f / (float) Math.max(1L, scaleMax);
         for (int i = 0; i < n; i++) {
             xs[i] = n == 1 ? (padLeft + innerW * 0.5f) : (padLeft + i * step);
-            float ratio = Math.min(1f, Math.max(0f, buckets[i] * invMax));
+            float ratio = TokenCurveScale.transformY(vals[i], scaleMax, cp.yScale);
             ys[i] = bottom - ratio * innerH;
         }
 
         if (n == 1) {
             path.moveTo(padLeft, ys[0]);
             path.lineTo(padLeft + innerW, ys[0]);
-        } else if (n == 2) {
+        } else if (n == 2 || TokenCurveScale.STYLE_LINEAR.equals(cp.curveStyle)) {
             path.moveTo(xs[0], ys[0]);
-            path.lineTo(xs[1], ys[1]);
             area.moveTo(xs[0], bottom);
             area.lineTo(xs[0], ys[0]);
-            area.lineTo(xs[1], ys[1]);
-            area.lineTo(xs[1], bottom);
+            for (int k = 1; k < n; k++) {
+                path.lineTo(xs[k], ys[k]);
+                area.lineTo(xs[k], ys[k]);
+            }
+            area.lineTo(xs[n - 1], bottom);
             area.close();
         } else {
             float[] m = TokenCurveScale.monotoneSlopes(xs, ys);
@@ -511,6 +514,7 @@ final class TokenCurveView extends View {
             ShellActivity a, LinearLayout container, HomePulseModel.TokenSeries ts, boolean embedded) {
         if (container == null || ts == null || ts.sessions.isEmpty()) return;
         boolean dark = Ui.isDark(a);
+        int maxLines = PulseWindowStore.curvePrefs(a).maxLines;
         int count = ts.sessions.size();
         int mutedDot = ColorUtils.setAlphaComponent(Ui.muted(a), dark ? 150 : 130);
         if (embedded) {
@@ -522,9 +526,9 @@ final class TokenCurveView extends View {
                 }
                 HomePulseModel.TokenSessionSeries s = ts.sessions.get(i);
                 boolean running = HomeBoardCompactFormat.isRunningAgentState(s.state);
-                int seriesDotColor = i < TokenCurveScale.MAX_CURVE_LINES
+                int seriesDotColor = i < maxLines
                         ? HomePulseModel.seriesColor(s.colorIndex, dark) : mutedDot;
-                if (!running && i < TokenCurveScale.MAX_CURVE_LINES) {
+                if (!running && i < maxLines) {
                     seriesDotColor = ColorUtils.setAlphaComponent(seriesDotColor, dark ? 205 : 195);
                 }
                 LinearLayout tile = Ui.row(a);
@@ -577,7 +581,7 @@ final class TokenCurveView extends View {
         for (int i = 0; i < count; i++) {
             HomePulseModel.TokenSessionSeries s = ts.sessions.get(i);
             boolean running = HomeBoardCompactFormat.isRunningAgentState(s.state);
-            int seriesDotColor = i < TokenCurveScale.MAX_CURVE_LINES
+            int seriesDotColor = i < maxLines
                     ? HomePulseModel.seriesColor(s.colorIndex, dark) : mutedDot;
             LinearLayout leg = Ui.row(a);
             leg.setGravity(Gravity.CENTER_VERTICAL);

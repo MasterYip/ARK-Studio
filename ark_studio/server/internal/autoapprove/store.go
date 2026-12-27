@@ -423,6 +423,58 @@ func (s *Store) GetRecord(projectDir, id string) (Record, error) {
 	return Record{}, ErrNotFound
 }
 
+// ClearStaleActiveRecords removes active StatusShadow records and cancels
+// StatusPendingCooldown records for targetRef whose effective review kind no
+// longer matches allowedKind (or all active ones when allowedKind == "").
+// Audit records (executed, undone, cancelled) are never modified (T-1060).
+func (s *Store) ClearStaleActiveRecords(projectDir, targetRef, allowedKind string) ([]string, error) {
+	ref := strings.TrimSpace(targetRef)
+	if ref == "" {
+		return nil, nil
+	}
+	want := strings.ToLower(strings.TrimSpace(allowedKind))
+	now := utcNow()
+	var cancelledIDs []string
+	changed := false
+	_, err := s.Mutate(projectDir, func(st *State) error {
+		kept := make([]Record, 0, len(st.Records))
+		for _, r := range st.Records {
+			if r.TargetRef != ref || (r.Status != StatusShadow && r.Status != StatusPendingCooldown) {
+				kept = append(kept, r)
+				continue
+			}
+			recKind := EffectiveReviewKind(Candidate{
+				TargetKind: r.TargetKind,
+				UnitType:   r.UnitType,
+				ReviewKind: r.ReviewKind,
+			})
+			if want != "" && recKind == want {
+				kept = append(kept, r)
+				continue
+			}
+			changed = true
+			if r.Status == StatusShadow {
+				continue
+			}
+			r.Status = StatusCancelled
+			r.CancelledAt = now
+			r.UpdatedAt = now
+			r.Rationale = "目标节点已离开该审阅阶段，旧阶段冷静期任务已自动取消。"
+			cancelledIDs = append(cancelledIDs, r.ID)
+			kept = append(kept, r)
+		}
+		if !changed {
+			return nil
+		}
+		st.Records = kept
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return cancelledIDs, nil
+}
+
 func normalizePolarity(raw string) string {
 	if strings.EqualFold(strings.TrimSpace(raw), PolarityNegative) {
 		return PolarityNegative

@@ -220,6 +220,9 @@ func Prefs(r sqlitedb.Row) *pyjson.Object {
 	if v := settings.ExperimentPrefsLenient(data.Value("experiments")); v != nil {
 		out.Set("experiments", v)
 	}
+	if v := settings.TokenCurvePrefsLenient(data.Value("token_curve")); v != nil {
+		out.Set("token_curve", v)
+	}
 	return out
 }
 

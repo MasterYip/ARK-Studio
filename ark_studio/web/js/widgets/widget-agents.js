@@ -20,6 +20,7 @@ import {
   makeCurveWindowPill,
 } from "./widget-curves.js";
 import { sortTokenSeriesSessions } from "../token-series-store.js";
+import { readTokenCurvePrefs } from "../token-curve-prefs.js";
 
 // --------------------------------------------------------- Layer 2A: Agents
 export function renderAgentList(pulse, {
@@ -101,7 +102,7 @@ export function renderTokenCurve(pulse, {
   curveWindow = "1h",
   windowLoading = false,
   showGrid = true,
-  smoothCurve = true,
+  smoothCurve = null,
   onSelectWindow = null,
   onSwitchCurveGroup = null,
   onOpenSession,
@@ -134,8 +135,10 @@ export function renderTokenCurve(pulse, {
       tokens_1h: tokWin,
     };
   }));
-  const maxCurves = compact ? 6 : 8;
-  const maxLegend = compact ? 10 : 16;
+  const curvePrefs = readTokenCurvePrefs();
+  const effectiveSmooth = smoothCurve != null ? Boolean(smoothCurve) : curvePrefs.curve_style !== "linear";
+  const maxCurves = curvePrefs.max_lines || (compact ? 6 : 8);
+  const maxLegend = Math.max(maxCurves, compact ? 10 : 16);
   const series = allSeries.slice(0, maxCurves);
   const legendSeries = allSeries.slice(0, maxLegend);
   const tokensWinLabel = t("home.widget.tokens_window", { w: activeWindow });
@@ -194,10 +197,12 @@ export function renderTokenCurve(pulse, {
             isSub: true,
             windowLabel: activeWindow,
             showGrid,
-            smoothCurve,
+            smoothCurve: effectiveSmooth,
+            smoothing: curvePrefs.smoothing,
+            yScaleMode: curvePrefs.y_scale,
             touchCurve,
             onOpenSession,
-            showTotalRef: grp.sessions.length > 1,
+            showTotalRef: grp.sessions.length > 1 && curvePrefs.show_total,
             agentBoardMenuItems,
           });
           const pane = h("div", { class: "hw-curve-pane", dataset: { groupKey: grp.key } },
@@ -216,7 +221,7 @@ export function renderTokenCurve(pulse, {
         }));
       return h("div", {
         class: `hw-chart-wrap is-grouped ${touchCurve ? "is-touch" : ""} ${windowLoading ? "is-loading" : ""}`.trim(),
-        dataset: { curveGroup: activeGroup, curveWindow: activeWindow, showGrid: showGrid ? "1" : "0", curveSmooth: smoothCurve ? "1" : "0" },
+        dataset: { curveGroup: activeGroup, curveWindow: activeWindow, showGrid: showGrid ? "1" : "0", curveSmooth: effectiveSmooth ? "1" : "0" },
       },
         h("div", { class: "hw-chart-stats hw-curve-toolbar" },
           h("div", { class: "hw-curve-metrics" },
@@ -239,15 +244,17 @@ export function renderTokenCurve(pulse, {
       isSub: false,
       windowLabel: activeWindow,
       showGrid,
-      smoothCurve,
+      smoothCurve: effectiveSmooth,
+      smoothing: curvePrefs.smoothing,
+      yScaleMode: curvePrefs.y_scale,
       touchCurve,
       onOpenSession,
-      showTotalRef: allSeries.length > 1,
+      showTotalRef: allSeries.length > 1 && curvePrefs.show_total,
       agentBoardMenuItems,
     });
     const wrap = h("div", {
       class: `hw-chart-wrap is-adaptive ${touchCurve ? "is-touch" : ""} ${windowLoading ? "is-loading" : ""}`.trim(),
-      dataset: { curveGroup: "all", curveWindow: activeWindow, showGrid: showGrid ? "1" : "0", curveSmooth: smoothCurve ? "1" : "0" },
+      dataset: { curveGroup: "all", curveWindow: activeWindow, showGrid: showGrid ? "1" : "0", curveSmooth: effectiveSmooth ? "1" : "0" },
     },
       h("div", { class: "hw-chart-stats hw-curve-toolbar" },
         h("div", { class: "hw-curve-metrics" },
@@ -288,7 +295,7 @@ export function renderTokenCurve(pulse, {
         padTop: pad.top,
         padBottom: pad.bottom,
         maxValue: scaleMax,
-        smooth: Boolean(smoothCurve),
+        smooth: effectiveSmooth,
       };
       const xTicks = curveXAxisTicks(activeWindow, {
         nowLabel: t("home.widget.curve.now"),
@@ -348,7 +355,7 @@ export function renderTokenCurve(pulse, {
   const topSessions = (pulse.agents.items || []).slice(0, compact ? 2 : 3);
   return h("div", {
     class: `hw-chart-wrap is-adaptive ${windowLoading ? "is-loading" : ""}`.trim(),
-    dataset: { curveWindow: activeWindow, showGrid: showGrid ? "1" : "0", curveSmooth: smoothCurve ? "1" : "0" },
+    dataset: { curveWindow: activeWindow, showGrid: showGrid ? "1" : "0", curveSmooth: effectiveSmooth ? "1" : "0" },
   },
     h("div", { class: "hw-chart-stats" },
       h("span", { class: "hw-chart-stat" },
@@ -527,7 +534,7 @@ export function renderAgentsWidget(pulse, variant, {
   curveWindow = "1h",
   windowLoading = false,
   showGrid = true,
-  smoothCurve = true,
+  smoothCurve = null,
   onSelectWindow = null,
   onToggleGrid = null,
   onToggleSmooth = null,
@@ -542,13 +549,14 @@ export function renderAgentsWidget(pulse, variant, {
   const ag = pulse.agents;
   const distinctProjects = new Set((pulse.token_series?.sessions || []).map((s) => s.project_id || s.project_name).filter(Boolean));
   const allowProject = distinctProjects.size > 1;
+  const resolvedSmooth = smoothCurve != null ? Boolean(smoothCurve) : readTokenCurvePrefs().curve_style !== "linear";
   const agentBoardMenuItems = () => buildAgentBoardMenuItems({
     variant,
     curveWindow,
     curveGroup: normalizeTokenCurveGroup(curveGroup, allowProject),
     allowProject,
     showGrid,
-    smoothCurve,
+    smoothCurve: resolvedSmooth,
     onSelectWindow,
     onSwitchCurveGroup,
     onSwitchVariant,

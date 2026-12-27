@@ -14,6 +14,7 @@ import (
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
+	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/sessions"
 	"arkstudio/go/internal/sqlitedb"
@@ -102,6 +103,22 @@ func (c *reqCtx) bindPersonalToken() (bool, error) {
 	}
 	if c.app.Auth() != nil {
 		c.forcedProject = pytext.Prefix(pytext.Strip(c.header("X-ARK-Project")), 120)
+	}
+	// Session-scoped tokens (label "ARK session <sid>") default to their own
+	// session's home project when no explicit X-ARK-Project (or ark_project
+	// query in local mode) is provided, instead of falling back to the user's
+	// last-viewed UI project (T-1040). Explicit project headers stay authoritative.
+	if c.forcedProject == "" && (c.app.Auth() != nil || c.tabProjectID() == "") && c.app.Sessions != nil {
+		if sid, ok := strings.CutPrefix(pyjson.Str(row.Get("label")), org.SessionTokenLabel); ok && sessions.IDRe.MatchString(sid) {
+			if s, err := c.app.Sessions.Get(sid); err == nil && s != nil {
+				owner, _ := c.app.Sessions.Owner(s)
+				if c.app.Auth() == nil || (owner != "" && strings.EqualFold(owner, pyjson.Str(user.Get("username")))) {
+					if homePID := strings.TrimSpace(c.app.Sessions.ProjectID(s)); homePID != "" {
+						c.forcedProject = homePID
+					}
+				}
+			}
+		}
 	}
 	c.user = pyjson.Str(user.Get("username"))
 	c.token = &personalToken{row: row, user: user}

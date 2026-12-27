@@ -1,0 +1,142 @@
+/* Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * My Devices (Settings > Personal > My devices, T-1067):
+ * unified remote-computer management and flattened, uncluttered phone pairing UI.
+ */
+
+.my-devices-section .panel-head {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.my-devices-adv {
+  margin-top: 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--bg2);
+  padding: 6px 10px;
+}
+.my-devices-adv > summary {
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--sub);
+  user-select: none;
+  list-style-position: inside;
+}
+.my-devices-adv[open] > summary {
+  margin-bottom: 8px;
+  color: var(--ink);
+}
+.my-devices-adv .launch-worker-cmd {
+  margin: 8px 0 0;
+}
+.my-devices-adv-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.tunnel-devices-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+.tunnel-device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--line-soft);
+  border-radius: 9px;
+  background: var(--lane);
+  min-width: 0;
+}
+.tunnel-device-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.tunnel-device-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--fs-ui);
+  min-width: 0;
+}
+.tunnel-device-title code {
+  overflow-wrap: anywhere;
+}
+.tunnel-device-meta {
+  font-size: var(--fs-xs);
+  color: var(--mute);
+  overflow-wrap: anywhere;
+}
+.tunnel-device-row .device-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--mute);
+}
+.tunnel-device-row .device-dot.is-online {
+  background: var(--green);
+}
+
+/* Flatten Phone / Mobile pairing steps so nested boxes don't feel cluttered. */
+.mobile-panel .mobile-pair-steps {
+  gap: 0;
+  margin-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+.mobile-panel .mobile-pair-step {
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: transparent;
+  padding: 12px 2px;
+  gap: 8px;
+}
+.mobile-panel .mobile-step-num {
+  width: 18px;
+  height: 18px;
+  font-size: var(--fs-2xs);
+  background: var(--accent-soft);
+  color: var(--accent-2);
+}
+.mobile-panel .mobile-step-body {
+  padding-left: 26px;
+  gap: 8px;
+}
+.mobile-panel .mobile-pair-opts-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.mobile-panel .mobile-pair-opts-summary {
+  font-size: var(--fs-xs);
+  color: var(--mute);
+}
+.mobile-panel .mobile-pair-adv .settings-grid-3 {
+  margin-top: 4px;
+}
+.mobile-panel .settings-fold-stack {
+  margin-top: 8px;
+}
+.mobile-panel .settings-footnote {
+  margin-top: 10px;
+}
+
+@media (max-width: 640px) {
+  .tunnel-device-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .mobile-panel .mobile-step-body {
+    padding-left: 0;
+  }
+}

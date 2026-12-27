@@ -33,7 +33,7 @@ import {
   sessionStream, sessionApiFor, attachSessionContext, sendSessionMessage, stopAgentSession, sendQueuedNow, fullToolItem, sessionImages, toolImage,
   renameAgentSession,
 } from "./session-stream.js";
-import { TRANSCRIPT_SHARE_MS, transcriptKey } from "./session-stream-model.js"; import { renderPreferredDevicesPicker, tunnelConnectCommand } from "./tunnel-devices-panel.js";
+import { TRANSCRIPT_SHARE_MS, transcriptKey } from "./session-stream-model.js"; import { renderPreferredDevicesPicker, tunnelConnectCommand, visibleWorkerOptions } from "./tunnel-devices-panel.js";
 import { pickThroughput, createThroughputBadge, syncThroughputBadges, syncLiveThroughputNode, renderThroughputDetail, syncThroughputDetail } from "./session-throughput.js";
 import { capFirst, fmtDuration, textValue, renderToolGroup as renderToolGroupRow, inlineRename } from "./session-thread-parts.js";
 import { createActivityChips, activityRow } from "./session-activity.js";
@@ -3020,7 +3020,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
               ? t("session.sidebar.worker_connecting_this")
               : t("session.sidebar.worker_this_device_opt", { name: localBridge?.name || localBridge?.hostname || t("session.sidebar.worker_this_device") }))
           : null,
-        ...workers.map((w) => {
+        ...visibleWorkerOptions(workers, activeWorkerId).map((w) => {
           const isHere = isLocalWorker(w, localBridge);
           const tag = isHere
             ? `${t("session.sidebar.worker_this_device")} · ${t(w.online ? "tasks.launcher.worker_state_online" : "tasks.launcher.worker_state_offline")}`

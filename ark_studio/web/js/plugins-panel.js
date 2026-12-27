@@ -19,9 +19,8 @@ import { pluginRegistry, loadPluginConfig, setPluginConfigValue } from "./plugin
 import { GIT_GRAPH_VIEW_ID, isGitGraphEnabled } from "./git-graph-model.js";
 import { setGitGraphPluginEnabled } from "./git-graph-plugin.js";
 import {
-  SHOWCASE_PLUGIN_ID, SHOWCASE_CONFIG_SCHEMA,
-  isShowcaseReviewEnabled, setShowcaseReviewEnabled, openMultiPaneReviewStudio,
-} from "./plugin-showcase-review.js";
+  STICKY_PLUGIN_ID, isStickyNotesEnabled, setStickyNotesEnabled,
+} from "./plugin-sticky-notes.js";
 
 export const EXAMPLE_PLUGIN_URL = "plugins-examples/node-word-count.html";
 // The examples the Plugins page can add in one click.
@@ -211,71 +210,92 @@ function renderPluginConfigForm(pluginId, schema) {
     h("div", { class: "plugin-config-fields" }, ...rows));
 }
 
+function renderPluginRow({ id, iconName, title, location = "", badge = "", description = "", enabled = true, toggle = null, extra = null }) {
+  return h("div", { class: `plugin-item ${enabled ? "" : "off"}`.trim(), dataset: { pluginId: id } },
+    icon(iconName, "sm"),
+    h("div", { class: "plugin-main" },
+      h("div", { style: { display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" } },
+        h("b", null, title),
+        location ? h("span", { class: "muted" }, `· ${location}`) : null,
+        badge && toggle ? h("span", { class: "pill" }, badge) : null),
+      description ? h("div", { class: "muted" }, description) : null,
+      extra),
+    badge && !toggle ? h("span", { class: "pill", style: { flex: "none", marginTop: "2px" } }, badge) : null,
+    toggle ? h("label", { class: "plugin-toggle" }, toggle, h("span", null, t("plugins.enabled"))) : null);
+}
+
 export function pluginsPanel(ctx) {
   const user = String(ctx.S.session?.user || "");
+  const gitGraphManifest = BUILTIN_MANIFESTS.find((m) => m.id === GIT_GRAPH_VIEW_ID) || null;
+  const coreBuiltins = BUILTIN_MANIFESTS.filter((m) => m.id !== GIT_GRAPH_VIEW_ID);
   const officialHost = h("div", { class: "plugin-official" });
   const renderOfficial = () => {
     clear(officialHost);
-    const enabled = isShowcaseReviewEnabled();
-    const toggle = h("input", {
+    const rows = [];
+    if (gitGraphManifest) {
+      const ggEnabled = isGitGraphEnabled();
+      const ggToggle = h("input", {
+        type: "checkbox",
+        checked: ggEnabled,
+        "aria-label": t("plugins.enabled"),
+        "data-builtin-enable": gitGraphManifest.id,
+        "data-official-plugin-toggle": gitGraphManifest.id,
+        onchange: (event) => {
+          const on = setGitGraphPluginEnabled(ctx, event.target.checked);
+          toast(t(on ? "gitgraph.enabled_toast" : "gitgraph.disabled_toast"), "ok");
+          renderOfficial();
+        },
+      });
+      rows.push(renderPluginRow({
+        id: gitGraphManifest.id,
+        iconName: gitGraphManifest.icon,
+        title: pluginTitle(gitGraphManifest, getLang(), t),
+        location: locationLabel(gitGraphManifest.location),
+        badge: t("plugins.official_badge"),
+        description: t("plugins.git_graph.desc"),
+        enabled: ggEnabled,
+        toggle: ggToggle,
+      }));
+    }
+    const stickyEnabled = isStickyNotesEnabled();
+    const stickyToggle = h("input", {
       type: "checkbox",
-      checked: enabled,
+      checked: stickyEnabled,
       "aria-label": t("plugins.enabled"),
-      "data-official-plugin-toggle": SHOWCASE_PLUGIN_ID,
+      "data-official-plugin-toggle": STICKY_PLUGIN_ID,
     });
-    toggle.addEventListener("change", () => {
-      setShowcaseReviewEnabled(toggle.checked);
+    stickyToggle.addEventListener("change", () => {
+      setStickyNotesEnabled(stickyToggle.checked);
       refreshOfficialPlugins();
       renderOfficial();
-      toast(t(toggle.checked ? "plugins.showcase.review.enabled_toast" : "plugins.showcase.review.disabled_toast"), "ok");
+      toast(t(stickyToggle.checked ? "plugins.sticky_notes.enabled_toast" : "plugins.sticky_notes.disabled_toast"), "ok");
     });
-    const schema = pluginRegistry.getConfigSchema(SHOWCASE_PLUGIN_ID) || {
-      title: t(SHOWCASE_CONFIG_SCHEMA.title),
-      properties: Object.fromEntries(Object.entries(SHOWCASE_CONFIG_SCHEMA.properties).map(([k, p]) => [
-        k, { ...p, label: t(p.label), description: t(p.description) },
-      ])),
-    };
-    const cfgForm = enabled ? renderPluginConfigForm(SHOWCASE_PLUGIN_ID, schema) : null;
-    officialHost.appendChild(h("div", { class: "plugin-list" },
-      h("div", { class: `plugin-item ${enabled ? "" : "off"}`.trim(), dataset: { pluginId: SHOWCASE_PLUGIN_ID } },
-        icon("columns", "sm"),
-        h("div", { class: "plugin-main" },
-          h("div", null,
-            h("b", null, t("plugins.showcase.review.title")),
-            h("span", { class: "pill" }, t("plugins.official_badge"))),
-          h("div", { class: "muted" }, t("plugins.showcase.review.desc")),
-          cfgForm),
-        enabled ? h("button", {
-          class: "btn ghost sm",
-          type: "button",
-          onclick: () => openMultiPaneReviewStudio(ctx),
-        }, icon("columns", "sm"), t("plugins.showcase.review.open_now")) : null,
-        h("label", { class: "plugin-toggle" }, toggle, h("span", null, t("plugins.enabled"))))));
+    rows.push(renderPluginRow({
+      id: STICKY_PLUGIN_ID,
+      iconName: "pin",
+      title: t("plugins.sticky_notes.title"),
+      location: t("nav.home"),
+      badge: t("plugins.official_badge"),
+      description: t("plugins.sticky_notes.desc"),
+      enabled: stickyEnabled,
+      toggle: stickyToggle,
+    }));
+    officialHost.appendChild(h("div", { class: "plugin-list" }, ...rows));
   };
   renderOfficial();
 
   const builtins = h("div", { class: "plugin-list" });
   const renderBuiltins = () => {
     clear(builtins);
-    for (const manifest of BUILTIN_MANIFESTS) {
-      const toggleable = manifest.id === GIT_GRAPH_VIEW_ID;
-      const enabled = toggleable ? isGitGraphEnabled() : true;
-      const toggle = toggleable ? h("input", {
-        type: "checkbox", checked: enabled, "aria-label": t("plugins.enabled"),
-        "data-builtin-enable": manifest.id,
-        onchange: (event) => {
-          const on = setGitGraphPluginEnabled(ctx, event.target.checked);
-          toast(t(on ? "gitgraph.enabled_toast" : "gitgraph.disabled_toast"), "ok");
-          renderBuiltins();
-        },
-      }) : null;
-      builtins.appendChild(h("div", { class: `plugin-item builtin ${enabled ? "" : "off"}`.trim(),
-        dataset: { pluginId: manifest.id } },
-        icon(manifest.icon, "sm"),
-        h("div", { class: "plugin-main" }, h("b", null, pluginTitle(manifest, getLang(), t)),
-          h("span", { class: "muted" }, ` · ${locationLabel(manifest.location)}`)),
-        h("span", { class: "pill" }, t("plugins.builtin")),
-        toggle ? h("label", { class: "plugin-toggle" }, toggle, h("span", null, t("plugins.enabled"))) : null));
+    for (const manifest of coreBuiltins) {
+      builtins.appendChild(renderPluginRow({
+        id: manifest.id,
+        iconName: manifest.icon,
+        title: pluginTitle(manifest, getLang(), t),
+        location: locationLabel(manifest.location),
+        badge: t("plugins.builtin"),
+        enabled: true,
+      }));
     }
   };
   renderBuiltins();
@@ -379,7 +399,7 @@ export function pluginsPanel(ctx) {
   const builtinFold = foldSection({
     id: "plugins-builtin",
     title: t("plugins.builtin_title"),
-    summary: t("settings.fold.count", { n: BUILTIN_MANIFESTS.length }),
+    summary: t("settings.fold.count", { n: coreBuiltins.length }),
     body: builtins,
   });
   return h("section", { class: "panel settings-panel plugins-panel" },

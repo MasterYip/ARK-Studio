@@ -379,6 +379,13 @@ final class SettingsAppearanceSection {
             SettingsUi.actionButton(
                     a,
                     actions,
+                    (AutoApprovalUi.isZh(a) ? "Token 曲线：" : "Token curve: ") + PulseWindowStore.curvePrefsSummary(a),
+                    false,
+                    false,
+                    () -> PulseWindowStore.showCurveSettingsDialog(a, a::reload));
+            SettingsUi.actionButton(
+                    a,
+                    actions,
                     a.getString(R.string.simple_scope_reset),
                     false,
                     false,

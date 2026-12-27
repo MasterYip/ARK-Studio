@@ -504,6 +504,20 @@ func (s *Store) DecideReviewGroup(ctx context.Context, ref string, data *pyjson.
 			return err
 		}
 		allAccepted := true
+		var firstSendBackID int64
+		for _, m := range members {
+			if m.Str("outcome") == "accepted" {
+				continue
+			}
+			decision := action
+			if v, ok := overrides[m.Str("uid")]; ok {
+				decision = v
+			}
+			if decision == "send_back" {
+				firstSendBackID = m.Int("unit_id")
+				break
+			}
+		}
 		results := []any{}
 		for _, m := range members {
 			decision := action
@@ -518,7 +532,8 @@ func (s *Store) DecideReviewGroup(ctx context.Context, ref string, data *pyjson.
 			if decision == "send_back" {
 				outcome, allAccepted = "sent-back", false
 			}
-			if err := s.decideMember(w, g, m, outcome, note, author, actor, who, now); err != nil {
+			writeSendBackComment := outcome == "sent-back" && m.Int("unit_id") == firstSendBackID
+			if err := s.decideMember(w, g, m, outcome, note, author, actor, who, now, writeSendBackComment); err != nil {
 				return err
 			}
 			results = append(results, pyjson.NewObject("uid", m.Get("uid"), "outcome", outcome))
@@ -550,7 +565,7 @@ func (s *Store) DecideReviewGroup(ctx context.Context, ref string, data *pyjson.
 // review round on the unit (the baseline of its next review), the status
 // change of a unit in review, the sent_back comment and an activity row on
 // the unit ("accepted in review group <title>").
-func (s *Store) decideMember(w *wtx, g, m sqlitedb.Row, outcome, note, author, actor string, who Who, now string) error {
+func (s *Store) decideMember(w *wtx, g, m sqlitedb.Row, outcome, note, author, actor string, who Who, now string, writeSendBackComment bool) error {
 	ctx, q := w.ctx, w.q
 	unitID := m.Int("unit_id")
 	if _, err := q.ExecContext(ctx, "UPDATE review_group_members SET outcome=?, decided_at=?, decided_by=? WHERE group_id=? AND unit_id=?",
@@ -562,9 +577,9 @@ func (s *Store) decideMember(w *wtx, g, m sqlitedb.Row, outcome, note, author, a
 		return err
 	}
 	label := "review group " + groupRef(g.Int("id")) + " “" + g.Str("title") + "”"
-	if outcome == "sent-back" {
+	if outcome == "sent-back" && writeSendBackComment {
 		text := "[" + label + "] " + note
-		if _, err := insertComment(w, unitID, author, "sent_back", text, actor); err != nil {
+		if _, err := insertComment(w, unitID, author, "sent_back", text, actor, groupRef(g.Int("id"))); err != nil {
 			return err
 		}
 	}
@@ -633,9 +648,19 @@ func (s *Store) decideMember(w *wtx, g, m sqlitedb.Row, outcome, note, author, a
 }
 
 // insertComment adds a comment row inside an open write without its own transaction.
-func insertComment(w *wtx, unitID int64, author, kind, body, actor string) (int64, error) {
-	res, err := w.q.ExecContext(w.ctx, "INSERT INTO unit_comments(unit_id,author,kind,body,created_at) VALUES(?,?,?,?,?)",
-		unitID, author, kind, body, clock.UTCNow())
+// When rgRef is non-empty, review_group_id is persisted so replies inherit it (T-1023 / T-1049).
+func insertComment(w *wtx, unitID int64, author, kind, body, actor, rgRef string) (int64, error) {
+	if rgRef != "" {
+		if err := ensureCommentReviewGroupCol(w.ctx, w.q); err != nil {
+			return 0, err
+		}
+	}
+	var rgVal any
+	if rgRef != "" {
+		rgVal = rgRef
+	}
+	res, err := w.q.ExecContext(w.ctx, "INSERT INTO unit_comments(unit_id,author,kind,body,created_at,review_group_id) VALUES(?,?,?,?,?,?)",
+		unitID, author, kind, body, clock.UTCNow(), rgVal)
 	if err != nil {
 		return 0, err
 	}
@@ -644,8 +669,12 @@ func insertComment(w *wtx, unitID int64, author, kind, body, actor string) (int6
 	if err != nil {
 		return 0, err
 	}
-	return id, w.log(actor, "comment.create", unitID, pyjson.NewObject("uid", r.Get("uid"), "title", r.Get("title"),
-		"comment_id", id, "kind", kind, "reply_to", nil, "excerpt", pytext.Excerpt(body, 120)))
+	detail := pyjson.NewObject("uid", r.Get("uid"), "title", r.Get("title"),
+		"comment_id", id, "kind", kind, "reply_to", nil, "excerpt", pytext.Excerpt(body, 120))
+	if rgRef != "" {
+		detail.Set("review_group_id", rgRef)
+	}
+	return id, w.log(actor, "comment.create", unitID, detail)
 }
 
 // ReviewGroup is one group with its members (title, type, status, note and

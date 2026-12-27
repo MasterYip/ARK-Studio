@@ -1401,7 +1401,7 @@ export function createSessionSidebar(ctx) {
           },
         },
           h("option", { value: "", selected: !activeWorkerId }, t("session.sidebar.worker_server_only")),
-          ...workers.map((w) => h("option", {
+          ...workers.filter((w) => w.online || w.id === activeWorkerId).map((w) => h("option", {
             value: w.id, selected: w.id === activeWorkerId, disabled: !w.online,
           }, `${w.name || w.id}${w.root_name ? ` · ${w.root_name}` : ""} (${t(w.online ? "tasks.launcher.worker_state_online" : "tasks.launcher.worker_state_offline")})`)),
         ) : null;
@@ -1598,7 +1598,7 @@ export function createSessionSidebar(ctx) {
               ? t("session.sidebar.worker_connecting_this")
               : t("session.sidebar.worker_this_device_opt", { name: localBridge?.name || localBridge?.hostname || t("session.sidebar.worker_this_device") }))
           : null,
-        ...workers.map((w) => {
+        ...workers.filter((w) => w.online || w.id === selectedWorkerId).map((w) => {
           const isHere = isLocalWorker(w, localBridge);
           const tag = isHere
             ? `${t("session.sidebar.worker_this_device")} · ${t(w.online ? "tasks.launcher.worker_state_online" : "tasks.launcher.worker_state_offline")}`

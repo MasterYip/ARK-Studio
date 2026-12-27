@@ -374,6 +374,7 @@
     <string name="needs_comment">Comment</string>
     <string name="needs_add_comment">Add comment</string>
     <string name="needs_decide">Mark decided</string>
+    <string name="needs_abandon">Dismiss</string>
     <string name="needs_accept_title">Accept %1$s</string>
     <string name="needs_send_back_title">Send back %1$s</string>
     <string name="needs_comment_title">Comment on %1$s</string>

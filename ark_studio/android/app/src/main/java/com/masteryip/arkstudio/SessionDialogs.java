@@ -483,107 +483,68 @@ final class SessionDialogs {
                 });
     }
 
+    private final class HistOp implements Runnable {
+        final int op, label;
+        final JSONObject s;
+        final String path;
+        final boolean shared;
+        HistOp(int op, JSONObject s, String path, int label, boolean shared) {
+            this.op = op; this.s = s; this.path = path; this.label = label; this.shared = shared;
+        }
+
+        @Override
+        public void run() {
+            switch (op) {
+                case 0:
+                    a.call(com.masteryip.arkstudio.ui.Async.get(a.api, path + "/transcript"), data -> {
+                        StringBuilder thread = new StringBuilder();
+                        for (JSONObject item : SessionThread.objects(data.optJSONArray("items"))) {
+                            String text = "tool".equals(item.optString("type"))
+                                    ? Transcript.toolTitle(item) + "\n" + Transcript.outputText(item) : item.optString("text");
+                            thread.append(item.optString("role", item.optString("type"))).append(" · ")
+                                    .append(item.optString("at")).append("\n").append(text).append("\n\n");
+                        }
+                        message(title(s), thread.length() == 0 ? a.getString(R.string.session_empty) : thread.toString());
+                    });
+                    break;
+                case 1:
+                    a.call(com.masteryip.arkstudio.ui.Async.get(a.api, path + "/context"),
+                            data -> message(title(s), data.optString("summary")));
+                    break;
+                case 2: continueContext(path, "resume", s.optString("agent")); break;
+                case 3: provider(provider -> continueContext(path, "seed", provider)); break;
+                case 4:
+                    prompt(R.string.session_rename, title(s), name -> a.call(
+                            com.masteryip.arkstudio.ui.Async.patchKv(a.api, path, "title", name),
+                            ok -> { SimpleFeedCache.invalidate(); history(); }));
+                    break;
+                case 5: confirm(label, title(s), new HistOp(7, s, path, label, shared)); break;
+                case 6: confirm(R.string.session_delete_history, title(s), new HistOp(8, s, path, 0, false)); break;
+                case 7: a.call(com.masteryip.arkstudio.ui.Async.patchKv(a.api, path, "shared", !shared), ok -> history()); break;
+                case 8: a.call(com.masteryip.arkstudio.ui.Async.delete(a.api, path), ok -> history()); break;
+                default: break;
+            }
+        }
+    }
+
     void historyActions(JSONObject s) {
-        String path =
-                "/api/session-contexts/"
-                        + com.masteryip.arkstudio.api.ArkClient.enc(s.optString("id"));
+        String path = "/api/session-contexts/" + com.masteryip.arkstudio.api.ArkClient.enc(s.optString("id"));
         List<Choice> items = new ArrayList<>();
-        items.add(
-                choice(
-                        R.string.session_transcript,
-                        () ->
-                                a.call(
-                                        com.masteryip.arkstudio.ui.Async.get(a.api, path + "/transcript"),
-                                        data -> {
-                                            StringBuilder thread = new StringBuilder();
-                                            for (JSONObject item :
-                                                    SessionThread.objects(
-                                                            data.optJSONArray("items"))) {
-                                                String text =
-                                                        "tool".equals(item.optString("type"))
-                                                                ? Transcript.toolTitle(item)
-                                                                        + "\n"
-                                                                        + Transcript.outputText(
-                                                                                item)
-                                                                : item.optString("text");
-                                                thread.append(
-                                                                item.optString(
-                                                                        "role",
-                                                                        item.optString("type")))
-                                                        .append(" · ")
-                                                        .append(item.optString("at"))
-                                                        .append("\n")
-                                                        .append(text)
-                                                        .append("\n\n");
-                                            }
-                                            message(
-                                                    title(s),
-                                                    thread.length() == 0
-                                                            ? a.getString(R.string.session_empty)
-                                                            : thread.toString());
-                                        })));
-        items.add(
-                choice(
-                        R.string.session_summary,
-                        () ->
-                                a.call(
-                                        com.masteryip.arkstudio.ui.Async.get(a.api, path + "/context"),
-                                        data -> message(title(s), data.optString("summary")))));
+        items.add(choice(R.string.session_transcript, new HistOp(0, s, path, 0, false)));
+        items.add(choice(R.string.session_summary, new HistOp(1, s, path, 0, false)));
         if (!a.session.isReadOnly() && !s.optBoolean("active")) {
             JSONObject resume = s.optJSONObject("resume");
-            if ("internal".equals(s.optString("source"))
-                    && s.optBoolean("can_manage", true)
-                    && resume != null
-                    && resume.optBoolean("native"))
-                items.add(
-                        choice(
-                                R.string.continue_run,
-                                () -> continueContext(path, "resume", s.optString("agent"))));
-            items.add(
-                    choice(
-                            R.string.session_seed,
-                            () -> provider(provider -> continueContext(path, "seed", provider))));
+            if ("internal".equals(s.optString("source")) && s.optBoolean("can_manage", true)
+                    && resume != null && resume.optBoolean("native"))
+                items.add(choice(R.string.continue_run, new HistOp(2, s, path, 0, false)));
+            items.add(choice(R.string.session_seed, new HistOp(3, s, path, 0, false)));
         }
         if (!a.session.isReadOnly() && s.optBoolean("can_manage")) {
-            items.add(
-                    choice(
-                            R.string.session_rename,
-                            () ->
-                                    prompt(
-                                            R.string.session_rename,
-                                            title(s),
-                                            name ->
-                                                    a.call(
-                                                            com.masteryip.arkstudio.ui.Async.patchKv(a.api, path, "title", name),
-                                                            ok -> {
-                                                                SimpleFeedCache.invalidate();
-                                                                history();
-                                                            }))));
+            items.add(choice(R.string.session_rename, new HistOp(4, s, path, 0, false)));
             boolean shared = s.optBoolean("shared");
             int label = shared ? R.string.session_private : R.string.session_share;
-            items.add(
-                    choice(
-                            label,
-                            () ->
-                                    confirm(
-                                            label,
-                                            title(s),
-                                            () ->
-                                                    a.call(
-                                                            com.masteryip.arkstudio.ui.Async.patchKv(a.api, path, "shared", !shared),
-                                                            ok -> history()))));
-            if (!s.optBoolean("active"))
-                items.add(
-                        choice(
-                                R.string.session_delete_history,
-                                () ->
-                                        confirm(
-                                                R.string.session_delete_history,
-                                                title(s),
-                                                () ->
-                                                        a.call(
-                                                                com.masteryip.arkstudio.ui.Async.delete(a.api, path),
-                                                                ok -> history()))));
+            items.add(choice(label, new HistOp(5, s, path, label, shared)));
+            if (!s.optBoolean("active")) items.add(choice(R.string.session_delete_history, new HistOp(6, s, path, 0, false)));
         }
         choices(R.string.session_history, items, false);
     }

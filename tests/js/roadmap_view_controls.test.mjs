@@ -300,13 +300,20 @@ async function fixture({ fullscreenEnabled = true, layout = fakeLayout, initialD
     ].map((name) => [name, roadmapView[name]]))),
     "./widgets/widget-shared.js": synthetic({ svgEl }),
   };
+  const linkStub = (specifier) => {
+    if (!modules[specifier]) throw new Error(`unexpected import: ${specifier}`);
+    return modules[specifier];
+  };
+  const popoverModule = new vm.SourceTextModule(
+    await readFile(new URL("../../ark_studio/web/js/graph-roadmap-popover.js", import.meta.url), "utf8"), { context },
+  );
+  await popoverModule.link(linkStub);
+  await popoverModule.evaluate();
+  modules["./graph-roadmap-popover.js"] = popoverModule;
   const roadmapModule = new vm.SourceTextModule(
     await readFile(new URL("../../ark_studio/web/js/graph-roadmap.js", import.meta.url), "utf8"), { context },
   );
-  await roadmapModule.link((specifier) => {
-    if (!modules[specifier]) throw new Error(`unexpected import: ${specifier}`);
-    return modules[specifier];
-  });
+  await roadmapModule.link(linkStub);
   await roadmapModule.evaluate();
   const roadmap = roadmapModule.namespace.roadmapPanel({
     onSelect() {}, onError() {}, onOpenSettings() {}, roadmapScope: "",
@@ -319,7 +326,7 @@ async function fixture({ fullscreenEnabled = true, layout = fakeLayout, initialD
   await new Promise((resolve) => setTimeout(resolve, 0));
   const flushRaf = () => { while (raf.length) raf.shift()(); };
   const tool = (name) => roadmap.panel.querySelectorAll("button").find((el) => el.getAttribute("data-roadmap-tool") === name);
-  return { document, window, roadmap, panel: roadmap.panel, scroll, tool, flushRaf, roadmapModule };
+  return { document, window, roadmap, panel: roadmap.panel, scroll, tool, flushRaf, roadmapModule, popoverModule };
 }
 
 const canvasOf = (panel) => panel.find("graph-roadmap-canvas");
@@ -1067,5 +1074,107 @@ test("shared-row sticky lane card renders .rm-stalled-badge only for stalled unf
   assert.equal(badge.text(), "graph.roadmap.stalled_badge");
   assert.match(badge.getAttribute("title"), /days=19/);
   assert.match(badge.getAttribute("title"), /date=2026-12-03/);
+  roadmap.destroy();
+});
+
+test("floating popover placement flips/clamps, wraps relation chip labels, and Escape closes popover before fullscreen (T-1022)", async () => {
+  const { roadmap, panel, document, window, popoverModule } = await fixture({
+    initialDoc: {
+      goal: "Popover test",
+      lanes: [{ id: "main", name: "Main", question: "q" }],
+      points: [
+        { id: "p1", lane: "main", date: "2026-12-01", kind: "start", label: "Very long predecessor step label that truncates", from: [], linked: [], units: [] },
+        { id: "p2", lane: "main", date: "2026-12-05", kind: "ok", label: "Current node", note: "Detailed note", from: ["p1"], linked: ["p1"], units: [{ uid: "T-0001", title: "Linked task", found: true }] },
+        { id: "p3", lane: "main", date: "2026-12-09", kind: "turn", label: "Follow-up step", from: ["p2"], linked: ["p2"], units: [] },
+      ],
+    },
+    layout: (doc) => {
+      const points = doc.points.map((p, i) => ({
+        ...p, x: 100 + i * 160, y: 110, lines: [p.label], color: "#2563eb", displayKind: p.kind,
+      }));
+      return {
+        width: 800, height: 240, nowX: 600,
+        lanes: [{ id: "main", name: "Main", question: "q", y: 26, h: 180, color: "#2563eb", last: points.at(-1), active: true }],
+        laneRows: [{ row: 0, y: 26, h: 180, shared: false, lanes: [{ id: "main", name: "Main", question: "q", y: 26, h: 180, color: "#2563eb" }], nowLane: null }],
+        bands: [{ from: "2026-12-01", to: "2026-12-09", count: 3, x: 60 }],
+        edges: [], points, branches: [], tails: [], stops: [],
+      };
+    },
+  });
+
+  // 1. Pure placement geometry: below, top flip, right/left flip, clamping, mobile sheet.
+  const { computeRoadmapPopoverPos } = popoverModule.namespace;
+  const container = { width: 1000, height: 600 };
+  const pop = { width: 420, height: 220 };
+  const below = computeRoadmapPopoverPos({ left: 260, top: 120, right: 380, bottom: 180 }, pop, container, { topInset: 60 });
+  assert.equal(below.placement, "bottom");
+  assert.equal(below.top, 190);
+  const above = computeRoadmapPopoverPos({ left: 260, top: 430, right: 380, bottom: 490 }, pop, container, { topInset: 60 });
+  assert.equal(above.placement, "top");
+  assert.equal(above.top, 200);
+  const clampedRight = computeRoadmapPopoverPos({ left: 860, top: 120, right: 980, bottom: 180 }, pop, container, { topInset: 60 });
+  assert.ok(clampedRight.left + pop.width <= container.width - 12);
+  const rightSide = computeRoadmapPopoverPos({ left: 100, top: 180, right: 220, bottom: 260 }, { width: 320, height: 240 }, { width: 900, height: 340 }, { topInset: 60 });
+  assert.equal(rightSide.placement, "right");
+  const leftSide = computeRoadmapPopoverPos({ left: 620, top: 180, right: 740, bottom: 260 }, { width: 320, height: 240 }, { width: 900, height: 340 }, { topInset: 60 });
+  assert.equal(leftSide.placement, "left");
+  const mobile = computeRoadmapPopoverPos({ left: 120, top: 200, right: 240, bottom: 260 }, pop, { width: 390, height: 700 }, { topInset: 60 });
+  assert.equal(mobile.mode, "sheet");
+
+  // 2. Popover DOM: floating dialog class, wrapped .rm-rel-label inside .rm-rel-chip, jump switches target.
+  const detail = panel.find("graph-roadmap-detail");
+  assert.ok(detail.classList.contains("rm-popover"));
+  assert.equal(detail.getAttribute("role"), "dialog");
+  const pts = panel.querySelectorAll(".rm-point");
+  pts[1].emit("click");
+  assert.equal(detail.classList.contains("hidden"), false);
+  const relChips = detail.querySelectorAll(".rm-rel-chip");
+  assert.equal(relChips.length, 2);
+  for (const chip of relChips) {
+    assert.ok(chip.querySelector(".rm-rel-dot"), "relation chip keeps dot element");
+    assert.ok(chip.querySelector(".rm-rel-label"), "relation chip wraps label in .rm-rel-label to avoid left/right clipping");
+  }
+  relChips[0].emit("click");
+  assert.match(detail.text(), /Very long predecessor step label/);
+
+  // 3. Escape closes the popover without exiting CSS fallback fullscreen.
+  document.fullscreenEnabled = false;
+  await roadmap.toggleFullscreen();
+  assert.equal(roadmap.isFullscreen(), true);
+  assert.equal(detail.classList.contains("hidden"), false);
+  document.emit("keydown", { key: "Escape" });
+  assert.equal(detail.classList.contains("hidden"), true);
+  assert.equal(roadmap.isFullscreen(), true, "first Escape closes popover only");
+  document.emit("keydown", { key: "Escape" });
+  assert.equal(roadmap.isFullscreen(), false, "second Escape exits fullscreen");
+
+  // 4. Outside pointerdown, focusout leaving popover, window blur, and source-chip click all auto-dismiss.
+  pts[1].emit("click");
+  assert.equal(detail.classList.contains("hidden"), false);
+  document.emit("pointerdown", { target: document.body });
+  assert.equal(detail.classList.contains("hidden"), true);
+
+  pts[1].emit("click");
+  assert.equal(detail.classList.contains("hidden"), false);
+  document.emit("focusout", { relatedTarget: document.body });
+  assert.equal(detail.classList.contains("hidden"), true, "Tab/focus moving outside popover closes it");
+
+  pts[1].emit("click");
+  assert.equal(detail.classList.contains("hidden"), false);
+  // Focusing another control inside the popover keeps it open.
+  document.emit("focusout", { relatedTarget: detail.querySelector(".rm-popover-close") });
+  assert.equal(detail.classList.contains("hidden"), false, "focus staying inside popover keeps it open");
+
+  // Window blur auto-dismisses popover.
+  window.emit("blur");
+  assert.equal(detail.classList.contains("hidden"), true, "window blur closes popover");
+
+  // Clicking a linked source unit chip closes popover after selection.
+  pts[1].emit("click");
+  const srcBtn = detail.querySelector(".rm-source-chip");
+  assert.ok(srcBtn);
+  srcBtn.emit("click");
+  assert.equal(detail.classList.contains("hidden"), true, "source chip click closes popover");
+
   roadmap.destroy();
 });

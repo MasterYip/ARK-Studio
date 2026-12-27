@@ -27,7 +27,100 @@ public final class TokenCurveScale {
     public static final String DEFAULT_MOBILE_SCOPE = "6h";
     public static final String MOBILE_SCOPES_CSV = "6h,24h,3d,7d";
     public static final int MAX_CURVE_LINES = 8;
+    public static final int MIN_CURVE_LINES = 3;
+    public static final int MAX_CURVE_LINES_CAP = 12;
     public static final int MAX_LEGEND_SESSIONS = 16;
+    public static final String Y_LINEAR = "linear", Y_SQRT = "sqrt", Y_LOG = "log";
+    public static final String STYLE_MONOTONE = "monotone", STYLE_LINEAR = "linear";
+
+    /** Account-synced Token curve preferences ({@code prefs.token_curve}, T-1059). */
+    public static final class CurvePrefs {
+        public static final CurvePrefs DEFAULT = new CurvePrefs(
+                0.0, Y_LINEAR, STYLE_MONOTONE, true, MAX_CURVE_LINES, DEFAULT_MOBILE_SCOPE);
+
+        public final double smoothing;
+        public final String yScale;
+        public final String curveStyle;
+        public final boolean showTotal;
+        public final int maxLines;
+        public final String defaultWindow;
+
+        public CurvePrefs(double smoothing, String yScale, String curveStyle,
+                boolean showTotal, int maxLines, String defaultWindow) {
+            this.smoothing = clampSmoothing(smoothing);
+            this.yScale = normalizeYScale(yScale);
+            this.curveStyle = normalizeCurveStyle(curveStyle);
+            this.showTotal = showTotal;
+            this.maxLines = Math.max(MIN_CURVE_LINES, Math.min(MAX_CURVE_LINES_CAP, maxLines));
+            this.defaultWindow = normalizeMobileScope(defaultWindow);
+        }
+
+        public static CurvePrefs parse(JSONObject o) {
+            if (o == null) return DEFAULT;
+            return new CurvePrefs(
+                    o.has("smoothing") ? o.optDouble("smoothing", 0.0) : 0.0,
+                    o.optString("y_scale", Y_LINEAR),
+                    o.optString("curve_style", STYLE_MONOTONE),
+                    !o.has("show_total") || o.optBoolean("show_total", true),
+                    o.has("max_lines") ? o.optInt("max_lines", MAX_CURVE_LINES) : MAX_CURVE_LINES,
+                    o.optString("default_window", DEFAULT_MOBILE_SCOPE));
+        }
+
+        public JSONObject toJson() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("smoothing", Math.round(smoothing * 100.0) / 100.0)
+                        .put("y_scale", yScale)
+                        .put("curve_style", curveStyle)
+                        .put("show_total", showTotal)
+                        .put("max_lines", maxLines)
+                        .put("default_window", defaultWindow);
+            } catch (org.json.JSONException ignored) {}
+            return o;
+        }
+    }
+
+    public static double clampSmoothing(double raw) {
+        return Double.isFinite(raw) ? Math.max(0.0, Math.min(0.95, raw)) : 0.0;
+    }
+
+    public static String normalizeYScale(String raw) {
+        if (raw == null) return Y_LINEAR;
+        String s = raw.trim().toLowerCase(Locale.ROOT);
+        if (Y_SQRT.equals(s)) return Y_SQRT;
+        if (Y_LOG.equals(s)) return Y_LOG;
+        return Y_LINEAR;
+    }
+
+    public static String normalizeCurveStyle(String raw) {
+        return raw != null && STYLE_LINEAR.equals(raw.trim().toLowerCase(Locale.ROOT))
+                ? STYLE_LINEAR : STYLE_MONOTONE;
+    }
+
+    /** Applies causal EMA smoothing {@code s[i] = a*s[i-1] + (1-a)*x[i]} (1:1 with Web T-1059). */
+    public static double[] smoothBuckets(long[] buckets, double smoothing) {
+        if (buckets == null || buckets.length == 0) return new double[0];
+        double a = clampSmoothing(smoothing);
+        double[] out = new double[buckets.length];
+        out[0] = Math.max(0L, buckets[0]);
+        for (int i = 1; i < buckets.length; i++) {
+            double x = Math.max(0L, buckets[i]);
+            out[i] = a <= 0.0 ? x : (a * out[i - 1] + (1.0 - a) * x);
+        }
+        return out;
+    }
+
+    /** Maps a non-negative token value to {@code [0, 1]} using {@code linear|sqrt|log} (T-1059). */
+    public static float transformY(double value, double scaleMax, String yScale) {
+        double v = Math.max(0.0, Double.isFinite(value) ? value : 0.0);
+        double m = Math.max(1.0, Double.isFinite(scaleMax) ? scaleMax : 1.0);
+        String ys = normalizeYScale(yScale);
+        double ratio;
+        if (Y_SQRT.equals(ys)) ratio = Math.sqrt(v) / Math.sqrt(m);
+        else if (Y_LOG.equals(ys)) ratio = Math.log1p(v) / Math.log1p(m);
+        else ratio = v / m;
+        return (float) Math.min(1.0, Math.max(0.0, ratio));
+    }
 
     private static final double[] TIGHT_STEPS = {
             1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0
@@ -343,21 +436,24 @@ public final class TokenCurveScale {
      * aggregate-only), matching desktop {@code widget-curves.js:buildCurveCanvas}.
      */
     public static long computeRawPeak(HomePulseModel.TokenSeries ts) {
+        return computeRawPeak(ts, CurvePrefs.DEFAULT);
+    }
+
+    public static long computeRawPeak(HomePulseModel.TokenSeries ts, CurvePrefs prefs) {
         if (ts == null) return 0L;
-        long peak = 0L;
-        boolean includeTotals = ts.sessions.size() > 1 || ts.sessions.isEmpty();
+        CurvePrefs p = prefs == null ? CurvePrefs.DEFAULT : prefs;
+        double peak = 0.0;
+        int limit = Math.min(p.maxLines, ts.sessions.size());
+        boolean includeTotals = ts.sessions.isEmpty() || (p.showTotal && limit > 1);
         if (includeTotals) {
-            for (long v : ts.buckets) {
-                if (v > peak) peak = v;
-            }
+            for (double v : smoothBuckets(ts.buckets, p.smoothing)) if (v > peak) peak = v;
         }
-        for (HomePulseModel.TokenSessionSeries s : ts.sessions) {
+        for (int i = 0; i < limit; i++) {
+            HomePulseModel.TokenSessionSeries s = ts.sessions.get(i);
             if (s == null) continue;
-            for (long v : s.buckets) {
-                if (v > peak) peak = v;
-            }
+            for (double v : smoothBuckets(s.buckets, p.smoothing)) if (v > peak) peak = v;
         }
-        return peak;
+        return (long) Math.ceil(peak);
     }
 
     /**
@@ -402,11 +498,25 @@ public final class TokenCurveScale {
 
     /** Computes 3-level Y-axis ticks ({@code 0}, {@code mid}, {@code scaleMax}) with tight scaling. */
     public static YScale yAxisTicks(long rawPeak) {
+        return yAxisTicks(rawPeak, Y_LINEAR);
+    }
+
+    /** Computes 3-level Y-axis ticks with inverse midpoint label for {@code linear|sqrt|log} (T-1059). */
+    public static YScale yAxisTicks(long rawPeak, String yScale) {
         if (rawPeak <= 0L) {
             return new YScale(1L, Collections.singletonList(new YTick(0.0, 0f, "0")));
         }
         long scaleMax = niceTightScaleMax(rawPeak);
-        double mid = scaleMax / 2.0;
+        String ys = normalizeYScale(yScale);
+        double mid;
+        if (Y_SQRT.equals(ys)) {
+            double half = 0.5 * Math.sqrt((double) scaleMax);
+            mid = half * half;
+        } else if (Y_LOG.equals(ys)) {
+            mid = Math.expm1(0.5 * Math.log1p((double) scaleMax));
+        } else {
+            mid = scaleMax / 2.0;
+        }
         List<YTick> ticks = new ArrayList<>(3);
         ticks.add(new YTick(0.0, 0f, "0"));
         ticks.add(new YTick(mid, 0.5f, fmtAxisTokens(mid)));

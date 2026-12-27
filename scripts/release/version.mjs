@@ -27,6 +27,8 @@ export const TARGETS = [
   ["ark_studio/python/pyproject.toml", /^version = "([^"]*)"/m, (v) => `version = "${v}"`],
   ["ark_studio/python/arkstudio/__init__.py", /^__version__ = "([^"]*)"/m, (v) => `__version__ = "${v}"`],
   ["ark_studio/desktop/package.json", /^ {2}"version": "([^"]*)"/m, (v) => `  "version": "${v}"`],
+  ["ark_studio/desktop/package-lock.json", /^ {2}"version": "([^"]*)"/m, (v) => `  "version": "${v}"`],
+  ["ark_studio/desktop/package-lock.json", /^ {6}"version": "([^"]*)"/m, (v) => `      "version": "${v}"`],
   ["ark_studio/desktop/src-tauri/Cargo.toml", /^version = "([^"]*)"/m, (v) => `version = "${v}"`],
   ["ark_studio/desktop/src-tauri/tauri.conf.json", /^ {2}"version": "([^"]*)"/m, (v) => `  "version": "${v}"`],
   ["ark_studio/server/cmd/ark-server/release.go", /^const release = "([^"]*)"/m, (v) => `const release = "${v}"`],

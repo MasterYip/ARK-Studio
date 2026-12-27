@@ -621,7 +621,8 @@ test("T-0865/T-0873: the Settings Home layout panel mounts presets and all 16 v2
   assert.ok(!costToggle.checked, "cost budget hidden by default");
   const quotaToggle = findWithDataset(panel, (el) => el.dataset.homeLayoutToggle === "quota_health")[0];
   assert.equal(quotaToggle.checked, true, "quota health shown by default");
-  // The editor shows the monitor groups and points to the free board edit mode.
-  assert.match(panel.textContent, /Monitor deck cards/);
-  assert.match(panel.textContent, /Customize Home/);
+  // The editor shows the spatial zones (Above feed / Below feed) and points to the free board edit mode.
+  assert.match(panel.textContent, /Above feed/);
+  assert.match(panel.textContent, /Below feed/);
+  assert.match(panel.textContent, /Customize on Home/);
 });

@@ -196,47 +196,23 @@ public final class EditorActivity extends BaseActivity {
         LinearLayout tools = Ui.row(this);
         content.addView(tools);
         for (String mode : new String[] {"files", "changes"}) {
-            String label =
-                    getString(mode.equals("files") ? R.string.web_files : R.string.oe_changes);
-            Button tab = action(
-                    tools,
-                    label,
-                    tabs.active.isEmpty() && tabs.mode.equals(mode),
-                    () -> {
-                        tabs.active = "";
-                        tabs.mode = mode;
-                        tabs.query = "";
-                        reload();
-                    });
-            tab.setLayoutParams(Ui.lp(0, Ui.WRAP, 1));
+            String label = getString(mode.equals("files") ? R.string.web_files : R.string.oe_changes);
+            action(tools, label, tabs.active.isEmpty() && tabs.mode.equals(mode), new EdOp(17, mode, null))
+                    .setLayoutParams(Ui.lp(0, Ui.WRAP, 1));
         }
         Button more = Ui.button(this, "⋯", false, false);
         tools.addView(more, Ui.lp(Ui.dp(this, 48), Ui.WRAP));
         more.setMinWidth(0);
         more.setMinimumWidth(0);
         more.setContentDescription(getString(R.string.nav_more));
-        more.setOnClickListener(v -> {
-            ActionSheet.Builder sheet = ActionSheet.with(this).title(R.string.nav_more);
-            if (!session.isReadOnly()) {
-                sheet.add(ActionSheet.Item.of("replace", getString(R.string.er_replace),
-                        0, 0, () -> replace(tabs.query)));
-            }
-            sheet.add(ActionSheet.Item.of("open_node", getString(R.string.oe_open_node),
-                    0, 0, () -> startActivityForResult(NodeBrowserActivity.intent(this, "#/editor")
-                            .putExtra(NodeBrowserActivity.PICK_FOR, ""), PICK)));
-            sheet.show();
-        });
+        more.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(new EdOp(18, null, null)));
         LinearLayout tabBar = tabs.docs.isEmpty() ? null : strip();
         for (Map.Entry<String, EditorBuffer> entry : tabs.docs.entrySet()) {
             String tabKey = entry.getKey();
             EditorBuffer b = entry.getValue();
             String label = (b.dirty() ? "• " : "") + (b.unit ? b.key : b.title);
-            Button tabBtn = action(
-                    tabBar,
-                    label,
-                    tabKey.equals(tabs.active),
-                    () -> activate(tabKey));
-            ActionSheet.bindLongPress(tabBtn, () -> showTabMenu(tabKey, b));
+            Button tabBtn = action(tabBar, label, tabKey.equals(tabs.active), new EdOp(21, tabKey, null));
+            ActionSheet.bindLongPress(tabBtn, new EdOp(22, tabKey, b));
         }
         EditorBuffer doc = tabs.docs.get(tabs.active);
         if (doc != null) {
@@ -251,35 +227,17 @@ public final class EditorActivity extends BaseActivity {
             EditText field = Ui.input(this, getString(R.string.node_search), 1);
             field.setSingleLine();
             field.setText(tabs.query);
-            Runnable find =
-                    () -> {
-                        tabs.query = field.getText().toString().trim();
-                        reload();
-                    };
-            field.setOnEditorActionListener(
-                    (v, id, e) -> {
-                        find.run();
-                        return true;
-                    });
+            Runnable find = () -> { tabs.query = field.getText().toString().trim(); reload(); };
+            field.setOnEditorActionListener((v, id, e) -> { find.run(); return true; });
             row.addView(field, Ui.lp(0, Ui.WRAP, 1));
             action(row, getString(R.string.simple_search_btn), false, find);
             content.addView(row);
             LinearLayout files = strip();
             if (!tabs.dir.isEmpty())
-                action(
-                                files,
-                                "↑",
-                                false,
-                                () -> {
-                                    int slash = tabs.dir.lastIndexOf('/');
-                                    tabs.dir = slash < 0 ? "" : tabs.dir.substring(0, slash);
-                                    tabs.query = "";
-                                    reload();
-                                })
-                        .setContentDescription(getString(R.string.oe_parent));
+                action(files, "↑", false, new EdOp(23, null, null)).setContentDescription(getString(R.string.oe_parent));
             if (!session.isReadOnly()) {
-                action(files, getString(R.string.oe_new_file), false, () -> create(false));
-                action(files, getString(R.string.oe_new_dir), false, () -> create(true));
+                action(files, getString(R.string.oe_new_file), false, new EdOp(24, null, null));
+                action(files, getString(R.string.oe_new_dir), false, new EdOp(25, null, null));
             }
         }
         JSONArray items =
@@ -320,46 +278,73 @@ public final class EditorActivity extends BaseActivity {
             content.addView(Ui.small(this, getString(R.string.folder_truncated)));
     }
 
-    private void showTabMenu(String tabKey, EditorBuffer b) {
-        boolean hasOthers = tabs.docs.size() > 1;
-        boolean hasSaved = false;
-        for (EditorBuffer buf : tabs.docs.values()) {
-            if (!buf.dirty() && !buf.saving) { hasSaved = true; break; }
-        }
-        ActionSheet.Builder sheet = ActionSheet.with(this)
-                .title(b.unit ? b.title : b.key)
-                .subtitle(b.unit ? b.key : "");
-        sheet.add(ActionSheet.Item.of("close", getString(R.string.oe_close),
-                R.drawable.ic_web_fold, 1, () -> confirmDiscard(b, () -> {
-                    tabs.docs.remove(tabKey);
-                    if (tabKey.equals(tabs.active)) tabs.active = "";
-                    reload();
-                })));
-        sheet.add(ActionSheet.Item.of("close_others", getString(R.string.cm_close_other_tabs),
-                R.drawable.ic_web_fold, 1, () -> closeTabs(key -> !key.equals(tabKey)))
-                .withEnabled(hasOthers));
-        sheet.add(ActionSheet.Item.of("close_saved", getString(R.string.cm_close_saved_tabs),
-                R.drawable.ic_pulse_check, 1, () -> {
-                    List<String> toRemove = new ArrayList<>();
-                    for (Map.Entry<String, EditorBuffer> e : tabs.docs.entrySet()) {
-                        if (!e.getValue().dirty() && !e.getValue().saving) toRemove.add(e.getKey());
-                    }
-                    for (String k : toRemove) tabs.docs.remove(k);
+    private final class EdOp implements Runnable {
+        final int op;
+        final String key;
+        final EditorBuffer b;
+        EdOp(int op, String key, EditorBuffer b) { this.op = op; this.key = key; this.b = b; }
+
+        @Override
+        public void run() {
+            switch (op) {
+                case 0: confirmDiscard(b, new EdOp(1, key, b)); break;
+                case 1: tabs.docs.remove(key); if (key.equals(tabs.active)) tabs.active = ""; reload(); break;
+                case 2: closeTabs(k -> !k.equals(key)); break;
+                case 3: {
+                    List<String> rm = new ArrayList<>();
+                    for (Map.Entry<String, EditorBuffer> e : tabs.docs.entrySet())
+                        if (!e.getValue().dirty() && !e.getValue().saving) rm.add(e.getKey());
+                    for (String k : rm) tabs.docs.remove(k);
                     if (!tabs.docs.containsKey(tabs.active)) tabs.active = "";
                     reload();
-                }).withEnabled(hasSaved));
-        sheet.add(ActionSheet.Item.danger("close_all", getString(R.string.cm_close_all_tabs),
-                R.drawable.ic_web_trash, 1, () -> closeTabs(k -> true)));
-        sheet.add(ActionSheet.Item.of("copy", getString(b.unit ? R.string.ni_copy : R.string.run_copy_path),
-                R.drawable.ic_web_copy, 2,
-                ActionSheet.copyAction(this, b.unit ? "UID" : "Path", b.key, getString(R.string.media_copied_ref, b.key))));
-        if (b.unit) {
-            sheet.add(ActionSheet.Item.of("details", getString(R.string.map_open_details),
-                    R.drawable.ic_web_overview, 2,
-                    com.masteryip.arkstudio.ui.Async.start(this, NodeActivity.intent(this, b.key))));
+                    break;
+                }
+                case 4: closeTabs(k -> true); break;
+                case 5: confirmDiscard(b, new EdOp(6, key, b)); break;
+                case 6: loadDoc(key); break;
+                case 7: tabs.dir = key; tabs.query = ""; reload(); break;
+                case 8: openFile(key); break;
+                case 9: diff(key); break;
+                case 10: history(key); break;
+                case 11: outline(b); break;
+                case 12: GraphNodeActions.history(EditorActivity.this, b.key); break;
+                case 13: save(b); break;
+                case 14: b.preview = false; b.split = false; paint(); break;
+                case 15: b.preview = false; b.split = true; paint(); break;
+                case 16: b.preview = true; b.split = false; paint(); break;
+                case 17: tabs.active = ""; tabs.mode = key; tabs.query = ""; reload(); break;
+                case 18: {
+                    ActionSheet.Builder sheet = ActionSheet.with(EditorActivity.this).title(R.string.nav_more);
+                    if (!session.isReadOnly()) sheet.add(ActionSheet.Item.of("replace", getString(R.string.er_replace), 0, 0, new EdOp(19, null, null)));
+                    sheet.add(ActionSheet.Item.of("open_node", getString(R.string.oe_open_node), 0, 0, new EdOp(20, null, null)));
+                    sheet.show();
+                    break;
+                }
+                case 19: replace(tabs.query); break;
+                case 20: startActivityForResult(NodeBrowserActivity.intent(EditorActivity.this, "#/editor").putExtra(NodeBrowserActivity.PICK_FOR, ""), PICK); break;
+                case 21: activate(key); break;
+                case 22: showTabMenu(key, b); break;
+                case 23: { int slash = tabs.dir.lastIndexOf('/'); tabs.dir = slash < 0 ? "" : tabs.dir.substring(0, slash); tabs.query = ""; reload(); break; }
+                case 24: create(false); break;
+                case 25: create(true); break;
+                default: break;
+            }
         }
-        sheet.add(ActionSheet.Item.of("reload", getString(R.string.oe_reload),
-                R.drawable.ic_web_refresh, 2, () -> confirmDiscard(b, () -> loadDoc(tabKey))));
+    }
+
+    private void showTabMenu(String tabKey, EditorBuffer b) {
+        boolean hasOthers = tabs.docs.size() > 1, hasSaved = false;
+        for (EditorBuffer buf : tabs.docs.values()) { if (!buf.dirty() && !buf.saving) { hasSaved = true; break; } }
+        ActionSheet.Builder sheet = ActionSheet.with(this).title(b.unit ? b.title : b.key).subtitle(b.unit ? b.key : "");
+        sheet.add(ActionSheet.Item.of("close", getString(R.string.oe_close), R.drawable.ic_web_fold, 1, new EdOp(0, tabKey, b)));
+        sheet.add(ActionSheet.Item.of("close_others", getString(R.string.cm_close_other_tabs), R.drawable.ic_web_fold, 1, new EdOp(2, tabKey, b)).withEnabled(hasOthers));
+        sheet.add(ActionSheet.Item.of("close_saved", getString(R.string.cm_close_saved_tabs), R.drawable.ic_pulse_check, 1, new EdOp(3, tabKey, b)).withEnabled(hasSaved));
+        sheet.add(ActionSheet.Item.danger("close_all", getString(R.string.cm_close_all_tabs), R.drawable.ic_web_trash, 1, new EdOp(4, tabKey, b)));
+        sheet.add(ActionSheet.Item.of("copy", getString(b.unit ? R.string.ni_copy : R.string.run_copy_path), R.drawable.ic_web_copy, 2,
+                ActionSheet.copyAction(this, b.unit ? "UID" : "Path", b.key, getString(R.string.media_copied_ref, b.key))));
+        if (b.unit) sheet.add(ActionSheet.Item.of("details", getString(R.string.map_open_details), R.drawable.ic_web_overview, 2,
+                com.masteryip.arkstudio.ui.Async.start(this, NodeActivity.intent(this, b.key))));
+        sheet.add(ActionSheet.Item.of("reload", getString(R.string.oe_reload), R.drawable.ic_web_refresh, 2, new EdOp(5, tabKey, b)));
         sheet.show();
     }
 
@@ -378,10 +363,7 @@ public final class EditorActivity extends BaseActivity {
             if (!tabs.docs.containsKey(tabs.active)) tabs.active = "";
             reload();
         };
-        if (!anyDirty) {
-            apply.run();
-            return;
-        }
+        if (!anyDirty) { apply.run(); return; }
         new ArkDialogs.Platform(this)
                 .setMessage(R.string.oe_discard)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -393,24 +375,13 @@ public final class EditorActivity extends BaseActivity {
         if (path == null || path.isEmpty()) return;
         ActionSheet.Builder sheet = ActionSheet.with(this).title(path);
         if (dir) {
-            sheet.add(ActionSheet.Item.of("open_dir", getString(R.string.cm_open_folder),
-                    R.drawable.ic_web_folder, 1, () -> {
-                        tabs.dir = path;
-                        tabs.query = "";
-                        reload();
-                    }));
+            sheet.add(ActionSheet.Item.of("open_dir", getString(R.string.cm_open_folder), R.drawable.ic_web_folder, 1, new EdOp(7, path, null)));
         } else {
-            sheet.add(ActionSheet.Item.of("open", getString(R.string.cm_open_in_editor),
-                    R.drawable.ic_web_edit, 1, () -> openFile(path)));
-            sheet.add(ActionSheet.Item.of("diff", getString(R.string.oe_diff),
-                    R.drawable.ic_web_branch, 1, () -> diff(path)));
-            if (!isDiffMode) {
-                sheet.add(ActionSheet.Item.of("history", getString(R.string.rs_history),
-                        R.drawable.ic_web_history, 1, () -> history(path)));
-            }
+            sheet.add(ActionSheet.Item.of("open", getString(R.string.cm_open_in_editor), R.drawable.ic_web_edit, 1, new EdOp(8, path, null)));
+            sheet.add(ActionSheet.Item.of("diff", getString(R.string.oe_diff), R.drawable.ic_web_branch, 1, new EdOp(9, path, null)));
+            if (!isDiffMode) sheet.add(ActionSheet.Item.of("history", getString(R.string.rs_history), R.drawable.ic_web_history, 1, new EdOp(10, path, null)));
         }
-        sheet.add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
-                R.drawable.ic_web_copy, 2,
+        sheet.add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path), R.drawable.ic_web_copy, 2,
                 ActionSheet.copyAction(this, "Path", path, getString(R.string.media_copied_ref, path))));
         sheet.show();
     }
@@ -446,54 +417,26 @@ public final class EditorActivity extends BaseActivity {
         TextView status = Ui.small(this, "");
         content.addView(status);
         LinearLayout bar = strip();
-        if (EditorOutline.supports(b.key,b.unit))
-            action(bar, getString(R.string.ew_outline), false, () -> outline(b));
-        if (b.unit) action(bar, getString(R.string.rs_history), false, () -> GraphNodeActions.history(this,b.key));
-        Button save = action(bar, getString(R.string.oe_save), true, () -> save(b));
-        if (b.unit)
-            action(
-                    bar,
-                    getString(R.string.map_open_details),
-                    false,
-                    com.masteryip.arkstudio.ui.Async.start(this, NodeActivity.intent(this, b.key)));
+        if (EditorOutline.supports(b.key, b.unit)) action(bar, getString(R.string.ew_outline), false, new EdOp(11, b.key, b));
+        if (b.unit) action(bar, getString(R.string.rs_history), false, new EdOp(12, b.key, b));
+        Button save = action(bar, getString(R.string.oe_save), true, new EdOp(13, b.key, b));
+        if (b.unit) action(bar, getString(R.string.map_open_details), false, com.masteryip.arkstudio.ui.Async.start(this, NodeActivity.intent(this, b.key)));
         else {
-            action(bar, getString(R.string.oe_diff), false, () -> diff(b.key));
-            action(bar, getString(R.string.rs_history), false, () -> history(b.key));
+            action(bar, getString(R.string.oe_diff), false, new EdOp(9, b.key, b));
+            action(bar, getString(R.string.rs_history), false, new EdOp(10, b.key, b));
         }
-        action(
-                bar,
-                getString(R.string.oe_reload),
-                false,
-                () -> confirmDiscard(b, () -> loadDoc(tabs.active)));
-        action(
-                bar,
-                getString(R.string.oe_close),
-                false,
-                () ->
-                        confirmDiscard(
-                                b,
-                                () -> {
-                                    tabs.docs.remove(tabs.active);
-                                    tabs.active = "";
-                                    reload();
-                                }));
-        Runnable flags =
-                () -> {
-                    status.setText(
-                            !writable
-                                    ? R.string.read_only_blocked
-                                    : b.dirty() ? R.string.oe_dirty : R.string.oe_saved);
-                    save.setEnabled(writable && !b.saving && b.dirty());
-                };
+        action(bar, getString(R.string.oe_reload), false, new EdOp(5, tabs.active, b));
+        action(bar, getString(R.string.oe_close), false, new EdOp(0, tabs.active, b));
+        Runnable flags = () -> {
+            status.setText(!writable ? R.string.read_only_blocked : b.dirty() ? R.string.oe_dirty : R.string.oe_saved);
+            save.setEnabled(writable && !b.saving && b.dirty());
+        };
         if (b.unit || b.key.toLowerCase(Locale.ROOT).matches(".*\\.(md|markdown)$")) {
             LinearLayout mode = Ui.row(this);
             content.addView(mode);
-            action(mode, getString(R.string.oe_source), !b.preview && !b.split, () -> { b.preview = false; b.split = false; paint(); })
-                    .setLayoutParams(Ui.lp(0, Ui.WRAP, 1));
-            action(mode, getString(R.string.oe_split), b.split, () -> { b.preview = false; b.split = true; paint(); })
-                    .setLayoutParams(Ui.lp(0, Ui.WRAP, 1));
-            action(mode, getString(R.string.oe_preview), b.preview, () -> { b.preview = true; b.split = false; paint(); })
-                    .setLayoutParams(Ui.lp(0, Ui.WRAP, 1));
+            action(mode, getString(R.string.oe_source), !b.preview && !b.split, new EdOp(14, null, b)).setLayoutParams(Ui.lp(0, Ui.WRAP, 1));
+            action(mode, getString(R.string.oe_split), b.split, new EdOp(15, null, b)).setLayoutParams(Ui.lp(0, Ui.WRAP, 1));
+            action(mode, getString(R.string.oe_preview), b.preview, new EdOp(16, null, b)).setLayoutParams(Ui.lp(0, Ui.WRAP, 1));
         }
         if (b.unit) {
             EditText title = Ui.input(this, getString(R.string.rs_title), 1);

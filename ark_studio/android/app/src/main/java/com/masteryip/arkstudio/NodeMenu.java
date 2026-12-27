@@ -455,203 +455,49 @@ public final class NodeMenu {
         List<ActionSheet.Item> specs =
                 buildItems(unit, offerDetails, readOnly, canToggleUnread, extraTop);
         List<ActionSheet.Item> hydrated = new ArrayList<>(specs.size());
+        MenuRunner ctx = new MenuRunner(a, unit, uid, type, status, targetProjId, targetProjName,
+                sameProject, isNew, targetSeenKey, offerDetails, onOpenDetails, done, null);
         for (ActionSheet.Item spec : specs) {
             if (spec.group == 0 && spec.action != null) {
                 hydrated.add(spec);
                 continue;
             }
+            if (ID_COPY_UID.equals(spec.id)) {
+                hydrated.add(spec.withIcon(R.drawable.ic_web_copy)
+                        .withLabel(a.getString(R.string.ni_copy))
+                        .withAction(ActionSheet.copyAction(a, "UID", uid, a.getString(R.string.media_copied_ref, uid))));
+                if (!title.isEmpty() && !title.equals(uid)) {
+                    hydrated.add(ActionSheet.Item.of(ID_COPY_TITLE, a.getString(R.string.cm_copy_title),
+                            R.drawable.ic_web_copy, 3,
+                            ActionSheet.copyAction(a, "Title", title, a.getString(R.string.setp_copied))));
+                }
+                continue;
+            }
+            int icon = 0, lbl = 0;
             switch (spec.id) {
-                case ID_DETAILS:
-                    hydrated.add(
-                            spec.withIcon(R.drawable.ic_web_overview)
-                                    .withLabel(a.getString(R.string.ni_details))
-                                    .withAction(() -> {
-                                        if (onOpenDetails != null) {
-                                            onOpenDetails.run();
-                                        } else if (sameProject) {
-                                            a.startActivity("task".equals(type)
-                                                    ? TaskActivity.intent(a, uid)
-                                                    : NodeActivity.intent(a, uid));
-                                        } else {
-                                            a.openProjectDestination(targetProjId, targetProjName,
-                                                    "task".equals(type)
-                                                            ? TaskActivity.intent(a, uid)
-                                                            : NodeActivity.intent(a, uid));
-                                        }
-                                    }));
-                    break;
-                case ID_OPEN_TOPIC:
-                    hydrated.add(
-                            spec.withIcon(R.drawable.ic_web_layers)
-                                    .withLabel(a.getString(R.string.cm_open_topic))
-                                    .withAction(() -> openTopic(a, targetProjId, targetProjName, unit)));
-                    break;
-                case ID_EDITOR:
-                    hydrated.add(
-                            spec.withIcon(R.drawable.ic_web_edit)
-                                    .withLabel(a.getString(R.string.web_editor))
-                                    .withAction(() -> {
-                                        android.content.Intent ed = EditorActivity.unit(a, uid);
-                                        if (sameProject) a.startActivity(ed);
-                                        else a.openProjectDestination(targetProjId, targetProjName, ed);
-                                    }));
-                    break;
-                case ID_LOCATE:
-                    hydrated.add(
-                            spec.withIcon(R.drawable.ic_web_map)
-                                    .withLabel(a.getString(R.string.ni_locate))
-                                    .withAction(() -> {
-                                        android.content.Intent mapIntent =
-                                                WorkspaceMapActivity.open(a).putExtra("locate", uid);
-                                        if (sameProject) {
-                                            a.startActivity(mapIntent);
-                                            a.overridePendingTransition(0, 0);
-                                        } else {
-                                            a.openProjectDestination(targetProjId, targetProjName, mapIntent);
-                                        }
-                                    }));
-                    break;
-                case ID_HISTORY:
-                    hydrated.add(
-                            spec.withIcon(R.drawable.ic_web_history)
-                                    .withLabel(a.getString(R.string.rs_history))
-                                    .withAction(() -> GraphNodeActions.history(a, targetProjId, uid)));
-                    break;
+                case ID_DETAILS: icon = R.drawable.ic_web_overview; lbl = R.string.ni_details; break;
+                case ID_OPEN_TOPIC: icon = R.drawable.ic_web_layers; lbl = R.string.cm_open_topic; break;
+                case ID_EDITOR: icon = R.drawable.ic_web_edit; lbl = R.string.web_editor; break;
+                case ID_LOCATE: icon = R.drawable.ic_web_map; lbl = R.string.ni_locate; break;
+                case ID_HISTORY: icon = R.drawable.ic_web_history; lbl = R.string.rs_history; break;
                 case ID_MARK_READ:
                 case ID_MARK_UNREAD:
-                    hydrated.add(
-                            spec.withIcon(R.drawable.ic_pulse_check)
-                                    .withLabel(
-                                            a.getString(
-                                                    isNew
-                                                            ? R.string.badge_mark_read
-                                                            : R.string.badge_mark_unread))
-                                    .withAction(() -> toggleUnread(
-                                            a, targetProjId, targetSeenKey, uid, isNew, done)));
+                    icon = R.drawable.ic_pulse_check;
+                    lbl = isNew ? R.string.badge_mark_read : R.string.badge_mark_unread;
                     break;
-                case ID_STATUS:
-                    hydrated.add(
-                            spec.withIcon(R.drawable.ic_pulse_check)
-                                    .withLabel(a.getString(R.string.change_status))
-                                    .withAction(() -> chooseStatus(
-                                            a, uid, status, sameProject ? null : targetProjId, done)));
-                    break;
+                case ID_STATUS: icon = R.drawable.ic_pulse_check; lbl = R.string.change_status; break;
                 case ID_DISPATCH:
-                    hydrated.add(
-                            spec.withIcon(R.drawable.ic_web_play)
-                                    .withLabel(a.getString(TaskHandoffModel.isReassignDispatchUnit(unit)
-                                            ? R.string.dispatch_reassign
-                                            : R.string.dispatch_menu_item))
-                                    .withAction(() -> TaskHandoffSheet.showForUnit(
-                                            a, targetProjId, targetProjName, unit, done)));
+                    icon = R.drawable.ic_web_play;
+                    lbl = TaskHandoffModel.isReassignDispatchUnit(unit) ? R.string.dispatch_reassign : R.string.dispatch_menu_item;
                     break;
-                case ID_MARKERS:
-                    hydrated.add(
-                            spec.withIcon(R.drawable.ic_web_tag)
-                                    .withLabel(a.getString(R.string.prefs_markers))
-                                    .withAction(() -> {
-                                        if (sameProject) {
-                                            NodeMarkers.choose(a, uid);
-                                        } else {
-                                            MarkerPickerSheet.show(a, targetProjId, uid, null, tags -> done.run());
-                                        }
-                                    }));
-                    break;
-                case ID_ASSIGNEE:
-                    hydrated.add(
-                            spec.withIcon(R.drawable.ic_web_user)
-                                    .withLabel(a.getString(R.string.oe_assignee))
-                                    .withAction(() -> assign(a, targetProjId, uid, done)));
-                    break;
-                case ID_ADD_TOPIC:
-                    hydrated.add(
-                            spec.withIcon(R.drawable.ic_web_layers)
-                                    .withLabel(a.getString(R.string.ni_add_topic))
-                                    .withAction(() -> NodeTopics.choose(a, targetProjId, uid, done)));
-                    break;
-                case ID_EXPORT_BUNDLE:
-                    hydrated.add(
-                            spec.withIcon(R.drawable.ic_web_download)
-                                    .withLabel(a.getString(R.string.graph_export_bundle))
-                                    .withAction(
-                                            () ->
-                                                    ActionSheet.pick(
-                                                            a,
-                                                            R.string.graph_export_bundle,
-                                                            new String[] {
-                                                                a.getString(
-                                                                        R.string.ni_bundle_node),
-                                                                a.getString(
-                                                                        R.string
-                                                                                .ni_bundle_neighbors)
-                                                            },
-                                                            depth ->
-                                                                    GraphNodeActions.export(
-                                                                            a,
-                                                                            targetProjId,
-                                                                            Collections
-                                                                                    .singletonList(
-                                                                                            uid),
-                                                                            depth))));
-                    break;
-                case ID_COPY_UID:
-                    hydrated.add(
-                            spec.withIcon(R.drawable.ic_web_copy)
-                                    .withLabel(a.getString(R.string.ni_copy))
-                                    .withAction(
-                                            ActionSheet.copyAction(a, "UID", uid, a.getString(R.string.media_copied_ref, uid))));
-                    if (!title.isEmpty() && !title.equals(uid)) {
-                        final String copyTitle = title;
-                        hydrated.add(
-                                ActionSheet.Item.of(
-                                        ID_COPY_TITLE,
-                                        a.getString(R.string.cm_copy_title),
-                                        R.drawable.ic_web_copy,
-                                        3,
-                                        ActionSheet.copyAction(a, "Title", copyTitle, a.getString(R.string.setp_copied))));
-                    }
-                    break;
-                case ID_TRASH:
-                    hydrated.add(
-                            spec.withIcon(R.drawable.ic_web_trash)
-                                    .withLabel(a.getString(R.string.ni_trash))
-                                    .withAction(
-                                            () ->
-                                                    new ArkDialogs.Platform(a)
-                                                            .setTitle(R.string.ni_trash)
-                                                            .setMessage(
-                                                                    a.getString(
-                                                                            R.string
-                                                                                    .ni_trash_question,
-                                                                            uid))
-                                                            .setNegativeButton(
-                                                                    R.string.cancel, null)
-                                                            .setPositiveButton(
-                                                                    R.string.ni_trash,
-                                                                    (d, w) ->
-                                                                            a.call(
-                                                                                    () ->
-                                                                                            scopedClient(a, targetProjId).post(
-                                                                                                    "/api/units/"
-                                                                                                            + ArkClient
-                                                                                                                    .enc(
-                                                                                                                            uid)
-                                                                                                            + "/archive",
-                                                                                                    new JSONObject()),
-                                                                                    ok -> {
-                                                                                        SimpleFeedCache.removeFeedItem(
-                                                                                                a.session, targetProjId, uid, "");
-                                                                                        if (!offerDetails)
-                                                                                            a.finish();
-                                                                                        else
-                                                                                            done.run();
-                                                                                    }))
-                                                            .show()));
-                    break;
-                default:
-                    hydrated.add(spec);
-                    break;
+                case ID_MARKERS: icon = R.drawable.ic_web_tag; lbl = R.string.prefs_markers; break;
+                case ID_ASSIGNEE: icon = R.drawable.ic_web_user; lbl = R.string.oe_assignee; break;
+                case ID_ADD_TOPIC: icon = R.drawable.ic_web_layers; lbl = R.string.ni_add_topic; break;
+                case ID_EXPORT_BUNDLE: icon = R.drawable.ic_web_download; lbl = R.string.graph_export_bundle; break;
+                case ID_TRASH: icon = R.drawable.ic_web_trash; lbl = R.string.ni_trash; break;
+                default: hydrated.add(spec); continue;
             }
+            hydrated.add(spec.withIcon(icon).withLabel(a.getString(lbl)).withAction(new MenuRunner(ctx, spec.id)));
         }
 
         ActionSheet.Builder builder = ActionSheet.with(a);
@@ -1065,5 +911,84 @@ public final class NodeMenu {
                                             });
                             });
                 });
+    }
+
+    private static final class MenuRunner implements Runnable {
+        final BaseActivity a;
+        final JSONObject unit;
+        final String uid, type, status, targetProjId, targetProjName, targetSeenKey, id;
+        final boolean sameProject, isNew, offerDetails;
+        final Runnable onOpenDetails, done;
+
+        MenuRunner(BaseActivity a, JSONObject unit, String uid, String type, String status,
+                String targetProjId, String targetProjName, boolean sameProject, boolean isNew,
+                String targetSeenKey, boolean offerDetails, Runnable onOpenDetails, Runnable done, String id) {
+            this.a = a; this.unit = unit; this.uid = uid; this.type = type; this.status = status;
+            this.targetProjId = targetProjId; this.targetProjName = targetProjName;
+            this.sameProject = sameProject; this.isNew = isNew; this.targetSeenKey = targetSeenKey;
+            this.offerDetails = offerDetails; this.onOpenDetails = onOpenDetails; this.done = done; this.id = id;
+        }
+
+        MenuRunner(MenuRunner b, String id) {
+            this(b.a, b.unit, b.uid, b.type, b.status, b.targetProjId, b.targetProjName,
+                    b.sameProject, b.isNew, b.targetSeenKey, b.offerDetails, b.onOpenDetails, b.done, id);
+        }
+
+        @Override
+        public void run() {
+            switch (id) {
+                case ID_DETAILS:
+                    if (onOpenDetails != null) onOpenDetails.run();
+                    else {
+                        android.content.Intent dst = "task".equals(type) ? TaskActivity.intent(a, uid) : NodeActivity.intent(a, uid);
+                        if (sameProject) a.startActivity(dst);
+                        else a.openProjectDestination(targetProjId, targetProjName, dst);
+                    }
+                    break;
+                case ID_OPEN_TOPIC: openTopic(a, targetProjId, targetProjName, unit); break;
+                case ID_EDITOR: {
+                    android.content.Intent ed = EditorActivity.unit(a, uid);
+                    if (sameProject) a.startActivity(ed);
+                    else a.openProjectDestination(targetProjId, targetProjName, ed);
+                    break;
+                }
+                case ID_LOCATE: {
+                    android.content.Intent m = WorkspaceMapActivity.open(a).putExtra("locate", uid);
+                    if (sameProject) { a.startActivity(m); a.overridePendingTransition(0, 0); }
+                    else a.openProjectDestination(targetProjId, targetProjName, m);
+                    break;
+                }
+                case ID_HISTORY: GraphNodeActions.history(a, targetProjId, uid); break;
+                case ID_MARK_READ:
+                case ID_MARK_UNREAD: toggleUnread(a, targetProjId, targetSeenKey, uid, isNew, done); break;
+                case ID_STATUS: chooseStatus(a, uid, status, sameProject ? null : targetProjId, done); break;
+                case ID_DISPATCH: TaskHandoffSheet.showForUnit(a, targetProjId, targetProjName, unit, done); break;
+                case ID_MARKERS:
+                    if (sameProject) NodeMarkers.choose(a, uid);
+                    else MarkerPickerSheet.show(a, targetProjId, uid, null, tags -> done.run());
+                    break;
+                case ID_ASSIGNEE: assign(a, targetProjId, uid, done); break;
+                case ID_ADD_TOPIC: NodeTopics.choose(a, targetProjId, uid, done); break;
+                case ID_EXPORT_BUNDLE:
+                    ActionSheet.pick(a, R.string.graph_export_bundle,
+                            new String[]{a.getString(R.string.ni_bundle_node), a.getString(R.string.ni_bundle_neighbors)},
+                            depth -> GraphNodeActions.export(a, targetProjId, Collections.singletonList(uid), depth));
+                    break;
+                case ID_TRASH:
+                    new ArkDialogs.Platform(a)
+                            .setTitle(R.string.ni_trash)
+                            .setMessage(a.getString(R.string.ni_trash_question, uid))
+                            .setNegativeButton(R.string.cancel, null)
+                            .setPositiveButton(R.string.ni_trash, (d, w) -> a.call(
+                                    () -> scopedClient(a, targetProjId).post("/api/units/" + ArkClient.enc(uid) + "/archive", new JSONObject()),
+                                    ok -> {
+                                        SimpleFeedCache.removeFeedItem(a.session, targetProjId, uid, "");
+                                        if (!offerDetails) a.finish(); else done.run();
+                                    }))
+                            .show();
+                    break;
+                default: break;
+            }
+        }
     }
 }

@@ -110,6 +110,21 @@ export function createBookmarksPanelController({
   let creating = false;
   let createError = "";
   let loadSeq = 0;
+  let pendingClickTimer = 0;
+  const cancelPendingClick = () => {
+    if (pendingClickTimer) { clearTimeout(pendingClickTimer); pendingClickTimer = 0; }
+  };
+  const openCard = (u) => onOpenUnit?.({
+    kind: "node",
+    targetKind: "unit",
+    uid: u.uid,
+    unitUid: u.uid,
+    projectId: u.projectId,
+    title: u.title || u.uid,
+    type: u.type || "",
+    status: u.status || "",
+    tags: u.tags,
+  });
 
   const projectNameMap = () => {
     const map = new Map();
@@ -199,6 +214,7 @@ export function createBookmarksPanelController({
   };
 
   const render = () => {
+    cancelPendingClick();
     clear(root);
     const username = currentUsername() || "";
     const groups = markerGroups();
@@ -368,22 +384,32 @@ export function createBookmarksPanelController({
         },
       });
       const excerpt = String(u.excerpt_plain || u.excerpt || u.body || u.review_note || "").replace(/\s+/g, " ").trim().slice(0, 180);
-      list.appendChild(h("article", {
+      const card = h("article", {
         class: "bm-card",
+        tabindex: 0,
         "data-bm-uid": u.uid,
+        "data-unit-ref": u.uid,
+        ...(u.projectId ? { "data-project": u.projectId } : {}),
         onclick: (e) => {
-          if (e.target.closest("button, a, input")) return;
-          onOpenUnit?.({
-            kind: "node",
-            targetKind: "unit",
-            uid: u.uid,
-            unitUid: u.uid,
-            projectId: u.projectId,
-            title: u.title || u.uid,
-            type: u.type || "",
-            status: u.status || "",
-            tags: u.tags,
-          });
+          if (e.target.closest("button, a, input, textarea, select")) return;
+          if (e.detail > 1) { cancelPendingClick(); return; }
+          cancelPendingClick();
+          // Defer single-click briefly so a double-click jumps straight to
+          // Editor preview (via unit-menu.js dblclick delegation) without
+          // flashing or unmounting the card into the detail view first (T-1024).
+          pendingClickTimer = setTimeout(() => { pendingClickTimer = 0; openCard(u); }, 220);
+        },
+        ondblclick: (e) => {
+          if (e.target.closest("button, a, input, textarea, select")) return;
+          cancelPendingClick();
+        },
+        oncontextmenu: () => cancelPendingClick(),
+        onkeydown: (e) => {
+          if ((e.key === "Enter" || e.key === " ") && e.target === card && !e.altKey && !e.ctrlKey && !e.metaKey) {
+            e.preventDefault();
+            cancelPendingClick();
+            openCard(u);
+          }
         },
       },
         h("div", { class: "bm-card-head" },
@@ -400,7 +426,8 @@ export function createBookmarksPanelController({
           ...activeMarks.map((m) => h("span", {
             class: `bm-tag-pill${m.custom ? " is-folder" : ""}`,
             style: m.custom ? null : { "--bm-color": m.color || "#6366f1" },
-          }, h("span", { class: "bm-tag-glyph" }, markerIconEl(m, "xs")), h("span", null, m.label)))) : null));
+          }, h("span", { class: "bm-tag-glyph" }, markerIconEl(m, "xs")), h("span", null, m.label)))) : null);
+      list.appendChild(card);
     }
     root.appendChild(list);
   };

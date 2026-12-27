@@ -12,6 +12,7 @@ import {
 import { tokenSeriesSessionId } from "../token-series-session.js";
 import { detectTouchCurve, openCurveWindowMenu, openDeckMenu, svgEl } from "./widget-shared.js";
 import { buildAgentItemMenuItems } from "./widget-menus.js";
+import { readTokenCurvePrefs, smoothCurveValues } from "../token-curve-prefs.js";
 
 export function buildAxisGridElements({ w, hgt, pad, yScale, xTicks, showGrid }) {
   const els = [];
@@ -321,15 +322,26 @@ export function buildCurveCanvas({
   isSub = false,
   windowLabel = "1h",
   showGrid = true,
-  smoothCurve = true,
+  smoothCurve = null,
+  smoothing = null,
+  yScaleMode = null,
   touchCurve,
   onOpenSession,
-  showTotalRef = true,
+  showTotalRef = null,
   agentBoardMenuItems = null,
 }) {
+  const prefs = readTokenCurvePrefs();
+  const effSmooth = smoothCurve != null ? Boolean(smoothCurve) : prefs.curve_style !== "linear";
+  const effSmoothing = smoothing != null ? Number(smoothing) || 0 : prefs.smoothing;
+  const effYScale = yScaleMode || prefs.y_scale || "linear";
+  const effShowTotal = showTotalRef != null ? Boolean(showTotalRef) && prefs.show_total : Boolean(prefs.show_total);
   const seriesVals = series.flatMap((s) => s.buckets || []);
-  const rawPeak = Math.max(0, ...(showTotalRef && (series.length > 1 || (Array.isArray(legendSeries) && legendSeries.length > 1)) ? totals : []), ...seriesVals);
-  const yScale = curveYAxisTicks(rawPeak, { tight: true });
+  const includeTotal = effShowTotal && (series.length > 1 || (Array.isArray(legendSeries) && legendSeries.length > 1));
+  const smoothedSeriesVals = series.flatMap((s) => smoothCurveValues(s.buckets || [], effSmoothing));
+  const smoothedTotalVals = includeTotal ? smoothCurveValues(totals || [], effSmoothing) : [];
+  const rawPeak = Math.max(0, ...(includeTotal ? (totals || []) : []), ...seriesVals);
+  const plottedPeak = Math.max(0, ...smoothedTotalVals, ...smoothedSeriesVals);
+  const yScale = curveYAxisTicks(plottedPeak, { tight: true, yScale: effYScale });
   const scaleMax = yScale.scaleMax;
 
   const seriesEls = new Map();
@@ -378,7 +390,9 @@ export function buildCurveCanvas({
         padTop: pad.top,
         padBottom: pad.bottom,
         maxValue: scaleMax,
-        smooth: Boolean(smoothCurve),
+        smooth: effSmooth,
+        smoothing: effSmoothing,
+        yScale: effYScale,
       };
       const xTicks = curveXAxisTicks(windowLabel, {
         nowLabel: t("home.widget.curve.now"),
@@ -387,7 +401,7 @@ export function buildCurveCanvas({
       for (const el of buildAxisGridElements({ w, hgt, pad, yScale, xTicks, showGrid })) {
         targetSvg.appendChild(el);
       }
-      if (showTotalRef && (series.length > 1 || (Array.isArray(legendSeries) && legendSeries.length > 1))) {
+      if (effShowTotal && (series.length > 1 || (Array.isArray(legendSeries) && legendSeries.length > 1))) {
         const totalRef = buildCurvePath(totals, pathOpts);
         if (totalRef.line) {
           targetSvg.appendChild(svgEl("path", { class: "hw-curve-line total-ref", d: totalRef.line }));

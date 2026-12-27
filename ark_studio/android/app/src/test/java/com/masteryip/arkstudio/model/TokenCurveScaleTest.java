@@ -265,4 +265,82 @@ public class TokenCurveScaleTest {
         assertFalse(TokenCurveScale.isTokenSeriesUnsupportedStatus(500, "INTERNAL"));
         assertFalse(TokenCurveScale.isTokenSeriesUnsupportedStatus(0, "NETWORK"));
     }
+
+    @Test
+    public void curvePrefsParseClampsDefaultsAndRoundTrips() throws Exception {
+        TokenCurveScale.CurvePrefs def = TokenCurveScale.CurvePrefs.parse(null);
+        assertEquals(0.0, def.smoothing, 1e-9);
+        assertEquals("linear", def.yScale);
+        assertEquals("monotone", def.curveStyle);
+        assertTrue(def.showTotal);
+        assertEquals(8, def.maxLines);
+        assertEquals("6h", def.defaultWindow);
+
+        JSONObject raw = new JSONObject()
+                .put("smoothing", 1.5)
+                .put("y_scale", "SQRT")
+                .put("curve_style", "linear")
+                .put("show_total", false)
+                .put("max_lines", 99)
+                .put("default_window", "3d");
+        TokenCurveScale.CurvePrefs parsed = TokenCurveScale.CurvePrefs.parse(raw);
+        assertEquals(0.95, parsed.smoothing, 1e-9);
+        assertEquals("sqrt", parsed.yScale);
+        assertEquals("linear", parsed.curveStyle);
+        assertFalse(parsed.showTotal);
+        assertEquals(12, parsed.maxLines);
+        assertEquals("3d", parsed.defaultWindow);
+
+        JSONObject json = parsed.toJson();
+        assertEquals(0.95, json.getDouble("smoothing"), 1e-9);
+        assertEquals("sqrt", json.getString("y_scale"));
+        assertEquals("linear", json.getString("curve_style"));
+        assertFalse(json.getBoolean("show_total"));
+        assertEquals(12, json.getInt("max_lines"));
+        assertEquals("3d", json.getString("default_window"));
+
+        TokenCurveScale.CurvePrefs low = TokenCurveScale.CurvePrefs.parse(
+                new JSONObject().put("smoothing", -0.5).put("max_lines", 1).put("y_scale", "unknown"));
+        assertEquals(0.0, low.smoothing, 1e-9);
+        assertEquals(3, low.maxLines);
+        assertEquals("linear", low.yScale);
+    }
+
+    @Test
+    public void emaSmoothingAndNonLinearYScaleMatchWebNumericContract() {
+        // Exact EMA: s[0]=x[0], s[i]=a*s[i-1]+(1-a)*x[i]
+        double[] raw = TokenCurveScale.smoothBuckets(new long[]{0, 100, 0, 0}, 0.0);
+        assertArrayEquals(new double[]{0, 100, 0, 0}, raw, 1e-9);
+        double[] ema = TokenCurveScale.smoothBuckets(new long[]{0, 100, 0, 0}, 0.5);
+        assertArrayEquals(new double[]{0.0, 50.0, 25.0, 12.5}, ema, 1e-9);
+
+        // Linear / sqrt / log1p Y-axis normalization
+        assertEquals(0.25f, TokenCurveScale.transformY(25.0, 100.0, "linear"), 1e-5f);
+        assertEquals(0.5f, TokenCurveScale.transformY(25.0, 100.0, "sqrt"), 1e-5f);
+        double expectedLog = Math.log1p(1_000_000.0) / Math.log1p(60_000_000.0);
+        assertEquals((float) expectedLog, TokenCurveScale.transformY(1_000_000.0, 60_000_000.0, "log"), 1e-5f);
+
+        // Inverse Y-axis midpoint tick values for linear / sqrt / log
+        TokenCurveScale.YScale linScale = TokenCurveScale.yAxisTicks(100_000L, "linear");
+        assertEquals(50_000.0, linScale.ticks.get(1).value, 1e-3);
+        TokenCurveScale.YScale sqrtScale = TokenCurveScale.yAxisTicks(100_000L, "sqrt");
+        assertEquals(25_000.0, sqrtScale.ticks.get(1).value, 1e-3);
+        assertEquals("25k", sqrtScale.ticks.get(1).label);
+        TokenCurveScale.YScale logScale = TokenCurveScale.yAxisTicks(60_000_000L, "log");
+        double wantLogMid = Math.expm1(0.5 * Math.log1p(60_000_000.0));
+        assertEquals(wantLogMid, logScale.ticks.get(1).value, 1.0);
+        assertEquals(TokenCurveScale.fmtAxisTokens(wantLogMid), logScale.ticks.get(1).label);
+
+        // computeRawPeak honors showTotal=false & smoothing
+        HomePulseModel.TokenSessionSeries s1 = new HomePulseModel.TokenSessionSeries(
+                "s1", "A", "running", false, 0, 0, 100, 100, new long[]{0, 100, 0});
+        HomePulseModel.TokenSessionSeries s2 = new HomePulseModel.TokenSessionSeries(
+                "s2", "B", "running", false, 0, 1, 80, 80, new long[]{0, 80, 0});
+        HomePulseModel.TokenSeries ts = new HomePulseModel.TokenSeries(
+                360, 15, new long[]{0, 180, 0}, Arrays.asList(s1, s2));
+        assertEquals(180L, TokenCurveScale.computeRawPeak(ts, TokenCurveScale.CurvePrefs.DEFAULT));
+        TokenCurveScale.CurvePrefs noTotalSmooth = new TokenCurveScale.CurvePrefs(
+                0.5, "sqrt", "monotone", false, 8, "6h");
+        assertEquals(50L, TokenCurveScale.computeRawPeak(ts, noTotalSmooth));
+    }
 }

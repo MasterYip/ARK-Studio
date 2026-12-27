@@ -22,6 +22,7 @@ import {
   clampScale, clampScroll, dragScroll, fitWidthScale, panScroll, pinchScrollView,
   pinchWheelFactor, wheelFactor, wheelIntent, wheelPanDelta, zoomScrollAt,
 } from "./roadmap-view-model.js";
+import { bindRoadmapPopoverDismiss, ensureRoadmapPointVisible, positionRoadmapPopover, renderRoadmapPopoverContent } from "./graph-roadmap-popover.js";
 import { svgEl } from "./widgets/widget-shared.js";
 
 const KINDS = ["start", "ok", "merge", "turn", "fail"];
@@ -52,18 +53,33 @@ const stalledBadge = (item) => (item?.stalled
 export function createRoadmap({ onSelect, onError, onOpenSettings, roadmapScope = "", renderEmpty = null }) {
   const head = h("div", { class: "graph-roadmap-head" });
   const scroll = h("div", { class: "graph-roadmap-scroll", tabindex: "0", role: "region", "aria-label": t("graph.layout_roadmap") });
-  const detail = h("div", { class: "graph-roadmap-detail hidden", role: "status" });
+  const detail = h("div", { class: "graph-roadmap-detail rm-popover hidden", role: "dialog", "aria-modal": "false", tabindex: "-1" });
   const root = h("div", { class: "graph-roadmap hidden" }, head, scroll, detail);
   let destroyed = false, on = false, revision = null, canvas = null, scale = 1, timer = 0, picked = "";
   let baseWidth = 0, applyScale = null, hasPositioned = false, rendering = false;
   let renderedDocKey = "", renderedDerived = false, pendingSync = false;
+  let activeAnchorEl = null;
   // Preview doc (Map > Roadmap review, T-0818) overrides stored roadmap until null.
   let overrideDoc = null, overrideKey = "", overrideOn = false, overrideHighlight = null, overrideSig = "", at = null;
   const docKey = (doc, sig = "") => (doc ? `${JSON.stringify(doc)}\x00${sig}` : "");
+  const repositionPopover = () => {
+    if (detail.classList.contains("hidden") || !picked) return;
+    const anchor = activeAnchorEl?.isConnected ? activeAnchorEl : findPointEl(picked);
+    if (anchor) activeAnchorEl = anchor;
+    positionRoadmapPopover(detail, root, head, anchor);
+  };
+  const findPointEl = (id) => {
+    if (!id) return null;
+    for (const el of scroll.querySelectorAll(".rm-point")) {
+      if (el.dataset?.id === id) return el;
+    }
+    return null;
+  };
   scroll.addEventListener("scroll", () => {
     if (rendering || !root.isConnected || !canvas) return;
     at = { left: scroll.scrollLeft, top: scroll.scrollTop };
     hasPositioned = true;
+    repositionPopover();
   }, { passive: true });
 
   const currentView = () => ({ scale, left: scroll.scrollLeft, top: scroll.scrollTop });
@@ -86,6 +102,7 @@ export function createRoadmap({ onSelect, onError, onOpenSettings, roadmapScope 
     scroll.scrollLeft = next.left; scroll.scrollTop = next.top;
     at = { left: scroll.scrollLeft, top: scroll.scrollTop };
     hasPositioned = true;
+    repositionPopover();
   };
 
   // Wheel / trackpad --------------------------------------------------------
@@ -296,61 +313,33 @@ export function createRoadmap({ onSelect, onError, onOpenSettings, roadmapScope 
     for (const el of currentSvg.querySelectorAll(".rm-edge[data-edge-id]")) el.classList.toggle("is-hi", edgeIds.has(el.dataset.edgeId));
   }
 
-  function showDetail(point, byId, out) {
+  function closeDetail() {
+    picked = "";
+    activeAnchorEl = null;
+    detail.classList.add("hidden");
+    detail.classList.remove("is-sheet");
+    scroll.querySelector(".rm-point.on")?.classList.remove("on");
+    applyTrace([]);
+  }
+
+  function showDetail(point, byId, out, anchorEl = null, { scrollToTarget = false } = {}) {
     picked = point.id;
     for (const el of scroll.querySelectorAll(".rm-point")) el.classList.toggle("on", el.dataset.id === picked);
     applyTrace([picked]);
-    const guessed = (point.from || []).filter((id) => !(point.linked || []).includes(id)).map((id) => byId.get(id)?.label).filter(Boolean);
-    const kindKey = point.displayKind || point.kind;
-    const parents = (point.from || []).map((id) => byId.get(id)).filter(Boolean);
-    const children = (out?.points || []).filter((p) => (p.from || []).includes(point.id));
-    const branchInfo = (point.branchLabel || point.branchPurposeText) ? h("div", { class: "graph-roadmap-detail-branch", style: `--rm:${point.color}` },
-      h("span", { class: "rm-branch-dot" }),
-      point.branchLabel ? h("strong", null, point.branchLabel) : null,
-      point.branchPurposeText && point.branchPurposeText !== point.branchLabel ? h("span", { class: "muted" }, point.branchPurposeText) : null,
-      point.branchStalled
-        ? h("span", { class: "rm-branch-state is-stalled" }, t("graph.roadmap.stalled_badge"))
-        : point.branchStatus ? h("span", { class: `rm-branch-state is-${point.branchStatus}` }, t(`graph.roadmap.branch_${point.branchStatus}`)) : null) : null;
-    const jumpRow = (labelKey, list) => (list.length ? h("div", { class: "graph-roadmap-relations" },
-      h("span", { class: "muted" }, t(labelKey)),
-      list.map((target) => h("button", {
-        class: "btn sm ghost rm-rel-chip", type: "button", style: `--rm:${target.color}`,
-        onclick: () => showDetail(target, byId, out),
-      }, h("i", { class: "rm-rel-dot" }), target.label))) : null);
+    const targetEl = anchorEl?.isConnected ? anchorEl : findPointEl(picked);
+    if (scrollToTarget && targetEl) ensureRoadmapPointVisible(scroll, targetEl);
+    activeAnchorEl = targetEl || null;
     const diff = diffKind(point.id, overrideHighlight?.addedPointIds, overrideHighlight?.removedPointIds);
-    clear(detail);
-    detail.append(...[
-      h("div", { class: "graph-roadmap-detail-head" },
-        h("strong", null, point.label),
-        diff ? h("span", { class: `rm-diff-badge is-diff-${diff}`, "data-roadmap-diff-badge": diff },
-          t(diff === "added" ? "graph.roadmap.diff_added_badge" : "graph.roadmap.diff_removed_badge")) : null,
-        h("span", null, [point.date, t(`graph.roadmap.kind.${kindKey}`), point.owner ? t("graph.roadmap.owner") : ""].filter(Boolean).join(" · ")),
-        h("button", {
-          class: "btn sm ghost", type: "button", "aria-label": t("graph.roadmap.close"),
-          onclick: () => {
-            picked = "";
-            detail.classList.add("hidden");
-            scroll.querySelector(".rm-point.on")?.classList.remove("on");
-            applyTrace([]);
-          },
-        }, "×")),
-      branchInfo,
-      point.note ? h("p", null, point.note) : null,
-      jumpRow(parents.length >= 2 ? "graph.roadmap.merged_from" : "graph.roadmap.from_step", parents),
-      jumpRow("graph.roadmap.next_steps", children),
-      guessed.length ? h("p", { class: "muted" }, t("graph.roadmap.unlinked", { steps: guessed.join(" / ") })) : null,
-      h("div", { class: "graph-roadmap-sources" }, (point.units || []).map((unit) => (unit.found
-        ? h("button", {
-          class: "btn sm", type: "button", title: unit.title,
-          onclick: (event) => onSelect?.({ id: unit.uid, uid: unit.uid }, false, event),
-        }, h("b", null, unit.uid), h("span", null, unit.title))
-        : h("span", { class: "muted" }, t("graph.roadmap.missing", { uid: unit.uid }))))),
-    ].filter(Boolean));
+    renderRoadmapPopoverContent(detail, point, {
+      byId, out, diff, onClose: closeDetail, onSelect,
+      onJump: (target) => showDetail(target, byId, out, null, { scrollToTarget: true }),
+    });
     detail.classList.remove("hidden");
+    positionRoadmapPopover(detail, root, head, activeAnchorEl);
   }
 
   function pointEl(point, byId, out) {
-    const open = () => showDetail(point, byId, out);
+    const open = (ev) => showDetail(point, byId, out, ev?.currentTarget || el);
     const kindKey = point.displayKind || point.kind;
     const diff = diffKind(point.id, overrideHighlight?.addedPointIds, overrideHighlight?.removedPointIds);
     const el = svgEl("g", {
@@ -456,9 +445,9 @@ export function createRoadmap({ onSelect, onError, onOpenSettings, roadmapScope 
           title: title || t("graph.roadmap.branch_purpose"),
           "data-branch-id": b.id,
           style: { maxWidth: `${b.spanWidth}px` },
-          onclick: () => {
+          onclick: (ev) => {
             const first = byId.get(b.firstPointId);
-            if (first) showDetail(first, byId, out);
+            if (first) showDetail(first, byId, out, ev?.currentTarget || badge);
           },
         },
         h("i", { class: "rm-branch-dot" }),
@@ -551,7 +540,7 @@ export function createRoadmap({ onSelect, onError, onOpenSettings, roadmapScope 
       // Initial render jumps right to "now"; later renders keep (scale, left, top).
       setView({ scale, left: first ? scroll.scrollWidth : (target?.left ?? at?.left ?? 0), top: first ? 0 : (target?.top ?? at?.top ?? 0) });
       if (picked && byId.has(picked)) showDetail(byId.get(picked), byId, out);
-      else { picked = ""; clear(detail); detail.classList.add("hidden"); }
+      else { closeDetail(); clear(detail); }
     } finally { rendering = false; }
   }
   const renderDoc = (doc, derived, key) => { render(doc, derived, captureViewportTarget()); renderedDocKey = key; renderedDerived = derived; };
@@ -588,6 +577,13 @@ export function createRoadmap({ onSelect, onError, onOpenSettings, roadmapScope 
     timer = setTimeout(load, 800);
   };
   // Any change of the project: a roadmap write touches no unit.
+  const unbindDismiss = bindRoadmapPopoverDismiss({
+    detail,
+    isActive: () => !destroyed && on,
+    isOpen: () => !detail.classList.contains("hidden"),
+    onClose: closeDetail,
+    onResize: repositionPopover,
+  });
   window.addEventListener("ark:revision", refresh);
   document.addEventListener("visibilitychange", refresh);
 
@@ -647,6 +643,7 @@ export function createRoadmap({ onSelect, onError, onOpenSettings, roadmapScope 
     },
     destroy() {
       destroyed = true; clearTimeout(timer); clearTimeout(gestureEndTimer); clearTimeout(suppressTimer);
+      unbindDismiss();
       window.removeEventListener("ark:revision", refresh);
       document.removeEventListener("visibilitychange", refresh);
       root.remove();
@@ -729,7 +726,7 @@ export function roadmapPanel(options) {
     }
   }
   const onFallbackKey = (event) => {
-    if (event.key !== "Escape" || !fallback) return;
+    if (event.defaultPrevented || event.key !== "Escape" || !fallback) return;
     event.preventDefault();
     event.stopPropagation();
     pendingAnchor = roadmap.captureAnchor();

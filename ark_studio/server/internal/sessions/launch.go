@@ -1167,10 +1167,18 @@ func (m *Manager) buildEnv(h *Hooks, s *Session, projectRef *pyjson.Object, apiB
 			s.agentSecret = secret
 			if id != "" {
 				ids := []any{}
+				seen := false
 				if old, ok := s.Meta.Value("agent_token_ids").([]any); ok {
-					ids = append(ids, old...)
+					for _, v := range old {
+						if strOr(v) == id {
+							seen = true
+						}
+						ids = append(ids, v)
+					}
 				}
-				s.Meta.Set("agent_token_ids", append(ids, id))
+				if !seen {
+					s.Meta.Set("agent_token_ids", append(ids, id))
+				}
 			}
 			m.mu.Unlock()
 		}

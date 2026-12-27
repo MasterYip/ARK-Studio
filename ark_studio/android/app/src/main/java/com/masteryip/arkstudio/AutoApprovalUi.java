@@ -230,17 +230,16 @@ final class AutoApprovalUi implements View.OnClickListener {
     static Record lookupForItem(AccountSession s, SimpleFeedModel.FeedItem item) {
         if (s == null || item == null || item.isSession()
                 || com.masteryip.arkstudio.model.AssistantNoticesModel.isByAssistant(item)) return null;
-        String pid = effectivePid(s, item.projectId), fk = item.kind == null ? "" : item.kind;
+        String pid = effectivePid(s, item.projectId);
+        String fk = (SimpleFeedModel.KIND_DECISION.equals(item.kind) || "decision".equalsIgnoreCase(item.unitType))
+                ? "decision" : (!TextUtils.isEmpty(item.reviewKind) ? item.reviewKind : (item.kind == null ? "" : item.kind));
         Record r = lookupChecked(s, pid, item.reviewGroupId, fk);
         if (r != null) return r;
         r = lookupChecked(s, pid, item.unitUid, fk);
         if (r != null) return r;
         r = lookupChecked(s, pid, item.uid, fk);
         if (r != null) return r;
-        for (String mUid : item.groupMemberUids) {
-            r = lookupChecked(s, pid, mUid, fk);
-            if (r != null) return r;
-        }
+        for (String mUid : item.groupMemberUids) if ((r = lookupChecked(s, pid, mUid, fk)) != null) return r;
         return null;
     }
 
@@ -538,10 +537,7 @@ final class AutoApprovalUi implements View.OnClickListener {
             this.a = a; this.onReload = onReload; this.onExpiry = onExpiry != null ? onExpiry : onReload;
         }
 
-        void onShow(List<SimpleFeedModel.FeedItem> items, ViewGroup container) {
-            host = container;
-            refresh(items, container);
-        }
+        void onShow(List<SimpleFeedModel.FeedItem> items, ViewGroup container) { host = container; refresh(items, container); }
 
         void refresh(List<SimpleFeedModel.FeedItem> items, ViewGroup container) {
             host = container;
@@ -550,8 +546,7 @@ final class AutoApprovalUi implements View.OnClickListener {
         }
 
         void onPageRendered(ViewGroup container, List<SimpleFeedModel.FeedItem> items) {
-            host = container;
-            rebindHost();
+            host = container; rebindHost();
             Set<String> pids = collectProjectIds(a.session, items);
             if (!pids.isEmpty()) fetchProjectsAsync(a, pids, false, new FetchTask(5, a, this, null));
         }
@@ -559,65 +554,43 @@ final class AutoApprovalUi implements View.OnClickListener {
         void clearExpiry() { pendingExpiry = null; }
 
         void stop() {
-            running = false;
-            Async.main().removeCallbacks(this);
+            running = false; Async.main().removeCallbacks(this);
             if (pendingExpiry != null) { Async.main().removeCallbacks(pendingExpiry); pendingExpiry = null; }
         }
 
         void clear() { stop(); host = null; }
 
         void rebindHost() {
-            if (host == null || !alive(a)) {
-                stop();
-                return;
-            }
+            if (host == null || !alive(a)) { stop(); return; }
             List<Slot> slots = new ArrayList<>();
             collectSlots(host, slots);
             boolean anyCooldown = false;
             for (Slot s : slots) {
-                Record r = s.feedItem != null
-                        ? lookupForItem(a.session, s.feedItem)
-                        : lookup(a.session, s.projectId, s.ref);
+                Record r = s.feedItem != null ? lookupForItem(a.session, s.feedItem) : lookup(a.session, s.projectId, s.ref);
                 if (bindSlot(a, s, r, onReload)) anyCooldown = true;
             }
-            if (anyCooldown && !running) {
-                running = true;
-                Async.main().postDelayed(this, 1000L);
-            } else if (!anyCooldown) {
-                stop();
-            }
+            if (anyCooldown && !running) { running = true; Async.main().postDelayed(this, 1000L); }
+            else if (!anyCooldown) stop();
         }
 
         @Override
         public void run() {
-            if (!running || host == null || !alive(a)) {
-                stop();
-                return;
-            }
+            if (!running || host == null || !alive(a)) { stop(); return; }
             List<Slot> slots = new ArrayList<>();
             collectSlots(host, slots);
             long now = System.currentTimeMillis();
-            boolean zh = isZh(a);
-            boolean anyCooldown = false;
-            boolean needRefresh = false;
+            boolean zh = isZh(a), anyCooldown = false, needRefresh = false;
             for (Slot s : slots) {
                 Record r = s.boundRecord;
                 if (r != null && r.isPendingCooldown() && s.box.getVisibility() == View.VISIBLE) {
                     anyCooldown = true;
                     int sec = AutoApprovalModel.remainingCooldownSeconds(r, now);
                     s.titleTv.setText(cooldownHeadline(r, sec, zh));
-                    if (sec <= 0 && !s.expiryRefreshScheduled) {
-                        s.expiryRefreshScheduled = true;
-                        needRefresh = true;
-                    }
+                    if (sec <= 0 && !s.expiryRefreshScheduled) { s.expiryRefreshScheduled = true; needRefresh = true; }
                 }
             }
-            if (needRefresh && pendingExpiry == null) {
-                pendingExpiry = new FetchTask(3, a, this, onExpiry);
-                Async.main().postDelayed(pendingExpiry, 1300L);
-            }
-            if (anyCooldown) Async.main().postDelayed(this, 1000L);
-            else stop();
+            if (needRefresh && pendingExpiry == null) { pendingExpiry = new FetchTask(3, a, this, onExpiry); Async.main().postDelayed(pendingExpiry, 1300L); }
+            if (anyCooldown) Async.main().postDelayed(this, 1000L); else stop();
         }
     }
 
@@ -701,11 +674,35 @@ final class AutoApprovalUi implements View.OnClickListener {
             this.decisionOptions = null; this.decisionRows = null; this.decisionBadges = null;
         }
 
+        private String liveDetailStage() {
+            if (host.targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP) {
+                String rk = host.loadedReviewGroup != null ? ReviewUi.str(host.loadedReviewGroup, "review_kind") : "";
+                return !rk.isEmpty() ? rk : (!host.resolveInitialReviewKind().isEmpty() ? host.resolveInitialReviewKind() : host.initialKind);
+            }
+            if (host.targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP) {
+                return host.isAutoGroupApproval(host.pendingAutoGroupMembers()) ? "approval" : "acceptance";
+            }
+            JSONObject u = host.loadedUnit;
+            if (u != null && "decision".equalsIgnoreCase(u.optString("type", ""))) return "decision";
+            String rk = u != null ? u.optString("review_kind", "") : "";
+            if (rk.isEmpty() && host.loadedReview != null) rk = host.loadedReview.optString("review_kind", "");
+            if (rk.isEmpty()) rk = host.resolveInitialReviewKind();
+            return !rk.isEmpty() ? rk : (host.initialKind == null ? "" : host.initialKind);
+        }
+
         Record currentRecord() {
-            String pid = host.effectiveProjectId(), fk = host.initialKind == null ? "" : host.initialKind;
+            String pid = host.effectiveProjectId(), fk = liveDetailStage();
             Record rec = lookupChecked(host.session, pid, targetRef(), fk);
             if (rec == null && host.targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP) {
                 for (String mUid : host.autoGroupMemberUids) if ((rec = lookupChecked(host.session, pid, mUid, fk)) != null) break;
+            }
+            if (rec != null && (rec.isPendingCooldown() || "shadow".equals(rec.status))
+                    && host.targetKind == SimpleFeedModel.TargetKind.UNIT) {
+                if (host.loadedUnit != null) {
+                    String st = host.loadedUnit.optString("status", ""), tp = host.loadedUnit.optString("type", "");
+                    boolean openDec = "decision".equalsIgnoreCase(tp) && !"done".equalsIgnoreCase(st) && !"abandoned".equalsIgnoreCase(st);
+                    if (!openDec && !"review".equalsIgnoreCase(st)) return null;
+                } else if (AutoApprovalModel.normalizeReviewStage(fk).isEmpty()) return null;
             }
             return rec;
         }

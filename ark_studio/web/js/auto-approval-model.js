@@ -210,6 +210,27 @@ export function effectiveRecordReviewKind(record) {
 }
 
 /**
+ * Infers the live review stage ("decision" | "approval" | "acceptance") of a
+ * feed/needs item, or "" when the caller does not carry an active stage
+ * (e.g. history audit views). Mirrors Go `liveReviewKindForUnit` (T-1060).
+ */
+export function liveItemReviewStage(item) {
+  if (!item || typeof item !== "object") return "";
+  const tKind = String(item.targetKind || item.target_kind || "").trim().toLowerCase();
+  const uType = String(item.type || item.unitType || item.unit_type || "").trim().toLowerCase();
+  const kind = String(item.kind || "").trim().toLowerCase();
+  if (tKind === "decision" || uType === "decision" || kind === "decision") return "decision";
+  const rk = String(item.reviewKind || item.review_kind || "").trim().toLowerCase();
+  if (rk === "approval" || rk === "approve" || rk === "plan" || rk === "plan_approval" || kind === "approval" || kind === "plan_approval") {
+    return "approval";
+  }
+  if (rk === "acceptance" || rk === "delivery" || rk === "accept" || kind === "acceptance" || kind === "delivery" || tKind === "review_group") {
+    return "acceptance";
+  }
+  return "";
+}
+
+/**
  * Reports whether `config.allowed_kinds` permits evaluating/surfacing `record`
  * — matching Go `autoapprove.RecordKindAllowed`.
  */

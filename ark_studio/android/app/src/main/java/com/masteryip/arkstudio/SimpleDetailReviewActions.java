@@ -109,64 +109,50 @@ final class SimpleDetailReviewActions {
         body.addView(mentionHost, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
         MentionPicker.attach(host, input, host.effectiveProjectId(), mentionHost);
 
-        AlertDialog dialog = new ArkDialogs.Platform(host)
-                .setTitle(titleRes)
-                .setView(body)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(titleRes, null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            positive.setOnClickListener(v -> {
-                String text = input.getText().toString().trim();
-                if (text.isEmpty() && !optional) {
-                    input.setError(host.getString(R.string.needs_reason_required));
-                    input.requestFocus();
-                    return;
+        showSubmitDialog(host, titleRes, titleRes, body, (dialog, positive) -> {
+            String text = input.getText().toString().trim();
+            if (text.isEmpty() && !optional) {
+                input.setError(host.getString(R.string.needs_reason_required));
+                input.requestFocus();
+                return;
+            }
+            final String prevStatus = host.loadedUnit != null
+                    ? host.loadedUnit.optString("status", "review")
+                    : "review";
+            setControlsEnabled(false, positive, input, null);
+            Async.run(host, () -> {
+                ArkClient scoped = host.api.forProject(host.effectiveProjectId());
+                String path = "/api/units/" + ArkClient.enc(host.unitUid);
+                if (!text.isEmpty()) {
+                    scoped.post(path + "/comments", new JSONObject()
+                            .put("body", text)
+                            .put("kind", commentKind));
                 }
-                final String prevStatus = host.loadedUnit != null
-                        ? host.loadedUnit.optString("status", "review")
-                        : "review";
-                positive.setEnabled(false);
-                input.setEnabled(false);
-                Async.run(host, () -> {
-                    ArkClient scoped = host.api.forProject(host.effectiveProjectId());
-                    String path = "/api/units/" + ArkClient.enc(host.unitUid);
-                    if (!text.isEmpty()) {
-                        scoped.post(path + "/comments", new JSONObject()
-                                .put("body", text)
-                                .put("kind", commentKind));
-                    }
-                    if (nextStatus != null) {
-                        scoped.patch(path, new JSONObject().put("status", nextStatus));
-                    }
-                    return Boolean.TRUE;
-                }, ok -> {
-                    dialog.dismiss();
-                    if (nextStatus != null) {
-                        SimpleFeedCache.removeFeedItem(host.session, host.effectiveProjectId(), host.unitUid, "");
-                    }
-                    bumpMutation(nextStatus == null);
-                    int toastRes = "accepted".equals(commentKind)
-                            ? ("active".equals(nextStatus) ? R.string.simple_approved_toast : R.string.needs_accepted)
-                            : "sent_back".equals(commentKind) ? R.string.needs_sent_back
-                            : "decided".equals(commentKind) ? R.string.needs_decided
-                            : R.string.needs_commented;
-                    String msg = host.getString(toastRes, host.unitUid);
-                    if (nextStatus != null && !nextStatus.equals(prevStatus)) {
-                        showUndoBar(host, msg, host.unitUid, host.effectiveProjectId(), prevStatus);
-                    } else {
-                        host.toast(msg);
-                    }
-                    host.reload();
-                }, error -> {
-                    positive.setEnabled(true);
-                    input.setEnabled(true);
-                    host.toastError(error);
-                });
-            });
+                if (nextStatus != null) {
+                    scoped.patch(path, new JSONObject().put("status", nextStatus));
+                }
+                return Boolean.TRUE;
+            }, ok -> {
+                dialog.dismiss();
+                if (nextStatus != null) {
+                    SimpleFeedCache.removeFeedItem(host.session, host.effectiveProjectId(), host.unitUid, "");
+                }
+                bumpMutation(nextStatus == null);
+                String msg = "abandoned".equals(nextStatus)
+                        ? host.getString(R.string.needs_abandon) + " " + host.unitUid
+                        : host.getString("accepted".equals(commentKind)
+                                ? ("active".equals(nextStatus) ? R.string.simple_approved_toast : R.string.needs_accepted)
+                                : "sent_back".equals(commentKind) ? R.string.needs_sent_back
+                                : "decided".equals(commentKind) ? R.string.needs_decided
+                                : R.string.needs_commented, host.unitUid);
+                if (nextStatus != null && !nextStatus.equals(prevStatus)) {
+                    showUndoBar(host, msg, host.unitUid, host.effectiveProjectId(), prevStatus);
+                } else {
+                    host.toast(msg);
+                }
+                host.reload();
+            }, reEnableOnFail(host, positive, input, null));
         });
-        dialog.show();
     }
 
     private static List<CheckBox> addMemberBoxes(
@@ -240,62 +226,47 @@ final class SimpleDetailReviewActions {
         ScrollView scroller = new ScrollView(host);
         scroller.addView(body);
 
-        AlertDialog dialog = new ArkDialogs.Platform(host)
-                .setTitle(titleRes)
-                .setView(scroller)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(titleRes, null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            pos.setOnClickListener(v -> {
-                String text = input.getText().toString().trim();
-                JSONObject memberDecisions = new JSONObject();
-                boolean hasSendBack = !accept;
-                if (!boxes.isEmpty()) {
-                    for (int i = 0; i < pendingMembers.size() && i < boxes.size(); i++) {
-                        if (!boxes.get(i).isChecked()) {
-                            String mUid = SimpleFeedModel.extractUnitUid(pendingMembers.get(i));
-                            if (!mUid.isEmpty()) {
-                                try { memberDecisions.put(mUid, "send_back"); } catch (JSONException ignored) {}
-                                hasSendBack = true;
-                            }
+        showSubmitDialog(host, titleRes, titleRes, scroller, (dialog, pos) -> {
+            String text = input.getText().toString().trim();
+            JSONObject memberDecisions = new JSONObject();
+            boolean hasSendBack = !accept;
+            if (!boxes.isEmpty()) {
+                for (int i = 0; i < pendingMembers.size() && i < boxes.size(); i++) {
+                    if (!boxes.get(i).isChecked()) {
+                        String mUid = SimpleFeedModel.extractUnitUid(pendingMembers.get(i));
+                        if (!mUid.isEmpty()) {
+                            try { memberDecisions.put(mUid, "send_back"); } catch (JSONException ignored) {}
+                            hasSendBack = true;
                         }
                     }
                 }
-                if (hasSendBack && text.isEmpty()) {
-                    input.setError(host.getString(R.string.needs_reason_required));
-                    input.requestFocus();
-                    return;
-                }
-                pos.setEnabled(false);
-                input.setEnabled(false);
-                Async.run(host, () -> {
-                    ArkClient scoped = host.api.forProject(host.effectiveProjectId());
-                    return scoped.post("/api/reviews/" + ArkClient.enc(host.reviewGroupId) + "/decide",
-                            new JSONObject()
-                                    .put("action", accept ? "accept" : "send_back")
-                                    .put("note", text)
-                                    .put("members", memberDecisions));
-                }, ok -> {
-                    dialog.dismiss();
-                    SimpleFeedCache.removeFeedItem(
-                            host.session, host.effectiveProjectId(), host.unitUid, host.reviewGroupId);
-                    bumpMutation(false);
-                    String title = host.loadedReviewGroup != null && !ReviewUi.str(host.loadedReviewGroup, "title").isEmpty()
-                            ? ReviewUi.str(host.loadedReviewGroup, "title")
-                            : (host.initialTitle.isEmpty() ? host.reviewGroupId : host.initialTitle);
-                    boolean closed = ok != null && ok.optBoolean("closed", false);
-                    host.toast(host.getString(closed ? R.string.review_group_closed : R.string.review_group_decided, title));
-                    host.finish();
-                }, err -> {
-                    pos.setEnabled(true);
-                    input.setEnabled(true);
-                    host.toastError(err);
-                });
-            });
+            }
+            if (hasSendBack && text.isEmpty()) {
+                input.setError(host.getString(R.string.needs_reason_required));
+                input.requestFocus();
+                return;
+            }
+            setControlsEnabled(false, pos, input, null);
+            Async.run(host, () -> {
+                ArkClient scoped = host.api.forProject(host.effectiveProjectId());
+                return scoped.post("/api/reviews/" + ArkClient.enc(host.reviewGroupId) + "/decide",
+                        new JSONObject()
+                                .put("action", accept ? "accept" : "send_back")
+                                .put("note", text)
+                                .put("members", memberDecisions));
+            }, ok -> {
+                dialog.dismiss();
+                SimpleFeedCache.removeFeedItem(
+                        host.session, host.effectiveProjectId(), host.unitUid, host.reviewGroupId);
+                bumpMutation(false);
+                String title = host.loadedReviewGroup != null && !ReviewUi.str(host.loadedReviewGroup, "title").isEmpty()
+                        ? ReviewUi.str(host.loadedReviewGroup, "title")
+                        : (host.initialTitle.isEmpty() ? host.reviewGroupId : host.initialTitle);
+                boolean closed = ok != null && ok.optBoolean("closed", false);
+                host.toast(host.getString(closed ? R.string.review_group_closed : R.string.review_group_decided, title));
+                host.finish();
+            }, reEnableOnFail(host, pos, input, null));
         });
-        dialog.show();
     }
 
     /** Batch accept / approve / send-back checklist dialog for an AutoGroup (同批提交). */
@@ -326,80 +297,63 @@ final class SimpleDetailReviewActions {
         ScrollView scroller = new ScrollView(host);
         scroller.addView(body);
 
-        AlertDialog dialog = new ArkDialogs.Platform(host)
-                .setTitle(titleRes)
-                .setView(scroller)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(titleRes, null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            pos.setOnClickListener(v -> {
-                List<JSONObject> checked = new ArrayList<>();
-                for (int i = 0; i < pending.size() && i < boxes.size(); i++) {
-                    if (boxes.get(i).isChecked()) checked.add(pending.get(i));
-                }
-                if (checked.isEmpty()) {
-                    host.toast(host.getString(R.string.needs_none_selected));
-                    return;
-                }
-                String text = input.getText().toString().trim();
-                if (!accept && text.isEmpty()) {
-                    input.setError(host.getString(R.string.needs_reason_required));
-                    input.requestFocus();
-                    return;
-                }
-                pos.setEnabled(false);
-                input.setEnabled(false);
-                for (CheckBox cb : boxes) cb.setEnabled(false);
-                final boolean allResolved = checked.size() >= pending.size();
-                Async.run(host, () -> {
-                    ArkClient scoped = host.api.forProject(host.effectiveProjectId());
-                    List<String> handledUids = new ArrayList<>(checked.size());
-                    for (JSONObject m : checked) {
-                        String mUid = SimpleFeedModel.extractUnitUid(m);
-                        if (mUid.isEmpty()) continue;
-                        boolean mApproval = "approval".equalsIgnoreCase(ReviewUi.str(m, "review_kind")) || approval;
-                        String nextStatus = accept
-                                ? (mApproval ? "active" : "done")
-                                : (mApproval ? "open" : "active");
-                        String path = "/api/units/" + ArkClient.enc(mUid);
-                        if (!text.isEmpty()) {
-                            scoped.post(path + "/comments", new JSONObject()
-                                    .put("body", text)
-                                    .put("kind", accept ? "accepted" : "sent_back"));
-                        }
-                        scoped.patch(path, new JSONObject().put("status", nextStatus));
-                        handledUids.add(mUid);
+        showSubmitDialog(host, titleRes, titleRes, scroller, (dialog, pos) -> {
+            List<JSONObject> checked = new ArrayList<>();
+            for (int i = 0; i < pending.size() && i < boxes.size(); i++) {
+                if (boxes.get(i).isChecked()) checked.add(pending.get(i));
+            }
+            if (checked.isEmpty()) {
+                host.toast(host.getString(R.string.needs_none_selected));
+                return;
+            }
+            String text = input.getText().toString().trim();
+            if (!accept && text.isEmpty()) {
+                input.setError(host.getString(R.string.needs_reason_required));
+                input.requestFocus();
+                return;
+            }
+            setControlsEnabled(false, pos, input, boxes);
+            final boolean allResolved = checked.size() >= pending.size();
+            Async.run(host, () -> {
+                ArkClient scoped = host.api.forProject(host.effectiveProjectId());
+                List<String> handledUids = new ArrayList<>(checked.size());
+                for (JSONObject m : checked) {
+                    String mUid = SimpleFeedModel.extractUnitUid(m);
+                    if (mUid.isEmpty()) continue;
+                    boolean mApproval = "approval".equalsIgnoreCase(ReviewUi.str(m, "review_kind")) || approval;
+                    String nextStatus = accept
+                            ? (mApproval ? "active" : "done")
+                            : (mApproval ? "open" : "active");
+                    String path = "/api/units/" + ArkClient.enc(mUid);
+                    if (!text.isEmpty()) {
+                        scoped.post(path + "/comments", new JSONObject()
+                                .put("body", text)
+                                .put("kind", accept ? "accepted" : "sent_back"));
                     }
-                    return handledUids;
-                }, handledUids -> {
-                    dialog.dismiss();
-                    bumpMutation(false);
-                    host.seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
-                    int toastRes = accept
-                            ? (approval ? R.string.simple_autogroup_approved_n : R.string.needs_accepted_n)
-                            : R.string.needs_sent_back_n;
-                    host.toast(host.getString(toastRes, handledUids.size()));
-                    if (allResolved) {
-                        List<String> toRemove = new ArrayList<>(host.autoGroupMemberUids);
-                        toRemove.addAll(handledUids);
-                        if (!host.unitUid.isEmpty()) toRemove.add(host.unitUid);
-                        SimpleFeedCache.removeFeedItems(host.session, host.effectiveProjectId(), toRemove);
-                        host.finish();
-                    } else {
-                        SimpleFeedCache.markStale();
-                        host.reload();
-                    }
-                }, err -> {
-                    pos.setEnabled(true);
-                    input.setEnabled(true);
-                    for (CheckBox cb : boxes) cb.setEnabled(true);
-                    host.toastError(err);
-                });
-            });
+                    scoped.patch(path, new JSONObject().put("status", nextStatus));
+                    handledUids.add(mUid);
+                }
+                return handledUids;
+            }, handledUids -> {
+                dialog.dismiss();
+                bumpMutation(false);
+                host.seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
+                int toastRes = accept
+                        ? (approval ? R.string.simple_autogroup_approved_n : R.string.needs_accepted_n)
+                        : R.string.needs_sent_back_n;
+                host.toast(host.getString(toastRes, handledUids.size()));
+                if (allResolved) {
+                    List<String> toRemove = new ArrayList<>(host.autoGroupMemberUids);
+                    toRemove.addAll(handledUids);
+                    if (!host.unitUid.isEmpty()) toRemove.add(host.unitUid);
+                    SimpleFeedCache.removeFeedItems(host.session, host.effectiveProjectId(), toRemove);
+                    host.finish();
+                } else {
+                    SimpleFeedCache.markStale();
+                    host.reload();
+                }
+            }, reEnableOnFail(host, pos, input, boxes));
         });
-        dialog.show();
     }
 
     /** Posts the same comment to all checked members of an AutoGroup batch. */
@@ -418,58 +372,71 @@ final class SimpleDetailReviewActions {
         ScrollView scroller = new ScrollView(host);
         scroller.addView(body);
 
+        showSubmitDialog(host, R.string.simple_autogroup_batch_comment, R.string.needs_add_comment, scroller, (dialog, pos) -> {
+            List<String> targetUids = new ArrayList<>();
+            for (int i = 0; i < members.size() && i < boxes.size(); i++) {
+                if (boxes.get(i).isChecked()) {
+                    String mUid = SimpleFeedModel.extractUnitUid(members.get(i));
+                    if (!mUid.isEmpty()) targetUids.add(mUid);
+                }
+            }
+            if (targetUids.isEmpty()) {
+                host.toast(host.getString(R.string.needs_none_selected));
+                return;
+            }
+            String text = input.getText().toString().trim();
+            if (text.isEmpty()) {
+                input.setError(host.getString(R.string.needs_reason_required));
+                input.requestFocus();
+                return;
+            }
+            setControlsEnabled(false, pos, input, boxes);
+            Async.run(host, () -> {
+                ArkClient scoped = host.api.forProject(host.effectiveProjectId());
+                for (String mUid : targetUids) {
+                    scoped.post("/api/units/" + ArkClient.enc(mUid) + "/comments", new JSONObject()
+                            .put("body", text)
+                            .put("kind", "comment"));
+                }
+                return targetUids.size();
+            }, count -> {
+                dialog.dismiss();
+                bumpMutation(true);
+                host.seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
+                host.toast(host.getString(R.string.simple_autogroup_commented_n, count));
+                host.reload();
+            }, reEnableOnFail(host, pos, input, boxes));
+        });
+    }
+
+    private static void showSubmitDialog(
+            SimpleFeedDetailActivity host, int titleRes, int positiveRes, View content,
+            java.util.function.BiConsumer<AlertDialog, Button> onSubmit) {
         AlertDialog dialog = new ArkDialogs.Platform(host)
-                .setTitle(R.string.simple_autogroup_batch_comment)
-                .setView(scroller)
+                .setTitle(titleRes)
+                .setView(content)
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.needs_add_comment, null)
+                .setPositiveButton(positiveRes, null)
                 .create();
         dialog.setOnShowListener(d -> {
             Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            pos.setOnClickListener(v -> {
-                List<String> targetUids = new ArrayList<>();
-                for (int i = 0; i < members.size() && i < boxes.size(); i++) {
-                    if (boxes.get(i).isChecked()) {
-                        String mUid = SimpleFeedModel.extractUnitUid(members.get(i));
-                        if (!mUid.isEmpty()) targetUids.add(mUid);
-                    }
-                }
-                if (targetUids.isEmpty()) {
-                    host.toast(host.getString(R.string.needs_none_selected));
-                    return;
-                }
-                String text = input.getText().toString().trim();
-                if (text.isEmpty()) {
-                    input.setError(host.getString(R.string.needs_reason_required));
-                    input.requestFocus();
-                    return;
-                }
-                pos.setEnabled(false);
-                input.setEnabled(false);
-                for (CheckBox cb : boxes) cb.setEnabled(false);
-                Async.run(host, () -> {
-                    ArkClient scoped = host.api.forProject(host.effectiveProjectId());
-                    for (String mUid : targetUids) {
-                        scoped.post("/api/units/" + ArkClient.enc(mUid) + "/comments", new JSONObject()
-                                .put("body", text)
-                                .put("kind", "comment"));
-                    }
-                    return targetUids.size();
-                }, count -> {
-                    dialog.dismiss();
-                    bumpMutation(true);
-                    host.seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
-                    host.toast(host.getString(R.string.simple_autogroup_commented_n, count));
-                    host.reload();
-                }, err -> {
-                    pos.setEnabled(true);
-                    input.setEnabled(true);
-                    for (CheckBox cb : boxes) cb.setEnabled(true);
-                    host.toastError(err);
-                });
-            });
+            pos.setOnClickListener(v -> onSubmit.accept(dialog, pos));
         });
         dialog.show();
+    }
+
+    private static void setControlsEnabled(boolean enabled, Button pos, EditText input, List<CheckBox> boxes) {
+        pos.setEnabled(enabled);
+        input.setEnabled(enabled);
+        if (boxes != null) for (CheckBox cb : boxes) cb.setEnabled(enabled);
+    }
+
+    private static Async.Failed reEnableOnFail(
+            SimpleFeedDetailActivity host, Button pos, EditText input, List<CheckBox> boxes) {
+        return err -> {
+            setControlsEnabled(true, pos, input, boxes);
+            host.toastError(err);
+        };
     }
 
     /** Shows a 5-second floating Undo overlay above the sticky bar without adding inner classes. */
@@ -516,5 +483,34 @@ final class SimpleDetailReviewActions {
         bar.setVisibility(View.VISIBLE);
         bar.bringToFront();
         Async.main().postDelayed(host.undoHideTask, 5000L);
+    }
+
+    static Runnable detailDecisionOp(SimpleFeedDetailActivity a, String body, boolean abandon) {
+        return abandon
+                ? a.unitActionOp(R.string.needs_abandon, R.string.needs_accept_note, true, "sent_back", "abandoned", null, "")
+                : a.unitActionOp(R.string.needs_kind_decision, R.string.needs_decide_answer, false, "decided", "done",
+                        InlineReview.options(body == null ? "" : body), "");
+    }
+
+    static View detailAbandonCapsule(SimpleFeedDetailActivity a) {
+        return zhihuCapsule(a, R.drawable.ic_zhihu_downvote, a.getString(R.string.needs_abandon),
+                ZhihuReviewCardView.zhihuMuted(a), ZhihuReviewCardView.zhihuPillBg(a), false,
+                detailDecisionOp(a, "", true));
+    }
+
+    static void addCardDecisionFooter(BaseActivity a, LinearLayout footer, View primaryActionPill, SimpleFeedModel.FeedItem item) {
+        footer.addView(primaryActionPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
+        footer.addView(ZhihuReviewCardView.iconActionFlat(a, R.drawable.ic_zhihu_downvote,
+                a.getString(R.string.needs_abandon), ZhihuReviewCardView.zhihuMuted(a),
+                Async.start(a, SimpleFeedDetailActivity.intentWithAction(a, item, SimpleFeedDetailActivity.ACTION_ABANDON, false))),
+                Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 10, 0));
+    }
+
+    static ReviewUi.Action reviewAbandonAction(NodeActivity a, String uid, EditText box, ReviewUi.Done after) {
+        return new ReviewUi.Action(R.drawable.ic_web_undo, a.getString(R.string.needs_abandon), false, v -> {
+            if (!a.commentReady()) return;
+            ReviewUi.apply(a, uid, box.getText().toString().trim(), "sent_back", "abandoned",
+                    a.getString(R.string.needs_abandon) + " " + uid, after);
+        });
     }
 }

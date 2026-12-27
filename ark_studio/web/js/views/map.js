@@ -5,7 +5,6 @@ import { h, clear, emptyState } from "../dom.js";
 import { t } from "../i18n.js";
 import { icon } from "../icons.js";
 import { GanttView } from "../gantt.js";
-import { attachGraphHeight } from "../components.js";
 import { filtersActive } from "../state.js";
 import { roadmapPanel } from "../graph-roadmap.js";
 import { parseMapQuery } from "../schedules-model.js";
@@ -159,7 +158,7 @@ export function renderMap(host, ctx) {
 }
 
 function graphBody(ctx, S, { projectId, prefix, scope, scopeEl, host }) {
-  const wrap = h("div", null);
+  const wrap = h("div", { class: "map-body" });
   const banner = denseGraphBanner({
     nodeCount: (S.graph?.nodes || []).length,
     scope,
@@ -202,7 +201,7 @@ function graphBody(ctx, S, { projectId, prefix, scope, scopeEl, host }) {
       }
     }).catch(() => { /* keep partial topic match if offline */ });
   }
-  return attachGraphHeight(wrap, ctx, ".graph-panel");
+  return wrap;
 }
 
 function ganttBody(ctx, S, { projectId, prefix, scope }) {
@@ -213,9 +212,9 @@ function ganttBody(ctx, S, { projectId, prefix, scope }) {
     ? filterGraphByScope(rawItems, [], scope, { prefix, topicMemberIds: memberKey ? topicMembers.get(memberKey) || null : null }).nodes
     : rawItems;
   if (!items.some((u) => u.start_at || u.end_at)) {
-    return emptyState(t("gantt.no_dates"));
+    return h("div", { class: "map-body map-gantt-body" }, emptyState(t("gantt.no_dates")));
   }
-  const host = h("div");
+  const host = h("div", { class: "map-body map-gantt-body" });
   const gantt = new GanttView(host, {
     items,
     groupBy: S.ganttGroup || "type",
@@ -291,8 +290,8 @@ function roadmapBody(ctx, S, { projectId, prefix, scope, lines, topics, isDemo, 
   const query = parseMapQuery(location.hash);
   const preferred = query.proposal || S.mapProposal || "";
   if (!query.proposal && S.mapProposal) S.mapProposal = "";
-  const wrap = h("div", null, shown.proposal ? shown.proposal.panel : null, shown.roadmap.panel);
+  const wrap = h("div", { class: "map-body" }, shown.proposal ? shown.proposal.panel : null, shown.roadmap.panel);
   shown.roadmap.show(true);
   shown.proposal?.sync({ preferredRun: preferred });
-  return attachGraphHeight(wrap, ctx, ".graph-panel");
+  return wrap;
 }

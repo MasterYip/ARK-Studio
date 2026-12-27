@@ -122,3 +122,23 @@ func TestSessionTokenLongPollIsSeen(t *testing.T) {
 		t.Fatal("still marked after the poll returned")
 	}
 }
+
+func TestSessionAgentTokenReusedAcrossCalls(t *testing.T) {
+	t.Parallel()
+	app, _ := authDesktopApp(t)
+	s1, id1, err := app.sessionAgentToken("owner", "s_reuse_1", "full_access")
+	if err != nil || s1 == "" || id1 == "" {
+		t.Fatalf("first issue: %q %q %v", s1, id1, err)
+	}
+	s2, id2, err := app.sessionAgentToken("owner", "s_reuse_1", "full_access")
+	if err != nil || s2 != s1 || id2 != id1 {
+		t.Fatalf("expected reused token across calls, got %s/%s want %s/%s err=%v", id2, s2, id1, s1, err)
+	}
+	if err := app.Org.RevokeTokenID(context.Background(), id1); err != nil {
+		t.Fatal(err)
+	}
+	s3, id3, err := app.sessionAgentToken("owner", "s_reuse_1", "full_access")
+	if err != nil || id3 == id1 || s3 == s1 {
+		t.Fatalf("expected fresh replacement after revoke, got %s/%s err=%v", id3, s3, err)
+	}
+}

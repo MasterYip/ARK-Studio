@@ -36,7 +36,7 @@ import {
 } from "./plugin-core.js";
 import { validateSplitTree } from "./split-layout-model.js";
 import { openSplitWorkspace, closeSplitWorkspace, closeAllSplitWorkspacesForPlugin } from "./split-layout-ui.js";
-import { syncShowcaseReviewPlugin } from "./plugin-showcase-review.js";
+import { syncStickyNotesPlugin } from "./plugin-sticky-notes.js";
 import { registerPluginHomeWidgets } from "./plugin-home-widgets.js";
 import { setPluginMenuContextProvider, pluginMenuItems, pluginTitleActions, pluginUnitMenuItems } from "./plugin-menus.js";
 
@@ -518,7 +518,7 @@ function registerContributedViews(item, scope) {
 }
 
 export function refreshOfficialPlugins() {
-  syncShowcaseReviewPlugin(hostCtx);
+  syncStickyNotesPlugin(hostCtx);
   window.dispatchEvent(new CustomEvent(PLUGINS_CHANGED));
 }
 
@@ -534,7 +534,7 @@ export async function loadUserPlugins() {
     if (userPluginItems.has(pid)) disposePluginScope(pid);
   }
   userPluginItems.clear();
-  syncShowcaseReviewPlugin(hostCtx);
+  syncStickyNotesPlugin(hostCtx);
   if (!userPluginsEnabled()) {
     if (seq !== loadPluginsSeq) return [];
     initialPluginsLoaded = true;

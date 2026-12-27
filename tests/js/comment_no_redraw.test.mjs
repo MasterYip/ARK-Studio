@@ -19,5 +19,5 @@ test("comments update counts with render: false", () => {
 test("Accept / Send back / Mark decided in the details panel drop the draft", () => {
   const src = read("comments.js");
   assert.match(src, /commentActionButtons\(review, addBtn, \(\) => input\.value\.trim\(\), \(\) => dropDraft\(input\)\)/);
-  assert.match(src, /unit\.status = "done";\n\s+dropDraft\(input\);/);
+  assert.match(src, /unit\.status = status;\n\s+dropDraft\(input\);/);
 });

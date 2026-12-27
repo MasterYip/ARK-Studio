@@ -288,5 +288,39 @@ public class AutoApprovalModelTest {
                 "auto_act", "accept", "", 85, "low", "ok", "shadow", "", "", "", "", null, null);
         assertFalse(AutoApprovalModel.isRecordVisible(missingKind, cfg, pol, "acceptance"));
         assertTrue(AutoApprovalModel.isRecordVisible(missingKind, cfg, pol, "approval"));
+
+        // T-1060 cross-stage guard: Stage-1 plan approval redline/shadow/executed record must NEVER
+        // surface on a Stage-2 delivery acceptance ("待验收") card/detail (e.g. T-1055), while
+        // same-stage plan approval and History (fallbackKind="") remain visible.
+        AutoApprovalModel.Record planRedline = new AutoApprovalModel.Record(
+                "r_t1055_rl", "alice", "prj_1", "unit", "T-1055", "G0-G4", "task", "approval",
+                "escalate_human", "", "", 0, "high", "触发硬安全红线（high_risk_domain），必须人工审批。",
+                "shadow", "", "", "", "", Arrays.asList("high_risk_domain"), null);
+        assertFalse("Stage-1 approval redline must hide on Stage-2 acceptance when delivery_acceptance=false",
+                AutoApprovalModel.isRecordVisible(planRedline, cfg, pol, "acceptance"));
+        assertFalse("Stage-1 approval redline must hide on delivery alias stage",
+                AutoApprovalModel.isRecordVisible(planRedline, cfg, pol, "delivery"));
+        assertTrue("Stage-1 approval redline stays visible on Stage-1 approval card",
+                AutoApprovalModel.isRecordVisible(planRedline, cfg, pol, "approval"));
+
+        AutoApprovalModel.Record planExecuted = new AutoApprovalModel.Record(
+                "r_t1055_exec", "alice", "prj_1", "unit", "T-1055", "G0-G4", "task", "approval",
+                "auto_act", "approve", "", 92, "low", "ok", "executed", "", "", "", "", null, null);
+        assertFalse("Stage-1 executed plan approval must not masquerade on Stage-2 acceptance card",
+                AutoApprovalModel.isRecordVisible(planExecuted, cfg, pol, "acceptance"));
+        assertTrue("History (empty liveStage) still preserves Stage-1 executed audit/undo record",
+                AutoApprovalModel.isRecordVisible(planExecuted, cfg, pol, ""));
+
+        AutoApprovalModel.Config accEnabledCfg = new AutoApprovalModel.Config(
+                AutoApprovalModel.MODE_SHADOW, 75, 60, 10, 0, true, true, true, true, null);
+        AutoApprovalModel.Record accShadow = new AutoApprovalModel.Record(
+                "r_acc_ok", "alice", "prj_1", "unit", "T-1055", "G0-G4", "task", "acceptance",
+                "auto_act", "accept", "", 88, "low", "ok", "shadow", "", "", "", "", null, null);
+        assertTrue("Same-stage acceptance shadow shows when delivery_acceptance=true",
+                AutoApprovalModel.isRecordVisible(accShadow, accEnabledCfg, pol, "acceptance"));
+        assertFalse("Stage-1 approval redline still hides on Stage-2 acceptance even when delivery_acceptance=true",
+                AutoApprovalModel.isRecordVisible(planRedline, accEnabledCfg, pol, "acceptance"));
+        assertEquals("", AutoApprovalModel.normalizeReviewStage("assigned"));
+        assertEquals("acceptance", AutoApprovalModel.normalizeReviewStage("delivery"));
     }
 }

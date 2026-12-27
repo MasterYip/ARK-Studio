@@ -34,7 +34,8 @@ func (a *App) sessionAgentToken(actor, sessionID, access string) (string, string
 	if access == "full_access" {
 		scope = "write"
 	}
-	return a.Org.CreateSessionToken(context.Background(), actor, sessionID, scope, sessionTokenTTL)
+	secret, id, _, err := a.Org.EnsureSessionToken(context.Background(), actor, sessionID, scope, sessionTokenTTL)
+	return secret, id, err
 }
 
 // revokeEndedSessionTokens revokes the agent tokens of sessions that were
@@ -53,6 +54,7 @@ func (a *App) revokeEndedSessionTokens() int {
 		for _, id := range ids {
 			_ = a.Org.RevokeTokenID(context.Background(), id)
 		}
+		_ = a.Org.DeleteSessionTokenSecrets(context.Background(), s.ID)
 		n += len(ids)
 	}
 	return n
@@ -65,4 +67,5 @@ func (a *App) revokeSessionTokens(s *sessions.Session) {
 	for _, id := range a.Sessions.TakeAgentTokenIDs(s) {
 		_ = a.Org.RevokeTokenID(context.Background(), id)
 	}
+	_ = a.Org.DeleteSessionTokenSecrets(context.Background(), s.ID)
 }

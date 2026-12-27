@@ -7,6 +7,11 @@ package com.masteryip.arkstudio;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.view.View;
+import android.widget.CheckBox;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
@@ -14,6 +19,7 @@ import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.HomePulseModel;
 import com.masteryip.arkstudio.model.TokenCurveScale;
 import com.masteryip.arkstudio.ui.Async;
+import com.masteryip.arkstudio.ui.Ui;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -37,6 +43,9 @@ import java.util.function.Consumer;
 final class PulseWindowStore {
     static final String PREFS = "home_pulse_prefs";
     static final String KEY_CURVE_WINDOW = "curve_window";
+    private static final String KEY_CURVE_PREFS = "curve_prefs_json";
+    private static final String KEY_SYNCED_DEFAULT_WIN = "curve_synced_default_win";
+    private static volatile TokenCurveScale.CurvePrefs cachedCurvePrefs;
 
     private static final long CACHE_TTL_MS = 300_000L;
     private static final long CACHE_FRESH_SHORT_MS = 45_000L;
@@ -522,5 +531,201 @@ final class PulseWindowStore {
             }
         }
         return null;
+    }
+
+    // --------------------------------------------------- T-1059 Token Curve Prefs Sync & UI
+
+    static TokenCurveScale.CurvePrefs curvePrefs(Context ctx) {
+        TokenCurveScale.CurvePrefs cur = cachedCurvePrefs;
+        if (cur != null) return cur;
+        if (ctx != null) {
+            String raw = ctx.getApplicationContext().getSharedPreferences(PREFS, 0).getString(KEY_CURVE_PREFS, "");
+            if (raw != null && !raw.isEmpty()) {
+                try {
+                    cur = TokenCurveScale.CurvePrefs.parse(new JSONObject(raw));
+                    cachedCurvePrefs = cur;
+                    return cur;
+                } catch (Exception ignored) {}
+            }
+        }
+        return TokenCurveScale.CurvePrefs.DEFAULT;
+    }
+
+    static void setCurvePrefs(Context ctx, TokenCurveScale.CurvePrefs prefs, boolean applyWindow) {
+        TokenCurveScale.CurvePrefs next = prefs == null ? TokenCurveScale.CurvePrefs.DEFAULT : prefs;
+        cachedCurvePrefs = next;
+        if (ctx == null) return;
+        SharedPreferences.Editor ed = ctx.getApplicationContext().getSharedPreferences(PREFS, 0).edit()
+                .putString(KEY_CURVE_PREFS, next.toJson().toString());
+        if (applyWindow) {
+            cachedScope = next.defaultWindow;
+            ed.putString(KEY_CURVE_WINDOW, next.defaultWindow).putString(KEY_SYNCED_DEFAULT_WIN, next.defaultWindow);
+        }
+        ed.apply();
+    }
+
+    static void applyFromMe(Context ctx, JSONObject me) {
+        if (me == null) return;
+        JSONObject prof = me.optJSONObject("profile");
+        JSONObject prefs = prof == null ? null : prof.optJSONObject("prefs");
+        if (prefs == null) return;
+        JSONObject tc = prefs.optJSONObject("token_curve");
+        TokenCurveScale.CurvePrefs parsed = TokenCurveScale.CurvePrefs.parse(tc);
+        cachedCurvePrefs = parsed;
+        if (ctx == null) return;
+        SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREFS, 0);
+        String prevSynced = sp.getString(KEY_SYNCED_DEFAULT_WIN, "");
+        boolean noLocalWin = !sp.contains(KEY_CURVE_WINDOW);
+        boolean winChanged = !parsed.defaultWindow.equals(prevSynced);
+        SharedPreferences.Editor ed = sp.edit().putString(KEY_CURVE_PREFS, parsed.toJson().toString());
+        if (winChanged || noLocalWin) {
+            cachedScope = parsed.defaultWindow;
+            ed.putString(KEY_CURVE_WINDOW, parsed.defaultWindow).putString(KEY_SYNCED_DEFAULT_WIN, parsed.defaultWindow);
+        }
+        ed.apply();
+    }
+
+    static String curvePrefsSummary(Context ctx) {
+        boolean zh = AutoApprovalUi.isZh(ctx);
+        TokenCurveScale.CurvePrefs p = curvePrefs(ctx);
+        String ys = TokenCurveScale.Y_SQRT.equals(p.yScale) ? (zh ? "平方根" : "Sqrt")
+                : (TokenCurveScale.Y_LOG.equals(p.yScale) ? (zh ? "对数" : "Log") : (zh ? "线性" : "Linear"));
+        String sm = "";
+        if (p.smoothing > 0.001) {
+            String n = String.format(java.util.Locale.US, "%.2f", p.smoothing);
+            while (n.endsWith("0")) n = n.substring(0, n.length() - 1);
+            if (n.endsWith(".")) n = n.substring(0, n.length() - 1);
+            sm = " · " + (zh ? "平滑 " : "EMA ") + n;
+        }
+        return ys + sm + " · " + p.defaultWindow;
+    }
+
+    private static final class CurveDlg implements View.OnClickListener, android.content.DialogInterface.OnClickListener {
+        private static final double[] SMOOTH_OPTS = {0.0, 0.25, 0.5, 0.7, 0.85};
+        private static final String[] Y_VALS = {TokenCurveScale.Y_LINEAR, TokenCurveScale.Y_SQRT, TokenCurveScale.Y_LOG};
+        private static final String[] STYLE_VALS = {TokenCurveScale.STYLE_MONOTONE, TokenCurveScale.STYLE_LINEAR};
+        private static final int[] MAX_OPTS = {4, 6, 8, 10, 12};
+
+        final BaseActivity a;
+        final Runnable onApplied;
+        final boolean ro;
+        final TextView[][] groups = new TextView[5][];
+        final CheckBox totalBox;
+        double smooth;
+        String yScale, style, win;
+        int maxLines;
+
+        CurveDlg(BaseActivity a, Runnable onApplied) {
+            this.a = a; this.onApplied = onApplied;
+            this.ro = a.session != null && a.session.isReadOnly();
+            TokenCurveScale.CurvePrefs init = curvePrefs(a);
+            this.smooth = init.smoothing; this.yScale = init.yScale;
+            this.style = init.curveStyle; this.win = init.defaultWindow; this.maxLines = init.maxLines;
+            boolean zh = AutoApprovalUi.isZh(a);
+            LinearLayout body = Ui.column(a);
+            body.setPadding(Ui.dp(a, 18), Ui.dp(a, 8), Ui.dp(a, 18), Ui.dp(a, 4));
+            int smIdx = 0; double best = 9.0;
+            for (int i = 0; i < SMOOTH_OPTS.length; i++) {
+                double d = Math.abs(SMOOTH_OPTS[i] - smooth);
+                if (d < best) { best = d; smIdx = i; }
+            }
+            groups[0] = addCurveChipRow(a, body, zh ? "平滑指数 (EMA)" : "Smoothing (EMA)",
+                    new String[]{zh ? "关" : "Off", "0.25", "0.5", "0.7", "0.85"}, smIdx, 0, this);
+            groups[1] = addCurveChipRow(a, body, zh ? "纵轴缩放" : "Y-axis scale",
+                    new String[]{zh ? "线性" : "Linear", zh ? "平方根" : "Sqrt", zh ? "对数" : "Log"},
+                    TokenCurveScale.Y_SQRT.equals(yScale) ? 1 : (TokenCurveScale.Y_LOG.equals(yScale) ? 2 : 0), 1, this);
+            groups[2] = addCurveChipRow(a, body, zh ? "曲线样式" : "Curve style",
+                    new String[]{zh ? "平滑曲线" : "Monotone", zh ? "折线" : "Linear"},
+                    TokenCurveScale.STYLE_LINEAR.equals(style) ? 1 : 0, 2, this);
+            int mIdx = 2;
+            for (int i = 0; i < MAX_OPTS.length; i++) if (MAX_OPTS[i] == maxLines) mIdx = i;
+            groups[3] = addCurveChipRow(a, body, zh ? "最多显示曲线数" : "Max lines",
+                    new String[]{"4", "6", "8", "10", "12"}, mIdx, 3, this);
+            groups[4] = addCurveChipRow(a, body, zh ? "默认时间窗口" : "Default window",
+                    TokenCurveScale.MOBILE_SCOPES, TokenCurveScale.mobileScopeIndex(win), 4, this);
+
+            totalBox = new CheckBox(a);
+            totalBox.setText(zh ? "多会话时显示总计虚线" : "Show aggregate total line");
+            totalBox.setTextColor(Ui.text(a));
+            totalBox.setChecked(init.showTotal);
+            totalBox.setEnabled(!ro);
+            body.addView(totalBox, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 10, 0, 2));
+
+            ScrollView scroll = new ScrollView(a);
+            scroll.addView(body);
+            android.app.AlertDialog.Builder dlg = new ArkDialogs.Platform(a)
+                    .setTitle(zh ? "Token 曲线设置" : "Token curve settings")
+                    .setView(scroll)
+                    .setNegativeButton(R.string.cancel, null);
+            if (!ro) {
+                dlg.setNeutralButton(zh ? "恢复默认" : "Reset", this);
+                dlg.setPositiveButton(zh ? "保存" : "Save", this);
+            }
+            dlg.show();
+        }
+
+        @Override
+        public void onClick(View v) {
+            if (ro) return;
+            int tag = (Integer) v.getTag(), g = tag >> 4, idx = tag & 0xF;
+            if (g == 0) smooth = SMOOTH_OPTS[idx];
+            else if (g == 1) yScale = Y_VALS[idx];
+            else if (g == 2) style = STYLE_VALS[idx];
+            else if (g == 3) maxLines = MAX_OPTS[idx];
+            else if (g == 4) win = TokenCurveScale.MOBILE_SCOPES[idx];
+            for (int i = 0; i < groups[g].length; i++) styleCurveChip(a, groups[g][i], i == idx);
+        }
+
+        @Override
+        public void onClick(android.content.DialogInterface d, int which) {
+            TokenCurveScale.CurvePrefs next = which == android.content.DialogInterface.BUTTON_NEUTRAL
+                    ? null : new TokenCurveScale.CurvePrefs(smooth, yScale, style, totalBox.isChecked(), maxLines, win);
+            saveCurvePrefsToServer(a, next, onApplied);
+        }
+    }
+
+    static void showCurveSettingsDialog(BaseActivity a, Runnable onApplied) {
+        if (a == null || a.isFinishing()) return;
+        new CurveDlg(a, onApplied);
+    }
+
+    private static TextView[] addCurveChipRow(
+            BaseActivity a, LinearLayout host, String title, String[] labels,
+            int activeIdx, int groupId, View.OnClickListener click) {
+        host.addView(Ui.label(a, title, 12.5f, Ui.muted(a), true), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 8, 0, 4));
+        LinearLayout row = Ui.row(a);
+        TextView[] chips = new TextView[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            TextView tv = Ui.oneLine(Ui.label(a, labels[i], 12.5f, Ui.text(a), i == activeIdx));
+            tv.setGravity(android.view.Gravity.CENTER);
+            tv.setPadding(Ui.dp(a, 10), Ui.dp(a, 6), Ui.dp(a, 10), Ui.dp(a, 6));
+            tv.setTag((groupId << 4) | i);
+            styleCurveChip(a, tv, i == activeIdx);
+            Ui.clickable(tv, click);
+            row.addView(tv, Ui.margins(a, 0, Ui.WRAP, i == 0 ? 0 : 6, 0, 0, 0));
+            ((LinearLayout.LayoutParams) tv.getLayoutParams()).weight = 1f;
+            chips[i] = tv;
+        }
+        host.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+        return chips;
+    }
+
+    private static void styleCurveChip(Context c, TextView tv, boolean active) {
+        tv.setTextColor(active ? Ui.accent(c) : Ui.text(c));
+        tv.setBackground(Ui.rounded(active ? Ui.accentSoft(c) : Ui.codeBg(c), active ? Ui.accent(c) : Ui.border(c), c, 8));
+    }
+
+    private static void saveCurvePrefsToServer(
+            BaseActivity a, TokenCurveScale.CurvePrefs next, Runnable onApplied) {
+        TokenCurveScale.CurvePrefs effective = next == null ? TokenCurveScale.CurvePrefs.DEFAULT : next;
+        setCurvePrefs(a, effective, true);
+        if (onApplied != null) onApplied.run();
+        if (a.api == null || a.session == null || a.session.isReadOnly()) return;
+        a.call(() -> a.api.patch("/api/me", new JSONObject().put("prefs",
+                new JSONObject().put("token_curve", next == null ? JSONObject.NULL : next.toJson()))),
+                ok -> {
+                    if (ok != null) SimpleFeedCache.saveMe(a.session, ok);
+                    a.toast(a.getString(R.string.setp_saved));
+                });
     }
 }

@@ -238,6 +238,9 @@ func (c *reqCtx) autoApprovalGet(path string) error {
 			if !autoapprove.IsShadowRecordActive(pst.Config, projPolicy, r) {
 				continue
 			}
+			if !c.app.shadowRecordMatchesLiveTarget(c.ctx, p, r) {
+				continue
+			}
 			if statusFilter != "" && strings.ToLower(r.Status) != statusFilter {
 				continue
 			}

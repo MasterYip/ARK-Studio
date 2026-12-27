@@ -444,6 +444,14 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
       toast(t("needs.decided", { uid: item.uid }), "ok");
       onDone(m);
     };
+    const abandon = async () => {
+      const value = answer.value.trim();
+      if (value) await act.comment(item.uid, { body: value, kind: "sent_back" });
+      await act.status(item.uid, "abandoned");
+      sent();
+      toast(t("needs.abandoned", { uid: item.uid }), "ok");
+      onDone(m);
+    };
     if (options.length) {
       card.appendChild(h("div", { class: "mb-options" }, options.map((o) => h("button", {
         class: "mb-option", type: "button", onclick: () => { answer.value = o; answer.dispatchEvent(new Event("input")); answer.focus(); },
@@ -451,6 +459,7 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
     }
     ctrlEnter(answer, () => decide().catch((err) => toast(err.message, "err")));
     card.append(answer, row(btn(t("mb.decide"), decide, { primary: true, iconName: "check", data: "decide" }),
+      btn(t("needs.abandon"), abandon, { iconName: "x", data: "abandon" }),
       btn(t("mb.open"), async () => openUnit(), { data: "open" }), m.new ? btn(t("mb.read"), async () => { await markRead(); seenNow(); }, { data: "read" }) : null));
   } else if (m.kind === "review" || m.kind === "assigned") {
     const text = plainExcerpt(item.excerpt || "", 200);

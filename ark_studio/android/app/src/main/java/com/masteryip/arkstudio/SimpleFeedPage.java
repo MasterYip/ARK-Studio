@@ -531,6 +531,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
 
         if (user) {
             com.masteryip.arkstudio.model.AssistantNoticesModel.clearAll();
+            FeedMediaHydrator.clearForUser(snapSession);
             asyncSyncGeneration++; pendingSyncFeed = null; hideSyncBanner();
         }
         final boolean fromResume = !user && resumedFromAway;
@@ -614,6 +615,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
         if (hasBoard || projectOptions.isEmpty() || pending.projects.size() > projectOptions.size()) {
             projectOptions = pending.projects;
         }
+        maybeHydrateCrossProjectMedia(pending.snap);
     }
 
     private void applyPendingSyncAndScrollTop() {
@@ -693,10 +695,11 @@ final class SimpleFeedPage extends ShellActivity.Page {
         FeedAutoSyncPolicy.Decision decision = FeedAutoSyncPolicy.evaluate(
                 knownItemFingerprints, pagedVisible, freshVisible, handledCount,
                 scrollY, Ui.dp(a, 24), fromResume, searching);
-        if (decision.autoApply) {
+        boolean mediaGained = !searching && FeedMediaHydrator.hasVisibleMediaGain(pagedVisible, freshVisible);
+        if (decision.autoApply || mediaGained) {
             pendingSyncFeed = null;
             hideSyncBanner();
-            applyParsedFeed(fresh);
+            applyParsedFeed(fresh, !decision.autoApply);
         } else if (decision.showNewItemsBanner) {
             pendingSyncFeed = fresh;
             showSyncBanner(a.getString(R.string.simple_sync_new_items, decision.newOrUpdatedCount));
@@ -711,7 +714,8 @@ final class SimpleFeedPage extends ShellActivity.Page {
 
     private static ParsedFeed parseSnapshotOffMain(
             SimpleFeedCache.Snapshot data, AccountSession session, String curProjId, String curProjName) {
-        List<SimpleFeedModel.FeedItem> items = mergeBoardAndBootstrap(data.board, data.boot, curProjId, curProjName);
+        List<SimpleFeedModel.FeedItem> items = FeedMediaHydrator.mergeBoardAndProjectNeeds(
+                data.board, data.boot, curProjId, curProjName, FeedMediaHydrator.cachedNeedsSnapshot(session));
         List<SimpleFeedModel.ProjectOption> projects;
         if (data.board != null) {
             projects = SimpleFeedModel.extractPendingProjects(data.board, items);
@@ -738,6 +742,19 @@ final class SimpleFeedPage extends ShellActivity.Page {
             if (profile != null) a.applyProfileAvatar(profile);
         }
         paint(preserveScroll);
+        maybeHydrateCrossProjectMedia(parsed.snap);
+    }
+
+    private void maybeHydrateCrossProjectMedia(SimpleFeedCache.Snapshot snap) {
+        if (a == null || a.api == null || a.session == null || allItems.isEmpty()) return;
+        FeedMediaHydrator.hydrateMissingAsync(this, asyncSyncGeneration, a.api, a.session, allItems, snap != null && snap.boot != null);
+    }
+
+    void onCrossProjectMediaHydrated(int generation, List<SimpleFeedModel.FeedItem> enriched) {
+        if (a == null || a.isFinishing() || a.isDestroyed() || asyncSyncGeneration != generation) return;
+        if (enriched == null || enriched.isEmpty() || allItems.isEmpty()) return;
+        allItems = enriched;
+        paint(true);
     }
 
     private void applySnapshot(SimpleFeedCache.Snapshot data, String curProjId, String curProjName) {
@@ -748,78 +765,10 @@ final class SimpleFeedPage extends ShellActivity.Page {
         applyParsedFeed(parseSnapshotOffMain(data, a.session, curProjId, curProjName), preserveScroll);
     }
 
-    /**
-     * Merges cross-project {@code /api/me/board} with current-project {@code /api/bootstrap}
-     * ({@code needs_you}) following Desktop {@code Needs you} rules:
-     * <ul>
-     *   <li>When {@code board} is present ({@code projects[]} returned by server), {@code board} is
-     *       authoritative (exact {@code store.NeedsCards} + {@code store.AssignedTo} + server
-     *       {@code new} unread flags); matching current-project items are enriched in-place with
-     *       {@code boot}'s richer media/notes/excerpts WITHOUT overwriting {@code unread} and
-     *       WITHOUT blindly appending stale or auto-grouped duplicate {@code boot} rows.</li>
-     *   <li>When {@code board} is unavailable ({@code null}), gracefully falls back to {@code boot}.</li>
-     * </ul>
-     */
+    /** Delegates to {@link FeedMediaHydrator#mergeBoardAndProjectNeeds} (preserving test &amp; call compatibility). */
     static List<SimpleFeedModel.FeedItem> mergeBoardAndBootstrap(
             JSONObject board, JSONObject boot, String curProjId, String curProjName) {
-        List<SimpleFeedModel.FeedItem> boardItems = SimpleFeedModel.parseBoard(board);
-        boolean hasAuthoritativeBoard = board != null && board.optJSONArray("projects") != null;
-        if (!hasAuthoritativeBoard) {
-            return SimpleFeedModel.parseBootstrapNeeds(boot, curProjId, curProjName);
-        }
-        List<SimpleFeedModel.FeedItem> bootItems = SimpleFeedModel.parseBootstrapNeeds(boot, curProjId, curProjName);
-        if (boardItems.isEmpty() || bootItems.isEmpty()) {
-            return boardItems;
-        }
-
-        Map<String, SimpleFeedModel.FeedItem> bootByUid = new HashMap<>();
-        for (SimpleFeedModel.FeedItem b : bootItems) {
-            if (!b.unitUid.isEmpty()) bootByUid.put(b.unitUid, b);
-            if (b.isAutoGroup()) {
-                for (String mUid : b.groupMemberUids) {
-                    if (mUid != null && !mUid.isEmpty()) {
-                        bootByUid.putIfAbsent(mUid, b);
-                    }
-                }
-            }
-        }
-        // Also index individual raw needs_you unit entries by UID so auto_group primary units get media
-        org.json.JSONArray rawNeeds = boot == null ? null : boot.optJSONArray("needs_you");
-        if (rawNeeds != null) {
-            JSONObject stubProj = new JSONObject();
-            try {
-                stubProj.put("id", curProjId == null ? "" : curProjId)
-                        .put("name", curProjName == null ? "" : curProjName);
-            } catch (org.json.JSONException ignored) {}
-            for (int i = 0; i < rawNeeds.length(); i++) {
-                JSONObject raw = rawNeeds.optJSONObject(i);
-                if (raw == null) continue;
-                String uid = SimpleFeedModel.extractUnitUid(raw);
-                if (!uid.isEmpty() && !bootByUid.containsKey(uid)) {
-                    String gk = "decision".equalsIgnoreCase(raw.optString("type")) ? "decision" : "review";
-                    SimpleFeedModel.FeedItem single = SimpleFeedModel.fromBoardItem(stubProj, raw, gk);
-                    if (single != null) bootByUid.put(uid, single);
-                }
-            }
-        }
-
-        List<SimpleFeedModel.FeedItem> merged = new ArrayList<>(boardItems.size());
-        for (SimpleFeedModel.FeedItem item : boardItems) {
-            if (curProjId != null && curProjId.equals(item.projectId)
-                    && (item.isUnit() || item.isAutoGroup())) {
-                SimpleFeedModel.FeedItem rich = bootByUid.get(item.unitUid);
-                if (rich == null && item.isAutoGroup()) {
-                    for (String mUid : item.groupMemberUids) {
-                        rich = bootByUid.get(mUid);
-                        if (rich != null) break;
-                    }
-                }
-                merged.add(rich != null ? item.enrichFrom(rich) : item);
-            } else {
-                merged.add(item);
-            }
-        }
-        return merged;
+        return FeedMediaHydrator.mergeBoardAndProjectNeeds(board, boot, curProjId, curProjName, null);
     }
 
     private void fetchAllNodesForAllScope() {

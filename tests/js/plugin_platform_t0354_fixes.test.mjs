@@ -766,7 +766,7 @@ test("[P1 #5, #6, #7] & [P2 #1, #2, #3] plugin-host, inspector, overview, app, v
       export const closeSplitWorkspace = (id, opts) => { globalThis.__splitClosed.push([id, opts]); return true; };
       export const closeAllSplitWorkspacesForPlugin = () => {};
     `,
-    "./plugin-showcase-review.js": "export const syncShowcaseReviewPlugin = () => {};",
+    "./plugin-sticky-notes.js": "export const syncStickyNotesPlugin = () => {};",
   };
   hostCtx.__unregistered = unregistered;
   hostCtx.__splitClosed = splitClosed;

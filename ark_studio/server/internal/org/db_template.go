@@ -69,6 +69,9 @@ func initOrgSchema(db *sqlitedb.DB) error {
 		err = db.Exec(starterSecretSchema) // Go only (starter_tokens.go)
 	}
 	if err == nil {
+		err = db.Exec(sessionSecretSchema) // Go only (session_tokens.go, T-1056)
+	}
+	if err == nil {
 		err = db.Exec(inboxSchema) // Go only (inbox.go)
 	}
 	if err == nil {

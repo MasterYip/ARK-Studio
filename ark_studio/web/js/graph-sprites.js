@@ -37,11 +37,30 @@ export function spriteBucket(scale) {
 }
 
 function defaultSurface(w, h) {
-  if (typeof OffscreenCanvas === "function") return new OffscreenCanvas(w, h);
+  if (typeof OffscreenCanvas === "function") {
+    const off = new OffscreenCanvas(w, h);
+    if (off.getContext?.("2d")) return off;
+  }
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
   return canvas;
+}
+
+function acquire2D(createSurface, w, h) {
+  let surface = createSurface(w, h);
+  let ctx = surface?.getContext?.("2d") || null;
+  if (!ctx && typeof document !== "undefined" && typeof document.createElement === "function") {
+    const fallback = document.createElement("canvas");
+    fallback.width = w;
+    fallback.height = h;
+    const fbCtx = fallback.getContext?.("2d") || null;
+    if (fbCtx) {
+      surface = fallback;
+      ctx = fbCtx;
+    }
+  }
+  return ctx ? { surface, ctx } : null;
 }
 
 export class SpriteCache {
@@ -100,8 +119,9 @@ export class SpriteCache {
         return slot;
       }
     }
-    const surface = this.createSurface(ATLAS_SIZE, ATLAS_SIZE);
-    const page = { surface, ctx: surface.getContext("2d"), shelves: [{ y: 0, h, x: w }], top: h, entries: new Set(), used: 0 };
+    const surfaceCtx = acquire2D(this.createSurface, ATLAS_SIZE, ATLAS_SIZE);
+    if (!surfaceCtx) return null;
+    const page = { surface: surfaceCtx.surface, ctx: surfaceCtx.ctx, shelves: [{ y: 0, h, x: w }], top: h, entries: new Set(), used: 0 };
     this.pages.push(page);
     this.bytes += ATLAS_SIZE * ATLAS_SIZE * 4;
     return { page, x: 0, y: 0 };
@@ -173,7 +193,9 @@ export class SpriteCache {
     const height = Math.max(1, Math.ceil(h * bucket));
     let entry;
     if (width <= ATLAS_MAX_SLOT[0] && height <= ATLAS_MAX_SLOT[1]) {
-      const { page, x, y } = this._slot(width, height);
+      const slot = this._slot(width, height);
+      if (!slot) return null;
+      const { page, x, y } = slot;
       const ctx = page.ctx;
       ctx.save();
       ctx.clearRect(x, y, width, height);
@@ -187,8 +209,9 @@ export class SpriteCache {
       entry = { id, surface: page.surface, sx: x, sy: y, page, w, h, bucket, bytes: 0, used: ++this.tick };
       page.entries.add(entry);
     } else {
-      const surface = this.createSurface(width, height);
-      const ctx = surface.getContext("2d");
+      const surfaceCtx = acquire2D(this.createSurface, width, height);
+      if (!surfaceCtx) return null;
+      const { surface, ctx } = surfaceCtx;
       ctx.scale(bucket, bucket);
       paint(ctx);
       entry = { id, surface, sx: 0, sy: 0, w, h, bucket, bytes: width * height * 4, used: ++this.tick };

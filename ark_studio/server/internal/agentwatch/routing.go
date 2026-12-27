@@ -282,6 +282,9 @@ func (v Viewer) annotate(r store.UpdateRow, it *pyjson.Object) {
 	case KindGPUJobDone:
 		set(true, "GPU job you queued", AudienceSession, nil)
 		return
+	case KindQueueJobEvent:
+		set(true, "queue job event", AudienceSession, nil)
+		return
 	case KindSetupConfirmed:
 		set(true, "project setup", AudienceProject, nil)
 		return

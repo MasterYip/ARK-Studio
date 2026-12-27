@@ -3650,9 +3650,13 @@ export class GraphView {
   _renderSceneTile(set, i, j) {
     const size = SCENE_TILE_SIZE;
     const dpr = set.dpr;
-    const canvas = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(size, size)
-      : Object.assign(document.createElement("canvas"), { width: size, height: size });
-    const tctx = canvas.getContext("2d");
+    let canvas = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(size, size) : null;
+    let tctx = canvas?.getContext?.("2d") || null;
+    if (!tctx && typeof document !== "undefined" && typeof document.createElement === "function") {
+      canvas = Object.assign(document.createElement("canvas"), { width: size, height: size });
+      tctx = canvas.getContext?.("2d") || null;
+    }
+    if (!tctx) return;
     tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const saved = { ctx: this.ctx, width: this.width, height: this.height };
     this._tileArrowSkip = this._arrowSkip;

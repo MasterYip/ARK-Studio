@@ -5,7 +5,7 @@
 // modal + visual media strip), Hot List, and Xiaohongshu Multi-Column Waterfall,
 // with full NeedsYou interactive actions and Property Inspector Drawer via ctx.openUnit.
 import { h, clear, relativeTime, fmtDateTime, richText, typesetMath } from "../dom.js";
-import { updateCardCommentButtonInCard } from "./simple-home-comments.js"; import { isImeComposing, trackImeComposition } from "../ime-guard.js"; import { optionMarkdownNodes } from "../inline-md.js";
+import { applyRevalidatedUnit, updateCardCommentButtonInCard } from "./simple-home-comments.js"; import { isImeComposing, trackImeComposition } from "../ime-guard.js"; import { optionMarkdownNodes } from "../inline-md.js";
 import { t, hasKey, getLang } from "../i18n.js";
 import { icon } from "../icons.js"; import { isRoadmapProposalItem, openRoadmapProposalCard, roadmapProposalCardActions } from "../roadmap-proposal.js"; import { buildDecisionQuickCapsules } from "../concept-help.js"; import { simpleFeedOptions, simpleModeActive } from "../simple-mode-ui.js";
 import { api, apiFor, projectApi, projectRequest, authenticatedUrl, syncState } from "../api.js";
@@ -35,7 +35,7 @@ import {
 } from "../auto-approval-ui.js";
 import { createMarkerStarButton } from "../marker-actions.js"; import { openSubmitterSession, extractSubmitterSessionId, extractSubmitterSessionProject } from "../submitter-session.js";
 import {
-  NEEDS_CHANGED, REVIEW_SEEN, acceptUnit, sendBackUnit, decideUnit, commentUnit,
+  NEEDS_CHANGED, REVIEW_SEEN, acceptUnit, sendBackUnit, decideUnit, abandonDecisionUnit, commentUnit,
   reviewGroupDialog, reviewGroupComment, revealAnchor, markOpened, setOpened,
   needsNewKeys, refreshNeedsNew, refreshNeeds, stripWheel, noteBlock,
 } from "../needs-ui.js";
@@ -353,10 +353,10 @@ export function renderSimpleHome(ctx, ov, {
     }
   };
 
-  const fetchFullUnit = async (item) => {
+  const fetchFullUnit = async (item, { force = false } = {}) => {
     if (!item?.unitUid) return null;
     const key = `${item.projectId || currentProjectId}\n${item.unitUid}`;
-    if (unitDetailCache.has(key)) { const cached = unitDetailCache.get(key); syncItemFromFullUnit(item, cached); return cached; }
+    if (!force && unitDetailCache.has(key)) { const cached = unitDetailCache.get(key); syncItemFromFullUnit(item, cached); return cached; }
     const res = await apiFor(targetCtxFor(item)).unit(item.unitUid);
     const unit = res?.unit || null;
     if (unit) { unitDetailCache.set(key, unit); syncItemFromFullUnit(item, unit); }
@@ -1818,6 +1818,13 @@ export function renderSimpleHome(ctx, ov, {
             : decideUnit(pCtx, raw)),
           { primary: true, iconName: "check", action: "decide" },
         ),
+        mkBtn(
+          t("needs.abandon"),
+          () => (composer
+            ? composer.submitAction({ commentKind: "sent_back", status: "abandoned", toastKey: "needs.abandoned", required: false, triggerAction: "abandon", onDone: onMutated })
+            : abandonDecisionUnit(pCtx, raw)),
+          { iconName: "x", action: "abandon", hideLabelOnCompact: true },
+        ),
         composer
           ? mkBtn(t("needs.comment"), () => composer.submitAction({ commentKind: "comment", status: null, toastKey: "needs.commented", required: true, triggerAction: "comment" }), { iconName: "pen", action: "comment", hideLabelOnCompact: true })
           : null,
@@ -2693,8 +2700,7 @@ export function renderSimpleHome(ctx, ov, {
     let activeTab = initialTab === "attachments" ? "attachments" : "comments";
     let pendingFocusCommentId = focusCommentId ?? (item.kind === "comment" ? item.replyId : null);
     let modalSort = loadModalSort();
-    let closed = false;
-    let loadErr = "";
+    let closed = false, loadErr = "", localWriteSeq = 0;
     const previousFocus = document.activeElement;
 
     const getMediaList = () => {
@@ -2881,7 +2887,7 @@ export function renderSimpleHome(ctx, ov, {
         }
         bodyEl.appendChild(commentsSection(loadedUnit, {
           heading: "h4", hideHeading: true, foldThreads: false, sort: modalSort, className: "sf-ca-comments-sec", ctx: pCtx,
-          onChange: (fresh) => { loadedUnit.comments = fresh; item.commentCount = fresh.length; syncCounts(); syncCardCommentLabel(fresh.length); },
+          onChange: (fresh) => { localWriteSeq += 1; loadedUnit.comments = fresh; item.commentCount = fresh.length; syncCounts(); syncCardCommentLabel(fresh.length); },
         }));
       }
       if (pendingFocusCommentId != null) {
@@ -2961,31 +2967,16 @@ export function renderSimpleHome(ctx, ov, {
         loadedGroup = data.review; if (item.rawItem) Object.assign(item.rawItem, data.review);
         item.commentCount = getCommentCount(); updateCardCommentButton(item, item.commentCount); renderModalBody();
       }).catch(() => {});
-    } else if (loadedUnit) {
-      const nextMediaCnt = getMediaList().length;
-      const nextCommentCnt = getCommentCount();
-      item.mediaCount = nextMediaCnt;
-      item.commentCount = nextCommentCnt;
-      updateCardAttachButton(item, nextMediaCnt);
-      updateCardCommentButton(item, nextCommentCnt);
     } else {
-      fetchFullUnit(item).then((unit) => {
+      const prevUnit = loadedUnit, fetchSeq = localWriteSeq;
+      if (loadedUnit) { item.mediaCount = getMediaList().length; item.commentCount = getCommentCount(); updateCardAttachButton(item, item.mediaCount); updateCardCommentButton(item, item.commentCount); }
+      // Always revalidate cached unit details (stale-while-revalidate) so new agent replies & resolved states appear (T-1045).
+      fetchFullUnit(item, { force: true }).then((unit) => {
         if (closed) return;
-        loadedUnit = unit;
-        if (unit) {
-          if (Array.isArray(unit.tags)) syncCardTags(item, unit.tags);
-          const nextMediaCnt = getMediaList().length;
-          const nextCommentCnt = getCommentCount();
-          item.mediaCount = nextMediaCnt;
-          item.commentCount = nextCommentCnt;
-          updateCardAttachButton(item, nextMediaCnt);
-          updateCardCommentButton(item, nextCommentCnt);
-        } else {
-          loadErr = t("comments.empty");
-        }
-        renderModalBody();
+        if (!unit) { if (!prevUnit) { loadErr = t("comments.empty"); renderModalBody(); } return; }
+        applyRevalidatedUnit({ prevUnit, freshUnit: unit, isClosed: closed, staleWrite: localWriteSeq !== fetchSeq, modalEl: modal, activeEl: document.activeElement, onSync: (u) => { loadedUnit = u; if (Array.isArray(u.tags)) syncCardTags(item, u.tags); item.mediaCount = getMediaList().length; item.commentCount = getCommentCount(); updateCardAttachButton(item, item.mediaCount); updateCardCommentButton(item, item.commentCount); syncCounts(); }, onRerender: () => renderModalBody() });
       }).catch((err) => {
-        if (closed) return;
+        if (closed || prevUnit) return;
         loadErr = err?.message || t("simple_feed.error");
         renderModalBody();
       });

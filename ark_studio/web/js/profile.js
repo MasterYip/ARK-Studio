@@ -30,9 +30,8 @@ import {
 } from "./home-filter-model.js";
 import { adoptSwitches, onSwitchChange } from "./synced-switches.js";
 import { adoptSessionSteerMode, onSessionSteerModeChange } from "./session-steer-pref.js";
-import {
-  currentUsername, displayName, upsertUser, upsertUsers, userAvatar,
-} from "./users.js";
+import { adoptTokenCurvePrefs, onTokenCurvePrefsChange } from "./token-curve-prefs.js";
+import { currentUsername, displayName, upsertUser, upsertUsers, userAvatar } from "./users.js";
 import { AVATAR_TYPES, prepareAvatar } from "./profile-avatar.js";
 import { isHiddenOrAutofillEvent, isProfileDraftDirty } from "./settings-keep.js";
 import {
@@ -134,6 +133,7 @@ export function initProfilePrefs(profile) {
   onOnboardingChange((value) => queuePersist({ onboarding: value }));
   onSwitchChange((group, value) => queuePersist({ [group]: value }));
   onSessionSteerModeChange((value) => queuePersist({ session_steer_mode: value }));
+  onTokenCurvePrefsChange((value) => queuePersist({ token_curve: value }));
   if (reconcileFreshAccountStorage(browserStorage(), { user: S.session?.user || profile?.username || "local", profile, cacheId: S.session?.cache_id || "", projects: S.projects || [] }).reset) { applyUiModeAttr("simple"); S.filtersVisible = false; S.inspectorPane = false; S.sessionDock = false; }
   adoptSyncedPrefs(prefs);
   if (prefsState.persist) refreshAccountPrefs();
@@ -168,8 +168,8 @@ function adoptSyncedPrefs(prefs) {
   if (steerUpload) queuePersist(steerUpload);
   const homeFilter = homeFilterMigration(prefs, S.project?.id || "");
   if (homeFilter) queuePersist({ home_filter: homeFilter.value });
-  const homeLayoutUpload = adoptHomeLayout(prefs, storage);
-  if (homeLayoutUpload) queuePersist({ home_layout: homeLayoutUpload });
+  const homeLayoutUpload = adoptHomeLayout(prefs, storage); if (homeLayoutUpload) queuePersist({ home_layout: homeLayoutUpload });
+  const tokenCurveUpload = adoptTokenCurvePrefs(prefs, storage); if (tokenCurveUpload) queuePersist({ token_curve: tokenCurveUpload });
 }
 
 /**

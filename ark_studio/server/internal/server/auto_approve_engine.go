@@ -126,6 +126,94 @@ func (s *autoApproveService) stopDebounce(projectDir, ownerUser, targetRef strin
 	}
 }
 
+// liveReviewKindForUnit returns the unit's current review stage ("decision",
+// "approval", or "acceptance"), or "" when it is no longer waiting for review.
+func liveReviewKindForUnit(ctx context.Context, p *project.Project, unit *pyjson.Object) string {
+	if p == nil || unit == nil {
+		return ""
+	}
+	uid := optStr(unit, "uid")
+	status := strings.ToLower(optStr(unit, "status"))
+	typ := strings.ToLower(optStr(unit, "type"))
+	if typ == "decision" && !store.IsClosedStatus(status) {
+		return "decision"
+	}
+	if status != "review" {
+		return ""
+	}
+	rk := optStr(unit, "review_kind")
+	if info, err := p.Store.ReviewInfo(ctx, uid); err == nil && info != nil {
+		if v := optStr(info, "review_kind"); v != "" {
+			rk = v
+		} else if rounds, ok := info.Value("rounds").([]any); ok && len(rounds) > 0 {
+			if last, ok := rounds[len(rounds)-1].(*pyjson.Object); ok {
+				rk = optStr(last, "review_kind")
+			}
+		}
+	}
+	return autoapprove.EffectiveReviewKind(autoapprove.Candidate{
+		TargetKind: "unit",
+		UnitType:   typ,
+		ReviewKind: rk,
+	})
+}
+
+// clearStaleAutoApprovalForTarget clears stale shadow records and cancels
+// pending cooldown timers for targetRef that no longer match allowedKind
+// ("" clears every active shadow/cooldown record for targetRef) (T-1060).
+func (a *App) clearStaleAutoApprovalForTarget(p *project.Project, targetRef, allowedKind string) {
+	if a == nil || a.AutoApprove == nil || p == nil || strings.TrimSpace(targetRef) == "" {
+		return
+	}
+	cancelled, err := a.AutoApprove.store.ClearStaleActiveRecords(p.Path, targetRef, allowedKind)
+	if err != nil || len(cancelled) == 0 {
+		return
+	}
+	a.AutoApprove.mu.Lock()
+	for _, id := range cancelled {
+		if entry, ok := a.AutoApprove.timers[id]; ok {
+			entry.timer.Stop()
+			delete(a.AutoApprove.timers, id)
+		}
+	}
+	a.AutoApprove.mu.Unlock()
+}
+
+// shadowRecordMatchesLiveTarget prevents stale shadow records from prior
+// review stages (e.g. plan-approval redlines leaking onto acceptance cards)
+// from being surfaced by GET /api/auto-approval/records (T-1060).
+func (a *App) shadowRecordMatchesLiveTarget(ctx context.Context, p *project.Project, r autoapprove.Record) bool {
+	if r.Status != autoapprove.StatusShadow {
+		return true
+	}
+	if p == nil || p.Store == nil || strings.TrimSpace(r.TargetRef) == "" {
+		return false
+	}
+	recKind := autoapprove.EffectiveReviewKind(autoapprove.Candidate{
+		TargetKind: r.TargetKind,
+		UnitType:   r.UnitType,
+		ReviewKind: r.ReviewKind,
+	})
+	if strings.EqualFold(r.TargetKind, "review_group") || strings.EqualFold(r.UnitType, "review_group") {
+		g, err := p.Store.ReviewGroup(ctx, r.TargetRef)
+		if err != nil || g == nil || strings.ToLower(optStr(g, "status")) != "review" {
+			return false
+		}
+		liveKind := autoapprove.EffectiveReviewKind(autoapprove.Candidate{
+			TargetKind: "review_group",
+			UnitType:   "review_group",
+			ReviewKind: optStr(g, "review_kind"),
+		})
+		return liveKind == recKind
+	}
+	u, err := p.Store.GetUnit(ctx, r.TargetRef)
+	if err != nil || u == nil {
+		return false
+	}
+	liveKind := liveReviewKindForUnit(ctx, p, u)
+	return liveKind != "" && liveKind == recKind
+}
+
 // into review/open decision, or has its assignee updated while pending.
 func (a *App) onUnitNeedsReview(p *project.Project, unit *pyjson.Object, submitterActor string) {
 	if a == nil || a.AutoApprove == nil || p == nil || unit == nil {
@@ -147,8 +235,11 @@ func (a *App) onUnitNeedsReview(p *project.Project, unit *pyjson.Object, submitt
 		targetKind = "unit"
 	}
 	if targetKind == "" {
+		a.clearStaleAutoApprovalForTarget(p, uid, "")
 		return
 	}
+	liveKind := liveReviewKindForUnit(context.Background(), p, unit)
+	a.clearStaleAutoApprovalForTarget(p, uid, liveKind)
 	assignee := optStr(unit, "assignee")
 	a.scheduleAutoApproveEvalForTargets(p, targetKind, uid, assignee, submitterActor)
 }
@@ -159,10 +250,17 @@ func (a *App) onReviewGroupSubmitted(p *project.Project, group *pyjson.Object, s
 	if a == nil || a.AutoApprove == nil || p == nil || group == nil {
 		return
 	}
+	ref := optStr(group, "id")
 	if strings.ToLower(optStr(group, "status")) != "review" {
+		a.clearStaleAutoApprovalForTarget(p, ref, "")
 		return
 	}
-	ref := optStr(group, "id")
+	liveKind := autoapprove.EffectiveReviewKind(autoapprove.Candidate{
+		TargetKind: "review_group",
+		UnitType:   "review_group",
+		ReviewKind: optStr(group, "review_kind"),
+	})
+	a.clearStaleAutoApprovalForTarget(p, ref, liveKind)
 	if ref == "" {
 		return
 	}

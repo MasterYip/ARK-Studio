@@ -144,8 +144,13 @@ func (s *Store) slimGroupObject(ctx context.Context, q sqlitedb.Querier, g sqlit
 	if len(crows) > 0 {
 		openCount += crows[0].Int("n")
 	}
-	ucrows, uerr := sqlitedb.Query(ctx, q, `SELECT COUNT(*) AS n FROM unit_comments
-                   WHERE review_group_id=? AND (resolved_at IS NULL OR resolved_at='') AND kind NOT IN ('agent_reply','accepted')`, groupRef(id))
+	ucrows, uerr := sqlitedb.Query(ctx, q, `WITH RECURSIVE rg_thread(id) AS (
+			SELECT id FROM unit_comments WHERE review_group_id=?
+			UNION
+			SELECT c.id FROM unit_comments c JOIN rg_thread t ON c.reply_to=t.id
+		)
+		SELECT COUNT(*) AS n FROM unit_comments c JOIN rg_thread t ON t.id=c.id
+		WHERE (c.resolved_at IS NULL OR c.resolved_at='') AND c.kind NOT IN ('agent_reply','accepted')`, groupRef(id))
 	if uerr != nil && !isMissingReviewGroupColErr(uerr) {
 		return nil, uerr
 	}

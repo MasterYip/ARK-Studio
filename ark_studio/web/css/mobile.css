@@ -1434,7 +1434,6 @@
 
   /* Graph is the main surface, not a card in a dashboard. */
   body[data-tab="ideas"] .ideas-graph-wrap,
-  body[data-tab="map"] .graph-panel,
   body[data-tab="plan"] .graph-panel {
     --graph-h: max(360px, calc(100dvh - var(--topbar) - var(--mobile-tabbar) - 156px)) !important;
     margin-left: 0;

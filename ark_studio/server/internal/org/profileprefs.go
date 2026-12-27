@@ -210,7 +210,7 @@ func applyProfilePrefs(merged, prefs *pyjson.Object) error {
 		key   string
 		clean func(any) (*pyjson.Object, error)
 	}{{"shortcuts", settings.ShortcutPrefs}, {"guidance", settings.GuidancePrefs}, {"onboarding", settings.OnboardingPrefs},
-		{"editor", settings.EditorPrefs}, {"experiments", settings.ExperimentPrefs}} {
+		{"editor", settings.EditorPrefs}, {"experiments", settings.ExperimentPrefs}, {"token_curve", settings.TokenCurvePrefs}} {
 		if !prefs.Has(sync.key) {
 			continue
 		}
@@ -229,7 +229,7 @@ func applyProfilePrefs(merged, prefs *pyjson.Object) error {
 		if k != "lang" && k != "theme" && k != "display" && k != "appearance" && k != "workbench" && k != "projects" &&
 			k != "mind_layout" && k != "home_filter" && k != "home_layout" && k != "seen_version" && k != "highlight_others_reviews" &&
 			k != "default_session_access" && k != "session_steer_mode" &&
-			k != "shortcuts" && k != "guidance" && k != "onboarding" && k != "editor" && k != "experiments" {
+			k != "shortcuts" && k != "guidance" && k != "onboarding" && k != "editor" && k != "experiments" && k != "token_curve" {
 			extra = append(extra, k)
 		}
 	}

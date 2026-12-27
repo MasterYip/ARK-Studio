@@ -385,26 +385,38 @@ test("T-0962: map header omits create-claim button, keeps assistant check, and a
     "../components.js": { viewToggle: () => fakeH("div", { class: "view-toggle" }) },
   });
   const helpEl = fakeH("span", { class: "map-help-anchor" });
-  const tree = mod.mapPage({
+  const compactTree = mod.mapPage({
     S: { view: "roadmap", units: [], filters: {} },
     readOnly: false,
     openAssistant: () => { assistantOpened += 1; },
     openCreate: () => { createOpened += 1; },
     setView: () => {},
-  }, fakeH("div", { class: "content" }), { roadmap: true, helpEl });
+  }, fakeH("div", { class: "map-body" }), { roadmap: true, helpEl });
 
-  const pageHead = tree.find((el) => el.className === "page-head");
-  assert.ok(pageHead, "page-head must render");
-  const titleWrap = pageHead.children[0];
-  assert.ok(titleWrap && titleWrap.children[0]?.className === "map-title-row", "map-title-row must be direct child of .page-head > div:first-child");
-  const headActions = pageHead.find((el) => el.className === "head-actions");
-  assert.ok(headActions, "head-actions must render");
-  const actionBtns = headActions.findAll((el) => el.tagName === "BUTTON");
-  assert.equal(actionBtns.length, 1, "head-actions should only contain the assistant button");
+  const compactBar = compactTree.find((el) => el.className.includes("map-toolbar-compact"));
+  assert.ok(compactBar, "compact single-row toolbar must render for Web roadmap map");
+  const actionBtns = compactBar.findAll((el) => el.tagName === "BUTTON" && el.className.includes("map-assistant-btn"));
+  assert.equal(actionBtns.length, 1, "compact toolbar should contain the assistant check button");
   assert.equal(actionBtns[0].attrs["data-telemetry-variant"], undefined);
   actionBtns[0].onclick();
   assert.equal(assistantOpened, 1);
   assert.equal(createOpened, 0);
+
+  // Android offline force-renderer (roadmap: false) still uses .page-head + .map-title-row.
+  const legacyTree = mod.mapPage({
+    S: { view: "graph", units: [], filters: {} },
+    readOnly: false,
+    openAssistant: () => {},
+    openCreate: () => {},
+    setView: () => {},
+  }, fakeH("div", { class: "content" }), { roadmap: false, helpEl });
+  const pageHead = legacyTree.find((el) => el.className === "page-head");
+  assert.ok(pageHead, "legacy page-head must still render when roadmap=false");
+  const titleWrap = pageHead.children[0];
+  assert.ok(titleWrap && titleWrap.children[0]?.className === "map-title-row", "map-title-row must be direct child of .page-head > div:first-child");
+  const headActions = pageHead.find((el) => el.className === "head-actions");
+  assert.ok(headActions, "head-actions must render");
+  assert.equal(headActions.findAll((el) => el.tagName === "BUTTON").length, 1);
 
   const desktopMediaMatch = appCss.match(/@media\s*\(min-width:\s*761px\)\s*\{[\s\S]*?\n\}/);
   assert.ok(desktopMediaMatch, "app.css must define the @media (min-width:761px) header grid layout");

@@ -14,6 +14,30 @@ export function mapPage(ctx, content, { roadmap = false, scopeEl = null, helpEl 
   const views = roadmap
     ? [["roadmap", t("graph.layout_roadmap"), "route"], ["graph", t("view.graph"), "graph"], ["gantt", t("view.gantt"), "gantt"]]
     : [["graph", t("view.graph"), "graph"], ["list", t("view.list"), "list"], ["gantt", t("view.gantt"), "gantt"]];
+  if (roadmap) {
+    return h("div", { class: "page map-page is-compact" },
+      h("div", { class: "toolbar map-toolbar map-toolbar-compact", "data-ui-target": "view.map" },
+        h("h1", { class: "page-title map-compact-title" }, t("map.title")),
+        helpEl,
+        viewToggle(S.view, views, (v) => {
+          if (v === "gantt") ctx.setView("gantt"); else ctx.setView(v);
+        }),
+        scopeEl,
+        S.view === "roadmap" ? null : h("span", { class: "count", "data-map-count": "1" }, countText || `${S.total ?? S.units.length} ${t("overview.stats.total")}`),
+        // "Show linked context" lives in Filters › Graph; the toolbar only says it is on.
+        S.filters.context ? h("span", { class: "pill", title: t("map.context") }, t("map.context_on")) : null,
+        h("div", { class: "spacer" }),
+        S.view === "roadmap" ? null : h("span", { class: "muted map-trace-hint", style: { fontSize: "var(--fs-2xs)" } }, t("map.trace_hint")),
+        extraRight,
+        h("button", {
+          class: "btn sm map-assistant-btn",
+          type: "button",
+          title: t("assistant.title"),
+          "aria-label": t("assistant.title"),
+          onclick: () => ctx.openAssistant(),
+        }, icon("check", "sm"), h("span", { class: "map-btn-label" }, t("assistant.title")))),
+      content);
+  }
   return h("div", { class: "page" },
     h("div", { class: "page-head", "data-ui-target": "view.map" },
       h("div", null,

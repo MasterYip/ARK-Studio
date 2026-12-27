@@ -308,6 +308,16 @@ export function normalizePreferredDevices(raw) {
   return out;
 }
 
+/**
+ * Filter remote-computer dropdown options so stale offline entries do not clutter
+ * the picker unless a session is currently bound to that device ID (T-1067).
+ */
+export function visibleWorkerOptions(workers, activeWorkerId = "") {
+  const list = Array.isArray(workers) ? workers : [];
+  const keep = String(activeWorkerId || "").trim();
+  return list.filter((w) => w && (w.online || (keep && w.id === keep)));
+}
+
 export function loadDeployDraft(storage, projectId) {
   if (!storage?.getItem) return {};
   const key = `${STORAGE_PREFIX}${projectId || "global"}`;

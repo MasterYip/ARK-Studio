@@ -146,7 +146,7 @@ export function installUnitContextMenu(ctx) {
     if (!target || target.closest("button, a, input, textarea, select")) return;
     const row = target.closest("[data-unit-ref]");
     if (!row?.dataset.unitRef || row.dataset.reviewGroup) return;
-    openUnitInEditor(contextForRow(ctx, row), { uid: row.dataset.unitRef });
+    openUnitInEditor(contextForRow(ctx, row), rowUnit(row));
   });
   // Alt+M (Settings › Shortcuts): locate the focused row's node, else the
   // node open in the inspector, in the research map.  Canvas graphs and the
@@ -188,7 +188,7 @@ export function installUnitContextMenu(ctx) {
 // (data-review-group) is not a unit.
 function rowUnit(row) {
   const uid = row.dataset.unitRef;
-  const title = row.querySelector(".card-title, .t, h3")?.textContent?.trim() || "";
+  const title = row.querySelector(".card-title, .bm-card-title, .t, h3")?.textContent?.trim() || "";
   return { uid, title, ...(row.dataset.reviewGroup ? { reviewGroup: row.dataset.reviewGroup } : {}) };
 }
 

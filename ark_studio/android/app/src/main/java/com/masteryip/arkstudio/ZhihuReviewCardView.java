@@ -418,7 +418,7 @@ public final class ZhihuReviewCardView {
                     com.masteryip.arkstudio.ui.Async.start(a, SimpleFeedDetailActivity.intentWithAction(
                             a, item, SimpleFeedDetailActivity.ACTION_DECIDE, false)));
             primaryActionName = "decide";
-            footer.addView(primaryActionPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 10, 0));
+            SimpleDetailReviewActions.addCardDecisionFooter(a, footer, primaryActionPill, item);
         } else if (canWrite && !item.isSession() && isQuestion) {
             footer.addView(iconActionPill(a, R.drawable.ic_zhihu_reply,
                     a.getString(R.string.notify_tag_reply),

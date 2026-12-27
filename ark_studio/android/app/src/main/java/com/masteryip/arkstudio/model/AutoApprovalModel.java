@@ -435,23 +435,30 @@ public final class AutoApprovalModel {
         return rat.contains("当前策略未开启") || rat.toLowerCase(Locale.ROOT).contains("not enabled in current policy");
     }
 
+    public static String normalizeReviewStage(String raw) {
+        String k = nonNull(raw).trim().toLowerCase(Locale.ROOT);
+        if ("decision".equals(k)) return "decision";
+        if ("approval".equals(k) || "approve".equals(k) || "plan".equals(k) || "plan_approval".equals(k)) return "approval";
+        if ("acceptance".equals(k) || "accept".equals(k) || "delivery".equals(k) || "delivery_acceptance".equals(k)) return "acceptance";
+        return "";
+    }
+
     public static boolean isRecordVisible(Record r, Config cfg, ProjectPolicy policy, String fallbackKind) {
         if (r == null) return false;
-        boolean shadow = "shadow".equals(r.status);
-        boolean cooldown = "pending_cooldown".equals(r.status);
+        String liveStage = normalizeReviewStage(fallbackKind);
+        boolean hasExplicit = !r.reviewKind.isEmpty()
+                || "decision".equalsIgnoreCase(r.targetKind)
+                || "decision".equalsIgnoreCase(r.unitType);
+        String recStage = effectiveReviewKind(r);
+        if (!liveStage.isEmpty() && hasExplicit && !liveStage.equals(recStage)) return false;
+        boolean shadow = "shadow".equals(r.status), cooldown = "pending_cooldown".equals(r.status);
         if (!shadow && !cooldown) return true;
         if (shadow && isLegacyDisabledKindShadow(r)) return false;
         if (policy != null && !policy.enabled) return false;
         if (cfg != null) {
             if (MODE_OFF.equals(cfg.mode)) return false;
             if (cooldown && !MODE_AUTO.equals(cfg.mode)) return false;
-            boolean hasExplicit = !r.reviewKind.isEmpty()
-                    || "decision".equalsIgnoreCase(r.targetKind)
-                    || "decision".equalsIgnoreCase(r.unitType);
-            String eff = hasExplicit ? effectiveReviewKind(r)
-                    : (fallbackKind != null && !fallbackKind.isEmpty()
-                            ? effectiveReviewKind("", "", fallbackKind) : effectiveReviewKind(r));
-            if (!isKindAllowed(cfg, eff)) return false;
+            if (!isKindAllowed(cfg, !liveStage.isEmpty() ? liveStage : recStage)) return false;
         }
         return true;
     }

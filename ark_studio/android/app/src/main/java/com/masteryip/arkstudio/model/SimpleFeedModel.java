@@ -463,7 +463,8 @@ public final class SimpleFeedModel {
          */
         public FeedItem enrichFrom(FeedItem rich) {
             if (rich == null) return this;
-            List<MediaRef> nextMedia = rich.mediaCount() > mediaCount() ? rich.mediaUrls : mediaUrls;
+            boolean isGroup = targetKind == TargetKind.REVIEW_GROUP || targetKind == TargetKind.AUTO_GROUP;
+            List<MediaRef> nextMedia = FeedMediaExtractor.mergeEnrichedMedia(mediaUrls, rich.mediaUrls, isGroup, rawItem, rich.rawItem);
             String nextNote = !reviewNote.isEmpty() ? reviewNote : rich.reviewNote;
             String nextBody = bodyText.length() >= rich.bodyText.length() ? bodyText : rich.bodyText;
             String nextExcerpt = excerpt.length() >= rich.excerpt.length() ? excerpt : rich.excerpt;
@@ -480,16 +481,14 @@ public final class SimpleFeedModel {
             if (targetKind == TargetKind.AUTO_GROUP && rich.rawItem != null) {
                 nextRaw = mergeAutoGroupRaw(rawItem, rich.rawItem, groupMemberUids, rich.groupMemberUids);
                 nextPending = Math.max(nextPending, extractAutoGroupMemberUids(nextRaw, unitUid).size());
+            } else if (targetKind == TargetKind.REVIEW_GROUP && rich.rawItem != null) {
+                nextRaw = FeedMediaExtractor.mergeReviewGroupRaw(rawItem, rich.rawItem);
             }
             if (rich.rawItem != null) nextRaw = FeedResearchLines.mergeLinesIntoRaw(nextRaw, rich.rawItem);
-            return new FeedItem(
-                    uid, targetKind, unitUid, sessionId, reviewGroupId,
-                    projectId, projectName, title, nextNote, nextBody, nextExcerpt,
-                    kind, rawBoardKind, !unitType.isEmpty() ? unitType : rich.unitType,
-                    nextStatus, unread, nextMedia, nextAuthor, nextUpdated,
-                    nextComments, nextRound, nextImportance,
-                    blocked || rich.blocked, overdue || rich.overdue,
-                    nextPending, nextReviewKind, nextAssignee, nextRaw, rawProject);
+            return new FeedItem(uid, targetKind, unitUid, sessionId, reviewGroupId, projectId, projectName, title,
+                    nextNote, nextBody, nextExcerpt, kind, rawBoardKind, !unitType.isEmpty() ? unitType : rich.unitType,
+                    nextStatus, unread, nextMedia, nextAuthor, nextUpdated, nextComments, nextRound, nextImportance,
+                    blocked || rich.blocked, overdue || rich.overdue, nextPending, nextReviewKind, nextAssignee, nextRaw, rawProject);
         }
 
         public FeedItem withServerMatch(String query, int rank) {
@@ -881,7 +880,9 @@ public final class SimpleFeedModel {
                 extractTextField(item, "preview"),
                 reviewNote);
 
-        List<MediaRef> media = extractMedia(item, bodyText, reviewNote);
+        List<MediaRef> media = (looksLikeReviewGroup || looksLikeAutoGroup || item.optJSONArray("members") != null)
+                ? FeedMediaExtractor.extractGroupMedia(item, bodyText, reviewNote)
+                : extractMedia(item, bodyText, reviewNote);
 
         String excerptSource = !reviewNote.isEmpty() && !bodyText.isEmpty() && !bodyText.contains(reviewNote)
                 ? reviewNote + "\n" + bodyText

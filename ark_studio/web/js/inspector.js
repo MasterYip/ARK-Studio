@@ -25,6 +25,7 @@ import { openContextMenu } from "./context-menu.js";
 import { openUnitInEditor, unitMenuItems } from "./unit-menu.js";
 import { registerUnitPreviewFactory } from "./unit-references.js";
 import { openAddToTopic, topicSettings } from "./topic-actions.js";
+import { openTagPicker, isReservedTag } from "./tag-picker.js";
 import { placeFloating } from "./floating-position.js";
 import { collectLiveMedia, reuseMedia } from "./media-keep.js";
 // Re-exported for callers that already import it from here; modules that
@@ -378,21 +379,18 @@ function renderInspector(ctx, unit, {
   for (const el of [title, body, start, end]) el.addEventListener("input", markDirty);
   for (const el of [typeSel, statusSel, impSel]) el.addEventListener("change", markDirty);
 
-  // Tags editor
+  // Tags editor (popover triggered by "+ Add tag", T-1021)
   const tagWrap = h("div", { class: "tag-editor" });
-  const addTag = () => { const value = tagInput.value.trim().replace(/,+$/, ""); if (value && !tags.includes(value)) { tags.push(value); renderTags(); markDirty(); } tagInput.value = ""; };
-  const tagInput = h("input", { class: "tag-input", type: "text", "aria-label": t("inspector.add_tag"),
-    placeholder: t("inspector.add_tag"),
-    onkeydown: (e) => {
-      if (e.key === "Enter" || e.key === ",") {
-        e.preventDefault();
-        addTag();
-      } else if (e.key === "Backspace" && !e.target.value && tags.length) {
-        tags.pop(); renderTags(); markDirty();
-      }
-    },
-  });
-  const addTagBtn = h("button", { class: "btn sm ghost tag-add", type: "button", onclick: addTag }, icon("plus", "sm"), t("inspector.add_tag"));
+  const addTagValue = (value) => {
+    if (!value || isReservedTag(value) || tags.includes(value)) return;
+    tags.push(value);
+    renderTags();
+    markDirty();
+  };
+  const addTagBtn = h("button", {
+    class: "btn sm ghost tag-add", type: "button",
+    onclick: (event) => openTagPicker({ anchor: event.currentTarget, ctx, getTags: () => tags, onAdd: addTagValue }),
+  }, icon("plus", "sm"), t("inspector.add_tag"));
   const renderTags = () => {
     clear(tagWrap);
     // Markers have their own row (markerWrap below).
@@ -400,7 +398,7 @@ function renderInspector(ctx, unit, {
       tagWrap.appendChild(h("span", { class: "tag" }, tag,
         h("button", { title: t("action.remove"), onclick: () => { tags = tags.filter((x) => x !== tag); renderTags(); markDirty(); } }, "×")));
     }
-    tagWrap.append(tagInput, addTagBtn);
+    tagWrap.append(addTagBtn);
     if (tags.some((item) => !isMarkerTag(item))) {
       tagWrap.appendChild(h("button", {
         class: "tag-clear", type: "button", title: t("inspector.clear_tags"),
@@ -478,20 +476,15 @@ function renderInspector(ctx, unit, {
         h("button", { class: "tag-x", type: "button", title: t("action.remove"),
           onclick: () => savePlainTags(plainTags().filter((item) => item !== tag)) }, "×")));
     }
-    const input = h("input", {
-      class: "tag-input", type: "text", placeholder: t("inspector.add_tag"), "aria-label": t("inspector.add_tag"),
-    });
-    const add = () => {
-      const value = input.value.trim();
-      if (!value || value.includes(":") || tags.includes(value)) return;
-      input.value = "";
-      savePlainTags([...tags, value]);
-    };
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") { event.preventDefault(); add(); }
-    });
-    readTagWrap.append(input, h("button", { class: "btn sm ghost", type: "button", onclick: add },
-      icon("plus", "sm"), t("inspector.add_tag")));
+    readTagWrap.append(h("button", {
+      class: "btn sm ghost tag-add", type: "button",
+      onclick: (event) => openTagPicker({
+        anchor: event.currentTarget,
+        ctx,
+        getTags: () => tags,
+        onAdd: (value) => { if (!isReservedTag(value) && !tags.includes(value)) savePlainTags([...tags, value]); },
+      }),
+    }, icon("plus", "sm"), t("inspector.add_tag")));
   };
   async function savePlainTags(next) {
     try {

@@ -64,12 +64,14 @@ final class InlineReview {
                 if (unit != null) addOptions(choicesHost, ReviewUi.str(unit,"body"));
             }, Async.ignoreErr());
         }
-        ReviewUi.Action primary = action(R.drawable.ic_pulse_check,
+        ReviewUi.Action primary = submitAction(R.drawable.ic_pulse_check,
                 decision ? R.string.needs_decide : R.string.needs_accept, true,
-                () -> submit(decision ? "decided" : "accepted", "done"));
-        if (!decision) action(R.drawable.ic_web_undo, R.string.needs_send_back, false, () -> submit("sent_back","active"));
-        action(R.drawable.ic_web_message, R.string.needs_comment, false, () -> submit("comment",null));
-        action(R.drawable.ic_web_external, R.string.open, false, ReviewUi.openUnitRun(a,uid,item.optString("type")));
+                decision ? "decided" : "accepted", "done");
+        submitAction(R.drawable.ic_web_undo, decision ? R.string.needs_abandon : R.string.needs_send_back,
+                false, "sent_back", decision ? "abandoned" : "active");
+        submitAction(R.drawable.ic_web_message, R.string.needs_comment, false, "comment", null);
+        actions.add(new ReviewUi.Action(R.drawable.ic_web_external, a.getString(R.string.open),
+                false, Async.click(ReviewUi.openUnitRun(a, uid, item.optString("type")))));
         parent.addView(ReviewUi.actionBar(a, actions));
         note.setOnKeyListener((v,key,event) -> {
             if (key != KeyEvent.KEYCODE_ENTER || !(event.isCtrlPressed() || event.isMetaPressed())) return false;
@@ -80,8 +82,8 @@ final class InlineReview {
         });
     }
 
-    private ReviewUi.Action action(int icon, int title, boolean primary, Runnable run) {
-        ReviewUi.Action item = new ReviewUi.Action(icon, a.getString(title), primary, Async.click(run));
+    private ReviewUi.Action submitAction(int icon, int title, boolean primary, String kind, String status) {
+        ReviewUi.Action item = new ReviewUi.Action(icon, a.getString(title), primary, v -> submit(kind, status));
         actions.add(item);
         return item;
     }
@@ -127,9 +129,19 @@ final class InlineReview {
                 break;
             }
         }
-        if (stackVertically) {
-            for (String value : values) {
-                Button choice = Ui.segment(a, value, false);
+        LinearLayout container = host;
+        if (!stackVertically) {
+            HorizontalScrollView scroller = new HorizontalScrollView(a);
+            scroller.setHorizontalScrollBarEnabled(false);
+            scroller.setHorizontalFadingEdgeEnabled(true);
+            scroller.setFadingEdgeLength(Ui.dp(a, 16));
+            container = Ui.row(a);
+            scroller.addView(container);
+            host.addView(scroller, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
+        }
+        for (String value : values) {
+            Button choice = Ui.segment(a, value, false);
+            if (stackVertically) {
                 choice.setSingleLine(false);
                 choice.setMaxLines(2);
                 choice.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -137,38 +149,22 @@ final class InlineReview {
                 choice.setLineSpacing(0, 1.2f);
                 choice.setTextSize(12.5f);
                 choice.setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), Ui.dp(a, 8));
-                choice.setOnClickListener(v -> {
-                    note.setText(value);
-                    note.setSelection(value.length());
-                    note.requestFocus();
-                });
-                picks.add(choice);
-                host.addView(choice, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
             }
-            return;
-        }
-        HorizontalScrollView scroller = new HorizontalScrollView(a);
-        scroller.setHorizontalScrollBarEnabled(false);
-        scroller.setHorizontalFadingEdgeEnabled(true);
-        scroller.setFadingEdgeLength(Ui.dp(a, 16));
-        LinearLayout row = Ui.row(a);
-        scroller.addView(row);
-        host.addView(scroller, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
-        for (String value : values) {
-            Button choice = Ui.segment(a, value, false);
             choice.setOnClickListener(v -> {
                 note.setText(value);
                 note.setSelection(value.length());
                 note.requestFocus();
             });
             picks.add(choice);
-            row.addView(choice, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+            container.addView(choice, stackVertically
+                    ? Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4)
+                    : Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
         }
     }
 
     private void submit(String kind,String status) {
         String text=note.getText().toString().trim();
-        if (text.isEmpty() && !"accepted".equals(kind)) {
+        if (text.isEmpty() && !"accepted".equals(kind) && !"abandoned".equals(status)) {
             note.setError(a.getString(R.string.required));
             note.requestFocus();
             return;

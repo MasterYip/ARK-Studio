@@ -556,6 +556,10 @@ final class SimpleMePage extends ShellActivity.Page implements View.OnClickListe
                 UiModeStore.fontSizeLabel(a, UiModeStore.getFontSize(a)), this)
                 .setTag("font");
 
+        // Row 3c: Token 曲线设置 (account-synced prefs.token_curve, T-1059)
+        addNavRow(card, AutoApprovalUi.isZh(a) ? "Token 曲线" : "Token curve",
+                PulseWindowStore.curvePrefsSummary(a), this).setTag("token_curve");
+
         // Row 4: 全部工作台设置 (ONLY row in Simple Mode that opens WorkspaceSettingsActivity)
         addNavRow(card,
                 a.getString(R.string.simple_me_all_settings),
@@ -760,6 +764,7 @@ final class SimpleMePage extends ShellActivity.Page implements View.OnClickListe
         if ("sign_out".equals(t)) confirmSignOut();
         else if ("theme".equals(t)) AppSettingsActivity.showLocalThemePicker(a);
         else if ("font".equals(t)) UiModeStore.showFontSizePicker(a);
+        else if ("token_curve".equals(t)) PulseWindowStore.showCurveSettingsDialog(a, this::paint);
         else a.openProjectSwitcher();
     }
 

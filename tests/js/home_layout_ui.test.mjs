@@ -28,7 +28,7 @@ test("Settings › Personal › Appearance includes Home layout, visible in Simp
   assert.equal(SIMPLE_HIDDEN_SECTION_IDS.has("homeLayout"), false);
   const settings = await read("views/settings.js");
   assert.match(settings, /import \{ homeLayoutPanel \} from "\.\.\/home-layout-ui\.js"/);
-  assert.match(settings, /homeLayout: \[homeLayoutPanel\(ctx\)\]/);
+  assert.match(settings, /homeLayout: \[homeLayoutPanel\(ctx\)(?:,\s*tokenCurveSettingsPanel\(\))?\]/);
   assert.match(settings, /homeLayout: "settings\.personal\.home_layout"/);
 });
 
@@ -96,7 +96,12 @@ test("home-layout-ui, home-widget-board and profile expose the panel, board, app
   assert.match(ui, /homeLayoutToggle: id/);
   assert.match(ui, /data-home-layout-reset/);
   assert.match(ui, /saveHomeLayout\(next\)/);
-  assert.match(ui, /HOME_LAYOUT_GROUPS/);
+  assert.match(ui, /homeLayoutPreview: "1"/);
+  assert.match(ui, /homeLayoutPreviewBlock: def\.id/);
+  assert.match(ui, /homeLayoutJump: "1"/);
+  assert.match(ui, /home\.layout\.zone_above/);
+  assert.match(ui, /home\.layout\.zone_below/);
+  assert.match(ui, /home\.layout\.zone_fixed/);
   assert.match(ui, /home\.layout\.containers_hint/);
   const board = await read("home-widget-board.js");
   const chrome = await read("home-widget-board-chrome.js");
@@ -180,4 +185,40 @@ test("T-0968: Simple Mode hides the Home hero Customize Home button while Full M
   const fullCall = overview.match(/hero:\s*\(\)\s*=>\s*heroCard\(ctx,\s*ov,\s*\{[\s\S]*?onCustomize,[\s\S]*?\}\)/);
   assert.ok(fullCall, "expected Full Mode heroCard builder in renderOverview");
   assert.doesNotMatch(fullCall[0], /simpleMode:\s*true/);
+});
+
+test("T-1064: packPreviewRows prevents horizontal overlap when hidden/plugin blocks share the same y", async () => {
+  const src = await read("home-layout-ui.js");
+  const start = src.indexOf("export function packPreviewRows(");
+  assert.ok(start >= 0, "packPreviewRows must be exported");
+  const end = src.indexOf("\n}\n", start);
+  const fnSrc = src.slice(start, end + 2).replace("export function ", "function ");
+  const packPreviewRows = new Function(`${fnSrc}; return packPreviewRows;`)();
+  const rows = packPreviewRows([
+    { id: "hero", x: 0, y: 0, w: 7, h: 4 },
+    { id: "pulse", x: 7, y: 0, w: 5, h: 4 },
+    { id: "sticky", x: 0, y: 0, w: 12, h: 4 },
+    { id: "agents", x: 0, y: 7, w: 4, h: 4 },
+    { id: "gpu", x: 4, y: 7, w: 4, h: 4 },
+    { id: "devices", x: 8, y: 7, w: 4, h: 4 },
+    { id: "cost_budget", x: 0, y: 7, w: 12, h: 2 },
+    { id: "quota_health", x: 0, y: 11, w: 12, h: 2 },
+  ]);
+  for (let i = 0; i < rows.length; i += 1) {
+    for (let j = i + 1; j < rows.length; j += 1) {
+      const a = rows[i];
+      const b = rows[j];
+      if (a.rowStart === b.rowStart) {
+        const overlap = a.x < b.x + b.w && a.x + a.w > b.x;
+        assert.equal(overlap, false, `${a.id} overlaps ${b.id} on row ${a.rowStart}`);
+      }
+    }
+  }
+  const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+  assert.equal(byId.hero.rowStart, byId.pulse.rowStart);
+  assert.ok(byId.sticky.rowStart > byId.hero.rowStart);
+  assert.equal(byId.agents.rowStart, byId.gpu.rowStart);
+  assert.equal(byId.agents.rowStart, byId.devices.rowStart);
+  assert.ok(byId.cost_budget.rowStart > byId.agents.rowStart);
+  assert.ok(byId.quota_health.rowStart > byId.cost_budget.rowStart);
 });

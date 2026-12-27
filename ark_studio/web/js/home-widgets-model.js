@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Pure, dependency-free widget registry and chart geometry helpers for Home
 // and Global MyBoard live runtime panels (T-0237 / T-0239 / T-0240 / D-0099).
+import { inverseScaledValue, normalizeScaledValue, smoothCurveValues } from "./token-curve-prefs.js";
 
 export const HOME_WIDGET_REGISTRY = [
   {
@@ -333,18 +334,11 @@ export function normalizePulse(pulse, fallback = {}) {
  * Supports symmetric (`padX`/`padY`) or asymmetric (`padLeft`/`padRight`/`padTop`/`padBottom`) pixel margins.
  */
 export function buildCurvePath(values = [], {
-  width = 240,
-  height = 74,
-  padX = 6,
-  padY = 8,
-  padLeft = null,
-  padRight = null,
-  padTop = null,
-  padBottom = null,
-  maxValue = null,
-  smooth = true,
+  width = 240, height = 74, padX = 6, padY = 8,
+  padLeft = null, padRight = null, padTop = null, padBottom = null,
+  maxValue = null, smooth = true, smoothing = 0, yScale = "linear",
 } = {}) {
-  const nums = (Array.isArray(values) ? values : []).map((v) => Math.max(0, Number(v) || 0));
+  const nums = smoothCurveValues(values, smoothing);
   const left = padLeft != null ? Number(padLeft) : Number(padX);
   const right = padRight != null ? Number(padRight) : Number(padX);
   const top = padTop != null ? Number(padTop) : Number(padY);
@@ -358,7 +352,7 @@ export function buildCurvePath(values = [], {
   const step = nums.length > 1 ? innerW / (nums.length - 1) : 0;
   const points = nums.map((v, i) => ({
     x: Number((nums.length === 1 ? left + innerW / 2 : left + i * step).toFixed(1)),
-    y: Number((bottom - (v / peak) * innerH).toFixed(1)),
+    y: Number((bottom - normalizeScaledValue(v, peak, yScale) * innerH).toFixed(1)),
     value: v,
   }));
   if (points.length === 1) {
@@ -600,8 +594,8 @@ export function fmtAxisTokens(n) {
 }
 
 /**
- * Tighter rounded ceiling (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10 × 10^n)
- * so high peaks like 63M scale to 70M instead of jumping to 100M (T-0411).
+ * Tighter rounded ceiling (1, 1.05, 1.1, 1.2, 1.3, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10 × 10^n)
+ * so peaks like 100.2M scale to 105M instead of wasting headroom at 120M (T-0411, T-1065).
  */
 export function niceTightScaleMax(peak) {
   const v = Number(peak);
@@ -609,13 +603,13 @@ export function niceTightScaleMax(peak) {
   const exp = Math.floor(Math.log10(v));
   const pow10 = 10 ** exp;
   const frac = v / pow10;
-  const steps = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10];
+  const steps = [1, 1.05, 1.1, 1.2, 1.3, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10];
   const mult = steps.find((s) => frac <= s) || 10;
   return Number((mult * pow10).toPrecision(6));
 }
 
 /** Computes clean 3-level Y-axis ticks (`0`, `mid`, `max`) and ceiling for a token curve. */
-export function curveYAxisTicks(peak, { tight = false } = {}) {
+export function curveYAxisTicks(peak, { tight = false, yScale = "linear" } = {}) {
   const rawPeak = Math.max(0, Number(peak) || 0);
   if (rawPeak <= 0) {
     return {
@@ -624,7 +618,7 @@ export function curveYAxisTicks(peak, { tight = false } = {}) {
     };
   }
   const scaleMax = tight ? niceTightScaleMax(rawPeak) : niceScaleMax(rawPeak);
-  const mid = scaleMax / 2;
+  const mid = inverseScaledValue(0.5, scaleMax, yScale);
   return {
     scaleMax,
     ticks: [

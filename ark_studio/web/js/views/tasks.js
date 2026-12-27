@@ -27,7 +27,7 @@ import { sessionStartText, promptLang } from "../starter-prompts.js";
 import { assigneeChip } from "../assignee.js";
 import { supportDeck } from "../support-panel.js";
 import { messageBoard } from "../board-ui.js"; import { appendFolded } from "../show-more.js"; import { autoResearchLaunchAction } from "../auto-research-ui.js"; import { checkoutBadge, syncAncestryPreview } from "../pm-wave1-ui.js"; import { unitCostBadge, externalLinkBadges } from "../pm-wave2-ui.js";
-import { homeIsBoard } from "../home-flags.js"; import { renderPreferredDevicesPicker, tunnelConnectCommand } from "../tunnel-devices-panel.js";
+import { homeIsBoard } from "../home-flags.js"; import { renderPreferredDevicesPicker, tunnelConnectCommand, visibleWorkerOptions } from "../tunnel-devices-panel.js";
 import { newRequestId } from "../single-flight.js";
 import { lineLabel } from "../needs-model.js";
 import { TASK_COLUMNS, DONE_RECENT_DAYS, childrenIndex, latestNote, taskBoard, taskLanes, taskProgress, unitLine } from "../board-model.js";
@@ -943,7 +943,7 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
       workerStatusHint.textContent = t("tasks.launcher.worker_empty_hint");
       return;
     }
-    for (const w of workersList) {
+    for (const w of visibleWorkerOptions(workersList, keepId)) {
       const here = isLocalWorker(w, localBridgeInfo);
       const st = here
         ? `${t("session.sidebar.worker_this_device")} · ${t(w.online ? "tasks.launcher.worker_state_online" : "tasks.launcher.worker_state_offline")}`

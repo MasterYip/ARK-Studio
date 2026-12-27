@@ -247,7 +247,7 @@ final class SimpleFeedCache {
         optimisticReadKeys.clear();
         optimisticReadSessions.clear();
         optimisticAllRepliesReadAtMs = 0L;
-        unitAuthorCache.clear();
+        unitAuthorCache.clear(); FeedMediaHydrator.clearAll();
         cachedMapGraph = null;
         cachedMapTopics = null;
         cachedMapBranches = null;
@@ -338,7 +338,7 @@ final class SimpleFeedCache {
                 diskMeHydrated = true;
                 if (cachedMe == null && diskMe != null) {
                     cachedMe = diskMe;
-                    UserDirectoryCache.ingestMe(s, diskMe);
+                    UserDirectoryCache.ingestMe(s, diskMe); PulseWindowStore.applyFromMe(appContext, diskMe);
                 }
             }
             if (needBoot) {
@@ -502,7 +502,7 @@ final class SimpleFeedCache {
 
     static void saveMe(AccountSession s, JSONObject me) {
         if (s == null || me == null) return;
-        com.masteryip.arkstudio.ui.ArkTheme.applyFromMe(me);
+        com.masteryip.arkstudio.ui.ArkTheme.applyFromMe(me); PulseWindowStore.applyFromMe(appContext, me);
         String uk = userKeyOf(s);
         if (uk.isEmpty()) return;
         synchronized (SimpleFeedCache.class) {
@@ -738,7 +738,7 @@ final class SimpleFeedCache {
             if (me != null) {
                 cachedMe = me;
                 diskMeHydrated = true;
-                UserDirectoryCache.ingestMe(session, me);
+                UserDirectoryCache.ingestMe(session, me); PulseWindowStore.applyFromMe(appContext, me);
             }
             if (boot != null) {
                 cachedBoot = boot;
@@ -796,7 +796,7 @@ final class SimpleFeedCache {
                         diskMeHydrated = true;
                     }
                 }
-                writeJsonAsync(userFile(uk, "me.json"), me);
+                writeJsonAsync(userFile(uk, "me.json"), me); PulseWindowStore.applyFromMe(appContext, me);
                 if (onMeProfile != null) {
                     JSONObject profile = me.optJSONObject("profile");
                     if (profile != null) {

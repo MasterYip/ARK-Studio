@@ -137,6 +137,8 @@ func run(argv []string) int {
 			return demoagent.Main(argv[1:], os.Stdin, os.Stdout, os.Stderr)
 		case "model-accounts": // Go only: who may use the server's own sign-ins (cli_modelaccounts.go, T-0586)
 			return modelAccountsCommand(argv[1:], stdout, stderr)
+		case "session-tokens": // Go only: duplicate session-token cleanup (cli_sessiontokens.go, T-1056)
+			return sessionTokensCommand(argv[1:], stdout, stderr)
 		case "mcp": // Go only: stdio MCP server exposing typed ARK tools to CLI agents
 			return mcpCommand(argv[1:], os.Stdin, stdout, stderr)
 		case "agent": // Go only: `agent watch` (cli_agentwatch.go); `agent context` is the Python parser's

@@ -399,14 +399,16 @@ export function homeSupportCard(ctx) {
   withSupport(ctx, panel, (data, loading) => {
     const m = modelOf(ctx, data);
     clear(panel);
-    panel.append(h("div", { class: "panel-head" }, h("h3", null, t("support.home.title")),
-      h("button", { class: "link", type: "button", onclick: () => openRuns(ctx) }, t("home.runs_link"))));
+    const head = h("div", { class: "panel-head" }, h("h3", null, t("support.home.title")),
+      h("button", { class: "link", type: "button", onclick: () => openRuns(ctx) }, t("home.runs_link")));
+    const body = h("div", { class: "ov-panel-body" });
     if (!data && !loading) {
-      panel.append(h("div", { class: "empty sm support-empty" }, t("support.unavailable")));
+      body.append(h("div", { class: "empty sm support-empty" }, t("support.unavailable")));
+      panel.append(head, body);
       return;
     }
     const agents = m.agents.filter((r) => r.kind !== "node").slice(0, 4);
-    panel.append(
+    body.append(
       h("div", { class: "ov-group agents", dataset: { group: "agents" } },
         h("div", { class: "ov-group-head" }, h("span", null, t("support.agents.title")), h("b", null, String(m.summary.agents))),
         agents.map((row) => agentRow(ctx, row, true)),
@@ -416,6 +418,7 @@ export function homeSupportCard(ctx) {
         m.hosts.filter((r) => r.kind !== "node").slice(0, 3).map((row) => hostRow(ctx, row, true)),
         emptyLine(ctx, cardEmpty("hosts", { rows: m.hosts.length, canWrite: m.canWrite, loading }))),
       gpuLine(ctx, data?.gpu));
+    panel.append(head, body);
   });
   return panel;
 }

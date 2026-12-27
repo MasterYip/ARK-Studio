@@ -11,6 +11,7 @@ import (
 
 	"arkstudio/go/internal/autoapprove"
 	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/store"
 )
 
 func TestAutoApprovalDisabledKindShortCircuitsEvaluate(t *testing.T) {
@@ -421,8 +422,19 @@ func TestAutoApprovalRecordsFilterAndAuditPreservation(t *testing.T) {
 		t.Fatalf("PATCH shadow config: %d %s", r.code, r.raw)
 	}
 
-	seedShadow := func(id, ref, reviewKind, rationale string) {
+	seedShadow := func(id, _ string, reviewKind, rationale string) {
 		t.Helper()
+		// Create a real live unit matching reviewKind so T-1060 read-time live-target validation matches.
+		u, uerr := p.Store.CreateUnit(context.Background(), pyjson.NewObject(
+			"type", "task",
+			"title", "Seeded "+id,
+			"status", "review",
+			"review_kind", reviewKind,
+		), "owner", store.Who{})
+		if uerr != nil {
+			t.Fatalf("seed unit for %s: %v", id, uerr)
+		}
+		ref := pyjson.Str(u.Value("uid"))
 		_, merr := app.AutoApprove.store.Mutate(p.Path, func(st *autoapprove.State) error {
 			st.Records = append([]autoapprove.Record{{
 				ID:         id,

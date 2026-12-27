@@ -195,6 +195,10 @@ export function renderOverview(host, ctx) {
     activity: () => activityPanel(ctx, ov),
   };
   boardController = createHomeWidgetBoard(ctx, layout, { buildWidget: (id) => builders[id]?.() ?? null });
+  if (ctx?.S?.openHomeLayoutEdit) {
+    ctx.S.openHomeLayoutEdit = false;
+    queueMicrotask(() => boardController?.setEditing?.(true));
+  }
   page.append(...[
     ...withHomeSlot("home.top", [], ctx),
     ...withHomeSlot("home.hero", [boardController.element], ctx),
@@ -761,14 +765,16 @@ function teamPanel(ctx, ov) {
 function duePanel(ctx, ov) {
   const panel = h("section", { class: "panel ov-due home-due", dataset: { homeBlock: "due" } },
     panelHead(t("home.due"), headLink(t("home.kpi.overdue"), () => mapWith(ctx, { timeMode: "overdue" }))));
-  if (!ov) { panel.appendChild(unavailable()); return panel; }
+  const body = h("div", { class: "ov-panel-body" });
+  panel.appendChild(body);
+  if (!ov) { body.appendChild(unavailable()); return panel; }
   const due = ov.due || {};
   const blocked = ov.blocked || {};
   // Expiring agent tokens, GPU time limits and long reviews come from the
   // same read as the Board's "Due soon" (support-panel.js).
   const other = homeDeadlines(ctx);
   if (!due.overdue_total && !due.soon_total && !blocked.total) {
-    panel.append(h("div", { class: "empty sm" }, t("home.no_due")), other);
+    body.append(h("div", { class: "empty sm" }, t("home.no_due")), other);
     return panel;
   }
   const today = ov.today;
@@ -776,7 +782,7 @@ function duePanel(ctx, ov) {
     h("div", { class: "ov-group-head" }, h("span", null, label), h("b", null, count(n))),
     items.map((u) => unitRow(ctx, u, detail(u)))) : null);
   // A group with nothing in it is null; DOM append() would print "null".
-  panel.append(...[
+  body.append(...[
     group("overdue", t("home.kpi.overdue"), due.overdue_total, (due.overdue || []).slice(0, 3),
       (u) => h("span", { class: "overdue" }, t("home.days_late", { n: daysBetween(u.end_at, today) }))),
     group("soon", t("home.next_7"), due.soon_total, (due.soon || []).slice(0, 3),
@@ -816,20 +822,22 @@ function unitRow(ctx, unit, detail) {
 function researchPanel(ctx, ov) {
   const panel = h("section", { class: "panel ov-research", dataset: { homeBlock: "research" } },
     panelHead(t("home.research"), headLink(t("action.see_all"), () => mapWith(ctx, { types: ["question", "claim", "evidence", "experiment"] }))));
-  if (!ov) { panel.appendChild(unavailable()); return panel; }
+  const body = h("div", { class: "ov-panel-body" });
+  panel.appendChild(body);
+  if (!ov) { body.appendChild(unavailable()); return panel; }
   const r = ov.research || {};
   const q = r.questions || {};
   const c = r.claims || {};
   const x = r.experiments || {};
   if (!q.total && !c.total && !x.total) {
-    panel.appendChild(h("div", { class: "empty sm" }, t("home.research_empty")));
+    body.appendChild(h("div", { class: "empty sm" }, t("home.research_empty")));
     return panel;
   }
   const xs = x.by_status || {};
   const stat = (key, value, label, sub, onclick) => h("button", {
     class: "ov-rstat", type: "button", dataset: { research: key, count: String(value ?? 0) }, onclick,
   }, h("b", null, count(value)), h("span", null, label), sub ? h("small", null, sub) : null);
-  panel.appendChild(h("div", { class: "ov-rstats" },
+  body.appendChild(h("div", { class: "ov-rstats" },
     stat("questions", q.open, t("home.open_questions"), t("home.of_total", { n: q.total || 0 }),
       () => mapWith(ctx, { types: ["question"], statuses: OPEN })),
     stat("claims", c.supported, t("home.claims_supported"), t("home.of_total", { n: c.total || 0 }),
@@ -838,7 +846,7 @@ function researchPanel(ctx, ov) {
       t("home.of_total", { n: x.total || 0 }), () => mapWith(ctx, { types: ["experiment"] }))));
   if (c.total) {
     const lacking = c.lacking || 0;
-    panel.appendChild(h("div", {
+    body.appendChild(h("div", {
       class: "ov-claims", role: "img",
       "aria-label": t("home.claims_aria", { s: c.supported || 0, x: c.contested || 0, l: lacking }),
     },
@@ -851,11 +859,11 @@ function researchPanel(ctx, ov) {
   }
   const items = c.lacking_items || [];
   if (items.length) {
-    panel.appendChild(h("div", { class: "ov-group lacking", dataset: { group: "lacking" } },
+    body.appendChild(h("div", { class: "ov-group lacking", dataset: { group: "lacking" } },
       h("div", { class: "ov-group-head" }, h("span", null, t("home.lacking_title")), h("b", null, count(c.lacking_open))),
       items.slice(0, 3).map((u) => unitRow(ctx, u, statusLabel(u.status)))));
   } else if (x.total) {
-    panel.appendChild(h("div", { class: "ov-chips" }, Object.entries(xs).map(([status, n]) => h("button", {
+    body.appendChild(h("div", { class: "ov-chips" }, Object.entries(xs).map(([status, n]) => h("button", {
       class: "pill", type: "button", onclick: () => mapWith(ctx, { types: ["experiment"], statuses: [status] }),
     }, `${statusLabel(status)} ${n}`))));
   }
