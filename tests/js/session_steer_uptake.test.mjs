@@ -3,7 +3,7 @@
 // Run: node --test tests/js/session_steer_uptake.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { steerUptakeLabel, steerPanelItems, steerToastKey, steerCanResend, steerRetryKey, UPTAKE_SHOWN_MS }
+import { steerUptakeLabel, steerPanelItems, steerToastKey, steerCanResend, steerRetryKey, isLongSteerText, UPTAKE_SHOWN_MS }
   from "../../ark_studio/web/js/session-steer-uptake.js";
 import { EN } from "../../ark_studio/web/js/i18n-en.js";
 
@@ -82,4 +82,19 @@ test("confirmation: label, panel and the Resend button", () => {
   // Confirmation state without uptake still renders ("not confirmed"), never blank.
   assert.equal(steerUptakeLabel({ status: "delivered", confirm: "not_confirmed" }), "not confirmed");
   assert.equal(steerUptakeLabel({ status: "delivered", confirm: "resend_queued" }), "resend queued for the next turn");
+});
+
+test("isLongSteerText flags texts over maxChars or maxLines", () => {
+  assert.equal(isLongSteerText(null), false);
+  assert.equal(isLongSteerText(undefined), false);
+  assert.equal(isLongSteerText(""), false);
+  assert.equal(isLongSteerText("short follow-up"), false);
+  assert.equal(isLongSteerText("a".repeat(160)), false);
+  assert.equal(isLongSteerText("a".repeat(161)), true);
+  assert.equal(isLongSteerText("one\ntwo\nthree"), false);
+  assert.equal(isLongSteerText("one\ntwo\nthree\nfour"), true);
+  assert.equal(isLongSteerText("one\r\ntwo\r\nthree"), false);
+  assert.equal(isLongSteerText("one\r\ntwo\r\nthree\r\nfour"), true);
+  assert.equal(isLongSteerText("123456", { maxChars: 5 }), true);
+  assert.equal(isLongSteerText("a\nb", { maxLines: 1 }), true);
 });

@@ -134,7 +134,7 @@ test("steps, rules and options line up between the languages", () => {
       assert.deepEqual(markers("zh"), markers("en"), `${prefix}.${part}`);
     }
   }
-  assert.deepEqual(P.rules.map((line) => marker(line.en)).filter(Boolean), ["C1.", "C2.", "C3.", "C4.", "C5.", "C6.", "G1.", "C7.", "C8.", "C9.", "C10.", "C11.", "C12.", "C13.", "P1.", "P2.", "P3.", "P4.", "P5.", "P6.", "P7.", "P8."]);
+  assert.deepEqual(P.rules.map((line) => marker(line.en)).filter(Boolean), ["C1.", "C2.", "C3.", "C4.", "C5.", "C6.", "G1.", "C7.", "C8.", "C9.", "C10.", "C11.", "C12.", "C13.", "P1.", "P2.", "P3.", "P4.", "P5.", "P6.", "P7.", "P8.", "P9."]);
   assert.deepEqual(P.setup.map((line) => marker(line.en)).filter(Boolean), ["1.", "2.", "3.", "4.", "5."]);
   assert.equal(P.next.filter((line) => marker(line.en) === "-").length, 5);
   assert.deepEqual(TEAM.context.map((line) => marker(line.en)).filter(Boolean), ["1.", "2.", "3.", "4.", "5."]);
@@ -275,6 +275,7 @@ test("core rules cover reading, planning, progress, results, Needs you, decision
     "P6. Parallelize independent work",
     "P7. Periodic task-space Git sync",
     "P8. Plain-language acceptance summaries",
+    "P9. External queue for third-party jobs",
     "POST /api/agent-sessions",
     "GET /api/agent/v1/rules returns the current rules",
     "SELF-CHECK before every reply to me",

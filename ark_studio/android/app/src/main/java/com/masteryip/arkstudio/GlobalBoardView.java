@@ -402,7 +402,7 @@ final class GlobalBoardView {
                     Runnable openRun = UiModeStore.isSimpleMode(a, a.session)
                             ? () -> SimpleFeedPage.openSessionDirectly(a, entry.id, entry.name, it.id, it.title)
                             : () -> a.openProjectDestination(entry.id, entry.name,
-                                    RunActivity.intent(a, it.id, it.title));
+                                    RunActivity.intent(a, it.id, it.title, entry.id));
                     Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(openRun));
                     try {
                         JSONObject stub = new JSONObject()

@@ -1,7 +1,7 @@
 # Permissions & GPU Access Policy
 
-- **Policy Version**: `v2.0`
-- **Last Updated**: `2026-12-11`
+- **Policy Version**: `v2.1`
+- **Last Updated**: `2026-12-28`
 - **Scope**: The single authoritative permission matrix of `ark-server`: who may call what (principal × channel ceiling), what a project grant allows (six capabilities × route families), and which GPU/compute hardware a caller may reach (`gpu_servers.yaml` scope, compute workers, terminals).
 
 > [!IMPORTANT]
@@ -51,7 +51,8 @@ Role rank: `owner` > `admin` > `member` > `viewer`.
 | Scope | Project permission it may use | Capabilities it may hold | Notes |
 | --- | --- | --- | --- |
 | `read` | `read` | none | reads only |
-| `write` | `write` | user's caps **minus `manage_project` and `manage_members`** | `403 AGENT_TOKEN_SCOPE` when a route needs more than its scope |
+| `write` | `write` | user's caps **minus `manage_project` and `manage_members`** (except verified ARK `full_access` session tokens on `schedules` `save`/`delete`/`toggle`/`run`, `D-0948`, when the launching account holds `manage_project`) | `403 AGENT_TOKEN_SCOPE` when a route needs more than its scope |
+| `write:manage` *(session-only, never manual PAT)* | `write` | user's caps **plus `manage_project` strictly on the A-class allowlist** (`project`, `project/settings`, `project/branches`, `project/webhooks`, `project/public-shares`, `worktrees`, non-restore `POST /api/blackbox`, and `schedules`; `D-0949`). Never `blackbox/{id}/restore`, `auto-approval`, `agent-rules`, `prompts`, `cost` overrides, `model-accounts`, `accept_roadmap`, `manage_members`, `/api/org/*`, invites, tokens, terminals, or archive/delete/split/merge. | `403 AGENT_TOKEN_SCOPE` / `CAPABILITY_FORBIDDEN` outside allowlist |
 | `admin` | `admin` | user's full caps | **Never** gets `/api/org/*`, token CRUD or invites (blocked by `orgWriteGuard`); cannot archive/unarchive projects or open terminals |
 | `settings:write` | `read` (deliberately not a project write) | none | Only personal settings / personal model accounts (`AGENT_TOKEN_SCOPE` elsewhere) |
 
@@ -62,7 +63,7 @@ A token never exceeds its owner: the effective caps are `min(token scope, accoun
 | Mode | Project access | Capabilities | Always blocked |
 | --- | --- | --- | --- |
 | `read_only` | `read` only; any non-GET/HEAD is `403 MOBILE_READ_ONLY` (switching project is allowed) | none | — |
-| `read_write` | Project writes up to the **user's own** capabilities | user's caps **minus `manage_project` and `manage_members`** | `/api/org/*` writes (`MOBILE_ORG_BLOCKED`), invites (`MOBILE_INVITES_BLOCKED`), agent tokens (`MOBILE_AGENT_TOKENS_BLOCKED`), terminal settings and other admin surfaces (`MOBILE_ADMIN_BLOCKED`), host open (`MOBILE_HOST_ACTION_BLOCKED`), storage reveal (`MOBILE_STORAGE_BLOCKED`), pairing management and any API outside the device allowlist (`MOBILE_SCOPE`), another project (`MOBILE_WRONG_PROJECT`) |
+| `read_write` | Project writes up to the **user's own** capabilities | user's caps **minus `manage_project` and `manage_members`** (except `auto-approval` config under `D-0431` and `schedules` under `D-0814`, when the paired account holds `manage_project`) | `/api/org/*` writes (`MOBILE_ORG_BLOCKED`), invites (`MOBILE_INVITES_BLOCKED`), agent tokens (`MOBILE_AGENT_TOKENS_BLOCKED`), terminal settings and other admin surfaces (`MOBILE_ADMIN_BLOCKED`), host open (`MOBILE_HOST_ACTION_BLOCKED`), storage reveal (`MOBILE_STORAGE_BLOCKED`), pairing management and any API outside the device allowlist (`MOBILE_SCOPE`), another project (`MOBILE_WRONG_PROJECT`) |
 
 ## 3. Axis 2 — Project Grant × Capability
 
@@ -231,3 +232,4 @@ The UI hides or disables controls through the shared helper `web/js/capabilities
 | --- | --- | --- | --- |
 | `v1.0` | `2026-12-08` | `T-0495` / `D-0297` | Initial formal policy: 6 fine-grained project capabilities + `allowed_gpu_servers`, `write` defaults to `use_gpu: false`, org `viewer` hard read-only ceiling, 5-scope GPU server model with multi-user default `owner`, Setup bypass closure, actor-scoped `ARK-TASK.md` GPU brief, job ownership/redaction, and org write/enumeration boundaries. |
 | `v2.0` | `2026-12-11` | `T-0571` / `D-0366` | Single authoritative matrix with three axes. **Axis 1**: principal × channel ceiling (unauthenticated allowlist; disabled/deleted/reset accounts lose browser sessions and paired phones; org role order with viewer incl. Demo; agent-token scopes `read\|write\|admin\|settings:write` — `write` strips `manage_project`/`manage_members`, `admin` never reaches org/token/invite routes; task read token; paired phone `read_only`/`read_write`). **Axis 2**: `guardProjectScope` = readability + archive lock + route capability (a read grant with an explicit upward override reaches the route's `requireCap`); presets are initialization only; team union, direct explicit overrides (incl. `false`) win; invite acceptance upgrades; capability × route-family table; admin-only lifecycle/terminal/host actions. **Axis 3**: five-level `gpu_servers.yaml` scope, Setup bypass closure (a member's personal Setup registration is never project-wide), compute-worker ownership, terminal non-root / Linux-account guardrails. Added the verified 401/403 code table and the frontend gating map; `manage_project` now also covers GPU job administration. |
+| `v2.1` | `2026-12-28` | `T-1107` / `D-0948` / `D-0949` | Synced `D-0431` (paired phone `auto-approval` config) and `D-0814` (paired phone `schedules`). Added two strictly verified (`session_token_secrets`) session carve-outs bounded by the launching account's `manage_project` cap: (1) default `full_access` session tokens (`write`) may manage `schedules` (`save`/`delete`/`toggle`/`run`, never `accept_roadmap`/`apply_roadmap`, `D-0948`); (2) opt-in `full_access + project_manage` session tokens (`write:manage`, session-only, never manual PAT) unlock A-class configuration routes (`project`, `project/settings`, `project/branches`, `project/webhooks`, `project/public-shares`, `worktrees`, non-restore `POST /api/blackbox`, `D-0949`). All B/C redlines (`blackbox/{id}/restore`, `auto-approval`, `agent-rules`, `prompts`, `cost`, `model-accounts`, `accept_roadmap`, `manage_members`, `/api/org/*`, invites, tokens, terminals, isolation, storage, archive/delete/split/merge) remain strictly blocked. |

@@ -101,6 +101,10 @@ func (m *Manager) DrainEndedQueues(within time.Duration, now time.Time) int {
 		m.mu.Unlock()
 		if due && m.runQueuedTurn(s) {
 			started++
+			continue
+		}
+		if !due {
+			m.consumeComplianceRecheck(s)
 		}
 	}
 	return started

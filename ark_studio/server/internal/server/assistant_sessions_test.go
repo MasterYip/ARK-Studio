@@ -5,6 +5,8 @@ package server
 import (
 	"context"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -338,13 +340,15 @@ func TestAssistantAgentSessionSharedPolicyD0174(t *testing.T) {
 		t.Fatalf("session owner MUST be allowed to access their own private session")
 	}
 
-	// Scheduled task in auth mode sets sharedOnly=true so private sessions are NEVER exposed in project-wide schedule logs!
+	// Scheduled tasks match interactive Assistant permissions (D-0174 / T-1088)
+	// and set ownerOnly=true in auth mode so any run touching private sessions
+	// stays strictly visible only to t.Owner.
 	schedAna := app.scheduleSessionBridge(p, schedules.Task{ID: "sch_ana", Owner: "ana", MaxWrites: 3}, "assistant:schedule:sch_ana")
-	if !schedAna.sharedOnly {
-		t.Fatalf("auth-mode scheduleSessionBridge must set sharedOnly=true")
+	if schedAna.sharedOnly || !schedAna.ownerOnly {
+		t.Fatalf("auth-mode scheduleSessionBridge must set sharedOnly=false and ownerOnly=true (got sharedOnly=%v ownerOnly=%v)", schedAna.sharedOnly, schedAna.ownerOnly)
 	}
-	if schedAna.canAccessSession(sPriv, "admin") {
-		t.Fatalf("auth-mode scheduled task MUST NOT access private (shared=false) sessions")
+	if !schedAna.canAccessSession(sPriv, "read") {
+		t.Fatalf("auth-mode scheduled task MUST access owner's own private (shared=false) session")
 	}
 	if !schedAna.canAccessSession(sShared, "write") {
 		t.Fatalf("auth-mode scheduled task should access owner's shared=true session")
@@ -363,6 +367,85 @@ func TestAssistantAgentSessionSharedPolicyD0174(t *testing.T) {
 	}
 	if schedOwner.canAccessSession(sPriv, "admin") {
 		t.Fatalf("admin scheduled task MUST NOT reach teammate's private session")
+	}
+
+	// Verify ownerOnly run isolation + activity log redaction when owner accesses own private session.
+	sOwnerPriv := w.startSession(t, "owner private patrol")
+	w.app.Sessions.SetMeta(sOwnerPriv, "actor", "owner", "shared", false, "project", pyjson.NewObject("id", p.ID(), "name", p.Name()))
+	w.app.Sessions.SetMeta(sShared, "project", pyjson.NewObject("id", p.ID(), "name", p.Name()))
+	w.app.Sessions.SetMeta(sPriv, "project", pyjson.NewObject("id", p.ID(), "name", p.Name()))
+
+	listed, lerr := schedOwner.ListSessions(context.Background(), p.ID(), true)
+	if lerr != nil {
+		t.Fatalf("owner scheduled ListSessions failed: %v", lerr)
+	}
+	if listed.Value("total") != int64(2) {
+		t.Fatalf("owner scheduled ListSessions expected 2 (own private + teammate shared), got %v", listed)
+	}
+	if !schedOwner.isPrivateRun() {
+		t.Fatalf("expected touchedPrivate=true after listing owner's private session")
+	}
+	if _, serr := schedOwner.SendSessionMessage(context.Background(), chat.SessionMessageReq{
+		ProjectID: p.ID(),
+		SessionID: sOwnerPriv.ID,
+		Body:      "SECRET_PATROL_EXCERPT_TOKEN",
+		Kind:      "patrol",
+	}); serr != nil {
+		t.Fatalf("owner scheduled SendSessionMessage to own private session failed: %v", serr)
+	}
+	act := gpuCall(t, app, "GET", "/api/projects/"+p.ID()+"/activity", nil, asIn(app, "owner", p.ID()))
+	if act.code == 200 && strings.Contains(act.raw, "SECRET_PATROL_EXCERPT_TOKEN") {
+		t.Fatalf("private session message excerpt leaked into project activity log: %s", act.raw)
+	}
+	// Shared-only run does NOT flip touchedPrivate.
+	schedSharedOnly := app.scheduleSessionBridge(p, schedules.Task{ID: "sch_shared", Owner: "owner", MaxWrites: 3}, "assistant:schedule:sch_shared")
+	if _, serr := schedSharedOnly.ReadSessionStatus(context.Background(), p.ID(), sShared.ID, 2); serr != nil {
+		t.Fatalf("ReadSessionStatus on teammate shared session failed: %v", serr)
+	}
+	if schedSharedOnly.isPrivateRun() {
+		t.Fatalf("expected touchedPrivate=false when only shared=true session was read")
+	}
+
+	// Verify schedules API and transcript API hide owner_only runs from non-owners (ana) while visible to owner.
+	ownerHdr := asIn(app, "owner", p.ID())
+	anaHdr := asIn(app, "ana", p.ID())
+	runPriv := schedules.Run{
+		ID: "sr_priv000001", Task: "sch_owner", Name: "Agent Patrol", Trigger: "manual",
+		Mode: "apply", Owner: "owner", OwnerOnly: true, Status: "ok", Summary: "PRIVATE_OWNER_SUMMARY",
+		StartedAt: "2026-12-27T14:00:00Z", FinishedAt: "2026-12-27T14:00:05Z",
+	}
+	runPub := schedules.Run{
+		ID: "sr_pub0000001", Task: "sch_shared", Name: "Roadmap", Trigger: "schedule",
+		Mode: "suggest", Owner: "owner", OwnerOnly: false, Status: "ok", Summary: "PUBLIC_ROADMAP_SUMMARY",
+		StartedAt: "2026-12-27T14:01:00Z", FinishedAt: "2026-12-27T14:01:05Z",
+	}
+	if err := schedules.Update(p.Path, func(f *schedules.File) error {
+		f.Runs = append(f.Runs, runPriv, runPub)
+		return nil
+	}); err != nil {
+		t.Fatalf("seed schedule runs: %v", err)
+	}
+	tDir := filepath.Join(p.Path, "logs", "schedules")
+	_ = os.MkdirAll(tDir, 0o755)
+	_ = os.WriteFile(filepath.Join(tDir, runPriv.ID+".json"), []byte(`[{"role":"assistant","content":"PRIVATE_TRANSCRIPT"}]`), 0o600)
+	_ = os.WriteFile(filepath.Join(tDir, runPub.ID+".json"), []byte(`[{"role":"assistant","content":"PUBLIC_TRANSCRIPT"}]`), 0o644)
+
+	ownerList := gpuCall(t, app, "GET", schedulesPath, nil, ownerHdr)
+	if ownerList.code != 200 || !strings.Contains(ownerList.raw, "PRIVATE_OWNER_SUMMARY") || !strings.Contains(ownerList.raw, "PUBLIC_ROADMAP_SUMMARY") {
+		t.Fatalf("owner should see both private and public runs: %d %s", ownerList.code, ownerList.raw)
+	}
+	anaList := gpuCall(t, app, "GET", schedulesPath, nil, anaHdr)
+	if anaList.code != 200 || strings.Contains(anaList.raw, "PRIVATE_OWNER_SUMMARY") || !strings.Contains(anaList.raw, "PUBLIC_ROADMAP_SUMMARY") {
+		t.Fatalf("non-owner MUST NOT see owner_only run: %d %s", anaList.code, anaList.raw)
+	}
+	if tr := gpuCall(t, app, "GET", scheduleTranscript+"?run="+runPriv.ID, nil, ownerHdr); tr.code != 200 || !strings.Contains(tr.raw, "PRIVATE_TRANSCRIPT") {
+		t.Fatalf("owner should read own private transcript: %d %s", tr.code, tr.raw)
+	}
+	if tr := gpuCall(t, app, "GET", scheduleTranscript+"?run="+runPriv.ID, nil, anaHdr); tr.code != 404 {
+		t.Fatalf("non-owner MUST get 404 on owner_only transcript, got %d %s", tr.code, tr.raw)
+	}
+	if tr := gpuCall(t, app, "GET", scheduleTranscript+"?run="+runPub.ID, nil, anaHdr); tr.code != 200 {
+		t.Fatalf("non-owner should still read public run transcript: %d %s", tr.code, tr.raw)
 	}
 
 	// Archived project refuses scheduled write/send.

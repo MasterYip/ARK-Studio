@@ -9,7 +9,6 @@ import (
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
-	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/settings"
 	"arkstudio/go/internal/store"
@@ -41,7 +40,7 @@ func (c *reqCtx) updateProject(body *pyjson.Object) error {
 	if err != nil {
 		return err
 	}
-	if err := c.requireCap(org.CapManageProject); err != nil {
+	if err := c.requireSessionManageCap(); err != nil {
 		return err
 	}
 	changed := false
@@ -76,7 +75,7 @@ func (c *reqCtx) updateProject(body *pyjson.Object) error {
 		for _, k := range body.Keys() {
 			fields = append(fields, k)
 		}
-		if err := p.Store.LogActivity(c.ctx, "human:ui", "project.update", nil, pyjson.NewObject("fields", fields)); err != nil {
+		if err := p.Store.LogActivity(c.ctx, c.writeActor(), "project.update", nil, pyjson.NewObject("fields", fields)); err != nil {
 			return err
 		}
 		if err := c.app.Org.TouchProject(c.ctx, p.ID(), p.Name(), updated); err != nil {
@@ -107,7 +106,7 @@ func (c *reqCtx) updateProjectSettings(body *pyjson.Object) error {
 	if err != nil {
 		return err
 	}
-	if err := c.requireCap(org.CapManageProject); err != nil {
+	if err := c.requireSessionManageCap(); err != nil {
 		return err
 	}
 	var next *pyjson.Object
@@ -131,7 +130,7 @@ func (c *reqCtx) updateProjectSettings(body *pyjson.Object) error {
 	if err := c.writeManifest(p, encoded); err != nil {
 		return err
 	}
-	if err := p.Store.LogActivity(c.ctx, "human:ui", "project.settings", nil,
+	if err := p.Store.LogActivity(c.ctx, c.writeActor(), "project.settings", nil,
 		pyjson.NewObject("sections", sortedKeys(next))); err != nil {
 		return err
 	}

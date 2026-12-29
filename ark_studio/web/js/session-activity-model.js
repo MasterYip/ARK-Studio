@@ -37,6 +37,7 @@ const COMMAND_TOOLS = new Set([
   "run_shell_command",
 ]);
 const KILL_TOOLS = new Set(["killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent", "codex.close_agent", "job_kill"]);
+const WAKE_TOOLS = new Set(["send_message", "sendmessage", "codex.send_input", "send_input", "codex.resume_agent", "resume_agent"]);
 const OUTPUT_TOOLS = new Set(["bashoutput", "taskoutput", "bash_output", "task_output"]);
 const DIRECT_AGY_BG_RE = /^(?:(?:Created|Completed) At:[^\n]*\n)*Tool is running as a background task with task id:\s*([^\s"'<>]+)/i;
 const GEMINI_BG_PIDS_RE = /(?:^|\n)Background PIDs:\s*(.+)/i;
@@ -79,7 +80,7 @@ export function normalizeTaskStatus(value) {
   if (!status) return "";
   if (["completed", "complete", "done", "success", "succeeded", "ok", "finished", "exited"].includes(status)) return "completed";
   if (["failed", "error", "errored", "failure", "timeout", "timed_out"].includes(status)) return "failed";
-  if (["killed", "stopped", "cancelled", "canceled", "interrupted", "aborted"].includes(status)) return "stopped";
+  if (["killed", "stopped", "cancelled", "canceled", "interrupted", "aborted", "inactive"].includes(status)) return "stopped";
   if (["running", "started", "in_progress", "pending", "queued", "async_launched", "launched"].includes(status)) return "running";
   return "";
 }
@@ -272,20 +273,30 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
     if (summary) entry.lastOutput = lastLine(summary);
   };
 
-  for (const item of items || []) {
+  const listItems = items || [];
+  const parentNativeId = String(session?.native_session_id || "");
+  for (let idx = 0; idx < listItems.length; idx++) {
+    const item = listItems[idx];
     if (!item) continue;
     if (item.type === "task") {
       // A task whose call is not in this transcript (a resumed session).
       const task = obj(item.task);
       const id = String(task.id || "");
+      const normStatus = normalizeTaskStatus(task.status);
       const existing = id ? byTask.get(id) : null;
-      if (existing) { finish(existing, normalizeTaskStatus(task.status), task.ended_at, task.summary); continue; }
+      if (existing) {
+        existing.effectiveIdx = Math.max(existing.effectiveIdx ?? 0, idx);
+        finish(existing, normStatus, task.ended_at, task.summary);
+        continue;
+      }
       const kind = lower(task.type) === "agent" ? "subagent" : "background";
+      const status = normStatus || "running";
       remember({
         key: `task:${id || item.id}`, id, kind, source: "task", background: kind === "background" || Boolean(task.background),
         label: firstLine(task.description || task.summary || id), detail: String(task.subagent_type || ""), model: "",
-        status: normalizeTaskStatus(task.status) || "running", startedAt: task.started_at || item.at || null,
-        endedAt: task.ended_at || null, lastOutput: lastLine(task.summary || task.last || ""),
+        status, baseRunning: status === "running", effectiveIdx: idx,
+        startedAt: task.started_at || item.at || null,
+        endedAt: status === "running" ? null : (task.ended_at || null), lastOutput: lastLine(task.summary || task.last || ""),
         tokens: Number(task.total_tokens) || null, itemId: item.id,
       });
       continue;
@@ -353,6 +364,55 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
       }
       continue;
     }
+    if (WAKE_TOOLS.has(name)) {
+      if (item.status !== "error") {
+        const targets = [];
+        if (name === "send_message" || name === "sendmessage") {
+          const rec = String(input.Recipient || input.recipient || input.to || "").trim();
+          if (rec) targets.push(rec);
+        } else {
+          if (Array.isArray(input.receivers)) {
+            for (const rawId of input.receivers) {
+              const id = String(rawId || "").trim();
+              if (id) targets.push(id);
+            }
+          }
+          const single = String(input.agent_id || input.id || input.resume || "").trim();
+          if (single) targets.push(single);
+        }
+        const task = obj(item.task);
+        const taskId = String(task.id || "").trim();
+        const taskStatus = normalizeTaskStatus(task.status);
+        for (const tid of targets) {
+          if (!tid || (parentNativeId && tid === parentNativeId)) continue;
+          const existing = byTask.get(tid);
+          if (existing) {
+            existing.effectiveIdx = idx;
+            if (taskStatus && (!taskId || taskId === tid)) {
+              existing.baseRunning = taskStatus === "running";
+              existing.settledByManage = false;
+              finish(existing, taskStatus, task.ended_at || item.completed_at || item.at, task.summary);
+            } else if (existing.settledByManage && existing.baseRunning) {
+              existing.settledByManage = false;
+              finish(existing, "running", null);
+            }
+          } else if (taskId && taskId === tid && taskStatus) {
+            const kind = lower(task.type) === "agent" ? "subagent" : "background";
+            remember({
+              key: `task:${taskId}`, id: taskId, kind, source: "task",
+              background: kind === "background" || Boolean(task.background),
+              label: firstLine(task.description || task.summary || taskId), detail: String(task.subagent_type || ""),
+              model: String(task.model || ""), status: taskStatus, baseRunning: taskStatus === "running",
+              effectiveIdx: idx, startedAt: task.started_at || item.at || null,
+              endedAt: taskStatus === "running" ? null : (task.ended_at || null),
+              lastOutput: lastLine(task.summary || task.last || ""),
+              tokens: Number(task.total_tokens) || null, itemId: item.id,
+            });
+          }
+        }
+      }
+      continue;
+    }
     if (name === "manage_subagents") {
       const action = lower(input.Action ?? input.action);
       if (item.status !== "error") {
@@ -366,20 +426,26 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
           if (single) ids.push(single);
           for (const rawId of ids) {
             const id = String(rawId || "").trim();
-            if (id) finish(byTask.get(id), "stopped", item.completed_at || item.at);
+            const target = id ? byTask.get(id) : null;
+            if (target && (target.effectiveIdx ?? 0) < idx) {
+              target.settledByManage = true;
+              finish(target, "stopped", item.completed_at || item.at);
+            }
           }
           const killedRoles = extractKilledRoles(item.output).map((r) => lower(r));
           if (killedRoles.length) {
             const roleSet = new Set(killedRoles);
             for (const entry of entries) {
-              if (entry.toolName === "invoke_subagent" && entry.status === "running" && roleSet.has(lower(entry.label))) {
+              if (entry.toolName === "invoke_subagent" && entry.status === "running" && (entry.effectiveIdx ?? 0) < idx && roleSet.has(lower(entry.label))) {
+                entry.settledByManage = true;
                 finish(entry, "stopped", item.completed_at || item.at);
               }
             }
           }
         } else if (action === "kill_all") {
           for (const entry of entries) {
-            if (entry.kind === "subagent" && entry.status === "running") {
+            if (entry.kind === "subagent" && entry.status === "running" && (entry.effectiveIdx ?? 0) < idx) {
+              entry.settledByManage = true;
               finish(entry, "stopped", item.completed_at || item.at);
             }
           }
@@ -394,6 +460,7 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
             const mappedStatus = mapSubagentListState(row.state ?? row.status);
             const target = byTask.get(id);
             if (mappedStatus && target && (mappedStatus !== "running" || target.status === "running")) {
+              if (mappedStatus !== "running") target.settledByManage = true;
               finish(
                 target,
                 mappedStatus,
@@ -405,7 +472,9 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
           if (complete) {
             for (const entry of entries) {
               if (entry.toolName !== "invoke_subagent" || entry.status !== "running") continue;
+              if ((entry.effectiveIdx ?? 0) >= idx) continue;
               if (presentIds.size === 0 || (entry.id && !presentIds.has(entry.id))) {
+                entry.settledByManage = true;
                 finish(entry, "stopped", item.completed_at || item.at);
               }
             }
@@ -447,7 +516,7 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
         ? String(input.subagent_type || input.agent_type || task.subagent_type || input.TypeName || input.type_name || input.agent_name || (isSwarmAdd(item) ? "swarm" : "") || (name === "run_workflow" ? "workflow" : "") || input.Role || input.role || "")
         : firstLine(command || input.CronExpression || input.Prompt || input.prompt || ""),
       model: String(input.model || input.Model || meta.model || ""),
-      status, startedAt: task.started_at || item.at || null,
+      status, baseRunning: status === "running", effectiveIdx: idx, startedAt: task.started_at || item.at || null,
       endedAt: status === "running" ? null : (task.ended_at || item.completed_at || null),
       lastOutput: lastLine(task.summary || "") || String(item.last_output || task.last || item.child_tool || ""),
       tokens: Number(meta.totalTokens || task.total_tokens || item.child_tokens) || null,

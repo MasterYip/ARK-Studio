@@ -256,6 +256,16 @@ export function createSubagentTracker(emit) {
     emit(event)
   }
 
+  function seedCatalog(data) {
+    if (data === null || typeof data !== 'object') return
+    const childId = typeof data.childId === 'string' ? data.childId : ''
+    if (childId === '') return
+    const name = typeof data.name === 'string' ? data.name : ''
+    const label = typeof data.label === 'string' ? data.label : ''
+    const mode = typeof data.mode === 'string' ? data.mode : ''
+    children.set(childId, { name, label, mode })
+  }
+
   function onCatalog(data) {
     if (data === null || typeof data !== 'object') return
     const childId = typeof data.childId === 'string' ? data.childId : ''
@@ -321,7 +331,7 @@ export function createSubagentTracker(emit) {
     ended.clear()
   }
 
-  return { onCatalog, onStart, onEnd, onUserMessage, settleActiveTeardown }
+  return { seedCatalog, onCatalog, onStart, onEnd, onUserMessage, settleActiveTeardown }
 }
 
 function streamUsage(stream) {
@@ -540,6 +550,11 @@ async function run(ctx, config, exit) {
   let disposed = false
   const jobTracker = createJobTracker(writeLine)
   const subagentTracker = createSubagentTracker(writeLine)
+  if (sessionIdCfg !== undefined) {
+    for (const event of liveEvents(agent.session)) {
+      if (event && event.type === 'subagent/catalog') subagentTracker.seedCatalog(event.data)
+    }
+  }
 
   const stopSession = ctx.on('session/event', (session, event) => {
     if (session !== agent.session || disposed) return

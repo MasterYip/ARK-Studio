@@ -140,7 +140,11 @@ mkdir -p "$(dirname "$BIN")"
 
 echo ""
 echo "[Step 3/4] Real Browser Boot & Hot-Deploy Smoke Gate (${BIN}.new)"
-python3 scripts/dev/smoke_browser_boot.py --binary "${BIN}.new"
+SMOKE_ARGS=(--binary "${BIN}.new" --require-browser)
+if [ -x "$BIN" ]; then
+  SMOKE_ARGS+=(--prev-binary "$BIN")
+fi
+python3 scripts/dev/smoke_browser_boot.py "${SMOKE_ARGS[@]}"
 backup_and_rotate_binary "$BIN" "$KEEP_BACKUPS"
 mv -f "${BIN}.new" "$BIN"
 
@@ -155,7 +159,12 @@ if [ "$STATUS" != "active" ]; then
 fi
 
 HEALTH="$(curl -sk "https://127.0.0.1:${PORT}/api/health" 2>/dev/null || curl -sf "http://127.0.0.1:${PORT}/api/health")"
+EXPECTED_SW_VER="$(grep -m1 '^const CACHE_VERSION' ark_studio/web/sw.js || true)"
 SW_VER="$( (curl -sk "https://127.0.0.1:${PORT}/sw.js" 2>/dev/null || curl -sf "http://127.0.0.1:${PORT}/sw.js") | grep -m1 '^const CACHE_VERSION' || true)"
+if [ -z "$EXPECTED_SW_VER" ] || [ -z "$SW_VER" ] || [ "$SW_VER" != "$EXPECTED_SW_VER" ]; then
+  echo "FAIL: live /sw.js CACHE_VERSION mismatch (live='${SW_VER}', expected='${EXPECTED_SW_VER}')" >&2
+  exit 1
+fi
 ELAPSED="$(( $(date +%s) - START_TS ))"
 
 echo "OK: $SERVICE active (${ELAPSED}s)"

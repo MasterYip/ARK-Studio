@@ -209,9 +209,17 @@ func (m *Manager) ConsumePendingNotes(s *Session, text string) (string, int) {
 		return text, 0
 	}
 	m.mu.Lock()
+	out, n := m.drainPendingNotesLocked(s, text)
+	m.mu.Unlock()
+	return out, n
+}
+
+func (m *Manager) drainPendingNotesLocked(s *Session, text string) (string, int) {
+	if s == nil {
+		return text, 0
+	}
 	list := objects(s.Meta.Value("pending_notes"))
 	if len(list) == 0 {
-		m.mu.Unlock()
 		return text, 0
 	}
 	drained := make([]*pyjson.Object, 0, len(list))
@@ -220,8 +228,6 @@ func (m *Manager) ConsumePendingNotes(s *Session, text string) (string, int) {
 	}
 	s.Meta.Set("pending_notes", []any{})
 	m.saveLocked(s)
-	m.mu.Unlock()
-
 	var b strings.Builder
 	fmt.Fprintf(&b, "[ARK ATTACHED NOTES (%d) — queued without waking; consider alongside the message below]\n", len(drained))
 	for i, n := range drained {

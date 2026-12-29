@@ -212,7 +212,8 @@ final class SimpleMePage extends ShellActivity.Page implements View.OnClickListe
                 .append(System.identityHashCode(meProfile)).append('|')
                 .append(System.identityHashCode(boardJson)).append('|')
                 .append(System.identityHashCode(overviewJson)).append('|')
-                .append(System.identityHashCode(bootJson));
+                .append(System.identityHashCode(bootJson)).append('|')
+                .append(PulseWindowStore.curvePrefs(a).toJson());
         return sb.toString();
     }
 
@@ -238,7 +239,7 @@ final class SimpleMePage extends ShellActivity.Page implements View.OnClickListe
         content.setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), Ui.dp(a, 32));
 
         // 1. Compact Profile Header Card
-        LinearLayout[] panes = AdaptiveLayout.panes(content, AdaptiveLayout.widthDp(scroll), Ui.dp(a, 12));
+        LinearLayout[] panes = AdaptiveLayout.panes(content, AdaptiveWidth.windowDp(scroll), Ui.dp(a, 12));
         panes[0].addView(buildCompactProfileCard(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
 
         // 2. History & Bookmarks 2-column horizontal shortcut card
@@ -556,10 +557,6 @@ final class SimpleMePage extends ShellActivity.Page implements View.OnClickListe
                 UiModeStore.fontSizeLabel(a, UiModeStore.getFontSize(a)), this)
                 .setTag("font");
 
-        // Row 3c: Token 曲线设置 (account-synced prefs.token_curve, T-1059)
-        addNavRow(card, AutoApprovalUi.isZh(a) ? "Token 曲线" : "Token curve",
-                PulseWindowStore.curvePrefsSummary(a), this).setTag("token_curve");
-
         // Row 4: 全部工作台设置 (ONLY row in Simple Mode that opens WorkspaceSettingsActivity)
         addNavRow(card,
                 a.getString(R.string.simple_me_all_settings),
@@ -764,7 +761,6 @@ final class SimpleMePage extends ShellActivity.Page implements View.OnClickListe
         if ("sign_out".equals(t)) confirmSignOut();
         else if ("theme".equals(t)) AppSettingsActivity.showLocalThemePicker(a);
         else if ("font".equals(t)) UiModeStore.showFontSizePicker(a);
-        else if ("token_curve".equals(t)) PulseWindowStore.showCurveSettingsDialog(a, this::paint);
         else a.openProjectSwitcher();
     }
 

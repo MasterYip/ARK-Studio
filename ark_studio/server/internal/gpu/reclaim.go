@@ -624,8 +624,8 @@ func reapActiveParallel(q *Queue, cfg *pyjson.Object) error {
 					}
 				}
 			}
-			if err := q.exec(`UPDATE gpu_jobs SET poll_failures=? WHERE id=? AND status IN ('queued','starting','running')`,
-				failures, job.Value("id")); err != nil {
+			if err := q.exec(`UPDATE gpu_jobs SET poll_failures=?, poll_error=? WHERE id=? AND status IN ('queued','starting','running')`,
+				failures, pytext.Prefix(res.Error, 500), job.Value("id")); err != nil {
 				return err
 			}
 			continue
@@ -646,7 +646,7 @@ func reapActiveParallel(q *Queue, cfg *pyjson.Object) error {
 				continue
 			}
 			prevExtState := pyjson.Str(orEmpty(job.Value("external_state")))
-			prevDetail := pyjson.Str(orEmpty(job.Value("status_detail")))
+			prevDetail := it.row.Str("status_detail")
 			nextDetail := prevDetail
 			if res.StatusDetail != "" {
 				nextDetail = res.StatusDetail
@@ -728,7 +728,7 @@ func reapActiveParallel(q *Queue, cfg *pyjson.Object) error {
 		if logPath == "" {
 			logPath = pyjson.Str(orEmpty(job.Value("log_path")))
 		}
-		termDetail := pyjson.Str(orEmpty(job.Value("status_detail")))
+		termDetail := it.row.Str("status_detail")
 		if res.StatusDetail != "" {
 			termDetail = res.StatusDetail
 		}

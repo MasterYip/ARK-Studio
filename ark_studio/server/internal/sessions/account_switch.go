@@ -125,13 +125,13 @@ func lastFailureText(s *Session) string {
 // the turn's end is not held up).
 func (m *Manager) afterQuotaTurn(s *Session) {
 	m.mu.Lock()
-	text := ""
-	if !s.stopRequested {
-		text = quotaTextLocked(s.Meta)
+	run := false
+	if !s.stopRequested && !pyjson.Truthy(s.Meta.Value("closed")) {
+		run = quotaTextLocked(s.Meta) != "" || turnErrorTextLocked(s.Meta) != ""
 	}
 	m.mu.Unlock()
-	if text != "" {
-		go m.switchAccountAfterQuota(s)
+	if run {
+		go m.afterTurnAutoRecovery(s)
 	}
 }
 

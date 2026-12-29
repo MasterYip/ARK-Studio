@@ -35,17 +35,17 @@ func ExpBranchName(unitUID string) string {
 // validator plus direction/budget invariants.
 func ValidateConfig(cfg RunConfig) ([]string, []string) {
 	norm := cfg.Normalize()
+	budgetObj := pyjson.NewObject("max_rounds", int64(norm.Budget.MaxRounds), "max_gpu_hours", norm.Budget.MaxGPUHours)
+	if norm.Budget.MaxTokens > 0 {
+		budgetObj.Set("max_tokens", norm.Budget.MaxTokens)
+	}
 	payload := pyjson.NewObject(
 		"metric", norm.Metric,
 		"direction", norm.Direction,
 		"eval_command", norm.EvalCommand,
 		"readonly_paths", toAnySlice(norm.ReadonlyPaths),
 		"editable_paths", toAnySlice(norm.EditablePaths),
-		"budget", pyjson.NewObject(
-			"max_rounds", int64(norm.Budget.MaxRounds),
-			"max_gpu_hours", norm.Budget.MaxGPUHours,
-			"max_tokens", norm.Budget.MaxTokens,
-		),
+		"budget", budgetObj,
 	)
 	if norm.TargetScore != nil {
 		payload.Set("target_score", *norm.TargetScore)
@@ -65,6 +65,33 @@ func ValidateConfig(cfg RunConfig) ([]string, []string) {
 			warns = append(warns, pyjson.Str(w))
 		}
 	}
+	if cfg.Budget.MaxTokens < 0 {
+		errs = append(errs, "budget.max_tokens must be >= 0")
+	}
+	if norm.Budget.StallWindow < 0 {
+		errs = append(errs, "budget.stall_window must be >= 0")
+	}
+	if norm.Budget.MaxUSD < 0 {
+		errs = append(errs, "budget.max_usd must be >= 0")
+	}
+	if cfg.Budget.BMin < 0 || cfg.Budget.BMax < 0 {
+		errs = append(errs, "budget.b_min and budget.b_max must be >= 0")
+	} else if cfg.Budget.BMin > 0 && cfg.Budget.BMax > 0 && cfg.Budget.BMax < cfg.Budget.BMin {
+		errs = append(errs, "budget.b_max must be >= budget.b_min")
+	}
+	if norm.Budget.BMin < 1 {
+		errs = append(errs, "budget.b_min must be >= 1")
+	} else if norm.Budget.BMax < norm.Budget.BMin {
+		errs = append(errs, "budget.b_max must be >= budget.b_min")
+	}
+	if norm.ServerEvalEnabled {
+		if _, err := ParseSafeCommand(norm.EvalCommand); err != nil {
+			errs = append(errs, err.Error())
+		}
+		if err := ValidateEvalCwdRel(norm.EvalCwd); err != nil {
+			errs = append(errs, err.Error())
+		}
+	}
 	return errs, warns
 }
 
@@ -78,6 +105,9 @@ func toAnySlice(ss []string) []any {
 
 // StartRun creates (or restarts) a persisted Auto-Research run for unitUID.
 func (m *Manager) StartRun(ctx context.Context, projectDir, projectID, unitUID, actor string, cfg RunConfig) (*Run, error) {
+	if cfg.Budget.MaxTokens < 0 {
+		return nil, fmt.Errorf("%w: budget.max_tokens must be >= 0", ErrInvalidSpec)
+	}
 	cfg = cfg.Normalize()
 	if errs, _ := ValidateConfig(cfg); len(errs) > 0 {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidSpec, strings.Join(errs, "; "))
@@ -133,14 +163,16 @@ func (m *Manager) TransitionStatus(ctx context.Context, projectDir, unitUID, nex
 // AdvanceOutput bundles the updated state plus structured artifacts emitted by
 // one evaluated Auto-Research round.
 type AdvanceOutput struct {
-	Run             *Run                  `json:"run"`
-	Round           *Round                `json:"round"`
-	Approval        RoundApprovalDecision `json:"approval"`
-	ArkMetricsBlock string                `json:"ark_metrics_block"`
-	EditHistoryLine string                `json:"edit_history_line"`
-	NeedDecision    bool                  `json:"need_decision"`
-	DecisionTitle   string                `json:"decision_title,omitempty"`
-	DecisionBody    string                `json:"decision_body,omitempty"`
+	Run              *Run                  `json:"run"`
+	Round            *Round                `json:"round"`
+	Approval         RoundApprovalDecision `json:"approval"`
+	EvalResult       *EvalResult           `json:"eval_result,omitempty"`
+	IdempotentReplay bool                  `json:"idempotent_replay,omitempty"`
+	ArkMetricsBlock  string                `json:"ark_metrics_block"`
+	EditHistoryLine  string                `json:"edit_history_line"`
+	NeedDecision     bool                  `json:"need_decision"`
+	DecisionTitle    string                `json:"decision_title,omitempty"`
+	DecisionBody     string                `json:"decision_body,omitempty"`
 }
 
 // ScreenCandidate runs zero-compute pre-flight redline & leakage screening
@@ -150,12 +182,56 @@ func ScreenCandidate(run *Run, cand RoundCandidate) (bool, []RedlineHit) {
 		return false, nil
 	}
 	hits := CheckHardRedlines(run, cand, run.CurrentRound, run.ElapsedGPUHours, run.SpentTokens, run.ConsecutiveNoAccept, false)
-	// Filter out budget/stall only? No — if budget is already exhausted before launching GPU, block pre-flight too!
+	if cHit := EvaluateCandidateCritic(cand); cHit != nil {
+		hits = append(hits, *cHit)
+	}
 	return len(hits) == 0, hits
 }
 
+// ScreenCandidateWithHistory runs zero-compute screening combining the 5 hard
+// redlines (including ScanLeakage), HistorySnapshot constraints (annealed b_t
+// and prune_set), and optional clean-context Critic checks.
+func ScreenCandidateWithHistory(ctx context.Context, hook CriticHook, run *Run, rounds []Round, cand RoundCandidate) (bool, []RedlineHit, *HistorySummary) {
+	if run == nil {
+		return false, nil, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	hits := CheckHardRedlines(run, cand, run.CurrentRound, run.ElapsedGPUHours, run.SpentTokens, run.ConsecutiveNoAccept, false)
+	summary, histHits, err := CheckHistoryConstraints(run, rounds, cand)
+	if err != nil {
+		hits = append(hits, RedlineHit{
+			Code:   RedlineEditBudget,
+			Target: "history_snapshot",
+			Hard:   true,
+			Detail: "failed to evaluate RRSI history constraints: " + err.Error(),
+		})
+	} else {
+		hits = append(hits, histHits...)
+	}
+	if cHit := EvaluateCandidateCritic(cand); cHit != nil {
+		hits = append(hits, *cHit)
+	}
+	if hookHit := EvaluateCriticHook(ctx, hook, run, run.CurrentRound+1, cand); hookHit != nil {
+		hits = append(hits, *hookHit)
+	}
+	return len(hits) == 0, hits, summary
+}
+
+func isSecurityRedlineCode(code string) bool {
+	switch code {
+	case RedlineReadonlyPath, RedlineLeakage, RedlineProtectedGovernance, RedlineCriticRejected:
+		return true
+	}
+	return false
+}
+
 // EvaluateAndAdvance deterministically evaluates one candidate round through:
-// 1. Pre-judge hard redlines (readonly_paths, leakage, protected branch/governance)
+// 0. RRSI HistorySnapshot hard constraints (annealed edit budget b_t & prune_set)
+// 1. Pre-judge hard redlines (readonly_paths, leakage, protected branch/governance) + candidate Critic
+// 1b. Optional server-side read-only eval_command verifier (when server_eval_enabled=true)
+// 1c. Optional clean-context CriticHook review (combined with ScanLeakage + hard redlines)
 // 2. M1 RRSI/Auto-Research selection kernel (direction + noise floor + cost rule)
 // 3. Post-judge hard redlines (budget cap, target_score reached, stall_window)
 // 4. T-0598 auto-approval integration (low-risk exp/* Keep/Discard vs human Decision)
@@ -166,20 +242,39 @@ func (m *Manager) EvaluateAndAdvance(
 	projPolicy autoapprove.ProjectPolicy,
 	cand RoundCandidate,
 ) (*AdvanceOutput, error) {
-	run, _, err := m.GetByUnit(ctx, projectDir, unitUID)
+	run, rounds, err := m.GetByUnit(ctx, projectDir, unitUID)
 	if err != nil {
 		return nil, err
 	}
 	if run == nil {
 		return nil, ErrNotFound
 	}
+	if strings.TrimSpace(cand.RunID) != "" && strings.TrimSpace(cand.RunID) != run.RunID {
+		return nil, ErrRunMismatch
+	}
+	if existing := findIdempotentRound(rounds, cand); existing != nil {
+		return &AdvanceOutput{
+			Run:              run,
+			Round:            existing,
+			Approval:         RoundApprovalDecision{AutoApproved: existing.AutoApproved, EscalateHuman: existing.EscalateHuman, Rationale: "idempotent replay", RedlineHits: existing.RedlineHits},
+			IdempotentReplay: true,
+			ArkMetricsBlock:  FormatArkMetricsBlock(run, existing),
+			EditHistoryLine:  BuildEditHistoryLine(run, existing),
+		}, nil
+	}
 	if run.Status == StatusStopped || run.Status == StatusCompleted {
 		return nil, fmt.Errorf("%w: run is %s", ErrInvalidState, run.Status)
 	}
 
 	nextRound := run.CurrentRound + 1
-	nextGPUHours := run.ElapsedGPUHours + maxFloat(0, cand.GPUHours)
-	nextTokens := run.SpentTokens + maxInt64(0, cand.TokensSpent)
+	candGPUHours := maxFloat(0, cand.GPUHours)
+	candTokens := maxInt64(0, cand.TokensSpent)
+	gpuJobID := strings.TrimSpace(cand.GPUJobID)
+	nextGPUHours := run.ElapsedGPUHours
+	if gpuJobID == "" || !run.HasAccountedGPUJob(gpuJobID) {
+		nextGPUHours += candGPUHours
+	}
+	nextTokens := run.SpentTokens + candTokens
 	variant := strings.TrimSpace(cand.Variant)
 	if variant == "" {
 		variant = fmt.Sprintf("r%d", nextRound)
@@ -189,13 +284,78 @@ func (m *Manager) EvaluateAndAdvance(
 		component = "config"
 	}
 
-	// Step 1: Pre-check non-score hard redlines (readonly_paths, leakage, governance).
+	// Step 0: Enforce annealed edit budget b_t and prune_set from prior rounds.
+	histSummary, histHits, err := CheckHistoryConstraints(run, rounds, cand)
+	if err != nil {
+		return nil, err
+	}
+	if len(histHits) > 0 {
+		msgs := make([]string, 0, len(histHits))
+		for _, h := range histHits {
+			msgs = append(msgs, h.Code+": "+h.Detail)
+		}
+		return nil, &PolicyRejectError{
+			Code:        "RRSI_CONSTRAINT_VIOLATED",
+			Message:     strings.Join(msgs, "; "),
+			RedlineHits: histHits,
+			Constraints: histSummary,
+		}
+	}
+
+	// Step 1: Pre-check non-score hard redlines (readonly_paths, leakage, governance) + explicit Critic field.
+	var extraSecurityHits []RedlineHit
 	preHits := CheckHardRedlines(run, cand, run.CurrentRound, nextGPUHours, nextTokens, run.ConsecutiveNoAccept, false)
+	if cHit := EvaluateCandidateCritic(cand); cHit != nil {
+		extraSecurityHits = append(extraSecurityHits, *cHit)
+		preHits = append(preHits, *cHit)
+	}
 	hasSecurityRedline := false
 	for _, h := range preHits {
-		if h.Code == RedlineReadonlyPath || h.Code == RedlineLeakage || h.Code == RedlineProtectedGovernance {
+		if isSecurityRedlineCode(h.Code) {
 			hasSecurityRedline = true
 			break
+		}
+	}
+
+	// Step 1b: Optional server-side read-only eval_command verifier.
+	var evalRes *EvalResult
+	if !hasSecurityRedline && run.Config.ServerEvalEnabled {
+		evalRoot := run.WorktreePath
+		if strings.TrimSpace(evalRoot) == "" {
+			evalRoot = projectDir
+		}
+		claimed := cand.Score
+		res, roMutated, evalErr := RunServerEval(ctx, evalRoot, run.Config)
+		if roMutated {
+			roHit := RedlineHit{
+				Code:    RedlineReadonlyPath,
+				Target:  "eval_workspace",
+				Hard:    true,
+				LabelZH: "只读评测命令修改了受保护文件或工作区",
+				Detail:  evalErr.Error(),
+			}
+			extraSecurityHits = append(extraSecurityHits, roHit)
+			hasSecurityRedline = true
+			cand.Score = nil
+		} else if evalErr != nil {
+			return nil, evalErr
+		} else {
+			res.AgentClaimedScore = claimed
+			evalRes = res
+			sc := res.Score
+			cand.Score = &sc
+			if res.Cost != nil {
+				co := *res.Cost
+				cand.Cost = &co
+			}
+		}
+	}
+
+	// Step 1c: Optional server-side clean-context CriticHook (sees diff & verified score).
+	if !hasSecurityRedline {
+		if hookHit := EvaluateCriticHook(ctx, m.CriticHook(), run, nextRound, cand); hookHit != nil {
+			extraSecurityHits = append(extraSecurityHits, *hookHit)
+			hasSecurityRedline = true
 		}
 	}
 
@@ -221,31 +381,42 @@ func (m *Manager) EvaluateAndAdvance(
 		if cand.Cost != nil {
 			cCost = *cand.Cost
 		}
+		candObj := pyjson.NewObject(
+			"variant", variant,
+			"score", *cand.Score,
+			"cost", cCost,
+			"component", component,
+			"hypothesis", orStr(cand.Hypothesis, "Auto-Research round "+variant),
+			"changed_files", toAnySlice(cand.ChangedFiles),
+			"diff", cand.Diff,
+			"commit", cand.CommitSHA,
+		)
+		if len(cand.Edits) > 0 {
+			edits := make([]any, 0, len(cand.Edits))
+			for _, e := range cand.Edits {
+				edits = append(edits, pyjson.NewObject(
+					"component", orStr(strings.ToLower(strings.TrimSpace(e.Component)), component),
+					"hypothesis", orStr(e.Hypothesis, orStr(cand.Hypothesis, "Auto-Research round "+variant)),
+				))
+			}
+			candObj.Set("edits", edits)
+		}
+		acceptedCounts := pyjson.NewObject()
+		if histSummary != nil {
+			for k, v := range histSummary.AcceptedCounts {
+				acceptedCounts.Set(k, int64(v))
+			}
+		}
 		decPayload := pyjson.NewObject(
 			"metric", run.Config.Metric,
 			"direction", run.Config.Direction,
 			"round", int64(nextRound-1),
 			"incumbent", pyjson.NewObject("score", run.IncumbentScore, "cost", run.IncumbentCost),
 			"s_star", run.BestScore,
-			"rrsi_config", pyjson.NewObject(
-				"delta", run.Config.Budget.Delta,
-				"beta0", run.Config.Budget.Beta0,
-				"beta1", run.Config.Budget.Beta1,
-				"stall_window", int64(run.Config.Budget.StallWindow),
-			),
+			"accepted_counts", acceptedCounts,
+			"rrsi_config", rrsiConfigObj(run.Config),
 			"readonly_paths", toAnySlice(run.Config.ReadonlyPaths),
-			"candidates", []any{
-				pyjson.NewObject(
-					"variant", variant,
-					"score", *cand.Score,
-					"cost", cCost,
-					"component", component,
-					"hypothesis", orStr(cand.Hypothesis, "Auto-Research round "+variant),
-					"changed_files", toAnySlice(cand.ChangedFiles),
-					"diff", cand.Diff,
-					"commit", cand.CommitSHA,
-				),
-			},
+			"candidates", []any{candObj},
 		)
 		if run.Config.TargetScore != nil {
 			decPayload.Set("target_score", *run.Config.TargetScore)
@@ -278,6 +449,7 @@ func (m *Manager) EvaluateAndAdvance(
 		nextConsec = 0
 	}
 	allHits := CheckHardRedlines(run, cand, nextRound, nextGPUHours, nextTokens, nextConsec, targetReached)
+	allHits = append(allHits, extraSecurityHits...)
 
 	// Step 4: T-0598 auto-approval integration.
 	approval := EvaluateRoundApproval(owner, projPolicy, run, allHits)
@@ -301,6 +473,9 @@ func (m *Manager) EvaluateAndAdvance(
 	run.CurrentRound = nextRound
 	run.ConsecutiveNoAccept = nextConsec
 	run.ElapsedGPUHours = nextGPUHours
+	if gpuJobID != "" && candGPUHours > 0 {
+		run.RecordAccountedGPUJob(gpuJobID)
+	}
 	run.SpentTokens = nextTokens
 	run.LastVerdict = verdict
 	run.RedlineHits = allHits
@@ -340,7 +515,8 @@ func (m *Manager) EvaluateAndAdvance(
 		Component:      component,
 		SessionID:      orStr(cand.SessionID, run.ActiveSessionID),
 		JudgeSessionID: cand.JudgeSession,
-		GPUJobID:       cand.GPUJobID,
+		GPUJobID:       gpuJobID,
+		IdempotencyKey: strings.TrimSpace(cand.IdempotencyKey),
 		WorktreeBranch: run.WorktreeBranch,
 		CommitSHA:      cand.CommitSHA,
 		PrevScore:      prevScore,
@@ -349,6 +525,8 @@ func (m *Manager) EvaluateAndAdvance(
 		Cost:           costVal,
 		DeltaScore:     dScoreVal,
 		DeltaCost:      dCostVal,
+		GPUHours:       candGPUHours,
+		TokensSpent:    candTokens,
 		Verdict:        verdict,
 		AutoApproved:   approval.AutoApproved,
 		EscalateHuman:  needDecision,
@@ -356,6 +534,8 @@ func (m *Manager) EvaluateAndAdvance(
 		RedlineHits:    allHits,
 		ChangedFiles:   cloneTrimmed(cand.ChangedFiles),
 		DiffSummary:    strings.TrimSpace(cand.DiffSummary),
+		Summary:        SanitizeSummary(cand.Summary),
+		StderrTail:     SanitizeStderrTail(cand.StderrTail),
 		ArtifactPath:   strings.TrimSpace(cand.ArtifactPath),
 		LogPath:        strings.TrimSpace(cand.LogPath),
 	}
@@ -371,6 +551,7 @@ func (m *Manager) EvaluateAndAdvance(
 		Run:             run,
 		Round:           rd,
 		Approval:        approval,
+		EvalResult:      evalRes,
 		ArkMetricsBlock: FormatArkMetricsBlock(run, rd),
 		EditHistoryLine: BuildEditHistoryLine(run, rd),
 		NeedDecision:    needDecision,
@@ -439,6 +620,7 @@ func isBetter(direction string, candidate, incumbent float64) bool {
 // with store.ParseArkMetrics and deterministic claimcheck verification.
 func FormatArkMetricsBlock(run *Run, rd *Round) string {
 	obj := map[string]any{
+		"run_id":    run.RunID,
 		"round":     rd.RoundIndex,
 		"metric":    run.Config.Metric,
 		"direction": run.Config.Direction,
@@ -471,6 +653,7 @@ func FormatArkMetricsBlock(run *Run, rd *Round) string {
 // BuildEditHistoryLine emits one JSONL record compatible with RRSI edit_history.jsonl.
 func BuildEditHistoryLine(run *Run, rd *Round) string {
 	rec := map[string]any{
+		"run_id":        run.RunID,
 		"round":         rd.RoundIndex,
 		"variant":       rd.Variant,
 		"component":     rd.Component,
@@ -520,6 +703,13 @@ func BuildEscalationDecision(run *Run, rd *Round, hits []RedlineHit, rationale s
 // BuildProposerPrompt builds the initial prompt for a standard ARK sub-session
 // executing Round k inside the isolated exp/* worktree.
 func BuildProposerPrompt(run *Run, nextRound int) string {
+	return BuildProposerPromptWithHistory(run, nil, nextRound)
+}
+
+// BuildProposerPromptWithHistory builds the proposer prompt enriched with
+// HistorySnapshot outputs (annealed edit budget b_t, prune_set,
+// untried_components, reserved_component) and concise prior failure lessons.
+func BuildProposerPromptWithHistory(run *Run, rounds []Round, nextRound int) string {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("You are running **Auto-Research Round %d/%d** for ARK task `%s` (run `%s`).\n\n",
 		nextRound, run.Config.Budget.MaxRounds, run.UnitUID, run.RunID))
@@ -529,6 +719,9 @@ func BuildProposerPrompt(run *Run, nextRound int) string {
 		sb.WriteString(fmt.Sprintf("- **Target threshold**: `%g`\n", *run.Config.TargetScore))
 	}
 	sb.WriteString(fmt.Sprintf("- **Read-only eval command**: `%s`\n", run.Config.EvalCommand))
+	if run.Config.ServerEvalEnabled {
+		sb.WriteString("- **Server verification**: enabled (server re-runs `eval_command` read-only and overrides reported score)\n")
+	}
 	sb.WriteString(fmt.Sprintf("- **Isolated branch**: `%s`\n", run.WorktreeBranch))
 	if len(run.Config.EditablePaths) > 0 {
 		sb.WriteString("- **Editable paths**: `" + strings.Join(run.Config.EditablePaths, "`, `") + "`\n")
@@ -536,12 +729,36 @@ func BuildProposerPrompt(run *Run, nextRound int) string {
 	if len(run.Config.ReadonlyPaths) > 0 {
 		sb.WriteString("- **STRICTLY READ-ONLY paths (NEVER modify)**: `" + strings.Join(run.Config.ReadonlyPaths, "`, `") + "`\n")
 	}
+	if summary, err := BuildHistorySnapshot(run, rounds, nextRound); err == nil && summary != nil {
+		sb.WriteString("\n## RRSI Search Constraints (from HistorySnapshot)\n")
+		sb.WriteString(fmt.Sprintf("- **Edit budget (`b_t`)**: `%d` max edit(s) this round\n", summary.EditBudget))
+		sb.WriteString("- **prune_set (DO NOT touch)**: " + fmtCodeListOrNone(summary.PruneSet) + "\n")
+		sb.WriteString("- **untried_components**: " + fmtCodeListOrNone(summary.UntriedComponents) + "\n")
+		if summary.ReservedComponent != "" {
+			sb.WriteString(fmt.Sprintf("- **reserved_component** (stall_flag=`%v`): `%s`\n", summary.StallFlag, summary.ReservedComponent))
+		} else {
+			sb.WriteString(fmt.Sprintf("- **reserved_component** (stall_flag=`%v`): _none_\n", summary.StallFlag))
+		}
+		if len(summary.FailureLessons) > 0 {
+			sb.WriteString("\n### Recent failure lessons (avoid repeating)\n")
+			for _, lesson := range summary.FailureLessons {
+				sb.WriteString("- " + lesson + "\n")
+			}
+		}
+	}
 	sb.WriteString("\nWorkflow for this round:\n")
-	sb.WriteString("1. Propose ONE clear, falsifiable hypothesis within editable paths and commit on the isolated `exp/*` branch.\n")
+	sb.WriteString("1. Propose ONE clear, falsifiable hypothesis within editable paths and edit budget `b_t` (avoiding `prune_set`), then commit on the isolated `exp/*` branch.\n")
 	sb.WriteString("2. Run pre-flight screening (`POST /api/agent/v1/units/" + run.UnitUID + "/auto-research/screen`) before GPU compute.\n")
 	sb.WriteString("3. Run the read-only evaluation command (or submit via `ark_gpu_submit` with unique `idempotency_key`).\n")
 	sb.WriteString("4. Report candidate score, cost, commit SHA, and `gpu_job_id` to `POST /api/agent/v1/units/" + run.UnitUID + "/auto-research/advance`.\n")
 	return sb.String()
+}
+
+func fmtCodeListOrNone(items []string) string {
+	if len(items) == 0 {
+		return "_none_"
+	}
+	return "`" + strings.Join(items, "`, `") + "`"
 }
 
 // BuildJudgePrompt builds a clean, context-free independent review prompt for

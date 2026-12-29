@@ -7,7 +7,7 @@ import { h, clear } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import {
-  isEditableTarget, isStandalone, keyboardTracker, pwaState, pairGateKind, pairingReachable,
+  handleStaleBuildMessage, isEditableTarget, isStandalone, keyboardTracker, pwaState, pairGateKind, pairingReachable,
 } from "./mobile-core.js";
 
 let installEvent = null;
@@ -72,6 +72,8 @@ export async function promptInstall() {
   }
 }
 
+let swMessageBound = false;
+
 export async function registerServiceWorker() {
   if (typeof window === "undefined") return pwaSnapshot();
   captureInstallPrompt();
@@ -79,6 +81,12 @@ export async function registerServiceWorker() {
   const displayMode = window.matchMedia?.("(display-mode: standalone)")?.matches ? "standalone" : "browser";
   let registered = false;
   if (secure && "serviceWorker" in navigator) {
+    if (!swMessageBound) {
+      swMessageBound = true;
+      navigator.serviceWorker.addEventListener("message", (event) => {
+        handleStaleBuildMessage(event.data);
+      });
+    }
     try {
       // Relative registration keeps the scope inside a path-prefixed tunnel.
       // updateViaCache:none ensures a new sw.js is fetched, not reused from the

@@ -82,7 +82,8 @@ jobs:
         run: |
           pkgs=$(node -e 'const c=require("./ark_studio/desktop/src-tauri/tauri.conf.json");console.log(c.bundle.linux.deb.recommends.join(" "))')
           echo "recommends: $pkgs"
-          sudo apt-get install -y $pkgs
+          read -r -a pkg_arr <<< "$pkgs"
+          sudo apt-get install -y "${pkg_arr[@]}"
           rm -rf ~/.cache/gstreamer-1.0
           gst-inspect-1.0 avdec_h264 >/dev/null && echo "avdec_h264 present"
           gst-discoverer-1.0 "$RUNNER_TEMP/sample.mp4"

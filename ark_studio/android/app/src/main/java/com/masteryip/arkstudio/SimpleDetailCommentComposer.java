@@ -26,6 +26,7 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Base64;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -74,17 +75,37 @@ final class SimpleDetailCommentComposer {
     private HorizontalScrollView composerImageStripScroll;
     private LinearLayout composerImageStripRow;
     private ImageView composerImageBtn;
+    private RecentImagePreviewHelper recentComposerHelper;
     private Runnable composerStateUpdater;
     private boolean composerSending = false;
+
+    /** Hardware keyboard policy for multiline comment/reply input on tablet keyboards. */
+    static boolean shouldSubmitOnEnter(
+            int action, int repeatCount, int metaState,
+            boolean hasContent, boolean sending) {
+        return action == KeyEvent.ACTION_DOWN && repeatCount == 0 && hasContent && !sending
+                && (metaState & (KeyEvent.META_SHIFT_ON | KeyEvent.META_ALT_MASK
+                | KeyEvent.META_META_MASK)) == 0;
+    }
 
     SimpleDetailCommentComposer(SimpleFeedDetailActivity host) {
         this.host = host;
     }
 
     void dismissIfShowing() {
+        if (recentComposerHelper != null) {
+            recentComposerHelper.onDialogDismissed();
+            recentComposerHelper = null;
+        }
         if (activeComposerDialog != null) {
             try { activeComposerDialog.dismiss(); } catch (Exception ignored) {}
             activeComposerDialog = null;
+        }
+    }
+
+    void onHostWindowFocus() {
+        if (recentComposerHelper != null && activeComposerDialog != null && activeComposerDialog.isShowing()) {
+            recentComposerHelper.onWindowFocusGained();
         }
     }
 
@@ -190,6 +211,8 @@ final class SimpleDetailCommentComposer {
             input.requestLayout();
         });
         inputCard.addView(expandBtn, Ui.lp(Ui.dp(host, 28), Ui.dp(host, 28)));
+        recentComposerHelper = new RecentImagePreviewHelper(host, this::addComposerImage, null);
+        sheet.addView(recentComposerHelper.buildHeaderSlot(8), Ui.lp(Ui.MATCH, Ui.WRAP));
         sheet.addView(inputCard, Ui.lp(Ui.MATCH, Ui.WRAP));
 
         composerImageStripScroll = new HorizontalScrollView(host);
@@ -247,6 +270,16 @@ final class SimpleDetailCommentComposer {
         toolbar.addView(publishBtn, Ui.lp(Ui.WRAP, Ui.dp(host, 34)));
         sheet.addView(toolbar, Ui.margins(host, Ui.MATCH, Ui.WRAP, 0, 10, 0, 0));
 
+        input.setOnKeyListener((view, keyCode, event) -> {
+            if (keyCode != KeyEvent.KEYCODE_ENTER) return false;
+            boolean hasContent = !input.getText().toString().trim().isEmpty()
+                    || !pendingComposerImages.isEmpty();
+            if (!shouldSubmitOnEnter(event.getAction(), event.getRepeatCount(), event.getMetaState(),
+                    hasContent, composerSending)) return false;
+            publishBtn.performClick();
+            return true;
+        });
+
         composerStateUpdater = () -> {
             boolean hasText = !input.getText().toString().trim().isEmpty();
             boolean hasImages = !pendingComposerImages.isEmpty();
@@ -284,6 +317,7 @@ final class SimpleDetailCommentComposer {
             final String text = input.getText().toString().trim();
             final List<Uri> pickedUris = new ArrayList<>(pendingComposerImages);
             if (text.isEmpty() && pickedUris.isEmpty()) return;
+            if (recentComposerHelper != null) recentComposerHelper.onMessageSent();
 
             composerSending = true;
             input.setEnabled(false);
@@ -357,13 +391,20 @@ final class SimpleDetailCommentComposer {
                     | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         }
         dialog.setOnShowListener(d -> {
+            final RecentImagePreviewHelper helper = recentComposerHelper;
+            if (helper != null) helper.attach();
             input.requestFocus();
             input.post(() -> {
                 InputMethodManager imm = (InputMethodManager) host.getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+                if (helper != null) helper.onWindowFocusGained();
             });
         });
         dialog.setOnDismissListener(d -> {
+            if (recentComposerHelper != null) {
+                recentComposerHelper.onDialogDismissed();
+                recentComposerHelper = null;
+            }
             if (activeComposerDialog == dialog) {
                 activeComposerDialog = null;
                 composerImageStripScroll = null;
@@ -375,6 +416,16 @@ final class SimpleDetailCommentComposer {
             }
         });
         dialog.show();
+    }
+
+    private void addComposerImage(Uri uri) {
+        if (uri == null || pendingComposerImages.contains(uri)) return;
+        if (pendingComposerImages.size() >= MAX_COMPOSER_IMAGES) {
+            host.toast(host.getString(R.string.simple_composer_max_images, MAX_COMPOSER_IMAGES));
+            return;
+        }
+        pendingComposerImages.add(uri);
+        refreshComposerImageStrip();
     }
 
     void handleActivityResult(int requestCode, int resultCode, Intent data) {
@@ -431,7 +482,7 @@ final class SimpleDetailCommentComposer {
             final ImageView thumb = new ImageView(host);
             thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
             tile.addView(thumb, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-            Async.run(host, () -> decodeComposerThumbnail(uri, tilePx * 2), bmp -> {
+            Async.run(host, () -> decodeComposerThumbnail(host, uri, tilePx * 2), bmp -> {
                 if (bmp != null) thumb.setImageBitmap(bmp);
             }, Async.ignoreErr());
 
@@ -457,11 +508,11 @@ final class SimpleDetailCommentComposer {
         if (composerStateUpdater != null) composerStateUpdater.run();
     }
 
-    private Bitmap decodeComposerThumbnail(Uri uri, int targetPx) {
+    static Bitmap decodeComposerThumbnail(Context context, Uri uri, int targetPx) {
         try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
-            try (InputStream in = host.getContentResolver().openInputStream(uri)) {
+            try (InputStream in = context.getContentResolver().openInputStream(uri)) {
                 if (in == null) return null;
                 BitmapFactory.decodeStream(in, null, bounds);
             }
@@ -472,7 +523,7 @@ final class SimpleDetailCommentComposer {
             while (longest / (opts.inSampleSize * 2) >= Math.max(64, targetPx)) {
                 opts.inSampleSize *= 2;
             }
-            try (InputStream in = host.getContentResolver().openInputStream(uri)) {
+            try (InputStream in = context.getContentResolver().openInputStream(uri)) {
                 return in == null ? null : BitmapFactory.decodeStream(in, null, opts);
             }
         } catch (Exception ignored) {

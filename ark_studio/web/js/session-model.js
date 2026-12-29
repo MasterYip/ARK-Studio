@@ -316,6 +316,11 @@ export function hasNextTurnChanges(session, choices = {}) {
   if (choices.model !== undefined && norm(choices.model) !== norm(session.model)) return true;
   if (choices.effort !== undefined && norm(choices.effort) !== norm(session.effort)) return true;
   if (choices.access_mode !== undefined && norm(choices.access_mode) && norm(choices.access_mode) !== norm(session.access_mode || "read_only")) return true;
+  if (choices.project_manage !== undefined) {
+    const curPM = norm(session.access_mode || "read_only") === "full_access" && Boolean(session.project_manage);
+    const nextPM = norm(choices.access_mode || session.access_mode || "read_only") === "full_access" && Boolean(choices.project_manage);
+    if (nextPM !== curPM) return true;
+  }
   if (choices.model_account !== undefined) {
     const curAcct = norm(session.model_account);
     const nextAcct = norm(choices.model_account);
@@ -975,7 +980,12 @@ export function modelPickerGroups(options = [], current = "") {
 }
 
 /** Reasoning levels valid for ``modelId``; mirrors SessionManager.effort_choices. */
+export function isEffortFixedByModel(preset = {}, modelId = "", capabilities = {}) {
+  const id = String(modelId || "").trim() || defaultModelOption(modelOptions(preset, capabilities))?.id || "";
+  return Boolean(id) && /-(?:low|medium|high|xhigh|max)$/i.test(id);
+}
 export function modelEfforts(preset = {}, capabilities = {}, modelId = "") {
+  if (isEffortFixedByModel(preset, modelId, capabilities)) return [];
   if (preset?.efforts?.length) return [...preset.efforts];
   const options = modelOptions(preset, capabilities);
   const value = String(modelId || "").trim();

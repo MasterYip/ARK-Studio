@@ -271,6 +271,7 @@ const STUBS = {
   "./context-menu.js": "export const contextMenuOpen = () => false; export function openContextMenu() {}",
   "./image-copy.js": "export function attachImageContextMenu() {} export function copyImageLink() {} export function openImageInNewTab() {}",
   "./download-link.js": 'export function nameFromUrl() { return ""; } export function saveDownload() {} export function saveDownloadAs() {}',
+  "./xmind-preview.js": "export const isXmindItem = () => false; export function renderXmindLightboxStage() {}",
   "./media-ext.js": `
     export function fileExtensionInfo(media = {}) {
       const m = /\\.([a-z][a-z0-9]{0,7})$/i.exec(String(media.url || media.caption || "").split(/[?#]/)[0]);

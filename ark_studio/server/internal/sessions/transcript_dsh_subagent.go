@@ -122,7 +122,12 @@ func (b *transcriptBuilder) dshRememberSubagent(childID, name string) {
 func (b *transcriptBuilder) dshSubagentTaskFor(name, childID string) *pyjson.Object {
 	for i := len(b.items) - 1; i >= 0; i-- {
 		it := b.items[i]
-		if it == nil || it.Value("type") != "tool" || pytext.Lower(strOr(it.Value("name"))) != "subagent" {
+		if it == nil {
+			continue
+		}
+		typ := it.Value("type")
+		isSubTool := typ == "tool" && pytext.Lower(strOr(it.Value("name"))) == "subagent"
+		if !isSubTool && typ != "task" {
 			continue
 		}
 		task, _ := it.Value("task").(*pyjson.Object)
@@ -132,11 +137,40 @@ func (b *transcriptBuilder) dshSubagentTaskFor(name, childID string) *pyjson.Obj
 		if childID != "" && strOr(task.Value("child_id")) == childID {
 			return task
 		}
-		if name != "" && (dshSubagentName(it) == name || strOr(task.Value("id")) == "dsh-agent:"+name) {
+		if name != "" && ((isSubTool && dshSubagentName(it) == name) || strOr(task.Value("id")) == "dsh-agent:"+name) {
 			return task
 		}
 	}
 	return nil
+}
+
+// dshEnsureSubagentTask returns an existing DSH child task record or
+// synthesizes a hidden {type: "task"} entry when the original `subagent` tool
+// call is absent (e.g. cold resume).
+func (b *transcriptBuilder) dshEnsureSubagentTask(name, childID string, at any) *pyjson.Object {
+	if task := b.dshSubagentTaskFor(name, childID); task != nil {
+		return task
+	}
+	tid := "dsh-agent:" + name
+	if name == "" {
+		tid = "dsh-agent:" + childID
+	}
+	task := pyjson.NewObject("id", tid, "type", "agent", "background", true, "status", "running")
+	if childID != "" {
+		task.Set("child_id", childID)
+	}
+	if name != "" {
+		task.Set("description", truncate(name, maxTaskText))
+	}
+	if at != nil {
+		task.Set("started_at", at)
+	}
+	b.items = append(b.items, pyjson.NewObject("id", b.nextID("k"), "type", "task", "task", task, "at", at, "source", "stdout"))
+	if b.tasks == nil {
+		b.tasks = map[string]*pyjson.Object{}
+	}
+	b.tasks[tid] = task
+	return task
 }
 
 func (b *transcriptBuilder) dshSubagentRegistered(obj *pyjson.Object) {
@@ -169,10 +203,7 @@ func (b *transcriptBuilder) dshSubagentStartedEvent(obj *pyjson.Object, at any) 
 		name = b.dsh.agentNames[childID]
 	}
 	b.dshClearSubagentEnd(childID, name)
-	task := b.dshSubagentTaskFor(name, childID)
-	if task == nil {
-		return
-	}
+	task := b.dshEnsureSubagentTask(name, childID, at)
 	task.Set("status", "running")
 	task.Delete("ended_at")
 	task.Delete("stop_reason")
@@ -217,10 +248,7 @@ func (b *transcriptBuilder) dshSubagentSettled(obj *pyjson.Object, at any) {
 		at:         at,
 	}
 	b.dshRememberSubagentEnd(childID, name, end)
-	task := b.dshSubagentTaskFor(name, childID)
-	if task == nil {
-		return
-	}
+	task := b.dshEnsureSubagentTask(name, childID, at)
 	if childID != "" {
 		task.Set("child_id", childID)
 	}

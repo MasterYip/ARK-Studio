@@ -248,34 +248,28 @@ public final class HomePulseModel {
 
     public static final class AgentItem {
         public final String id, title, state, provider, model, lastAt, taskRef;
+        public String projectId;
         public final boolean stalled;
         public final int subagentsRunning, bgTasksRunning, childSessions, childSessionsRunning;
         public final int colorIndex;
         public final long tokensIn, tokensOut, tokens;
 
-        public AgentItem(
-                String id, String title, String state, String provider, String model,
-                String lastAt, String taskRef, boolean stalled,
-                int subagentsRunning, int bgTasksRunning, int childSessions, int childSessionsRunning,
-                int colorIndex, long tokensIn, long tokensOut, long tokens) {
-            this.id = id;
-            this.title = title;
-            this.state = state;
-            this.provider = provider;
-            this.model = model;
-            this.lastAt = lastAt;
-            this.taskRef = taskRef;
+        public AgentItem(String id, String title, String state, String provider, String model,
+                String lastAt, String taskRef, boolean stalled, int subagentsRunning, int bgTasksRunning,
+                int childSessions, int childSessionsRunning, int colorIndex, long tokensIn, long tokensOut,
+                long tokens) {
+            this.id = id; this.title = title; this.state = state; this.provider = provider;
+            this.model = model; this.lastAt = lastAt; this.taskRef = taskRef;
             this.stalled = stalled;
             this.subagentsRunning = Math.max(0, subagentsRunning);
             this.bgTasksRunning = Math.max(0, bgTasksRunning);
             this.childSessions = Math.max(0, childSessions);
             this.childSessionsRunning = Math.max(0, childSessionsRunning);
             this.colorIndex = Math.floorMod(colorIndex, SERIES_COUNT);
-            this.tokensIn = Math.max(0L, tokensIn);
-            this.tokensOut = Math.max(0L, tokensOut);
+            this.tokensIn = Math.max(0L, tokensIn); this.tokensOut = Math.max(0L, tokensOut);
             this.tokens = Math.max(0L, tokens);
+            this.projectId = "";
         }
-
         public static AgentItem parse(JSONObject o, int fallbackIndex) {
             long total = o.optLong("tokens", 0L);
             long tIn = o.optLong("tokens_in", 0L);
@@ -294,12 +288,8 @@ public final class HomePulseModel {
             String taskRef = str(o, "task_ref");
             int sub = o.has("subagents_running") ? o.optInt("subagents_running", 0) : o.optInt("subagents", 0);
             int bg = o.has("bg_tasks_running") ? o.optInt("bg_tasks_running", 0) : o.optInt("bg_tasks", 0);
-            return new AgentItem(
-                    id, title, state, provider, model, lastAt, taskRef,
-                    o.optBoolean("stalled", false),
-                    sub, bg,
-                    o.optInt("child_sessions", 0),
-                    o.optInt("child_sessions_running", 0),
+            return new AgentItem(id, title, state, provider, model, lastAt, taskRef, o.optBoolean("stalled", false),
+                    sub, bg, o.optInt("child_sessions", 0), o.optInt("child_sessions_running", 0),
                     colorIdx, tIn, tOut, total);
         }
     }
@@ -885,7 +875,7 @@ public final class HomePulseModel {
             if (!curId.isEmpty() && curId.equals(pid)) {
                 includedCurrent = true;
                 if (currentOverviewPulse != null) {
-                    HomePulseModel base = currentOverviewPulse;
+                    HomePulseModel base = withAgentProjectScope(currentOverviewPulse, pid);
                     if (topTs == null && pulseObj != null) {
                         HomePulseModel bp = parse(pulseObj);
                         if (bp != null && bp.tokenSeries.windowMin != base.tokenSeries.windowMin) {
@@ -899,14 +889,19 @@ public final class HomePulseModel {
             if (pulseObj != null) {
                 HomePulseModel parsed = parse(pulseObj);
                 if (parsed != null) {
-                    pulses.add(reconcileProjectNeedsFromBoard(parsed, p));
+                    pulses.add(reconcileProjectNeedsFromBoard(
+                            withAgentProjectScope(parsed, pid), p));
                     continue;
                 }
             }
             HomePulseModel synthesized = synthesizeFromBoardProject(p);
-            if (synthesized != null) pulses.add(synthesized);
+            if (synthesized != null) {
+                pulses.add(withAgentProjectScope(synthesized, pid));
+            }
         }
-        if (!includedCurrent && currentOverviewPulse != null) pulses.add(currentOverviewPulse);
+        if (!includedCurrent && currentOverviewPulse != null) {
+            pulses.add(withAgentProjectScope(currentOverviewPulse, curId));
+        }
         if (pulses.isEmpty()) {
             if (topTs != null && topTs.hasTraffic()) {
                 return new HomePulseModel(Health.IDLE, "", str(boardJson, "generated_at"),
@@ -917,6 +912,13 @@ public final class HomePulseModel {
         }
         HomePulseModel merged = pulses.size() == 1 ? pulses.get(0) : mergePulses(pulses);
         return topTs != null ? merged.withTokenSeries(topTs) : merged;
+    }
+
+    private static HomePulseModel withAgentProjectScope(HomePulseModel pulse, String projectId) {
+        if (pulse == null || pulse.agents == null) return pulse;
+        String pid = projectId == null ? "" : projectId;
+        for (AgentItem item : pulse.agents.items) if (item.projectId.isEmpty()) item.projectId = pid;
+        return pulse;
     }
 
     /**
@@ -1147,11 +1149,13 @@ public final class HomePulseModel {
             AgentItem it = rawAgents.get(i);
             int cIdx = i % SERIES_COUNT;
             if (!it.id.isEmpty()) colorBySession.put(it.id, cIdx);
-            mergedAgentsList.add(new AgentItem(
+            AgentItem mergedItem = new AgentItem(
                     it.id, it.title, it.state, it.provider, it.model, it.lastAt, it.taskRef,
                     it.stalled, it.subagentsRunning, it.bgTasksRunning,
                     it.childSessions, it.childSessionsRunning, cIdx,
-                    it.tokensIn, it.tokensOut, it.tokens));
+                    it.tokensIn, it.tokensOut, it.tokens);
+            mergedItem.projectId = it.projectId;
+            mergedAgentsList.add(mergedItem);
             String st = it.state.toLowerCase(Locale.ROOT);
             if ("running".equals(st) || "active".equals(st)) sumRunning++;
             else if ("error".equals(st) || "errored".equals(st)) sumErrored++;

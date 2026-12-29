@@ -45,6 +45,9 @@ func (c *reqCtx) personalAgentPathAllowed(path string) bool {
 	if isPersonalModelAccountsPath(path) {
 		return true
 	}
+	if c.isSessionWriteManageToken() && isSessionManageAllowedPath(c.r.Method, path) {
+		return true
+	}
 	get := c.r.Method == "GET" || c.r.Method == "HEAD"
 	return get && (path == "/api/export" || mediaRawRoute.MatchString(path))
 }

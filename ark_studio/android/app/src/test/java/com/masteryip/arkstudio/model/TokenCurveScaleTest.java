@@ -18,6 +18,7 @@ import java.util.Map;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -342,5 +343,16 @@ public class TokenCurveScaleTest {
         TokenCurveScale.CurvePrefs noTotalSmooth = new TokenCurveScale.CurvePrefs(
                 0.5, "sqrt", "monotone", false, 8, "6h");
         assertEquals(50L, TokenCurveScale.computeRawPeak(ts, noTotalSmooth));
+    }
+
+    @Test
+    public void curvePrefsToJsonChangesForAllSixParameters() {
+        String base = TokenCurveScale.CurvePrefs.DEFAULT.toJson().toString();
+        assertNotEquals(base, new TokenCurveScale.CurvePrefs(0.5, "linear", "monotone", true, 8, "6h").toJson().toString());
+        assertNotEquals(base, new TokenCurveScale.CurvePrefs(0.0, "log", "monotone", true, 8, "6h").toJson().toString());
+        assertNotEquals(base, new TokenCurveScale.CurvePrefs(0.0, "linear", "linear", true, 8, "6h").toJson().toString());
+        assertNotEquals(base, new TokenCurveScale.CurvePrefs(0.0, "linear", "monotone", false, 8, "6h").toJson().toString());
+        assertNotEquals(base, new TokenCurveScale.CurvePrefs(0.0, "linear", "monotone", true, 6, "6h").toJson().toString());
+        assertNotEquals(base, new TokenCurveScale.CurvePrefs(0.0, "linear", "monotone", true, 8, "24h").toJson().toString());
     }
 }

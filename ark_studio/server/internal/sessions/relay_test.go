@@ -6,6 +6,8 @@
 package sessions
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,10 +17,150 @@ import (
 	"time"
 
 	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/platform/cgroup"
 )
 
-// relayManager is a manager on root that starts relayed processes; it is
-// not cleaned up (the test hands its sessions to a second manager).
+func testRelayPrefix(root string) string {
+	return fmt.Sprintf("ark-test-sess-%d-%s-", os.Getpid(), cgroup.OwnerTag(root))
+}
+
+func isTestRelayPID(pid int, folder, sock, root string) bool {
+	if pid <= 1 || pid == os.Getpid() || pid == os.Getppid() {
+		return false
+	}
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+	hasRelay := false
+	for _, a := range parts[1:] {
+		if a == "session-relay" {
+			hasRelay = true
+			break
+		}
+	}
+	if !hasRelay {
+		return false
+	}
+	cleanFolder := filepath.Clean(folder)
+	cleanRoot := ""
+	if root != "" {
+		cleanRoot = filepath.Clean(root)
+	}
+	for i := 1; i < len(parts); i++ {
+		if parts[i] == "--" {
+			break
+		}
+		var flag, val string
+		switch {
+		case (parts[i] == "--dir" || parts[i] == "--sock") && i+1 < len(parts):
+			flag, val = parts[i], parts[i+1]
+		case strings.HasPrefix(parts[i], "--dir="):
+			flag, val = "--dir", strings.TrimPrefix(parts[i], "--dir=")
+		case strings.HasPrefix(parts[i], "--sock="):
+			flag, val = "--sock", strings.TrimPrefix(parts[i], "--sock=")
+		default:
+			continue
+		}
+		cleanVal := filepath.Clean(val)
+		if flag == "--sock" && sock != "" && cleanVal == filepath.Clean(sock) {
+			return true
+		}
+		if flag == "--dir" && (cleanVal == cleanFolder || (cleanRoot != "" && strings.HasPrefix(cleanVal, cleanRoot+string(os.PathSeparator)))) {
+			return true
+		}
+	}
+	return false
+}
+
+func waitPIDDead(pid int, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if !alive(pid) {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return !alive(pid)
+}
+
+func pidPPID(pid int) int {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0
+	}
+	s := string(raw)
+	rp := strings.LastIndexByte(s, ')')
+	if rp < 0 {
+		return 0
+	}
+	fields := strings.Fields(s[rp+1:])
+	if len(fields) < 2 {
+		return 0
+	}
+	ppid, _ := strconv.Atoi(fields[1])
+	return ppid
+}
+
+func reapTestRelayDir(folder string, root string) {
+	info, ok := readRelayInfo(folder)
+	if !ok {
+		return
+	}
+	// Never touch a non-test cgroup scope.
+	if info.ScopeUnit != "" && !strings.HasPrefix(info.ScopeUnit, "ark-test-") {
+		return
+	}
+	isTestScope := strings.HasPrefix(info.ScopeUnit, "ark-test-") || strings.Contains(info.CgroupPath, "/ark-test-")
+	if info.Sock != "" {
+		c := &relayClient{sock: info.Sock}
+		_, _ = c.call(relayRequest{Op: "kill"}, 2*time.Second)
+	}
+	if isTestScope {
+		cgroup.Reclaim(context.Background(), cgroup.Scope{
+			Slice:       cgroup.SessionsSlice,
+			Unit:        info.ScopeUnit,
+			CgroupPath:  info.CgroupPath,
+			FallbackPID: info.ChildPID,
+			SHMDir:      info.SHMDir,
+		}, 500*time.Millisecond)
+	}
+	if isTestRelayPID(info.RelayPID, folder, info.Sock, root) {
+		if info.ChildPID > 1 && pidPPID(info.ChildPID) == info.RelayPID {
+			killGroup(info.ChildPID)
+		}
+		_ = syscall.Kill(info.RelayPID, syscall.SIGTERM)
+		if !waitPIDDead(info.RelayPID, 1500*time.Millisecond) {
+			_ = syscall.Kill(info.RelayPID, syscall.SIGKILL)
+			_ = waitPIDDead(info.RelayPID, 500*time.Millisecond)
+		}
+	}
+}
+
+func reapTestManagerRelays(m *Manager) {
+	if m == nil {
+		return
+	}
+	killAll(m)
+	if entries, err := os.ReadDir(m.Root); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			folder := filepath.Join(m.Root, e.Name())
+			if hasRelay(folder) {
+				reapTestRelayDir(folder, m.Root)
+			}
+		}
+	}
+	if strings.HasPrefix(m.scopePrefix(), "ark-test-") {
+		_, _ = m.SweepOrphanScopes(0)
+	}
+}
+
+// relayManager is a manager on root that starts relayed processes and reaps
+// its test-owned relays and test-prefixed scopes on cleanup.
 func relayManager(t *testing.T, root string) *Manager {
 	t.Helper()
 	m, err := Open(root)
@@ -29,7 +171,9 @@ func relayManager(t *testing.T, root string) *Manager {
 	m.Presets = []*pyjson.Object{pyjson.NewObject("id", "claude", "label", "Claude Code", "available", true,
 		"command", []any{exe, "fake-claude", "-p", "{prompt}"}, "prompt_mode", "arg", "followup", false)}
 	m.Relay = true
-	t.Cleanup(func() { killAll(m) }) // ends what is still running
+	m.SetScopePrefixForTest(testRelayPrefix(root))
+	m.SetScopeOwnerForTest(cgroup.OwnerTag(root))
+	t.Cleanup(func() { reapTestManagerRelays(m) }) // ends what is still running and sweeps test scopes
 	return m
 }
 
@@ -198,6 +342,7 @@ func TestRelayStartErrorAndClosedStdin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { reapTestRelayDir(dir, dir) })
 	p.closeStdin()
 	code, known := p.relay.wait(dir)
 	if !known || code == nil || *code != 0 {
@@ -205,5 +350,56 @@ func TestRelayStartErrorAndClosedStdin(t *testing.T) {
 	}
 	if err := p.writeStdin([]byte("late\n")); err == nil {
 		t.Fatal("a write after the agent ended fails")
+	}
+}
+
+func TestReapTestManagerRelaysReclaimsOrphanedRelayAndScope(t *testing.T) {
+	t.Parallel()
+	root1 := t.TempDir()
+	root2 := t.TempDir()
+	m1 := relayManager(t, root1)
+	m2 := relayManager(t, root2)
+	sleepPreset := []*pyjson.Object{pyjson.NewObject(
+		"id", "sh", "label", "Shell", "available", true,
+		"command", []any{"/bin/sh", "-c", "sleep 60"}, "prompt_mode", "none", "followup", false,
+	)}
+	m1.Presets = sleepPreset
+	m2.Presets = sleepPreset
+
+	s1, err := m1.Start(nil, pyjson.NewObject("platform", "sh", "prompt", "one"), "http://127.0.0.1:1", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := m2.Start(nil, pyjson.NewObject("platform", "sh", "prompt", "two"), "http://127.0.0.1:1", "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info1, ok := readRelayInfo(s1.Folder)
+	if !ok {
+		t.Fatal("missing relay.json for s1")
+	}
+	info2, ok := readRelayInfo(s2.Folder)
+	if !ok {
+		t.Fatal("missing relay.json for s2")
+	}
+	// Detach m1 and open a fresh manager without Resume to simulate an aborted
+	// test leaving an unattached relay + scope behind on disk.
+	m1.Detach()
+	if !alive(info1.RelayPID) || !alive(info1.ChildPID) {
+		t.Fatalf("expected s1 relay/child alive after Detach: %+v", info1)
+	}
+	m1b := relayManager(t, root1)
+	reapTestManagerRelays(m1b)
+	if !waitPIDDead(info1.RelayPID, 3*time.Second) {
+		t.Fatalf("s1 relay %d survived reapTestManagerRelays", info1.RelayPID)
+	}
+	if !waitPIDDead(info1.ChildPID, 3*time.Second) {
+		t.Fatalf("s1 child %d survived reapTestManagerRelays", info1.ChildPID)
+	}
+	if info1.CgroupPath != "" && !cgroupProcsEmpty(info1.CgroupPath) {
+		t.Fatalf("s1 cgroup %s not empty after reapTestManagerRelays", info1.CgroupPath)
+	}
+	if !alive(info2.RelayPID) || !alive(info2.ChildPID) {
+		t.Fatalf("unrelated s2 relay/child was affected by reaping m1: %+v", info2)
 	}
 }

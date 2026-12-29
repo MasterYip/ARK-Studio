@@ -433,3 +433,86 @@ func TestComplianceCorrectorGuardrailsAndAntiLoop(t *testing.T) {
 		t.Fatalf("expected 4 total corrective prompts, got %d: %s", len(prompts), string(b))
 	}
 }
+
+func TestComplianceCorrectorCoveredCheckSuppressesDelivery(t *testing.T) {
+	tmp := t.TempDir()
+	m, err := Open(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{
+		ID:     "s_comp_cov",
+		Folder: filepath.Join(tmp, "s_comp_cov"),
+		m:      m,
+		Meta: pyjson.NewObject(
+			"id", "s_comp_cov",
+			"platform", "claude",
+			"access_mode", "full_access",
+			"status", "finished",
+			"project", pyjson.NewObject("id", "proj_cov"),
+		),
+	}
+	if err := os.MkdirAll(s.Folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.sessions[s.ID] = s
+	m.mu.Unlock()
+
+	delivered := 0
+	m.ComplianceDeliver = func(_ *Session, _ string) error {
+		delivered++
+		return nil
+	}
+	var gotArgs [5]string
+	var gotQs []string
+	coverReturn := true
+	m.ComplianceCoveredCheck = func(sessionID, projectID, kind, turnAt, lastAnswer string, questions []string) bool {
+		gotArgs = [5]string{sessionID, projectID, kind, turnAt, lastAnswer}
+		gotQs = questions
+		return coverReturn
+	}
+
+	t1 := "2026-12-29T01:00:00Z"
+	m.mu.Lock()
+	s.Meta.Set("turn_end", pyjson.NewObject("at", t1, "outcome", "waiting", "inspected_by", "assistant"))
+	m.mu.Unlock()
+
+	res := &TurnInspectResult{
+		Outcome:       "waiting",
+		ViolationKind: "unpushed_review",
+		Reason:        "T-1151 approval",
+		Questions:     []string{"Approve T-1151?"},
+		InspectedBy:   "assistant",
+	}
+	if m.maybeAutoCorrectCompliance(s, TurnInspectInput{SessionID: s.ID, LastAnswerText: "Submitted T-1151."}, t1, res) {
+		t.Fatal("expected covered check=true to suppress compliance correction")
+	}
+	if delivered != 0 {
+		t.Fatalf("expected 0 delivered prompts when covered, got %d", delivered)
+	}
+	if gotArgs[0] != s.ID || gotArgs[1] != "proj_cov" || gotArgs[2] != "unpushed_review" || gotArgs[3] != t1 || gotArgs[4] != "Submitted T-1151." {
+		t.Fatalf("unexpected ComplianceCoveredCheck args: %+v", gotArgs)
+	}
+	if len(gotQs) != 1 || gotQs[0] != "Approve T-1151?" {
+		t.Fatalf("unexpected ComplianceCoveredCheck questions: %v", gotQs)
+	}
+	// Slot must not have been consumed while suppressed.
+	m.mu.Lock()
+	st := contextStateLocked(s)
+	lastCorrected := strOr(st.Value("last_corrected_turn_at"))
+	consec := intOr(st.Value("consecutive_compliance_nudges"), 0)
+	m.mu.Unlock()
+	if lastCorrected != "" || consec != 0 {
+		t.Fatalf("expected slot/counter untouched when suppressed, got last=%q consec=%d", lastCorrected, consec)
+	}
+
+	// When covered check returns false, delivery proceeds normally.
+	coverReturn = false
+	if !m.maybeAutoCorrectCompliance(s, TurnInspectInput{SessionID: s.ID, LastAnswerText: "Please approve."}, t1, res) {
+		t.Fatal("expected delivery to proceed when covered check returns false")
+	}
+	if delivered != 1 {
+		t.Fatalf("expected 1 delivered prompt, got %d", delivered)
+	}
+}

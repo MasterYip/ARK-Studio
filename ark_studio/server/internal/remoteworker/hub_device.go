@@ -54,6 +54,9 @@ func (w *workerState) capabilitiesListLocked() []string {
 		caps = append(caps, "exec")
 	}
 	caps = append(caps, "fs")
+	if w.allowUnrestrictedFS {
+		caps = append(caps, "fs_unrestricted")
+	}
 	if w.mode == ModeDevice || w.mode == ModeCompute || w.mode == ModeHybrid {
 		caps = append(caps, "jobs")
 	}
@@ -90,6 +93,7 @@ func (h *Hub) ListVisibleWorkers(sc DeviceAccessScope) []WorkerInfo {
 // LookupVisibleWorker resolves one device if visible under sc.
 func (h *Hub) LookupVisibleWorker(sc DeviceAccessScope, deviceID string) (*workerState, bool) {
 	h.mu.RLock()
+	deviceID = h.resolveWorkerIDLocked(deviceID)
 	w, ok := h.workers[deviceID]
 	h.mu.RUnlock()
 	if !ok {
@@ -119,6 +123,7 @@ func (h *Hub) GetVisibleWorker(sc DeviceAccessScope, deviceID string) (WorkerInf
 // for server-side authorization checks.
 func (h *Hub) WorkerMeta(deviceID string) (owner, scope, projectID string, ok bool) {
 	h.mu.RLock()
+	deviceID = h.resolveWorkerIDLocked(deviceID)
 	w, found := h.workers[deviceID]
 	h.mu.RUnlock()
 	if !found {
@@ -136,7 +141,8 @@ func (h *Hub) ForgetDevice(owner, deviceID string) error {
 		safeOwner = sanitizeID(owner, "local")
 	}
 	h.mu.Lock()
-	w, ok := h.workers[deviceID]
+	resolvedID := h.resolveWorkerIDLocked(deviceID)
+	w, ok := h.workers[resolvedID]
 	if !ok {
 		h.mu.Unlock()
 		return errors.New("device not found")
@@ -153,7 +159,8 @@ func (h *Hub) ForgetDevice(owner, deviceID string) error {
 		return errors.New("cannot forget an online device; disconnect the tunnel first")
 	}
 	w.mu.Unlock()
-	delete(h.workers, deviceID)
+	delete(h.workers, resolvedID)
+	h.removeLegacyRedirectsLocked(resolvedID)
 	h.mu.Unlock()
 	h.saveRegistry()
 	return nil

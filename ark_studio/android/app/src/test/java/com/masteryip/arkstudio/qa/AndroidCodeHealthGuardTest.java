@@ -6,6 +6,7 @@
 package com.masteryip.arkstudio.qa;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertTrue;
 
@@ -33,6 +34,7 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import java.util.zip.GZIPInputStream;
 
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -495,5 +497,93 @@ public class AndroidCodeHealthGuardTest {
         String liveUi = readUtf8(pkg.resolve("AssistantLiveUi.java"));
         assertTrue("AssistantLiveUi must sanitize streaming assistant answers before Markdown inflation (D-0511)",
                 liveUi.contains("AssistantWindowPolicy.sanitizeForDisplay(raw, true)"));
+    }
+
+    @Test
+    public void readingFeedNewTagRemovalAndTokenCurveEntryGuardsHold() throws IOException {
+        Path pkg = resolveAppMainDir().resolve("java/com/masteryip/arkstudio");
+        String cardSrc = readUtf8(pkg.resolve("ZhihuReviewCardView.java"));
+        assertFalse("Reading feed cards already highlight unread rows; must not render redundant simple_badge_new tag (T-0407/D-0925)",
+                cardSrc.contains("simple_badge_new"));
+        assertTrue("ZhihuReviewCardView authorRow must place author/line/project inside weighted authorLeft so right pills never clip (D-0925)",
+                cardSrc.contains("authorRow.addView(authorLeft, Ui.lp(0, Ui.WRAP, 1))"));
+
+        String meSrc = readUtf8(pkg.resolve("SimpleMePage.java"));
+        assertFalse("SimpleMePage must not place Token curve entry in top-level Common Settings (RG-369/D-0916/T-1072)",
+                meSrc.contains("\"token_curve\""));
+
+        String dispSrc = readUtf8(pkg.resolve("SettingsAppearanceSection.java"));
+        assertTrue("SettingsAppearanceSection must host Token curve as a standard selectRow (T-1072)",
+                dispSrc.contains("a.getString(R.string.pulse_var_token_curve)"));
+
+        String pulseSrc = readUtf8(pkg.resolve("PulseWindowStore.java"));
+        int patchIdx = pulseSrc.indexOf("a.api.patch(\"/api/me\"");
+        int toastIdx = pulseSrc.indexOf("a.toast(a.getString(R.string.setp_saved))");
+        int appliedAfterPatch = pulseSrc.indexOf("if (onApplied != null) onApplied.run();", toastIdx);
+        assertTrue("PulseWindowStore.saveCurvePrefsToServer must reload only after PATCH /api/me completes to avoid stale ReadCache clobber (T-1072)",
+                patchIdx > 0 && toastIdx > patchIdx && appliedAfterPatch > toastIdx);
+    }
+
+    @Test
+    public void mobileSessionFamilyFoldingGuardsHold() throws IOException {
+        Path pkg = resolveAppMainDir().resolve("java/com/masteryip/arkstudio");
+        String msgSrc = readUtf8(pkg.resolve("SimpleMessagesPage.java"));
+        assertTrue("SimpleMessagesPage must fold child sessions via SessionFamilyModel.fold() (T-1119)",
+                msgSrc.contains("SessionFamilyModel.fold(")
+                        && msgSrc.contains("SessionFamilyUi.buildFamilyBlock(")
+                        && msgSrc.contains("expandedFamilyIds"));
+        assertTrue("SimpleMessagesPage.appendBoardSessions must preserve parent_id/side_chat_of/forked_from/relation (T-1119)",
+                msgSrc.contains("copyFieldIfPresent(item, stub, \"parent_id\")")
+                        && msgSrc.contains("copyFieldIfPresent(item, stub, \"side_chat_of\")")
+                        && msgSrc.contains("copyFieldIfPresent(item, stub, \"forked_from\")")
+                        && msgSrc.contains("copyFieldIfPresent(item, stub, \"relation\")"));
+
+        String runsSrc = readUtf8(pkg.resolve("RunsPage.java"));
+        assertTrue("RunsPage must fold child sessions via SessionFamilyModel.fold() and preserve expandedFamilyIds (T-1119)",
+                runsSrc.contains("SessionFamilyModel.fold(")
+                        && runsSrc.contains("SessionFamilyUi.buildFamilyBlock(")
+                        && runsSrc.contains("expandedFamilyIds"));
+
+        String railSrc = readUtf8(pkg.resolve("SessionRail.java"));
+        assertTrue("SessionRail must fold child sessions via SessionFamilyModel.fold() when browsing root list (T-1119)",
+                railSrc.contains("SessionFamilyModel.fold(")
+                        && railSrc.contains("SessionFamilyUi.buildFamilyBlock(")
+                        && railSrc.contains("expandedFamilyIds"));
+
+        String familyUiSrc = readUtf8(pkg.resolve("SessionFamilyUi.java"));
+        assertFalse("SessionFamilyUi must toggle visibility in-place with zero removeAllViews() calls (T-1119/D-0960)",
+                stripComments(familyUiSrc).contains("removeAllViews("));
+    }
+
+    @Test
+    public void richDocumentWideTableAssetsAndGestureGuardsHold() throws IOException {
+        Path main = resolveAppMainDir();
+        String css = readUtf8(main.resolve("assets/document/style.css"));
+        assertTrue("Rich document tables must use a horizontal scrolling wrapper (T-1137)",
+                css.contains(".md-table-wrap") && css.contains("overflow-x: auto"));
+        assertTrue("Rich document tables must preserve column headers and avoid character wrapping (T-1137)",
+                css.contains("white-space: nowrap") && css.contains("word-break: normal"));
+
+        Path rendererSource = main.resolve("../../../document-renderer/document.js").normalize();
+        Path sharedTableSource = main.resolve("../../../../web/js/markdown-tables.js").normalize();
+        assertTrue("document-renderer must use the shared Markdown table wrapper (T-1137)",
+                readUtf8(rendererSource).contains("markdown-tables.js")
+                        && readUtf8(sharedTableSource).contains("md-table-wrap"));
+        Path rendererAsset = main.resolve("assets/document/renderer.js.gz");
+        String renderer;
+        try (GZIPInputStream in = new GZIPInputStream(Files.newInputStream(rendererAsset))) {
+            renderer = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        assertTrue("Checked-in renderer.js.gz must be rebuilt with md-table-wrap logic (T-1137)",
+                renderer.contains("md-table-wrap"));
+
+        Path rich = main.resolve("java/com/masteryip/arkstudio/RichDocumentView.java");
+        String richSrc = readUtf8(rich);
+        assertTrue("RichDocumentView must classify horizontal versus vertical gestures (T-1137)",
+                richSrc.contains("touchSlop") && richSrc.contains("requestDisallowInterceptTouchEvent"));
+        Path detail = main.resolve("java/com/masteryip/arkstudio/SimpleFeedDetailActivity.java");
+        String detailSrc = readUtf8(detail);
+        assertTrue("Editorial prose styling must skip native Markdown table roots (T-1137)",
+                detailSrc.contains("MarkdownTables.TABLE_TAG"));
     }
 }

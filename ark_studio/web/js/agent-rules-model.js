@@ -4,7 +4,39 @@
 // The server owns the catalog and the composition (internal/agentrules);
 // this module only edits one scope's draft settings:
 //   { rules: { <id>: { enabled?: bool, params?: { <param>: string } } },
-//     custom: [{ id, enabled, text: { en, zh } }] }
+//     custom: [{ id, enabled, title?: { en, zh }, category?: string, text: { en, zh } }] }
+
+export const CATEGORY_ORDER = ["workflow", "records", "engineering", "compute", "custom", "other"];
+
+/** Fallback category map for older servers or test fixtures lacking rule.category. */
+export const CATEGORY_BY_ID = {
+  "plan-approval": "workflow",
+  "review-groups": "workflow",
+  "parallel-subagents": "workflow",
+  "summary-comment": "workflow",
+  language: "records",
+  "progress-format": "records",
+  "task-folder": "records",
+  "plain-copy": "records",
+  "plain-acceptance-summary": "records",
+  "evidence-command": "records",
+  "git-push": "engineering",
+  "test-gate": "engineering",
+  "deploy-policy": "engineering",
+  "taskspace-git-sync": "engineering",
+  "external-queue": "compute",
+  "worker-model": "compute",
+  "no-kill-by-name": "compute",
+};
+
+const KNOWN_CATEGORIES = new Set(CATEGORY_ORDER);
+
+/** Preference rule category (falls back to CATEGORY_BY_ID, then "other"). */
+export function ruleCategory(rule) {
+  const explicit = rule?.category;
+  if (explicit && KNOWN_CATEGORIES.has(explicit)) return explicit;
+  return CATEGORY_BY_ID[rule?.id] || "other";
+}
 
 export function pickText(text, lang) {
   if (!text) return "";
@@ -60,8 +92,18 @@ export function draftFrom(reply, scope) {
     rules: Object.fromEntries(Object.entries(stored.rules || {}).map(([id, value]) =>
       [id, { ...(value.enabled === undefined ? {} : { enabled: Boolean(value.enabled) }),
         ...(value.params ? { params: { ...value.params } } : {}) }])),
-    custom: (stored.custom || []).map((item) => ({ id: item.id, enabled: item.enabled !== false,
-      text: { en: item.text?.en || "", zh: item.text?.zh || "" } })),
+    custom: (stored.custom || []).map((item) => {
+      const out = {
+        id: item.id,
+        enabled: item.enabled !== false,
+        text: { en: item.text?.en || "", zh: item.text?.zh || "" },
+      };
+      const titleEn = item.title?.en || "";
+      const titleZh = item.title?.zh || "";
+      if (titleEn || titleZh) out.title = { en: titleEn, zh: titleZh };
+      if (item.category) out.category = item.category;
+      return out;
+    }),
   };
 }
 
@@ -99,6 +141,52 @@ export function ruleEnabled(draft, rule, base = null) {
 export function ruleParam(draft, rule, param, base = null) {
   const value = draft?.rules?.[rule.id]?.params?.[param.id];
   return value === undefined ? baselineParam(rule, param, base) : String(value);
+}
+
+/** Whether a preference rule is currently active/enabled (silent rules are always active). */
+export function isRuleActive(draft, rule, base = null) {
+  return Boolean(rule?.silent) || ruleEnabled(draft, rule, base);
+}
+
+/** Per-category { total, active } counts across preference rules. */
+export function categoryCounts(rules, draft = null, base = null) {
+  const counts = Object.fromEntries(CATEGORY_ORDER.map((cat) => [cat, { total: 0, active: 0 }]));
+  for (const rule of rules || []) {
+    const cat = ruleCategory(rule);
+    counts[cat].total += 1;
+    if (isRuleActive(draft, rule, base)) counts[cat].active += 1;
+  }
+  return counts;
+}
+
+/** Filter preference library rules by search query (title, desc, id), category, and origin/status. */
+export function filterLibraryRules(rules, {
+  query = "",
+  category = "all",
+  origin = "all",
+  lang = "en",
+  draft = null,
+  base = null,
+} = {}) {
+  const q = String(query || "").trim().toLowerCase();
+  return (rules || []).filter((rule) => {
+    if (category && category !== "all" && ruleCategory(rule) !== category) return false;
+    if (origin && origin !== "all") {
+      if (origin === "disabled") {
+        if (isRuleActive(draft, rule, base)) return false;
+      } else if (ruleOrigin(draft, rule, base) !== origin) {
+        return false;
+      }
+    }
+    if (!q) return true;
+    const haystack = [
+      rule.id || "",
+      pickText(rule.title, lang),
+      pickText(rule.text, lang),
+      pickText(rule.off_text, lang),
+    ].join("\n").toLowerCase();
+    return haystack.includes(q);
+  });
 }
 
 function withRule(draft, id, change) {
@@ -139,12 +227,28 @@ export function resetRule(draft, rule) {
   return { ...draft, rules };
 }
 
-/** A new, empty custom rule with the next free id custom-<n>. */
-export function addCustom(draft) {
+/** A new custom rule with the next free id custom-<n>. */
+export function addCustom(draft, { title = "", text = "", category = "custom", lang = "zh" } = {}) {
   const used = new Set((draft.custom || []).map((item) => item.id));
   let n = 1;
   while (used.has(`custom-${n}`)) n += 1;
-  return { ...draft, custom: [...(draft.custom || []), { id: `custom-${n}`, enabled: true, text: { en: "", zh: "" } }] };
+  const cleanLang = lang === "en" ? "en" : "zh";
+  const cleanTitle = String(title || "").replace(/[\r\n]+/g, " ").trim();
+  const cleanText = String(text || "").trim();
+  const cleanCategory = KNOWN_CATEGORIES.has(category) ? category : "custom";
+  return {
+    ...draft,
+    custom: [
+      ...(draft.custom || []),
+      {
+        id: `custom-${n}`,
+        enabled: true,
+        title: { en: cleanLang === "en" ? cleanTitle : "", zh: cleanLang === "zh" ? cleanTitle : "" },
+        category: cleanCategory,
+        text: { en: cleanLang === "en" ? cleanText : "", zh: cleanLang === "zh" ? cleanText : "" },
+      },
+    ],
+  };
 }
 
 export function updateCustom(draft, index, change) {
@@ -159,7 +263,21 @@ export function removeCustom(draft, index) {
 /** Settings ready to send: empty rule entries and empty custom rules dropped. */
 export function cleanDraft(draft) {
   const rules = Object.fromEntries(Object.entries(draft.rules || {}).filter(([, value]) => Object.keys(value).length));
-  const custom = (draft.custom || []).filter((item) => (item.text?.en || item.text?.zh || "").trim());
+  const custom = (draft.custom || [])
+    .filter((item) => (item.text?.en || item.text?.zh || "").trim())
+    .map((item) => {
+      const out = {
+        id: item.id,
+        enabled: item.enabled !== false,
+        text: { en: item.text?.en || "", zh: item.text?.zh || "" },
+      };
+      const titleEn = String(item.title?.en || "").replace(/[\r\n]+/g, " ").trim();
+      const titleZh = String(item.title?.zh || "").replace(/[\r\n]+/g, " ").trim();
+      if (titleEn || titleZh) out.title = { en: titleEn, zh: titleZh };
+      const cat = String(item.category || "").trim();
+      if (cat && KNOWN_CATEGORIES.has(cat)) out.category = cat;
+      return out;
+    });
   return { rules, custom };
 }
 

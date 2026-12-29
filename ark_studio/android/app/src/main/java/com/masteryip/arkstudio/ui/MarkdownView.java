@@ -357,75 +357,70 @@ public final class MarkdownView {
 
     private static View blockView(Context c, Markdown.Block block, LinkHandler links,
                                   ImageHandler images, boolean first) {
-        switch (block.kind) {
-            case HEADING: {
-                float size = block.level <= 1 ? 18.5f : block.level == 2 ? 16f : block.level == 3 ? 14.5f : 13.5f;
-                LinearLayout wrap = Ui.column(c);
-                TextView view = Ui.label(c, spanned(c, block.inline, links), size, Ui.text(c), true);
-                view.setLetterSpacing(-0.012f);
-                view.setTextIsSelectable(true);
-                wrap.addView(hasLinks(block.inline) ? linkify(view) : view);
-                if (block.level <= 2) {
-                    wrap.addView(Ui.divider(c), Ui.margins(c, Ui.MATCH, Math.max(1, Ui.dp(c, 1) / 2), 0, 4, 0, 0));
-                }
-                wrap.setLayoutParams(Ui.margins(c, Ui.MATCH, Ui.WRAP, 0, first ? 0 : 10, 0, 5));
-                return wrap;
+        if (block.kind == Markdown.Kind.HEADING) {
+            float size = block.level <= 1 ? 18.5f : block.level == 2 ? 16f : block.level == 3 ? 14.5f : 13.5f;
+            LinearLayout wrap = Ui.column(c);
+            TextView view = Ui.label(c, spanned(c, block.inline, links), size, Ui.text(c), true);
+            view.setLetterSpacing(-0.012f);
+            view.setTextIsSelectable(true);
+            wrap.addView(hasLinks(block.inline) ? linkify(view) : view);
+            if (block.level <= 2) {
+                wrap.addView(Ui.divider(c), Ui.margins(c, Ui.MATCH, Math.max(1, Ui.dp(c, 1) / 2), 0, 4, 0, 0));
             }
-            case CODE:
-                return codeView(c, block);
-            case TABLE:
-                return tableView(c, block.source != null ? block.source : block.raw, links);
-            case IMAGE:
-                return imageView(c, block, links, images);
-            case LIST_ITEM: {
-                LinearLayout row = Ui.row(c);
-                row.setGravity(Gravity.TOP);
-                row.setPadding(Ui.dp(c, 2 + 14 * block.level), Ui.dp(c, 2), 0, Ui.dp(c, 2));
-                int markerColor = "☑".equals(block.marker)
-                        ? Ui.ok(c)
-                        : "•".equals(block.marker) ? Ui.accent(c) : Ui.muted(c);
-                boolean boldMarker = "•".equals(block.marker) || "☑".equals(block.marker);
-                TextView marker = Ui.label(c, block.marker, 14, markerColor, boldMarker);
-                if (!boldMarker) marker.setTypeface(Ui.medium(c));
-                row.addView(marker, Ui.lp(Ui.dp(c, 18), Ui.WRAP));
-                TextView body = Ui.label(c, spanned(c, block.inline, links), 14, Ui.text(c), false);
-                body.setLineSpacing(0, 1.25f);
-                body.setTextIsSelectable(true);
-                if (hasLinks(block.inline)) linkify(body);
-                row.addView(body, Ui.lp(0, Ui.WRAP, 1));
-                return row;
-            }
-            case QUOTE: {
-                LinearLayout row = Ui.row(c);
-                row.setBackground(Ui.rounded(Ui.color(c, R.color.ark_secondary_bg), 0, c, 8));
-                row.setPadding(Ui.dp(c, 8), Ui.dp(c, 6), Ui.dp(c, 10), Ui.dp(c, 6));
-                View bar = new View(c);
-                bar.setBackground(Ui.rounded(Ui.accent(c), 0, c, 2));
-                row.addView(bar, Ui.lp(Ui.dp(c, 3), Ui.MATCH));
-                TextView body = Ui.label(c, spanned(c, block.inline, links), 13.5f, Ui.muted(c), false);
-                body.setLineSpacing(0, 1.25f);
-                body.setTextIsSelectable(true);
-                if (hasLinks(block.inline)) linkify(body);
-                row.addView(body, Ui.margins(c, 0, Ui.WRAP, 8, 0, 0, 0));
-                ((LinearLayout.LayoutParams) body.getLayoutParams()).weight = 1;
-                row.setLayoutParams(Ui.margins(c, Ui.MATCH, Ui.WRAP, 0, 4, 0, 6));
-                return row;
-            }
-            case RULE: {
-                View rule = Ui.divider(c);
-                rule.setLayoutParams(Ui.margins(c, Ui.MATCH, Math.max(1, Ui.dp(c, 1)), 0, 8, 0, 8));
-                return rule;
-            }
-            case PARAGRAPH:
-            default: {
-                TextView view = Ui.label(c, spanned(c, block.inline, links), 14, Ui.text(c), false);
-                view.setLineSpacing(0, 1.25f);
-                view.setTextIsSelectable(true);
-                if (hasLinks(block.inline)) linkify(view);
-                view.setPadding(0, Ui.dp(c, 1), 0, Ui.dp(c, 4));
-                return view;
-            }
+            wrap.setLayoutParams(Ui.margins(c, Ui.MATCH, Ui.WRAP, 0, first ? 0 : 10, 0, 5));
+            return wrap;
         }
+        if (block.kind == Markdown.Kind.CODE)
+            return codeView(c, block);
+        if (block.kind == Markdown.Kind.TABLE)
+            return tableView(c, block.source != null ? block.source : block.raw, links);
+        if (block.kind == Markdown.Kind.IMAGE)
+            return imageView(c, block, links, images);
+        if (block.kind == Markdown.Kind.LIST_ITEM) {
+            LinearLayout row = Ui.row(c);
+            row.setGravity(Gravity.TOP);
+            row.setPadding(Ui.dp(c, 2 + 14 * block.level), Ui.dp(c, 2), 0, Ui.dp(c, 2));
+            int markerColor = "☑".equals(block.marker)
+                    ? Ui.ok(c)
+                    : "•".equals(block.marker) ? Ui.accent(c) : Ui.muted(c);
+            boolean boldMarker = "•".equals(block.marker) || "☑".equals(block.marker);
+            TextView marker = Ui.label(c, block.marker, 14, markerColor, boldMarker);
+            if (!boldMarker) marker.setTypeface(Ui.medium(c));
+            row.addView(marker, Ui.lp(Ui.dp(c, 18), Ui.WRAP));
+            TextView body = Ui.label(c, spanned(c, block.inline, links), 14, Ui.text(c), false);
+            body.setLineSpacing(0, 1.25f);
+            body.setTextIsSelectable(true);
+            if (hasLinks(block.inline)) linkify(body);
+            row.addView(body, Ui.lp(0, Ui.WRAP, 1));
+            return row;
+        }
+        if (block.kind == Markdown.Kind.QUOTE) {
+            LinearLayout row = Ui.row(c);
+            row.setBackground(Ui.rounded(Ui.color(c, R.color.ark_secondary_bg), 0, c, 8));
+            row.setPadding(Ui.dp(c, 8), Ui.dp(c, 6), Ui.dp(c, 10), Ui.dp(c, 6));
+            View bar = new View(c);
+            bar.setBackground(Ui.rounded(Ui.accent(c), 0, c, 2));
+            row.addView(bar, Ui.lp(Ui.dp(c, 3), Ui.MATCH));
+            TextView body = Ui.label(c, spanned(c, block.inline, links), 13.5f, Ui.muted(c), false);
+            body.setLineSpacing(0, 1.25f);
+            body.setTextIsSelectable(true);
+            if (hasLinks(block.inline)) linkify(body);
+            row.addView(body, Ui.margins(c, 0, Ui.WRAP, 8, 0, 0, 0));
+            ((LinearLayout.LayoutParams) body.getLayoutParams()).weight = 1;
+            row.setLayoutParams(Ui.margins(c, Ui.MATCH, Ui.WRAP, 0, 4, 0, 6));
+            return row;
+        }
+        if (block.kind == Markdown.Kind.RULE) {
+            View rule = Ui.divider(c);
+            rule.setLayoutParams(Ui.margins(c, Ui.MATCH, Math.max(1, Ui.dp(c, 1)), 0, 8, 0, 8));
+            return rule;
+        }
+        TextView view = Ui.label(c, spanned(c, block.inline, links), 14, Ui.text(c), false);
+        view.setLineSpacing(0, 1.25f);
+        view.setTextIsSelectable(true);
+        if (hasLinks(block.inline)) linkify(view);
+        view.setPadding(0, Ui.dp(c, 1), 0, Ui.dp(c, 4));
+        return view;
     }
 
     private static View codeView(Context c, Markdown.Block block) {

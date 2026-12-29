@@ -64,8 +64,10 @@ var (
 	waitAnyHeadRe  = regexp.MustCompile(`^(?:#{1,6}\s|\*\*[^*]+\*\*\s*[:：]?\s*$)`)
 	waitInlineCode = regexp.MustCompile("`[^`\n]*[?？][^`\n]*`")
 	waitQuotedRe   = regexp.MustCompile(`"[^"\n]*[?？][^"\n]*"|“[^”\n]*[?？][^”\n]*”|「[^」\n]*[?？][^」\n]*」|『[^』\n]*[?？][^』\n]*』`)
+	waitAnyQuoteRe = regexp.MustCompile(`"[^"\n]*"|“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|` + "`[^`\n]*`")
 	waitEmphRe     = regexp.MustCompile(`\*\*|__`)
 	waitAskRe      = regexp.MustCompile(`(?i)(?:^|[.!。！;；]\s*)((?:should i|shall i|do you want|would you like|want me to|may i|can i go ahead|ok to|要不要|是否需要|需要我|要我)[^?？]*[?？])`)
+	waitApproveRe  = regexp.MustCompile(`(?i)(?:请审阅|待你审阅|待你审批|方案如下.{0,12}确认后|同意后(?:我)?再(?:改代码|开工|执行|继续)|确认(?:后|无误).{0,8}(?:开工|执行|改代码|继续)|请确认(?:方案|计划|无误).{0,10}(?:开工|执行|改代码|继续)?|awaiting your approval|please review(?: and approve)?|let me know if approved|ready for your (?:review|approval))`)
 	waitNoneRe     = regexp.MustCompile(`(?i)^(?:none|nothing|n/?a|no|无|没有|暂无)[.。!！]?$`)
 	waitSplitQRe   = regexp.MustCompile(`[^?？]*[?？]+`)
 	decisionUIDRe  = regexp.MustCompile(`\bD-\d{2,6}\b`)
@@ -219,8 +221,16 @@ func lastBlockQuestions(lines []string) []string {
 			items = append(items, bare)
 			continue
 		}
+		matched := false
 		for _, m := range waitAskRe.FindAllStringSubmatch(bare, -1) {
 			items = append(items, strings.TrimSpace(m[1]))
+			matched = true
+		}
+		if !matched && !waitNoneRe.MatchString(bare) {
+			unquoted := waitAnyQuoteRe.ReplaceAllString(bare, "")
+			if waitApproveRe.MatchString(unquoted) {
+				items = append(items, bare)
+			}
 		}
 	}
 	return items

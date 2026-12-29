@@ -526,6 +526,33 @@ def step_contracts_and_generators(r: Runner, *, include_bench_contracts: bool = 
         r.run_step("contract-generators", _run_gens)
 
 
+def safe_external_tmpdir(root: Path = ROOT) -> str:
+    """Return a writable temp directory guaranteed to live outside root, else raise RuntimeError."""
+    root_resolved = root.resolve()
+
+    def _usable_outside(raw: str | None) -> str | None:
+        if not raw or not raw.strip():
+            return None
+        try:
+            cand = Path(raw).resolve()
+            if cand != root_resolved and not cand.is_relative_to(root_resolved) and cand.is_dir() and os.access(cand, os.W_OK | os.X_OK):
+                return str(cand)
+        except OSError:
+            return None
+        return None
+
+    for raw in (ENV.get("TMPDIR"), tempfile.gettempdir()):
+        if found := _usable_outside(raw):
+            return found
+    env = {"TMPDIR": str(root_resolved)}
+    relocate_in_repo_tmpdir(env, root_resolved)
+    if found := _usable_outside(env.get("TMPDIR")):
+        return found
+    if found := _usable_outside("/tmp"):
+        return found
+    raise RuntimeError(f"No writable temporary directory found outside repository root: {root_resolved}")
+
+
 def step_public_export(r: Runner) -> None:
     pub = optional_publish_script()
     if not pub.is_file():
@@ -533,7 +560,7 @@ def step_public_export(r: Runner) -> None:
         return
 
     def _run_pub() -> tuple[str, str, str]:
-        with tempfile.TemporaryDirectory(prefix="ark-pub-dryrun-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="ark-pub-dryrun-", dir=safe_external_tmpdir(ROOT)) as tmp:
             cmd = [sys.executable, "-B", str(pub.relative_to(ROOT)), "--output", str(Path(tmp) / "export"), "--dry-run"]
             proc = run_cmd(cmd)
             if proc.returncode != 0:
@@ -601,73 +628,6 @@ def step_go_full_race(r: Runner, *, release: bool) -> bool:
     return True
 
 
-def build_temp_ark_server(r: Runner, tmp_dir: Path) -> Path | None:
-    if not which("go"):
-        return None
-    bin_path = tmp_dir / "ark-server"
-    res = r.run_cmd_step(
-        "go-build-temp",
-        ["go", "build", "-o", str(bin_path), "./cmd/ark-server"],
-        cwd=ROOT / "ark_studio/server",
-        extra_env=go_clean_env(),
-        ok_detail=f"built {bin_path.name}",
-    )
-    return bin_path if res.status == "PASS" and bin_path.is_file() else None
-
-
-def step_temp_server_g3_checks(
-    r: Runner,
-    bin_path: Path | None,
-    *,
-    strict_tools: bool,
-    release: bool,
-    env_script_vars: dict[str, str],
-) -> None:
-    if bin_path is None:
-        r.run_step("temp-server-checks", lambda: ("FAIL", "skipped because temporary ark-server build failed", ""))
-        return
-
-    def _docs_check() -> tuple[str, str, str]:
-        p1 = run_cmd([str(bin_path), "docs-check"])
-        if p1.returncode != 0:
-            return ("FAIL", tail(p1), "ark-server docs-check")
-        p2 = run_cmd([str(bin_path), "docs-check", "--docs", str(ROOT / "docs")])
-        if p2.returncode != 0:
-            return ("FAIL", tail(p2), "ark-server docs-check --docs docs")
-        return ("PASS", "embedded & repo docs verified", "ark-server docs-check (+ --docs)")
-
-    r.run_step("docs-check", _docs_check)
-
-    rec = ROOT / "tests/python/contract/record_fixtures.py"
-    if rec.is_file():
-        r.run_cmd_step("contract-fixtures-check", [sys.executable, "-B", str(rec.relative_to(ROOT)), "--check"])
-
-    harness = ROOT / "tests/python/contract/harness.py"
-    if harness.is_file():
-        r.run_cmd_step("contract-harness", [sys.executable, "-B", str(harness.relative_to(ROOT))], extra_env={"ARK_CONTRACT_SERVER": str(bin_path)})
-
-    smoke = ROOT / "scripts/dev/smoke_browser_boot.py"
-    if smoke.is_file():
-        chrome = discover_chromium(env_script_vars=env_script_vars)
-        if not chrome:
-            record_missing_tool(
-                r,
-                "browser-boot-smoke",
-                "chromium",
-                "smoke_browser_boot.py --require-browser",
-                strict_tools=strict_tools,
-                release=release,
-                warn_on_pr=True,
-                detail_prefix="headless Chromium not found for browser boot smoke",
-            )
-        else:
-            r.run_cmd_step(
-                "browser-boot-smoke",
-                [sys.executable, "-B", str(smoke.relative_to(ROOT)), "--binary", str(bin_path), "--require-browser"],
-                extra_env={"ARK_SMOKE_CHROME": chrome},
-            )
-
-
 def step_benchmarks_all(r: Runner, bin_path: Path | None, tmp_dir: Path) -> None:
     bench = optional_bench_script()
     if not bench.is_file():
@@ -713,7 +673,7 @@ def step_playwright_browser_e2e(
         )
         return
 
-    extra = {"ARK_TEST_SERVER": str(bin_path), "ARK_GPU_QUEUE_DISABLED": "1"}
+    extra = {"ARK_TEST_SERVER": str(bin_path), "ARK_GPU_QUEUE_DISABLED": "1", "ARK_SESSION_RELAY": "0"}
     for key in ("NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH", "ARK_TEST_BROWSER"):
         if pw_env.get(key):
             extra[key] = pw_env[key]

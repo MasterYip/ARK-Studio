@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -25,7 +26,6 @@ import (
 	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/platform/pyerr"
 	"arkstudio/go/internal/project"
-	"arkstudio/go/internal/schedules"
 	"arkstudio/go/internal/secretredact"
 	"arkstudio/go/internal/sessions"
 )
@@ -119,16 +119,18 @@ func removeLastTime(list []time.Time, target time.Time) []time.Time {
 }
 
 type assistantSessionBridge struct {
-	app           *App
-	owner         string // signed-in user or schedule task owner ("" allowed only in local no-auth mode)
-	actorLabel    string // e.g. "assistant:MasterYip" or "assistant:schedule:sch_..."
-	hostHeader    string
-	perRunMax     int
-	sharedOnly    bool   // true for scheduled tasks in auth mode: never leak private sessions into project-readable logs
-	lockedProject string // non-empty when locked to a single project (Desktop Link, task token, scheduled task)
-	resolve       func(ctx context.Context, projectID, level string) (*project.Project, string, error)
-	mu            sync.Mutex
-	sentInRun     int
+	app            *App
+	owner          string // signed-in user or schedule task owner ("" allowed only in local no-auth mode)
+	actorLabel     string // e.g. "assistant:MasterYip" or "assistant:schedule:sch_..."
+	hostHeader     string
+	perRunMax      int
+	sharedOnly     bool        // optional hard restriction to shared=true sessions only
+	ownerOnly      bool        // true for scheduled tasks in auth mode: mark run owner-only & redact audit log when any private session is accessed
+	touchedPrivate atomic.Bool // flipped when ownerOnly bridge accesses a non-shared session
+	lockedProject  string      // non-empty when locked to a single project (Desktop Link, task token, scheduled task)
+	resolve        func(ctx context.Context, projectID, level string) (*project.Project, string, error)
+	mu             sync.Mutex
+	sentInRun      int
 }
 
 // assistantSessionBridge builds the interactive Assistant's SessionBridge for
@@ -253,6 +255,18 @@ func (b *assistantSessionBridge) ownerKey() string {
 	return "local"
 }
 
+func (b *assistantSessionBridge) markTouched(s *sessions.Session) bool {
+	_, shared := b.app.Sessions.Owner(s)
+	if b.ownerOnly && !shared {
+		b.touchedPrivate.Store(true)
+	}
+	return shared
+}
+
+func (b *assistantSessionBridge) isPrivateRun() bool {
+	return b != nil && b.touchedPrivate.Load()
+}
+
 func (b *assistantSessionBridge) ensureOwnerAllowed() error {
 	if b.app.Auth() != nil && b.owner == "" {
 		return &pyerr.ValueError{Message: "An authenticated account owner is required to access agent sessions."}
@@ -321,13 +335,18 @@ func (b *assistantSessionBridge) ListSessions(ctx context.Context, projectID str
 			}
 			item := b.sessionSummaryObj(pc.proj.ID(), s, brief, active, wakeable, now)
 			item.Set("project_name", pc.proj.Name())
+			b.markTouched(s)
 			out = append(out, item)
 		}
-		return pyjson.NewObject(
+		res := pyjson.NewObject(
 			"scope", "all",
 			"sessions", out,
 			"total", int64(len(out)),
-		), nil
+		)
+		if b.sharedOnly {
+			res.Set("shared_only", true)
+		}
+		return res, nil
 	}
 	p, role, err := b.resolve(ctx, trimmed, "read")
 	if err != nil {
@@ -354,14 +373,19 @@ func (b *assistantSessionBridge) ListSessions(ctx context.Context, projectID str
 		}
 		item := b.sessionSummaryObj(p.ID(), s, brief, active, wakeable, now)
 		item.Set("project_name", p.Name())
+		b.markTouched(s)
 		out = append(out, item)
 	}
-	return pyjson.NewObject(
+	res := pyjson.NewObject(
 		"project_id", p.ID(),
 		"project_name", p.Name(),
 		"sessions", out,
 		"total", int64(len(out)),
-	), nil
+	)
+	if b.sharedOnly {
+		res.Set("shared_only", true)
+	}
+	return res, nil
 }
 
 func (b *assistantSessionBridge) sessionSummaryObj(projectID string, s *sessions.Session, brief *pyjson.Object, active, wakeable bool, now time.Time) *pyjson.Object {
@@ -418,6 +442,7 @@ func (b *assistantSessionBridge) ReadSessionStatus(ctx context.Context, projectI
 	if !b.canAccessSession(target, role) {
 		return nil, &pyerr.ValueError{Message: "You cannot inspect a private session owned by another account."}
 	}
+	b.markTouched(target)
 	if tailItems <= 0 {
 		tailItems = 6
 	}
@@ -564,6 +589,7 @@ func (b *assistantSessionBridge) SendSessionMessage(ctx context.Context, req cha
 	if !b.canAccessSession(target, role) {
 		return nil, &pyerr.ValueError{Message: "Cannot message another account's private session (admins may message shared sessions in the same project)."}
 	}
+	targetShared := b.markTouched(target)
 	if b.app.Sessions.IsManuallyStopped(target) {
 		return nil, &pyerr.ValueError{Message: "Target session was manually stopped or closed; it is excluded from assistant patrol and wake-ups."}
 	}
@@ -648,13 +674,17 @@ func (b *assistantSessionBridge) SendSessionMessage(ctx context.Context, req cha
 
 	detail := pyjson.NewObject(
 		"session_id", targetID,
-		"session_title", targetTitle,
 		"kind", kind,
 		"unit", unitUID,
 		"how", how,
 		"status", status,
-		"excerpt", truncate(text, 200),
 	)
+	if b.ownerOnly && !targetShared {
+		detail.Set("private", true)
+	} else {
+		detail.Set("session_title", targetTitle)
+		detail.Set("excerpt", truncate(text, 200))
+	}
 	_ = p.Store.LogActivity(ctx, b.actorLabel, "assistant.session.message", unitID, detail)
 
 	out := pyjson.NewObject(
@@ -699,69 +729,4 @@ func formatAssistantEnvelope(actorLabel, owner, kind, unitUID, body string) stri
 	b.WriteString(body + "\n\n")
 	b.WriteString("Handle this check-in or instruction and record durable updates in ARK. Do not loop messages back to the Assistant.")
 	return b.String()
-}
-
-// scheduleSessionTools exposes the same 3 Agent Session patrol/messaging tools
-// to Scheduled Assistant tasks. In suggest mode (dry run), message_agent_session
-// is vetted via Check (DryRun: true) and recorded as a proposal rather than sent.
-func scheduleSessionTools(ctx context.Context, a *App, p *project.Project, t schedules.Task, actor string) []chat.ExtraTool {
-	bridge := a.scheduleSessionBridge(p, t, actor)
-	if bridge == nil {
-		return nil
-	}
-	specs := map[string]*pyjson.Object{}
-	for _, raw := range chat.SessionToolSpecs(false) {
-		o, _ := raw.(*pyjson.Object)
-		if o == nil {
-			continue
-		}
-		fn, _ := o.Value("function").(*pyjson.Object)
-		if fn != nil {
-			specs[pyjson.Str(fn.Value("name"))] = o
-		}
-	}
-	parseReq := func(args *pyjson.Object, dryRun bool) chat.SessionMessageReq {
-		return chat.SessionMessageReq{
-			ProjectID:   p.ID(),
-			SessionID:   strings.TrimSpace(strOrEmptyAny(args.Value("session_id"))),
-			Body:        strings.TrimSpace(strOrEmptyAny(args.Value("body"))),
-			Kind:        strings.TrimSpace(strOrEmptyAny(args.Value("kind"))),
-			UnitUID:     strings.TrimSpace(strOrEmptyAny(args.Value("unit"))),
-			WakeStopped: pyjson.Truthy(args.Value("wake_stopped")),
-			DryRun:      dryRun,
-		}
-	}
-	return []chat.ExtraTool{
-		{
-			Name: "list_agent_sessions",
-			Spec: specs["list_agent_sessions"],
-			Run: func(args *pyjson.Object) (*pyjson.Object, error) {
-				return bridge.ListSessions(ctx, p.ID(), pyjson.Truthy(args.Value("include_stopped")))
-			},
-		},
-		{
-			Name: "get_agent_session_status",
-			Spec: specs["get_agent_session_status"],
-			Run: func(args *pyjson.Object) (*pyjson.Object, error) {
-				sid := strings.TrimSpace(strOrEmptyAny(args.Value("session_id")))
-				n := int(int64Of(args.Value("tail_items")))
-				return bridge.ReadSessionStatus(ctx, p.ID(), sid, n)
-			},
-		},
-		{
-			Name:  "message_agent_session",
-			Spec:  specs["message_agent_session"],
-			Write: true,
-			Check: func(args *pyjson.Object) *pyjson.Object {
-				out, err := bridge.SendSessionMessage(ctx, parseReq(args, true))
-				if err != nil {
-					return pyjson.NewObject("error", err.Error())
-				}
-				return out
-			},
-			Run: func(args *pyjson.Object) (*pyjson.Object, error) {
-				return bridge.SendSessionMessage(ctx, parseReq(args, false))
-			},
-		},
-	}
 }

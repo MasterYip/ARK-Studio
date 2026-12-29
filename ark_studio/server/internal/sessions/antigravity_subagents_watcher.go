@@ -7,6 +7,8 @@ package sessions
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -120,6 +122,7 @@ func getAgyLiveState(s *Session, p *process) *agyLiveState {
 // transcript progress onto the session log while the turn runs.
 func (m *Manager) observeAntigravityActivity(s *Session, line string) {
 	if !strings.Contains(line, `"init"`) && !strings.Contains(line, `"invoke_subagent"`) &&
+		!strings.Contains(line, `"send_message"`) &&
 		!strings.Contains(line, `"subagent_info"`) && !strings.Contains(line, `"manage_subagents"`) &&
 		!strings.Contains(line, `"run_command"`) && !strings.Contains(line, `"schedule"`) &&
 		!strings.Contains(line, `"run_workflow"`) && !strings.Contains(line, `"swarm"`) &&
@@ -258,6 +261,83 @@ func (m *Manager) observeAntigravityActivity(s *Session, line string) {
 				}
 			}
 			if startWatcher && !st.watching && st.proc != nil && st.proc.running() && !st.ended {
+				st.watching = true
+				go m.watchAntigravitySubagents(s, st)
+			}
+			st.mu.Unlock()
+			return
+		}
+
+		if name == "send_message" && state != "ERROR" && info != nil {
+			params, _ := info.Value("parameters").(*pyjson.Object)
+			recipient := firstString(params, "Recipient", "recipient", "to")
+			conv := strOr(su.Value("conversation_id"))
+			if recipient == "" || !nativeIDRe.MatchString(recipient) || (conv != "" && recipient == conv) {
+				return
+			}
+			childPath := agyChildPath("", recipient)
+			if childPath == "" {
+				return
+			}
+			st := getAgyLiveState(s, p)
+			st.mu.Lock()
+			if conv != "" && st.convID == "" {
+				st.convID = conv
+			}
+			if st.geminiDir == "" {
+				st.geminiDir = agyGeminiDir()
+			}
+			if st.convID != "" && recipient == st.convID {
+				st.mu.Unlock()
+				return
+			}
+			sendAt := firstNonEmpty(strOr(su.Value("created_at")), strOr(obj.Value("at")), NowISO())
+			sendT, okSendT := agyParseTime(sendAt)
+			tr := st.byConv[recipient]
+			if tr == nil {
+				tr = &agyTrackedSubagent{
+					CallID:         "agy-subagent-" + recipient,
+					ConversationID: recipient,
+					LogURI:         (&url.URL{Scheme: "file", Path: filepath.ToSlash(childPath)}).String(),
+					StartedAt:      sendAt,
+				}
+				if entry, ok := agyParentEntryForConv(st.convID, st.geminiDir, recipient); ok {
+					if entry.Role != "" {
+						tr.Role = entry.Role
+					}
+					if entry.TypeName != "" {
+						tr.TypeName = entry.TypeName
+					}
+					if entry.Prompt != "" {
+						tr.Prompt = entry.Prompt
+					}
+					if entry.LogURI != "" {
+						tr.LogURI = entry.LogURI
+					}
+					if entry.CreatedAt != "" {
+						tr.StartedAt = entry.CreatedAt
+					}
+				}
+				st.byCall[tr.CallID] = tr
+				st.byConv[recipient] = tr
+				st.agents = append(st.agents, tr)
+			} else {
+				prevAt := firstNonEmpty(tr.Managed.ObservedAt, tr.Managed.LastAt)
+				prevT, okPrevT := agyParseTime(prevAt)
+				newer := prevAt == "" || (okSendT && okPrevT && sendT.After(prevT)) || (!okPrevT && sendAt != "")
+				if tr.Killed && newer {
+					tr.Killed = false
+				}
+				if tr.Managed.Status != "" && tr.Managed.Status != "running" && newer {
+					tr.Managed = agyManagedSubagentState{}
+				}
+				key := tr.CallID
+				if key == "" {
+					key = recipient
+				}
+				delete(st.seen, key)
+			}
+			if !st.watching && st.proc != nil && st.proc.running() && !st.ended {
 				st.watching = true
 				go m.watchAntigravitySubagents(s, st)
 			}
@@ -506,6 +586,7 @@ func (m *Manager) antigravitySubagentsScanLocked(s *Session, st *agyLiveState, l
 		}
 	}
 	parentManaged := agyParentManagedStates(st.convID, st.geminiDir)
+	parentWakes := agyParentWakes(st.convID, st.geminiDir)
 	for _, a := range st.agents {
 		if a.ConversationID == "" && a.LogURI == "" && st.convID != "" {
 			args := pyjson.NewObject("Role", a.Role, "TypeName", a.TypeName, "Prompt", a.Prompt)
@@ -555,7 +636,7 @@ func (m *Manager) antigravitySubagentsScanLocked(s *Session, st *agyLiveState, l
 			agyMergeManagedStates(merged, map[string]agyManagedSubagentState{a.ConversationID: pm})
 			ms = merged[a.ConversationID]
 		}
-		agyApplyManagedState(&cst, ms)
+		agyApplyManagedStateWithWake(&cst, ms, parentWakes[a.ConversationID])
 		var status, reason string
 		if a.Killed && (cst.Status == "" || cst.Status == "running") {
 			status, reason = "stopped", "killed"

@@ -24,6 +24,7 @@ func runAssistantDirectArgv(ctx context.Context, argv []string, cwd string, env 
 		return ExecShellResult{ExitCode: -1}, errors.New("empty command argv")
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	procx.HideWindow(cmd)
 	return runAssistantCmd(ctx, cmd, cwd, env, timeout, maxOut)
 }
 

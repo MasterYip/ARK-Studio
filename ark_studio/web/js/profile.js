@@ -30,7 +30,8 @@ import {
 } from "./home-filter-model.js";
 import { adoptSwitches, onSwitchChange } from "./synced-switches.js";
 import { adoptSessionSteerMode, onSessionSteerModeChange } from "./session-steer-pref.js";
-import { adoptTokenCurvePrefs, onTokenCurvePrefsChange } from "./token-curve-prefs.js";
+import { adoptTokenCurvePrefs, onTokenCurvePrefsChange } from "./token-curve-prefs.js"; import { adoptOfficialPluginStates, adoptPluginConfigs, createAccountPrefsSyncController, installAccountPrefsAutoRefresh, onOfficialPluginStateChange, onPluginConfigsChange } from "./plugin-configs.js";
+import { adoptStickyNotes, installStickyStorageSync, onStickyNotesChange } from "./sticky-notes-model.js";
 import { currentUsername, displayName, upsertUser, upsertUsers, userAvatar } from "./users.js";
 import { AVATAR_TYPES, prepareAvatar } from "./profile-avatar.js";
 import { isHiddenOrAutofillEvent, isProfileDraftDirty } from "./settings-keep.js";
@@ -42,7 +43,21 @@ export { prepareAvatar } from "./profile-avatar.js";
 
 const MIN_PASSWORD = 8;
 
-const prefsState = { profile: null, persist: false, applying: 0, pending: {}, timer: 0, media: null };
+const prefsState = { profile: null, persist: false, applying: 0, media: null };
+const prefsSync = createAccountPrefsSyncController({
+  canPersist: () => prefsState.persist,
+  persist: (prefs) => api.updateMe({ prefs }),
+  fetchFresh: () => api.me({ fresh: true }),
+  onPersistSuccess: (data) => { if (data?.profile) prefsState.profile = data.profile; },
+  onPersistError: () => toast(t("profile.prefs_sync_failed"), "err"),
+  onAdopt: (profile) => {
+    prefsState.profile = profile;
+    S.profile = profile;
+    setAppearanceOverrides(profile.prefs?.appearance || {}, { replace: true });
+    adoptSyncedPrefs(profile.prefs || {});
+    window.dispatchEvent(new CustomEvent(PROFILE_REFRESHED, { detail: profile }));
+  },
+});
 
 // ------------------------------------------------------------ preferences
 function systemTheme() { return resolveTheme("system", systemPrefersDark()); }
@@ -81,19 +96,7 @@ function onSystemTheme() {
   window.dispatchEvent(new CustomEvent("ark:theme-applied"));
 }
 
-function queuePersist(patch) {
-  if (!prefsState.persist) return;
-  Object.assign(prefsState.pending, patch);
-  clearTimeout(prefsState.timer);
-  prefsState.timer = setTimeout(async () => {
-    const prefs = prefsState.pending;
-    prefsState.pending = {};
-    try {
-      const data = await api.updateMe({ prefs });
-      prefsState.profile = data.profile;
-    } catch { /* offline or read-only: localStorage still has it */ }
-  }, 400);
-}
+function queuePersist(patch) { prefsSync.queue(patch); }
 
 function onPrefChange(event) {
   if (prefsState.applying) return;
@@ -133,7 +136,7 @@ export function initProfilePrefs(profile) {
   onOnboardingChange((value) => queuePersist({ onboarding: value }));
   onSwitchChange((group, value) => queuePersist({ [group]: value }));
   onSessionSteerModeChange((value) => queuePersist({ session_steer_mode: value }));
-  onTokenCurvePrefsChange((value) => queuePersist({ token_curve: value }));
+  onTokenCurvePrefsChange((value) => queuePersist({ token_curve: value })); onPluginConfigsChange((value) => queuePersist({ plugin_configs: value })); onStickyNotesChange((value) => queuePersist({ sticky_notes: value })); onOfficialPluginStateChange((value) => queuePersist({ official_plugins: value })); installAccountPrefsAutoRefresh({ shouldRefresh: () => prefsState.persist, refresh: refreshAccountPrefs }); installStickyStorageSync();
   if (reconcileFreshAccountStorage(browserStorage(), { user: S.session?.user || profile?.username || "local", profile, cacheId: S.session?.cache_id || "", projects: S.projects || [] }).reset) { applyUiModeAttr("simple"); S.filtersVisible = false; S.inspectorPane = false; S.sessionDock = false; }
   adoptSyncedPrefs(prefs);
   if (prefsState.persist) refreshAccountPrefs();
@@ -164,12 +167,11 @@ function adoptSyncedPrefs(prefs) {
   else if (hasGuidanceProgress(storage, key)) queuePersist({ guidance: readGuidance(storage, key) });
   const obUpload = syncOnboardingPrefs(prefs, storage, S.session?.user || "local"); if (obUpload) queuePersist(obUpload);
   const upload = adoptSwitches(prefs, storage); if (Object.keys(upload).length) queuePersist(upload);
-  const steerUpload = adoptSessionSteerMode(prefs, storage);
-  if (steerUpload) queuePersist(steerUpload);
-  const homeFilter = homeFilterMigration(prefs, S.project?.id || "");
-  if (homeFilter) queuePersist({ home_filter: homeFilter.value });
+  const steerUpload = adoptSessionSteerMode(prefs, storage); if (steerUpload) queuePersist(steerUpload);
+  const homeFilter = homeFilterMigration(prefs, S.project?.id || ""); if (homeFilter) queuePersist({ home_filter: homeFilter.value });
   const homeLayoutUpload = adoptHomeLayout(prefs, storage); if (homeLayoutUpload) queuePersist({ home_layout: homeLayoutUpload });
   const tokenCurveUpload = adoptTokenCurvePrefs(prefs, storage); if (tokenCurveUpload) queuePersist({ token_curve: tokenCurveUpload });
+  const pluginCfgUpload = adoptPluginConfigs(prefs, storage); if (pluginCfgUpload) queuePersist({ plugin_configs: pluginCfgUpload }); const stickyUpload = adoptStickyNotes(prefs, storage); if (stickyUpload) queuePersist({ sticky_notes: stickyUpload }); const officialUpload = adoptOfficialPluginStates(prefs, storage); if (officialUpload) queuePersist({ official_plugins: officialUpload });
 }
 
 /**
@@ -191,19 +193,7 @@ export async function saveAppearanceOverride(patch) {
 // server (bypassing the cached GET /api/me) and adopt its appearance:
 // otherwise a later save would build on the stale copy and drop values.
 export const PROFILE_REFRESHED = "ark:profile-refreshed";
-let refreshing = null;
-export function refreshAccountPrefs() {
-  refreshing ||= api.me({ fresh: true }).then((data) => {
-    if (!data?.profile) return;
-    prefsState.profile = data.profile;
-    S.profile = data.profile;
-    setAppearanceOverrides(data.profile.prefs?.appearance || {}, { replace: true });
-    adoptSyncedPrefs(data.profile.prefs || {});
-    window.dispatchEvent(new CustomEvent(PROFILE_REFRESHED, { detail: data.profile }));
-  }).catch(() => { /* offline: the cached profile stays */ })
-    .finally(() => { refreshing = null; });
-  return refreshing;
-}
+export function refreshAccountPrefs(reason = "") { return prefsSync.refresh({ retryPending: reason === "online" }); }
 
 // ------------------------------------------------ per-project Mind layout
 // Card widths and pinned images (mind-node-state.js): on the account profile

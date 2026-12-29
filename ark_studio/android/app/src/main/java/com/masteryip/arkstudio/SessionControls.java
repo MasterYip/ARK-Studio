@@ -61,6 +61,10 @@ final class SessionControls {
         context.imageResult(request, result, intent);
     }
 
+    void addExternalImageUri(android.net.Uri uri) {
+        context.addExternalImageUri(uri);
+    }
+
     JSONObject send(String text) throws Exception {
         JSONObject run = a.api.get(path).getJSONObject("session");
         String mode = Transcript.composerMode(run);

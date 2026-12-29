@@ -11,6 +11,12 @@
 import { t } from "./i18n.js";
 import { registerBuiltinView, unregisterViewPlugin, registry } from "./plugin-host.js";
 import { pluginRegistry } from "./plugin-core.js";
+import {
+  OFFICIAL_PLUGINS_CHANGED,
+  PLUGIN_CONFIG_CHANGED,
+  getOfficialPluginSchema,
+  resolvePluginConfig,
+} from "./plugin-configs.js";
 import { showView, isViewDisplayed, shellActive } from "./workbench.js";
 import { createGitGraphPanel } from "./git-graph-view.js";
 import { GIT_GRAPH_VIEW_ID, isGitGraphEnabled, setGitGraphEnabled } from "./git-graph-model.js";
@@ -21,9 +27,46 @@ export const GIT_GRAPH_RESOURCE_WHEN = "resourceKind == 'repository' || resource
 
 let panel = null;
 let activeScope = null;
+let configWired = false;
+let stateWired = false;
+let lastHostCtx = null;
+
+function gitGraphConfig() {
+  return resolvePluginConfig(GIT_GRAPH_PLUGIN_ID, getOfficialPluginSchema(GIT_GRAPH_PLUGIN_ID));
+}
+
+function wireGitGraphConfig() {
+  if (configWired || typeof window === "undefined") return;
+  configWired = true;
+  window.addEventListener(PLUGIN_CONFIG_CHANGED, (event) => {
+    if (event?.detail?.pluginId !== GIT_GRAPH_PLUGIN_ID || !panel) return;
+    const prev = panel;
+    const parent = prev.el?.parentElement || null;
+    const cfg = gitGraphConfig();
+    if (parent) {
+      panel = createGitGraphPanel({
+        limit: cfg.defaultCommitLimit,
+        initialShowRemotes: cfg.showRemoteBranches,
+      });
+      parent.replaceChild(panel.el, prev.el);
+      prev.destroy?.();
+      if (isViewDisplayed(GIT_GRAPH_VIEW_ID)) panel.shown?.();
+    } else {
+      prev.destroy?.();
+      panel = null;
+    }
+  });
+}
 
 function gitGraphPanel() {
-  panel ||= createGitGraphPanel();
+  wireGitGraphConfig();
+  if (!panel) {
+    const cfg = gitGraphConfig();
+    panel = createGitGraphPanel({
+      limit: cfg.defaultCommitLimit,
+      initialShowRemotes: cfg.showRemoteBranches,
+    });
+  }
   return panel;
 }
 
@@ -89,13 +132,13 @@ export function syncGitGraphMenuContributions({
 
 export function registerGitGraphView(ctx = null) {
   if (!isGitGraphViewRegistered()) {
-    const view = gitGraphPanel();
+    gitGraphPanel();
     registerBuiltinView(GIT_GRAPH_VIEW_ID, {
-      mount: (container) => container.appendChild(view.el),
-      update: (state) => { if (state.reason === "show") view.shown(); },
+      mount: (container) => container.appendChild(gitGraphPanel().el),
+      update: (state) => { if (state.reason === "show") gitGraphPanel().shown(); },
     }, {
       applies: (state) => !["settings", "chat"].includes(state.tab),
-      actions: () => [{ icon: "refresh", title: t("action.refresh"), onClick: () => view.refresh(true) }],
+      actions: () => [{ icon: "refresh", title: t("action.refresh"), onClick: () => gitGraphPanel().refresh(true) }],
     });
   }
   syncGitGraphMenuContributions({ enabled: true });
@@ -106,8 +149,16 @@ export function unregisterGitGraphView() {
   if (isGitGraphViewRegistered()) unregisterViewPlugin(GIT_GRAPH_VIEW_ID);
 }
 
-/** Boot: register only when this browser enabled it. */
+/** Boot: register only when enabled, and react to account/cross-tab toggle sync. */
 export function registerGitGraphViewIfEnabled(ctx = null) {
+  lastHostCtx = ctx || lastHostCtx;
+  if (!stateWired && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    stateWired = true;
+    window.addEventListener(OFFICIAL_PLUGINS_CHANGED, () => {
+      if (isGitGraphEnabled()) registerGitGraphView(lastHostCtx);
+      else unregisterGitGraphView();
+    });
+  }
   if (isGitGraphEnabled()) registerGitGraphView(ctx);
 }
 

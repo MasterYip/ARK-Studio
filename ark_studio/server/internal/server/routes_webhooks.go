@@ -626,7 +626,7 @@ func (c *reqCtx) webhooksGet() error {
 	if err != nil {
 		return err
 	}
-	canEdit := c.refuseArchivedWrite(p, "write") == nil && c.hasCap(org.CapManageProject)
+	canEdit := c.refuseArchivedWrite(p, "write") == nil && c.sessionProjectManageCapsFor(p.ID()).Has(org.CapManageProject)
 	c.ok(pyjson.NewObject(
 		"project_id", p.ID(),
 		"rules", toPyJSON(rules),
@@ -641,7 +641,7 @@ func (c *reqCtx) webhooksGet() error {
 }
 
 func (c *reqCtx) webhookRulesPost() error {
-	p, err := c.requireManage()
+	p, err := c.requireSessionManage()
 	if err != nil {
 		return err
 	}
@@ -707,7 +707,7 @@ func (c *reqCtx) webhookRulesPost() error {
 }
 
 func (c *reqCtx) webhookRuleDelete(m []string) error {
-	p, err := c.requireManage()
+	p, err := c.requireSessionManage()
 	if err != nil {
 		return err
 	}
@@ -719,7 +719,7 @@ func (c *reqCtx) webhookRuleDelete(m []string) error {
 }
 
 func (c *reqCtx) webhookDeliveryRetryPost(m []string) error {
-	p, err := c.requireManage()
+	p, err := c.requireSessionManage()
 	if err != nil {
 		return err
 	}

@@ -23,6 +23,16 @@ public class RoadmapClarityTest {
     }
 
     @Test
+    public void useCompactLayoutMatchesPortraitPhoneLandscapeAndTabletRule() {
+        assertTrue(RoadmapClarity.useCompactLayout(412, 915, 412));
+        assertFalse(RoadmapClarity.useCompactLayout(690, 380, 380));
+        assertFalse(RoadmapClarity.useCompactLayout(850, 393, 393));
+        assertFalse(RoadmapClarity.useCompactLayout(600, 960, 600));
+        assertFalse(RoadmapClarity.useCompactLayout(768, 1024, 768));
+        assertFalse(RoadmapClarity.useCompactLayout(1024, 768, 768));
+    }
+
+    @Test
     public void tracksSpreadAcrossFullCanvasWidth() {
         assertEquals(200f, RoadmapClarity.trackCenterX(0, 1, 400f, 20f), 0.01f);
         assertEquals(65f, RoadmapClarity.trackCenterX(0, 4, 400f, 20f), 0.01f);
@@ -44,7 +54,7 @@ public class RoadmapClarityTest {
         RoadmapModel.Lane l2 = new RoadmapModel.Lane("l2", "Lane 2", "", "", "", 1);
         RoadmapModel.Lane l3 = new RoadmapModel.Lane("l3", "Lane 3", "", "", "", 2);
         // Same date band: independent points on l1 and l2 share slot 0;
-        // a second point on l1 advances to slot 1; a cross-lane dependent on l3 also advances below its source.
+        // the newer children stay in slot 0 while their older source is placed below in slot 1.
         RoadmapModel.Point p1 = new RoadmapModel.Point("p1", "l1", 0, "2026-12-01", "start", "A1", "", false,
                 Collections.emptyList(), Collections.emptyList(), Collections.emptySet());
         RoadmapModel.Point p2 = new RoadmapModel.Point("p2", "l2", 0, "2026-12-01", "start", "B1", "", false,
@@ -60,10 +70,10 @@ public class RoadmapClarityTest {
         RoadmapModel.PortraitLayout layout = RoadmapModel.layoutPortrait(doc, "");
 
         Map<String, Integer> slots = RoadmapClarity.assignBandSlots(layout);
-        assertEquals(Integer.valueOf(0), slots.get("p1"));
         assertEquals(Integer.valueOf(0), slots.get("p2"));
-        assertEquals(Integer.valueOf(1), slots.get("p3"));
-        assertEquals(Integer.valueOf(1), slots.get("p4"));
+        assertEquals(Integer.valueOf(0), slots.get("p3"));
+        assertEquals(Integer.valueOf(0), slots.get("p4"));
+        assertEquals(Integer.valueOf(1), slots.get("p1"));
         assertEquals(Integer.valueOf(0), slots.get("p5"));
     }
 
@@ -85,5 +95,17 @@ public class RoadmapClarityTest {
         assertEquals(-500f, RoadmapClarity.clampPanX(-900f, 1000, 1.5f), 0.0001f);
         assertEquals(-250f, RoadmapClarity.clampPanX(-250f, 1000, 1.5f), 0.0001f);
         assertEquals(0f, RoadmapClarity.clampPanX(-100f, 1000, 1f), 0.0001f);
+    }
+
+    @Test
+    public void multiBranchColumnsKeepReadableLabelWidth() {
+        float w1 = RoadmapClarity.railColumnWidthDp(1);
+        float w2 = RoadmapClarity.railColumnWidthDp(2);
+        float w4 = RoadmapClarity.railColumnWidthDp(4);
+        assertTrue(w4 > w1);
+        assertTrue("Branch rail spacing must keep main and side tracks clearly separated",
+                RoadmapClarity.BRANCH_RAIL_STEP_DP >= 24f && (w2 - w1) >= 24f);
+        assertTrue(RoadmapClarity.labelWrapWidthDp(w1) >= RoadmapClarity.MIN_LABEL_DP);
+        assertTrue(RoadmapClarity.labelWrapWidthDp(w4) >= 130f);
     }
 }

@@ -281,6 +281,12 @@ public final class RoadmapModel {
             String f = shortDate(from), t = shortDate(to);
             return f.equals(t) ? f : f + " – " + t;
         }
+
+        /** Label ordered newest-to-oldest for the upward-flowing mobile timeline. */
+        public String labelDescending() {
+            String f = shortDate(from), t = shortDate(to);
+            return f.equals(t) ? f : t + " – " + f;
+        }
     }
 
     public static final class PlacedPoint {
@@ -338,6 +344,9 @@ public final class RoadmapModel {
         public final List<BranchState> branches;
         public final Map<String, LaneState> laneStates;
         public final Map<String, PlacedPoint> byId;
+        public final List<RoadmapLanePack.LaneTrack> laneTracks;
+        public final Map<String, Integer> laneTrackIndex;
+        public final Map<String, RoadmapLanePack.LaneSpan> laneSpans;
         public final boolean hasStalled;
         public final boolean hasActiveBranchTail;
 
@@ -348,20 +357,28 @@ public final class RoadmapModel {
                               List<BranchState> branches, Map<String, LaneState> laneStates,
                               Map<String, PlacedPoint> byId,
                               boolean hasStalled, boolean hasActiveBranchTail) {
-            this.singleLaneMode = singleLaneMode;
-            this.trackCount = trackCount;
-            this.referenceDate = safe(referenceDate);
-            this.visibleLanes = visibleLanes;
-            this.bands = bands;
-            this.points = points;
-            this.edges = edges;
-            this.tails = tails;
-            this.tailSegments = tailSegments;
-            this.branches = branches;
-            this.laneStates = laneStates;
-            this.byId = byId;
-            this.hasStalled = hasStalled;
-            this.hasActiveBranchTail = hasActiveBranchTail;
+            this(singleLaneMode, trackCount, referenceDate, visibleLanes, bands, points, edges,
+                    tails, tailSegments, branches, laneStates, byId, Collections.emptyList(),
+                    Collections.emptyMap(), Collections.emptyMap(), hasStalled, hasActiveBranchTail);
+        }
+
+        public PortraitLayout(boolean singleLaneMode, int trackCount, String referenceDate,
+                              List<Lane> visibleLanes, List<DateBand> bands,
+                              List<PlacedPoint> points, List<PlacedEdge> edges,
+                              List<PlacedPoint> tails, List<TailSegment> tailSegments,
+                              List<BranchState> branches, Map<String, LaneState> laneStates,
+                              Map<String, PlacedPoint> byId,
+                              List<RoadmapLanePack.LaneTrack> laneTracks,
+                              Map<String, Integer> laneTrackIndex,
+                              Map<String, RoadmapLanePack.LaneSpan> laneSpans,
+                              boolean hasStalled, boolean hasActiveBranchTail) {
+            this.singleLaneMode = singleLaneMode; this.trackCount = trackCount;
+            this.referenceDate = safe(referenceDate); this.visibleLanes = visibleLanes;
+            this.bands = bands; this.points = points; this.edges = edges;
+            this.tails = tails; this.tailSegments = tailSegments; this.branches = branches;
+            this.laneStates = laneStates; this.byId = byId;
+            this.laneTracks = laneTracks; this.laneTrackIndex = laneTrackIndex; this.laneSpans = laneSpans;
+            this.hasStalled = hasStalled; this.hasActiveBranchTail = hasActiveBranchTail;
         }
     }
 
@@ -475,7 +492,10 @@ public final class RoadmapModel {
     public static List<DateBand> dateBands(List<String> dates, int max) {
         if (dates == null || dates.isEmpty()) return Collections.emptyList();
         List<String> sorted = new ArrayList<>();
-        for (String d : dates) if (d != null && !d.isEmpty()) sorted.add(d);
+        for (String d : dates) {
+            if (d == null || d.isEmpty()) continue;
+            sorted.add(d.length() >= 10 ? d.substring(0, 10) : d);
+        }
         if (sorted.isEmpty()) return Collections.emptyList();
         Collections.sort(sorted);
 
@@ -539,7 +559,10 @@ public final class RoadmapModel {
             Point p = doc.points.get(i);
             if (laneTrack.containsKey(p.lane)) { visible.add(p); origIdx.put(p.id, i); }
         }
-        List<Point> ordered = sortTopToBottom(visible, origIdx);
+        // The mobile roadmap reads upward in time. Keep the newest point at row 0 so
+        // the default viewport opens on the latest work while causal edges still identify
+        // their source and destination by id.
+        List<Point> ordered = sortLatestFirst(visible, origIdx);
         List<String> dates = new ArrayList<>(ordered.size());
         int maxBranch = 0;
         for (Point p : ordered) {
@@ -550,8 +573,12 @@ public final class RoadmapModel {
             if (brTrack > maxBranch) maxBranch = brTrack;
         }
         List<DateBand> bands = dateBands(dates, MAX_BANDS);
+        Collections.reverse(bands);
         boolean single = visibleLanes.size() == 1;
-        int trackCount = single ? Math.max(1, maxBranch + 1) : Math.max(1, visibleLanes.size());
+        RoadmapLanePack.Result pack = single
+                ? new RoadmapLanePack.Result(Collections.emptyList(), Collections.emptyMap(), Collections.emptyMap())
+                : RoadmapLanePack.pack(visibleLanes, ordered, allLaneStates);
+        int trackCount = single ? Math.max(1, maxBranch + 1) : Math.max(1, pack.tracks.size());
 
         List<PlacedPoint> placed = new ArrayList<>(ordered.size());
         Map<String, PlacedPoint> byId = new LinkedHashMap<>();
@@ -561,12 +588,16 @@ public final class RoadmapModel {
             LaneState ls = allLaneStates.get(p.lane);
             BranchState bs = ls == null ? null : ls.branchByPointId.get(p.id);
             int brTrack = bs != null ? bs.track : p.branch;
-            int bIdx = 0;
+            int bIdx = Math.max(0, bands.size() - 1);
+            String pointDate = RoadmapStalled.isoDate(p.date);
+            if (pointDate.isEmpty()) pointDate = p.date.length() >= 10 ? p.date.substring(0, 10) : p.date;
             for (int i = 0; i < bands.size(); i++) {
-                bIdx = i;
-                if (p.date.compareTo(bands.get(i).to) <= 0) break;
+                DateBand band = bands.get(i);
+                String from = band.from.length() >= 10 ? band.from.substring(0, 10) : band.from;
+                String to = band.to.length() >= 10 ? band.to.substring(0, 10) : band.to;
+                if (pointDate.compareTo(from) >= 0 && pointDate.compareTo(to) <= 0) { bIdx = i; break; }
             }
-            int tIdx = single ? brTrack : laneTrack.getOrDefault(p.lane, 0);
+            int tIdx = single ? brTrack : pack.trackByLaneId.getOrDefault(p.lane, laneTrack.getOrDefault(p.lane, 0));
             PlacedPoint pp = new PlacedPoint(p, l, row, bIdx, tIdx, single ? 0 : brTrack, brTrack,
                     l == null ? 0 : l.colorIndex, ls, bs);
             placed.add(pp);
@@ -598,8 +629,15 @@ public final class RoadmapModel {
             boolean laneStalled = ls != null && ls.stalled;
             if (laneStalled) hasStalled = true;
             PlacedPoint lastMain = null;
+            String lastMainDate = "";
             for (PlacedPoint pp : placed) {
-                if (pp.point.lane.equals(l.id) && pp.branchTrack == 0) lastMain = pp;
+                if (!pp.point.lane.equals(l.id) || pp.branchTrack != 0) continue;
+                String d = RoadmapStalled.isoDate(pp.point.date);
+                if (lastMain == null || d.compareTo(lastMainDate) > 0
+                        || (d.equals(lastMainDate) && pp.rowIndex < lastMain.rowIndex)) {
+                    lastMain = pp;
+                    lastMainDate = d;
+                }
             }
             if (laneActive && lastMain != null) {
                 tails.add(lastMain);
@@ -622,7 +660,8 @@ public final class RoadmapModel {
             }
         }
         return new PortraitLayout(single, trackCount, refDate, visibleLanes, bands, placed, sortedEdges,
-                tails, tailSegments, visibleBranches, allLaneStates, byId, hasStalled, hasActiveBranchTail);
+                tails, tailSegments, visibleBranches, allLaneStates, byId,
+                pack.tracks, pack.trackByLaneId, pack.spanByLaneId, hasStalled, hasActiveBranchTail);
     }
 
     public static List<String> inferredFromLabels(Point point, RoadmapDocument doc) {
@@ -676,6 +715,58 @@ public final class RoadmapModel {
                 int d = inDeg.get(cid) - 1;
                 inDeg.put(cid, d);
                 if (d == 0) { ready.add(map.get(cid)); added = true; }
+            }
+            if (added) ready.sort(cmp);
+        }
+        if (out.size() < points.size()) {
+            List<Point> rem = new ArrayList<>();
+            for (Point p : points) if (!seen.contains(p.id)) rem.add(p);
+            rem.sort(cmp);
+            out.addAll(rem);
+        }
+        return out;
+    }
+
+    /**
+     * Orders the display from newest to oldest while keeping each child above its
+     * causal predecessor. This is the reverse topological order of {@link #sortTopToBottom}.
+     */
+    static List<Point> sortLatestFirst(List<Point> points, Map<String, Integer> origIdx) {
+        if (points.size() <= 1) return new ArrayList<>(points);
+        Map<String, Point> map = new HashMap<>();
+        Map<String, Integer> childCount = new HashMap<>();
+        Map<String, List<String>> parents = new HashMap<>();
+        for (Point p : points) {
+            map.put(p.id, p);
+            childCount.put(p.id, 0);
+            parents.put(p.id, new ArrayList<>());
+        }
+        for (Point child : points) {
+            for (String parentId : child.from) {
+                if (!map.containsKey(parentId)) continue;
+                childCount.put(parentId, childCount.get(parentId) + 1);
+                parents.get(child.id).add(parentId);
+            }
+        }
+        Comparator<Point> cmp = (a, b) -> {
+            int c = b.date.compareTo(a.date);
+            return c != 0 ? c : Integer.compare(origIdx.getOrDefault(b.id, 0), origIdx.getOrDefault(a.id, 0));
+        };
+        List<Point> ready = new ArrayList<>();
+        for (Point p : points) if (childCount.get(p.id) == 0) ready.add(p);
+        ready.sort(cmp);
+
+        List<Point> out = new ArrayList<>(points.size());
+        Set<String> seen = new HashSet<>();
+        while (!ready.isEmpty()) {
+            Point cur = ready.remove(0);
+            if (!seen.add(cur.id)) continue;
+            out.add(cur);
+            boolean added = false;
+            for (String parentId : parents.get(cur.id)) {
+                int count = childCount.get(parentId) - 1;
+                childCount.put(parentId, count);
+                if (count == 0) { ready.add(map.get(parentId)); added = true; }
             }
             if (added) ready.sort(cmp);
         }

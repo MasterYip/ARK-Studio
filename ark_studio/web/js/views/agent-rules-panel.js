@@ -1,22 +1,24 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip).
 // SPDX-License-Identifier: AGPL-3.0-only
 // Settings > Agents (project) and Settings > Personal AI (personal): the
-// rules an external coding agent follows in this project (T-0053).  ARK's
-// required protocol is listed read-only; preference rules of this scope are
-// switched and filled in here; custom rules are free text.  The preview is
-// the server's composition of the draft (POST /api/agent-rules dry_run), the
-// same lines the Home starter prompts carry and GET /api/agent/v1/rules
-// returns to agents.  Model: ../agent-rules-model.js.
+// rules an external coding agent follows in this project (T-0053, T-1144, T-1148, T-1151).
+// The main page shows a compact read-only summary of active preferences,
+// custom rules count, required protocol, and prompt preview.  Clicking
+// "Edit preferences" / "View preferences" opens the two-column modal in
+// ./agent-rules-modal.js.  Model: ../agent-rules-model.js.
 import { h, clear, append, copyText } from "../dom.js";
 import { t, getLang } from "../i18n.js";
 import { api } from "../api.js";
 import { setComposedRules } from "./onboarding.js";
 import {
-  scopeRules, requiredRules, draftFrom, setEnabled, setParam, ruleEnabled, ruleParam,
-  hasRuleEntry, ruleOrigin, resetRule,
-  addCustom, updateCustom, removeCustom, cleanDraft, estimateTokens, pickText,
-  listItems, toggleListItem, gitRepoOptions, ruleOutline,
+  ruleCategory, isRuleActive, scopeRules, requiredRules, draftFrom,
+  ruleOrigin, cleanDraft, pickText, gitRepoOptions, ruleOutline,
 } from "../agent-rules-model.js";
+import {
+  originPillClass, formatPreviewMeta, buildParamChips,
+  customCategory, customDisplayTitle, inheritedProjectCustomRules,
+  openAgentRulesModal,
+} from "./agent-rules-modal.js";
 
 export function agentRulesPanel(ctx, scope, { onDirtyChange = null } = {}) {
   const lang = getLang() === "zh" ? "zh" : "en";
@@ -33,7 +35,9 @@ export function agentRulesPanel(ctx, scope, { onDirtyChange = null } = {}) {
   let savedSnap = "";
   let dirty = false;
   let repoOptions = [];
-  let previewTimer = 0;
+  const expandedRules = new Set();
+  let refreshOpenModal = null;
+
   const snapDraft = (value) => JSON.stringify(cleanDraft(value || { rules: {}, custom: [] }));
   const syncDirty = () => {
     const next = Boolean(reply) && snapDraft(draft) !== savedSnap;
@@ -42,13 +46,10 @@ export function agentRulesPanel(ctx, scope, { onDirtyChange = null } = {}) {
       onDirtyChange?.(dirty);
     }
   };
-  // What agents receive, collapsed: version and size, which rules it holds,
-  // and a button for the full text (monospace, scrollable, copyable).
   let fullText = "";
   const previewMeta = h("div", { class: "muted", "data-agent-rules-version": "" });
   const previewOutline = h("div", { class: "agent-rules-outline", "data-agent-rules-outline": "" });
-  // components.js loads only when the dialog opens (it pulls in the whole
-  // UI kit; the panel itself does not need it).
+
   const openFull = async () => {
     const { openModal } = await import("../components.js");
     const block = h("pre", { class: "code-box agent-rules-preview", "data-agent-rules-preview": "" }, fullText);
@@ -70,9 +71,7 @@ export function agentRulesPanel(ctx, scope, { onDirtyChange = null } = {}) {
   const showPreview = (effective) => {
     const lines = effective?.lines?.[lang] || [];
     fullText = lines.join("\n");
-    previewMeta.textContent = t("settings.agent_rules.preview_meta", {
-      version: effective?.version || "", tokens: estimateTokens(fullText),
-    });
+    previewMeta.textContent = formatPreviewMeta(effective, fullText);
     const outline = ruleOutline(lines);
     previewOutline.textContent = [
       ...outline.groups.map((group) => (group.from === group.to ? `${group.prefix}${group.from}`
@@ -80,132 +79,139 @@ export function agentRulesPanel(ctx, scope, { onDirtyChange = null } = {}) {
       t("settings.agent_rules.outline_lines", { n: outline.lines }),
     ].join(" · ");
   };
-  const refreshPreview = () => {
-    clearTimeout(previewTimer);
-    previewTimer = setTimeout(async () => {
-      try { showPreview((await api.previewAgentRules(scope, cleanDraft(draft))).effective); } catch (err) { status.textContent = err.message; }
-    }, 250);
-  };
 
   const editable = () => scope === "personal" || Boolean(reply?.can_edit_project);
+
+  const openPreferencesModal = async () => {
+    if (!reply) return;
+    await openAgentRulesModal({
+      scope,
+      lang,
+      reply,
+      draft,
+      savedSnap,
+      snapDraft,
+      editable,
+      previewMetaText: previewMeta.textContent,
+      expandedRules,
+      getRepoOptions: () => repoOptions,
+      onRegisterRefresh: (fn, expected) => {
+        if (fn === null) {
+          if (refreshOpenModal === expected) refreshOpenModal = null;
+        } else {
+          refreshOpenModal = fn;
+        }
+      },
+      onSaved: (nextReply) => {
+        reply = nextReply;
+        draft = draftFrom(reply, scope);
+        savedSnap = snapDraft(draft);
+        syncDirty();
+        onDirtyChange?.(false);
+        setComposedRules(ctx.S.project?.id || "", reply.effective);
+        status.textContent = t("settings.agent_rules.saved", { version: reply.effective?.version || "" });
+        render();
+        showPreview(reply.effective);
+      },
+    });
+  };
 
   const render = () => {
     clear(body);
     const catalog = reply.catalog;
     const disabled = !editable();
+    const base = scope === "personal" ? (reply?.project || null) : null;
+    const allPrefs = scopeRules(catalog, scope);
+    const activeRules = allPrefs.filter((rule) => isRuleActive(draft, rule, base));
+    const inheritedCustom = inheritedProjectCustomRules(reply, scope);
+    const customCount = (draft.custom || []).length;
+    const activeCount = activeRules.length + inheritedCustom.length;
+    const totalCount = allPrefs.length + inheritedCustom.length;
+
+    const editBtn = h("button", {
+      class: disabled ? "btn sm ghost" : "btn sm primary",
+      type: "button",
+      "data-edit-preferences": "",
+      onclick: openPreferencesModal,
+    }, t(disabled ? "settings.agent_rules.view_prefs" : "settings.agent_rules.edit_prefs"));
+
+    const summaryRows = activeRules.map((rule) => {
+      const cat = ruleCategory(rule);
+      const origin = scope === "personal" ? ruleOrigin(draft, rule, base) : "";
+      const row = h("div", {
+        "data-active-rule-summary": rule.id,
+        style: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: "6px",
+          padding: "6px 2px", borderBottom: "1px solid var(--line-soft)" },
+      });
+      append(row, [
+        h("span", { style: { fontSize: "var(--fs-sm)", fontWeight: "600", color: "var(--ink)" } },
+          pickText(rule.title, lang)),
+        h("span", { class: "pill", "data-rule-category": cat }, t(`settings.agent_rules.cat.${cat}`)),
+        scope === "personal"
+          ? h("span", { class: originPillClass(origin), "data-rule-origin": origin },
+            t(`settings.agent_rules.origin_${origin}`))
+          : null,
+        rule.silent ? h("span", { class: "pill" }, t("settings.agent_rules.always_on")) : null,
+        ...buildParamChips(rule, draft, base, lang),
+      ]);
+      return row;
+    });
+
+    for (const item of inheritedCustom) {
+      const cat = customCategory(item);
+      summaryRows.push(h("div", {
+        "data-active-rule-summary": `project:${item.id}`,
+        "data-inherited-custom": item.id,
+        style: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: "6px",
+          padding: "6px 2px", borderBottom: "1px solid var(--line-soft)" },
+      },
+      h("span", { style: { fontSize: "var(--fs-sm)", fontWeight: "600", color: "var(--ink)" } },
+        customDisplayTitle(item, lang)),
+      h("span", { class: "pill", "data-rule-category": cat }, t(`settings.agent_rules.cat.${cat}`)),
+      h("span", { class: originPillClass("project"), "data-rule-origin": "project" },
+        t("settings.agent_rules.origin_project")),
+      h("span", { class: "pill" }, t("settings.agent_rules.origin_custom"))));
+    }
+
+    const activeSummary = summaryRows.length
+      ? h("div", { class: "stack", "data-agent-rules-active-summary": "", style: { gap: "0", borderTop: "1px solid var(--line-soft)" } }, summaryRows)
+      : h("p", { class: "muted", "data-active-empty": "" }, t("settings.agent_rules.active_empty_summary"));
+
+    const customMetaParts = [
+      customCount > 0
+        ? t("settings.agent_rules.custom_summary", { n: customCount })
+        : t("settings.agent_rules.custom_none"),
+    ];
+    if (inheritedCustom.length > 0) {
+      customMetaParts.push(t("settings.agent_rules.custom_inherited_summary", { n: inheritedCustom.length }));
+    }
+    const customSummary = h("p", {
+      class: (customCount > 0 || inheritedCustom.length > 0) ? "" : "muted",
+      "data-custom-rules-summary": "",
+      style: { fontSize: "var(--fs-xs)", margin: "0" },
+    }, customMetaParts.join(" · "));
+
+    const headLeft = h("div", { style: { display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
+      h("span", null, t("settings.agent_rules.active_title")),
+      h("span", { class: "pill", "data-active-count": "" }, `${activeCount}/${totalCount}`));
+    const headRight = h("div", { style: { display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
+      status, editBtn);
+
     const required = h("details", { class: "agent-rules-required" },
       h("summary", null, t("settings.agent_rules.required", { n: requiredRules(catalog).length })),
       h("p", { class: "muted" }, t("settings.agent_rules.required_hint")),
       h("ol", null, requiredRules(catalog).map((rule) => h("li", null, h("b", null, pickText(rule.title, lang)), " ",
         h("span", { class: "muted" }, pickText(rule.text, lang))))));
-    const base = scope === "personal" ? (reply?.project || null) : null;
-    const inheritNote = h("p", { class: "muted", "data-agent-rules-inherit-note": scope },
-      t(`settings.agent_rules.inherit_note_${scope}`));
-    const prefs = h("div", { class: "stack agent-rules-prefs" }, scopeRules(catalog, scope).map((rule) => {
-      const box = h("input", { type: "checkbox", checked: ruleEnabled(draft, rule, base), disabled: disabled || rule.silent,
-        "data-rule": rule.id,
-        onchange: () => { draft = setEnabled(draft, rule, box.checked, base); syncDirty(); render(); refreshPreview(); } });
-      const originBadge = scope === "personal" ? h("span") : null;
-      const resetSlot = scope === "personal" ? h("span") : null;
-      const syncMeta = () => {
-        if (scope !== "personal") return;
-        const origin = ruleOrigin(draft, rule, base);
-        originBadge.className = origin === "personal" ? "pill warn" : origin === "project" ? "pill ok" : "pill";
-        originBadge.setAttribute("data-rule-origin", origin);
-        originBadge.textContent = t(`settings.agent_rules.origin_${origin}`);
-        clear(resetSlot);
-        if (origin === "personal" && !disabled) {
-          const labelKey = hasRuleEntry(base, rule)
-            ? "settings.agent_rules.reset_to_project"
-            : "settings.agent_rules.reset_to_default";
-          resetSlot.append(h("button", { class: "btn sm ghost", type: "button",
-            "data-rule-reset": rule.id,
-            onclick: () => { draft = resetRule(draft, rule); syncDirty(); render(); refreshPreview(); } },
-          t(labelKey)));
-        }
-      };
-      syncMeta();
-      const params = (rule.params || []).map((param) => {
-        const value = ruleParam(draft, rule, param, base);
-        if (param.multi) {
-          // Multi-select from the project's registered repositories and task spaces.
-          const options = [{ id: "all", name: t("settings.agent_rules.all_repos") },
-            ...(param.source === "git_repos" ? repoOptions : [])];
-          for (const item of listItems(value)) {
-            if (!options.some((o) => o.id === item)) options.push({ id: item, name: item });
-          }
-          const chosen = new Set(listItems(value));
-          const boxes = options.map((option) => h("label", { class: "row tight" },
-            h("input", { type: "checkbox", disabled, checked: chosen.has(option.id),
-              "data-rule-param": `${rule.id}.${param.id}`, "data-list-item": option.id,
-              onchange: (event) => {
-                draft = setParam(draft, rule, param, toggleListItem(ruleParam(draft, rule, param, base), option.id, event.target.checked), base);
-                syncDirty(); render(); refreshPreview();
-              } }),
-            h("span", null, option.name)));
-          return h("div", { class: "field" }, h("span", null, pickText(param.label, lang)),
-            h("div", { class: "stack tight" }, boxes));
-        }
-        const input = param.choices?.length
-          ? h("select", { class: "select", disabled, "data-rule-param": `${rule.id}.${param.id}` },
-            param.choices.map((choice) => h("option", { value: choice, selected: choice === value },
-              t(`settings.agent_rules.choice.${choice}`))))
-          : h("input", { class: "input", value, maxlength: param.max || 200, disabled, "data-rule-param": `${rule.id}.${param.id}` });
-        const commit = () => { draft = setParam(draft, rule, param, input.value, base); syncDirty(); syncMeta(); refreshPreview(); };
-        input.addEventListener(param.choices?.length ? "change" : "input", commit);
-        return h("label", { class: "field" }, h("span", null, pickText(param.label, lang)), input);
-      });
-      const on = ruleEnabled(draft, rule, base);
-      const text = on || !rule.off_text ? rule.text : rule.off_text;
-      return h("div", { class: "agent-rule" },
-        h("div", { class: "row", style: { alignItems: "flex-start" } },
-          h("label", { class: "settings-toggle-row", style: { padding: "0", flex: "1", minWidth: "0" } }, box,
-            h("div", { class: "settings-toggle-copy" },
-              h("span", { class: "settings-toggle-title" }, pickText(rule.title, lang), originBadge),
-              text?.en ? h("span", { class: "settings-toggle-desc" }, pickText(text, lang)) : null)),
-          resetSlot),
-        params.length ? h("div", { class: "agent-rule-params" }, ...params) : null);
-    }));
-    const customList = h("div", { class: "stack agent-rules-custom" }, (draft.custom || []).map((item, index) => {
-      const box = h("input", { type: "checkbox", checked: item.enabled !== false, disabled,
-        onchange: () => { draft = updateCustom(draft, index, { enabled: box.checked }); syncDirty(); refreshPreview(); } });
-      const area = h("textarea", { class: "textarea", disabled, maxlength: 600, "data-custom-rule": item.id,
-        oninput: () => { draft = updateCustom(draft, index, { text: { ...item.text, [lang]: area.value } }); syncDirty(); refreshPreview(); } },
-      item.text?.[lang] || item.text?.en || item.text?.zh || "");
-      return h("div", { class: "agent-rule" },
-        h("label", { class: "row tight" }, box, h("b", null, item.id)),
-        area,
-        disabled ? null : h("button", { class: "btn sm ghost", type: "button",
-          onclick: () => { draft = removeCustom(draft, index); syncDirty(); render(); refreshPreview(); } }, t("settings.agent_rules.remove")));
-    }));
-    const add = disabled ? null : h("button", { class: "btn sm ghost", type: "button", "data-add-custom-rule": "",
-      onclick: () => { draft = addCustom(draft); syncDirty(); render(); } }, t("settings.agent_rules.add_custom"));
-    const save = disabled ? null : h("button", { class: "btn sm primary", type: "button", "data-save-agent-rules": "",
-      onclick: async () => {
-        try {
-          reply = await api.saveAgentRules(scope, cleanDraft(draft));
-          draft = draftFrom(reply, scope);
-          savedSnap = snapDraft(draft);
-          syncDirty();
-          setComposedRules(ctx.S.project?.id || "", reply.effective);
-          status.textContent = t("settings.agent_rules.saved", { version: reply.effective?.version || "" });
-          render();
-          showPreview(reply.effective);
-        } catch (err) { status.textContent = err.message; }
-      } }, t("action.save"));
+
     // dom.js append skips null children; the native Element.append would
     // print the "admin only" placeholder's null as the text "null".
     append(body, [
-      required,
-      h("div", { class: "settings-sub" }, t(`settings.agent_rules.preferences_${scope}`)),
-      inheritNote,
-      prefs,
-      h("div", { class: "settings-sub" }, t("settings.agent_rules.custom")),
-      customList,
-      h("div", { class: "agent-rule-actions" },
-        add,
-        h("div", { class: "agent-rule-save-group" }, status, save)),
+      h("div", { class: "settings-sub", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" } },
+        headLeft, headRight),
+      activeSummary,
+      customSummary,
       disabled ? h("p", { class: "muted" }, t("settings.agent_rules.admin_only")) : null,
+      required,
       h("div", { class: "agent-rules-summary" },
         h("div", null, h("div", { class: "physics-name" }, t("settings.agent_rules.preview")), previewMeta, previewOutline),
         fullButton)]);
@@ -215,6 +221,7 @@ export function agentRulesPanel(ctx, scope, { onDirtyChange = null } = {}) {
     api.setupState().then((state) => {
       repoOptions = gitRepoOptions(state);
       if (reply) render();
+      refreshOpenModal?.();
     }).catch(() => {});
   }
   api.agentRules().then((data) => {

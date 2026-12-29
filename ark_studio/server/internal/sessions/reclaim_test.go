@@ -117,7 +117,7 @@ func TestSessionSetsidJobKeptOnNaturalExitReclaimedOnStop(t *testing.T) {
 			}
 			m.Relay = relayed
 			m.SetScopePrefixForTest(prefix)
-			t.Cleanup(func() { killAll(m) })
+			t.Cleanup(func() { reapTestManagerRelays(m) })
 
 			// Sibling open /dev/shm file MUST be preserved across session reclaim.
 			siblingPath := filepath.Join("/dev/shm", prefix+"sibling.bin")
@@ -153,7 +153,7 @@ func TestSessionSetsidJobKeptOnNaturalExitReclaimedOnStop(t *testing.T) {
 			}
 			next.Relay = relayed
 			next.SetScopePrefixForTest(prefix)
-			t.Cleanup(func() { killAll(next) })
+			t.Cleanup(func() { reapTestManagerRelays(next) })
 			next.Resume()
 			time.Sleep(300 * time.Millisecond)
 			if !alive(pid) {
@@ -200,7 +200,7 @@ func TestSessionDeleteReclaimsRetainedScopes(t *testing.T) {
 	}
 	m.Relay = true
 	m.SetScopePrefixForTest(uniqueSessionTestPrefix(t))
-	t.Cleanup(func() { killAll(m) })
+	t.Cleanup(func() { reapTestManagerRelays(m) })
 	s, pid, cgPath, _ := startSetsidSession(t, m)
 	if !alive(pid) {
 		t.Fatal("background job should outlive the agent")

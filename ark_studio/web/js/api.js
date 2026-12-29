@@ -12,7 +12,7 @@ import { phoneMayCall } from "./mobile-scope-model.js";
 import { createConnectivity, isProxyFailure } from "./connectivity.js";
 import { rememberWrites, writtenUnitIds } from "./live-sync-model.js";
 import {
-  cacheRoute, mergeBodiesDelta, mergeSnapshotDelta, servePolicy, staleAfterDelta,
+  cacheRoute, isValidCachedPayload, mergeBodiesDelta, mergeSnapshotDelta, servePolicy, staleAfterDelta,
 } from "./client-cache-model.js";
 
 // Relative app base so a path-prefixed tunnel (https://host/ark/) works without
@@ -396,7 +396,7 @@ async function exchange(path, opts) {
     ms: Math.round(performance.now() - started), served: response.status === 304 ? "304" : "network",
   });
   let data = null;
-  try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
+  try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text, _parseError: true }; }
   if (isProxyFailure(response.status, data)) {
     connectivity.failure("unreachable");
     const failure = apiError(response, data);
@@ -454,11 +454,11 @@ async function request(path, options = {}) {
     reportAuthErrors(error);
     throw error;
   }
+  if (method === "GET" && cacheRoute(path) && !isValidCachedPayload(cacheRoute(path), data)) {
+    throw Object.assign(new Error(t("api.network_error")), { network: true }); }
   if (writes) rememberWrites(syncState.ownUnits, writtenUnitIds(path, data));
   if (method === "GET" && !options.noCache && !tabProject && clientCache.identity && cacheRoute(path)) {
-    // No tab project yet (first request of a new tab): file the reply under
-    // the project the server chose, so the next start renders from it.
-    const served = response.headers.get("X-ARK-Project-Id") || "";
+    const served = response.headers.get("X-ARK-Project-Id") || ""; // first request of a new tab
     if (served) storeResponse(path, data, { etag: response.headers.get("ETag") || "", text, project: served });
   }
   return data;
@@ -660,17 +660,17 @@ function revalidateOnce(path, entry, project, signal = null) {
       reportAuthErrors(error);
       throw error;
     }
+    if (!isValidCachedPayload(rule, data)) {
+      if (entry) return entry.data;
+      const err = new Error(t("api.network_error")); err.network = true; throw err;
+    }
     const served = response.headers.get("X-ARK-Project-Id") || "";
     if (rule.scope === "project" && project && served && served !== project) {
-      if (!entry) {
-        // Nothing cached for the requested project (a guessed or unreadable
-        // tab project): file the reply under the project actually served.
+      if (!entry) { // tab project unknown or unreadable: file under served
         storeResponse(path, data, { etag: response.headers.get("ETag") || "", text, project: served });
         return data;
       }
-      // The server answered for another project: this account can no longer
-      // read the requested one.  Forget it; never file the reply under it.
-      await clientCache.dropProject(project);
+      await clientCache.dropProject(project); // account lost read access
       emit("ark:project-access-lost", { project, served, route: rule.route, data });
       return data;
     }
@@ -967,9 +967,9 @@ export const api = {
   schedulesPost: (body) => request("/api/project/schedules", { method: "POST", body }),
   scheduleRoadmapPreview: (run, scope = "") => request(`/api/project/schedules${qs({ action: "roadmap_preview", run, ...(scope ? { scope } : {}) })}`, { noCache: true }),
   scheduleTranscript: (run) => request(`/api/project/schedules/transcript${qs({ run })}`, { noCache: true }),
-  // Auto-Research / RRSI server-managed loop (routes_autoresearch.go, T-0711/T-0713).
-  autoResearchGet: (uid) => request(`/api/units/${encodeURIComponent(uid)}/auto-research`, { noCache: true }),
+  autoResearchGet: (uid) => request(`/api/units/${encodeURIComponent(uid)}/auto-research`, { noCache: true }), // Auto-Research / RRSI (T-0711/T-0713/T-1125)
   autoResearchStart: (uid, body) => request(`/api/units/${encodeURIComponent(uid)}/auto-research`, { method: "POST", body }),
+  autoResearchUpdateConfig: (uid, body = {}) => request(`/api/units/${encodeURIComponent(uid)}/auto-research/config`, { method: "POST", body }),
   autoResearchAction: (uid, action, body = {}) => request(`/api/units/${encodeURIComponent(uid)}/auto-research/${encodeURIComponent(action)}`, { method: "POST", body }),
   branchSuggest: (query = {}) => request(`/api/project/branches/suggest${qs(query)}`, { noCache: true }),
   // name: one line, or a list of lines (their combined page).

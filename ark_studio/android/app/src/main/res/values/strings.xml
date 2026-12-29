@@ -827,6 +827,7 @@
     <string name="simple_msg_empty_waiting">No sessions waiting for your answer</string>
     <string name="simple_msg_empty_errors">No errored sessions</string>
     <string name="simple_msg_sessions_header">Sessions · %1$d active / %2$d</string>
+    <string name="session_family_toggle">%1$d sub-session(s)</string>
     <string name="simple_msg_badge_read">Read</string>
     <string name="simple_msg_badge_error">Error</string>
     <string name="simple_msg_subagents_n">%1$d subagents</string>
@@ -935,4 +936,6 @@
     <string name="html_too_large_hint">This HTML file exceeds 10 MB for in-app preview. Download or open it with another app.</string>
     <string name="analytics_setting_title">Anonymous usage stats</string>
     <string name="analytics_setting_hint">Sends only a random install ID, app version, Android version and language once a day. Never collects server URLs, projects, files or account info.</string>
+    <string name="recent_image_tap_attach">Attach</string>
+    <string name="recent_image_dismiss">Dismiss recent image preview</string>
 </resources>

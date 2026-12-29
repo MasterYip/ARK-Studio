@@ -74,7 +74,7 @@ export function simpleFeedOptions(simpleMode = false) {
     showMarkReadBtn: !simple,
     showBulkAccept: !simple,
     showLinesLayout: !simple,
-    hideEmptyComments: simple,
+    hideEmptyComments: false,
     hideEmptyAttachments: simple,
     showReduceSimilar: !simple,
   };
@@ -85,7 +85,7 @@ export function simpleSessionUiOptions(simpleMode = false, session = null) {
   const simple = Boolean(simpleMode);
   const hasRemoteWorker = Boolean(session?.remote_worker?.id);
   return {
-    inlineAccessChip: !simple,
+    inlineAccessChip: false,
     showHeaderModeToggle: !simple,
     showSideChatMenuItem: !simple,
     showWorkerConfig: !simple || hasRemoteWorker,

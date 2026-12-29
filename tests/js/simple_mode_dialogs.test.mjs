@@ -86,7 +86,7 @@ test("T-0978: simpleFeedOptions hides 0-touch and empty controls in Simple Mode 
     showMarkReadBtn: false,
     showBulkAccept: false,
     showLinesLayout: false,
-    hideEmptyComments: true,
+    hideEmptyComments: false,
     hideEmptyAttachments: true,
     showReduceSimilar: false,
   });
@@ -118,7 +118,7 @@ test("T-0978: simpleSessionUiOptions folds access chip & raw toggle in Simple Mo
 
   const full = simpleSessionUiOptions(false, { id: "s1" });
   assert.deepEqual(full, {
-    inlineAccessChip: true,
+    inlineAccessChip: false,
     showHeaderModeToggle: true,
     showSideChatMenuItem: true,
     showWorkerConfig: true,
@@ -222,5 +222,6 @@ test("T-0978: static wiring across views, menus, sw.js, and CSS", () => {
   assert.match(appSrc, /uiMode === "simple" \? null : h\("button",[\s\S]{0,120}layout-presets-btn/);
 
   const cssSrc = read("ark_studio/web/css/app.css");
-  assert.match(cssSrc, /\[data-ui-mode="simple"\] \.sf-card \.sf-star-btn:not\(\.is-starred\)/);
+  // T-1086 overrides T-0978 hover-only hiding: unstarred star stays visible in Simple Mode.
+  assert.doesNotMatch(cssSrc, /\[data-ui-mode="simple"\] \.sf-card \.sf-star-btn:not\(\.is-starred\)\{opacity:0/);
 });

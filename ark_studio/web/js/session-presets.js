@@ -19,16 +19,23 @@ function projectOf(S) {
   return String(S?.project?.id || "");
 }
 
-function announce(project) {
-  try { window.dispatchEvent(new CustomEvent(SESSION_PRESETS_CHANGED, { detail: { project } })); } catch { /* no DOM */ }
+function bucketMap(S) {
+  if (!(S.sessionPresetsByProject instanceof Map)) S.sessionPresetsByProject = new Map();
+  return S.sessionPresetsByProject;
+}
+
+function announce(project, reason = "loaded") {
+  try { window.dispatchEvent(new CustomEvent(SESSION_PRESETS_CHANGED, { detail: { project, reason } })); } catch { /* no DOM */ }
 }
 
 function store(S, project, data) {
   const presets = (data && data.presets) || [];
+  const launch = (data && data.launch) || null;
+  bucketMap(S).set(project, { presets, launch });
   S.sessionPresetsCache = { project, presets };
   S.sessionPresets = presets;
-  S.sessionLaunch = (data && data.launch) || null;
-  announce(project);
+  S.sessionLaunch = launch;
+  announce(project, "loaded");
 }
 
 function watch(S) {
@@ -42,21 +49,31 @@ function watch(S) {
     if (detail.project && project && detail.project !== project) return;
     store(watching, project, detail.data);
   });
-  const invalidate = (fresh = false) => {
+  window.addEventListener("ark:project-switched", () => {
+    const nextProject = projectOf(watching);
+    const hit = bucketMap(watching).get(nextProject) || null;
+    watching.sessionPresetsCache = hit ? { project: nextProject, presets: hit.presets } : null;
+    watching.sessionPresets = hit ? hit.presets : null;
+    watching.sessionLaunch = hit ? hit.launch : null;
+    announce(nextProject, "project");
+  });
+  window.addEventListener("ark:model-accounts-changed", () => {
+    bucketMap(watching).clear();
     watching.sessionPresetsCache = null;
     watching.sessionPresets = null;
     watching.sessionLaunch = null;
-    if (fresh) forceFreshPresets = true;
-    announce(projectOf(watching));
-  };
-  window.addEventListener("ark:project-switched", () => invalidate(false));
-  window.addEventListener("ark:model-accounts-changed", () => invalidate(true));
+    forceFreshPresets = true;
+    announce(projectOf(watching), "accounts");
+  });
 }
 
 /** The providers already read for the shown project, or null. */
 export function cachedSessionPresets(S) {
   watch(S);
-  return presetsForProject(S.sessionPresetsCache, projectOf(S));
+  const project = projectOf(S);
+  const hit = S.sessionPresetsByProject instanceof Map ? S.sessionPresetsByProject.get(project) : null;
+  if (hit && Array.isArray(hit.presets)) return hit.presets;
+  return presetsForProject(S.sessionPresetsCache, project);
 }
 
 /**
@@ -85,7 +102,7 @@ export function onSessionPresetsChanged(S, onChange) {
   watch(S);
   const handler = (event) => {
     if ((event.detail?.project || "") !== projectOf(S)) return;
-    onChange();
+    onChange(event.detail || {});
   };
   window.addEventListener(SESSION_PRESETS_CHANGED, handler);
   return () => window.removeEventListener(SESSION_PRESETS_CHANGED, handler);

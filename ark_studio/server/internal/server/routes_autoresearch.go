@@ -13,6 +13,8 @@ package server
 //   POST /api/(agent/v1/)?units/{uid}/auto-research/resume
 //   POST /api/(agent/v1/)?units/{uid}/auto-research/stop
 //   POST /api/(agent/v1/)?units/{uid}/auto-research/screen      (zero-compute redline check)
+//   POST /api/(agent/v1/)?units/{uid}/auto-research/eval-job    (bind async GPU job)
+//   POST /api/(agent/v1/)?units/{uid}/auto-research/config      (safe operational hot-update)
 //   POST /api/(agent/v1/)?units/{uid}/auto-research/advance     (judge & advance round)
 //   POST /api/(agent/v1/)?units/{uid}/auto-research/rollback    (one-click undo last Keep)
 //   GET  /api/auto-research/runs                                (list project runs)
@@ -65,6 +67,15 @@ func (c *reqCtx) okStruct(v any) error {
 		return err
 	}
 	c.okEncoded(b)
+	return nil
+}
+
+func (c *reqCtx) statusStruct(status int, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	c.send(status, b, jsonType, nil, true)
 	return nil
 }
 
@@ -132,28 +143,39 @@ func (c *reqCtx) autoResearchUnitGet(p *project.Project, uid, sub string) error 
 		}
 		return c.okStruct(map[string]any{"ok": true, "unit_uid": uid, "run_id": runID, "rounds": rounds})
 	}
-	// Parse structured ark-metrics from the unit (and linked Experiment unit if any)
-	// so Experiment pages can render convergence SVG charts even without an active run.
-	metrics, _ := store.ParseArkMetrics(pyjson.Str(u.Value("body")))
+	// Parse structured ark-metrics from the unit (and linked Experiment unit if any).
+	rawMetrics, _ := store.ParseArkMetrics(pyjson.Str(u.Value("body")))
 	if run != nil && run.ExperimentUID != "" && run.ExperimentUID != uid {
 		if expU, err := p.Store.GetUnit(c.ctx, run.ExperimentUID); err == nil && expU != nil {
 			expM, _ := store.ParseArkMetrics(pyjson.Str(expU.Value("body")))
-			if len(expM) > len(metrics) {
-				metrics = expM
+			if len(expM) > len(rawMetrics) {
+				rawMetrics = expM
 			}
 		}
+	}
+	var metrics []store.ArkMetricEntry
+	metricsSource := "markdown"
+	legacyMetricsCount := 0
+	if run != nil && len(rounds) > 0 {
+		metrics = buildAuthoritativeRoundMetrics(run, rounds)
+		metricsSource = "rounds"
+		legacyMetricsCount = countLegacyMarkdownMetrics(rawMetrics, run.RunID)
+	} else {
+		metrics, legacyMetricsCount = filterAndDedupMarkdownMetrics(rawMetrics, run)
 	}
 	if metrics == nil {
 		metrics = []store.ArkMetricEntry{}
 	}
 	return c.okStruct(map[string]any{
-		"ok":       true,
-		"enabled":  run != nil,
-		"unit_uid": uid,
-		"run":      run,
-		"rounds":   rounds,
-		"metrics":  metrics,
-		"presets":  autoresearch.DefaultPresets(),
+		"ok":                   true,
+		"enabled":              run != nil,
+		"unit_uid":             uid,
+		"run":                  run,
+		"rounds":               rounds,
+		"metrics":              metrics,
+		"metrics_source":       metricsSource,
+		"legacy_metrics_count": legacyMetricsCount,
+		"presets":              autoresearch.DefaultPresets(),
 	})
 }
 
@@ -232,7 +254,7 @@ func (c *reqCtx) autoResearchUnitPost(uid, action string, body *pyjson.Object, a
 		}
 		return c.okStruct(map[string]any{"ok": true, "run": run})
 	case "screen":
-		run, _, err := c.app.AutoResearch.GetByUnit(c.ctx, p.Path, uid)
+		run, rounds, err := c.app.AutoResearch.GetByUnit(c.ctx, p.Path, uid)
 		if err != nil {
 			return err
 		}
@@ -243,11 +265,20 @@ func (c *reqCtx) autoResearchUnitPost(uid, action string, body *pyjson.Object, a
 		if err := decodePyObj(body, &cand); err != nil {
 			return apiErr(400, "Invalid screening payload: "+err.Error(), "")
 		}
-		passed, hits := autoresearch.ScreenCandidate(run, cand)
+		passed, hits, constraints := autoresearch.ScreenCandidateWithHistory(c.ctx, c.app.AutoResearch.CriticHook(), run, rounds, cand)
 		if hits == nil {
 			hits = []autoresearch.RedlineHit{}
 		}
-		return c.okStruct(map[string]any{"ok": passed, "passed": passed, "redline_hits": hits})
+		return c.statusStruct(200, map[string]any{
+			"ok":           passed,
+			"passed":       passed,
+			"redline_hits": hits,
+			"constraints":  constraints,
+		})
+	case "eval-job":
+		return c.autoResearchEvalJob(p, uid, body)
+	case "config":
+		return c.autoResearchConfigUpdate(p, uid, body)
 	case "advance":
 		return c.autoResearchAdvance(p, u, body, actor)
 	case "rollback":
@@ -350,62 +381,94 @@ func (c *reqCtx) autoResearchAdvance(p *project.Project, unit *pyjson.Object, bo
 	pol := c.autoResearchProjPolicy(p)
 	out, err := c.app.AutoResearch.EvaluateAndAdvance(c.ctx, p.Path, uid, c.actor(), pol, cand)
 	if err != nil {
+		var pe *autoresearch.PolicyRejectError
+		if errors.As(err, &pe) {
+			return c.statusStruct(400, map[string]any{
+				"ok":           false,
+				"code":         pe.Code,
+				"error":        pe.Message,
+				"redline_hits": pe.RedlineHits,
+				"constraints":  pe.Constraints,
+			})
+		}
+		var ee *autoresearch.EvalFailedError
+		if errors.As(err, &ee) {
+			return c.statusStruct(400, map[string]any{
+				"ok":          false,
+				"code":        ee.Code,
+				"error":       ee.Message,
+				"stdout_tail": ee.StdoutTail,
+				"stderr_tail": ee.StderrTail,
+				"timed_out":   ee.TimedOut,
+			})
+		}
 		return mapAutoResearchErr(err)
 	}
 
-	// 1. Append edit_history.jsonl into project folder's autoresearch ledger.
-	ledgerDir := filepath.Join(p.Path, "autoresearch")
-	if err := os.MkdirAll(ledgerDir, 0o700); err == nil {
-		f, fErr := os.OpenFile(filepath.Join(ledgerDir, fmt.Sprintf("%s_edit_history.jsonl", uid)), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-		if fErr == nil {
-			_, _ = f.WriteString(out.EditHistoryLine + "\n")
-			_ = f.Close()
-		}
-	}
-
-	// 2. Write fenced ```ark-metrics block back to the canonical Experiment unit (or task unit).
-	targetExpUID := out.Run.ExperimentUID
-	if targetExpUID == "" {
-		targetExpUID = uid
-	}
-	if expU, err := p.Store.GetUnit(c.ctx, targetExpUID); err == nil && expU != nil {
-		prevBody := strings.TrimRight(pyjson.Str(expU.Value("body")), "\n")
-		section := fmt.Sprintf("\n\n### Round %d (`%s`) — %s\n\n%s\n", out.Round.RoundIndex, out.Round.Variant, strings.ToUpper(out.Round.Verdict), out.ArkMetricsBlock)
-		_, _ = p.Store.UpdateUnit(c.ctx, targetExpUID, pyjson.NewObject("body", prevBody+section), actor, c.who(p))
-	}
-
-	// 3. When escalated (hard redline / budget / stall / target / human approval required),
-	// automatically create a Decision unit with `needs:human` so it pushes to Web & Android Needs-You!
 	var decisionUID string
-	if out.NeedDecision && out.DecisionTitle != "" {
-		decTags := copyBranchTags(unit)
-		decTags = append(decTags, "auto-research", "rrsi", "auto-approve:never")
-		decU, err := p.Store.CreateUnit(c.ctx, pyjson.NewObject(
-			"type", "decision",
-			"title", out.DecisionTitle,
-			"status", "open",
-			"importance", "p1",
-			"tags", toAnyStrings(decTags),
-			"body", out.DecisionBody,
-		), actor, c.who(p))
-		if err == nil && decU != nil {
-			decisionUID = pyjson.Str(decU.Value("uid"))
-			_, _ = p.Store.CreateLink(c.ctx, decisionUID, uid, "derived_from", nil, actor)
-			out.Run.DecisionUID = decisionUID
-			out.Round.DecisionUID = decisionUID
-			_ = c.app.AutoResearch.UpsertRun(c.ctx, p.Path, out.Run)
-			_ = c.app.AutoResearch.UpsertRound(c.ctx, p.Path, out.Round)
-			c.app.onUnitNeedsReview(p, decU, c.actor())
+	if out.IdempotentReplay {
+		if out.Round != nil {
+			decisionUID = out.Round.DecisionUID
+		}
+	} else {
+		// 1. Append edit_history.jsonl into project folder's autoresearch ledger.
+		ledgerDir := filepath.Join(p.Path, "autoresearch")
+		if err := os.MkdirAll(ledgerDir, 0o700); err == nil {
+			f, fErr := os.OpenFile(filepath.Join(ledgerDir, fmt.Sprintf("%s_edit_history.jsonl", uid)), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+			if fErr == nil {
+				_, _ = f.WriteString(out.EditHistoryLine + "\n")
+				_ = f.Close()
+			}
+		}
+
+		// 2. Write rich round summary + fenced ```ark-metrics block back to canonical Experiment unit (or task unit).
+		targetExpUID := out.Run.ExperimentUID
+		if targetExpUID == "" {
+			targetExpUID = uid
+		}
+		if expU, err := p.Store.GetUnit(c.ctx, targetExpUID); err == nil && expU != nil {
+			prevBody := strings.TrimRight(pyjson.Str(expU.Value("body")), "\n")
+			section := formatExperimentRoundSection(out.Run, out.Round, out.ArkMetricsBlock)
+			_, _ = p.Store.UpdateUnit(c.ctx, targetExpUID, pyjson.NewObject("body", prevBody+section), actor, c.who(p))
+		}
+
+		// 3. When escalated (hard redline / budget / stall / target / human approval required),
+		// automatically create a Decision unit with `needs:human` so it pushes to Web & Android Needs-You!
+		if out.NeedDecision && out.DecisionTitle != "" {
+			decTags := copyBranchTags(unit)
+			decTags = append(decTags, "auto-research", "rrsi", "auto-approve:never")
+			decU, err := p.Store.CreateUnit(c.ctx, pyjson.NewObject(
+				"type", "decision",
+				"title", out.DecisionTitle,
+				"status", "open",
+				"importance", "p1",
+				"tags", toAnyStrings(decTags),
+				"body", out.DecisionBody,
+			), actor, c.who(p))
+			if err == nil && decU != nil {
+				decisionUID = pyjson.Str(decU.Value("uid"))
+				_, _ = p.Store.CreateLink(c.ctx, decisionUID, uid, "derived_from", nil, actor)
+				out.Run.DecisionUID = decisionUID
+				out.Round.DecisionUID = decisionUID
+				_ = c.app.AutoResearch.UpsertRun(c.ctx, p.Path, out.Run)
+				_ = c.app.AutoResearch.UpsertRound(c.ctx, p.Path, out.Round)
+				c.app.onUnitNeedsReview(p, decU, c.actor())
+			}
 		}
 	}
 
-	return c.okStruct(map[string]any{
-		"ok":           true,
-		"run":          out.Run,
-		"round":        out.Round,
-		"approval":     out.Approval,
-		"decision_uid": decisionUID,
-	})
+	resp := map[string]any{
+		"ok":                true,
+		"idempotent_replay": out.IdempotentReplay,
+		"run":               out.Run,
+		"round":             out.Round,
+		"approval":          out.Approval,
+		"decision_uid":      decisionUID,
+	}
+	if out.EvalResult != nil {
+		resp["eval_result"] = out.EvalResult
+	}
+	return c.okStruct(resp)
 }
 
 func (c *reqCtx) launchAutoResearchSession(p *project.Project, run *autoresearch.Run, nextRound int, judge bool, gpuJobID, logPath string) (string, *pyjson.Object, error) {
@@ -416,7 +479,8 @@ func (c *reqCtx) launchAutoResearchSession(p *project.Project, run *autoresearch
 	if platform == "" {
 		platform = "claude"
 	}
-	prompt := autoresearch.BuildProposerPrompt(run, nextRound)
+	_, rounds, _ := c.app.AutoResearch.GetByUnit(c.ctx, p.Path, run.UnitUID)
+	prompt := autoresearch.BuildProposerPromptWithHistory(run, rounds, nextRound)
 	title := fmt.Sprintf("[Auto-Research %s] Round %d/%d", run.UnitUID, nextRound, run.Config.Budget.MaxRounds)
 	if judge {
 		prompt = autoresearch.BuildJudgePrompt(run, nextRound, gpuJobID, logPath)
@@ -459,7 +523,10 @@ func (a *App) onAutoResearchGPUJobDone(p *project.Project, job *pyjson.Object) {
 	if err != nil || run == nil || run.IsTerminal() {
 		return
 	}
-	run.ElapsedGPUHours += gpu.JobDuration(job).Hours()
+	if !run.HasAccountedGPUJob(jobID) {
+		run.ElapsedGPUHours += gpu.JobDuration(job).Hours()
+		run.RecordAccountedGPUJob(jobID)
+	}
 	run.ActiveGPUJobID = ""
 	st := strings.ToLower(pyjson.Str(job.Value("status")))
 	if st == "errored" || st == "failed" || st == "canceled" {
@@ -475,6 +542,8 @@ func mapAutoResearchErr(err error) error {
 	switch {
 	case errors.Is(err, autoresearch.ErrNotFound):
 		return apiErr(404, err.Error(), "NOT_FOUND")
+	case errors.Is(err, autoresearch.ErrRunMismatch):
+		return apiErr(409, err.Error(), "RUN_MISMATCH")
 	case errors.Is(err, autoresearch.ErrInvalidSpec), errors.Is(err, autoresearch.ErrInvalidState):
 		return apiErr(400, err.Error(), "BAD_REQUEST")
 	default:

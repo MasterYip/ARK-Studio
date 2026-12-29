@@ -65,9 +65,9 @@ if command -v node >/dev/null 2>&1; then
     (
         cd "${ANDROID_DIR}/force-renderer"
         if [[ -n "${NODE_MODULES_HINT}" ]]; then
-            NODE_PATH="${NODE_MODULES_HINT}" node --test test.cjs resources-test.cjs three-test.cjs
+            NODE_PATH="${NODE_MODULES_HINT}" node --test test.cjs resources-test.cjs three-test.cjs ../document-renderer/test.cjs
         else
-            node --test test.cjs resources-test.cjs three-test.cjs
+            node --test test.cjs resources-test.cjs three-test.cjs ../document-renderer/test.cjs
         fi
     )
 else

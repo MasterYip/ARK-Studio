@@ -516,3 +516,117 @@ test("manage_subagents(list) empty/authoritative snapshot, Killed roles fallback
   assert.equal(act.subagents.find((e) => e.label === "Fresh Researcher")?.status, "running");
   assert.equal(act.background[0].lastOutput, "Command exited with code 1.");
 });
+
+test("antigravity send_message wakes completed/not_active subagent without double counting", () => {
+  const cid = "55555555-1111-4222-8333-444444440001";
+  const parentId = "55555555-0000-4222-8333-444444440000";
+  const items = [
+    {
+      id: "inv-1", type: "tool", name: "invoke_subagent", status: "ok", at: "2026-12-28T01:00:00Z",
+      input: { Role: "Worker", TypeName: "self", conversation_id: cid },
+      task: { id: cid, type: "agent", background: true, status: "running", description: "Worker" },
+    },
+    {
+      id: "kill-1", type: "tool", name: "manage_subagents", status: "ok", at: "2026-12-28T01:01:00Z",
+      input: { Action: "kill", ConversationIds: [cid] },
+    },
+    {
+      id: "send-self", type: "tool", name: "send_message", status: "ok", at: "2026-12-28T01:02:00Z",
+      input: { Recipient: parentId, Message: "ignore self" },
+    },
+    {
+      id: "send-1", type: "tool", name: "send_message", status: "ok", at: "2026-12-28T01:02:05Z",
+      input: { Recipient: cid, Message: "continue" },
+    },
+  ];
+  const act = sessionActivity(items, { session: { id: "s_1", status: "running", native_session_id: parentId } });
+  assert.equal(act.subagents.length, 1);
+  assert.equal(act.runningSubagents, 1);
+  assert.equal(act.subagents[0].status, "running");
+
+  // Unmatched send_message without task must never create a standalone subagent.
+  const noTask = sessionActivity([
+    { id: "send-orphan", type: "tool", name: "send_message", status: "ok", input: { Recipient: "99999999-1111-4222-8333-444444440000" } },
+  ], { session: { id: "s_1", status: "running" } });
+  assert.equal(noTask.subagents.length, 0);
+  assert.equal(noTask.runningSubagents, 0);
+});
+
+test("manage_subagents(list=0) does not suppress subsequent send_message wake", () => {
+  const cid = "66666666-1111-4222-8333-444444440001";
+  const base = [
+    {
+      id: "inv-1", type: "tool", name: "invoke_subagent", status: "ok", at: "2026-12-28T01:00:00Z",
+      input: { Role: "Auditor", TypeName: "self", conversation_id: cid },
+      task: { id: cid, type: "agent", background: true, status: "running", description: "Auditor" },
+    },
+    {
+      id: "list-0", type: "tool", name: "manage_subagents", status: "ok", at: "2026-12-28T01:01:00Z",
+      input: { Action: "list" },
+      output: "You have 0 active subagent(s):\n[]",
+    },
+    {
+      id: "send-1", type: "tool", name: "send_message", status: "ok", at: "2026-12-28T01:02:00Z",
+      input: { Recipient: cid, Message: "second pass" },
+    },
+  ];
+  const woken = sessionActivity(base, { session: { id: "s_1", status: "running" } });
+  assert.equal(woken.subagents.length, 1);
+  assert.equal(woken.runningSubagents, 1);
+
+  const settledAgain = sessionActivity([
+    ...base,
+    {
+      id: "list-1", type: "tool", name: "manage_subagents", status: "ok", at: "2026-12-28T01:03:00Z",
+      input: { Action: "list" },
+      output: "You have 0 active subagent(s):\n[]",
+    },
+  ], { session: { id: "s_1", status: "running" } });
+  assert.equal(settledAgain.subagents.length, 1);
+  assert.equal(settledAgain.runningSubagents, 0);
+  assert.equal(settledAgain.subagents[0].status, "stopped");
+});
+
+test("DSH inactive task item settles instead of defaulting to running", () => {
+  const act = sessionActivity([
+    {
+      id: "k1", type: "task", at: "2026-12-28T02:00:00Z",
+      task: { id: "dsh-agent:alpha", type: "agent", background: true, status: "inactive", description: "alpha" },
+    },
+  ], { session: { id: "s_dsh", status: "running" } });
+  assert.equal(act.subagents.length, 1);
+  assert.equal(act.subagents[0].status, "stopped");
+  assert.equal(act.runningSubagents, 0);
+});
+
+test("Claude SendMessage and Codex send_input do not count as standalone subagents", () => {
+  const items = [
+    { id: "c-send", type: "tool", name: "SendMessage", status: "ok", input: { to: "ag_missing" } },
+    { id: "x-send", type: "tool", name: "codex.send_input", status: "ok", input: { receivers: ["thr_missing"] } },
+    { id: "x-resume", type: "tool", name: "resume_agent", status: "ok", input: { resume: "thr_missing" } },
+  ];
+  for (const it of items) assert.equal(toolActivityKind(it), "");
+  const act = sessionActivity(items, { session: { id: "s_1", status: "running" } });
+  assert.equal(act.subagents.length, 0);
+  assert.equal(act.runningSubagents, 0);
+});
+
+test("all providers dispatch and wake matrix parity", () => {
+  const agyId = "77777777-1111-4222-8333-444444440001";
+  const items = [
+    { id: "agy-1", type: "tool", name: "invoke_subagent", status: "ok", input: { Role: "Agy", conversation_id: agyId }, task: { id: agyId, type: "agent", status: "running" } },
+    { id: "agy-kill", type: "tool", name: "manage_subagents", status: "ok", input: { Action: "kill_all" } },
+    { id: "agy-wake", type: "tool", name: "send_message", status: "ok", input: { Recipient: agyId } },
+    { id: "agy-wf", type: "tool", name: "run_workflow", status: "running", input: { Description: "WF" } },
+    { id: "agy-sw", type: "tool", name: "swarm", status: "ok", input: { action: "add", name: "sw1" } },
+    { id: "agy-def", type: "tool", name: "define_subagent", status: "ok", input: { Name: "def" } },
+    { id: "cl-1", type: "tool", name: "Agent", status: "ok", input: { description: "Cl" }, task: { id: "ag_1", type: "agent", status: "running" } },
+    { id: "cl-wake", type: "tool", name: "SendMessage", status: "ok", input: { to: "ag_1" } },
+    { id: "cx-1", type: "tool", name: "spawn_agent", status: "ok", input: { description: "Cx" }, task: { id: "thr_1", type: "agent", status: "running" } },
+    { id: "cx-wake", type: "tool", name: "codex.send_input", status: "ok", input: { receivers: ["thr_1"] } },
+    { id: "dsh-inact", type: "task", task: { id: "dsh-agent:old", type: "agent", status: "inactive" } },
+  ];
+  const act = sessionActivity(items, { session: { id: "s_mix", status: "running" } });
+  assert.equal(act.subagents.length, 6); // agy-1, agy-wf, sw1, cl-1, cx-1, dsh-inact
+  assert.equal(act.runningSubagents, 5); // all except dsh-inact
+});

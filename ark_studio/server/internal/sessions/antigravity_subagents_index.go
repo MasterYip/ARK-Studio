@@ -110,12 +110,14 @@ type agyManagedSubagentState struct {
 }
 
 type agyParentPending struct {
-	name     string
-	role     string
-	typeName string
-	prompt   string
-	action   string
-	killIDs  []string
+	name      string
+	role      string
+	typeName  string
+	prompt    string
+	action    string
+	killIDs   []string
+	recipient string
+	createdAt string
 }
 
 type agyParentIndex struct {
@@ -125,6 +127,7 @@ type agyParentIndex struct {
 	entries []agyParentSubagentEntry
 	seenIDs map[string]bool
 	states  map[string]agyManagedSubagentState
+	wakes   map[string]string
 }
 
 var agyParentIndexes rolloutCache[agyParentIndex]
@@ -135,6 +138,7 @@ func agyParentIndexFor(path string) *agyParentIndex {
 			tail:    rolloutTail{path: path},
 			seenIDs: map[string]bool{},
 			states:  map[string]agyManagedSubagentState{},
+			wakes:   map[string]string{},
 		}
 	})
 }
@@ -146,9 +150,13 @@ func (idx *agyParentIndex) sync() {
 		idx.entries = nil
 		idx.seenIDs = map[string]bool{}
 		idx.states = map[string]agyManagedSubagentState{}
+		idx.wakes = map[string]string{}
 	}
 	if idx.states == nil {
 		idx.states = map[string]agyManagedSubagentState{}
+	}
+	if idx.wakes == nil {
+		idx.wakes = map[string]string{}
 	}
 	for _, raw := range lines {
 		var rec agyTranscriptStep
@@ -162,17 +170,22 @@ func (idx *agyParentIndex) sync() {
 				args := agyUnquoteArgs(tc.Args)
 				action := ""
 				var killIDs []string
+				recipient := ""
 				if strings.EqualFold(tc.Name, "manage_subagents") {
 					action = strings.ToLower(firstString(args, "Action", "action"))
 					killIDs = agyParamStrings(args, "ConversationIds", "conversation_ids", "conversationIds", "ConversationId", "conversation_id", "conversationId")
+				} else if strings.EqualFold(tc.Name, "send_message") {
+					recipient = firstString(args, "Recipient", "recipient", "to")
 				}
 				idx.pending = append(idx.pending, agyParentPending{
-					name:     tc.Name,
-					role:     firstString(args, "Role", "role", "description"),
-					typeName: firstString(args, "TypeName", "type_name", "subagent_type"),
-					prompt:   firstString(args, "Prompt", "prompt", "initial_prompt"),
-					action:   action,
-					killIDs:  killIDs,
+					name:      tc.Name,
+					role:      firstString(args, "Role", "role", "description"),
+					typeName:  firstString(args, "TypeName", "type_name", "subagent_type"),
+					prompt:    firstString(args, "Prompt", "prompt", "initial_prompt"),
+					action:    action,
+					killIDs:   killIDs,
+					recipient: recipient,
+					createdAt: rec.CreatedAt,
 				})
 			}
 		case "GENERIC":
@@ -240,6 +253,19 @@ func (idx *agyParentIndex) sync() {
 						CompletedAt:    matchGroup(agyCompletedAtRe, rec.Content),
 						StepIndex:      rec.StepIndex,
 					})
+				}
+				continue
+			}
+			if strings.EqualFold(p.name, "send_message") {
+				if !agyIsErrorStepStatus(rec.Status) && p.recipient != "" && nativeIDRe.MatchString(p.recipient) {
+					wakeAt := firstNonEmpty(rec.CreatedAt, p.createdAt)
+					if prev := idx.wakes[p.recipient]; prev == "" {
+						idx.wakes[p.recipient] = wakeAt
+					} else if wt, okW := agyParseTime(wakeAt); okW {
+						if pt, okP := agyParseTime(prev); !okP || wt.After(pt) {
+							idx.wakes[p.recipient] = wakeAt
+						}
+					}
 				}
 				continue
 			}
@@ -348,6 +374,78 @@ func agyParentManagedStates(parentConvID, geminiDir string) map[string]agyManage
 	}
 	idx.mu.Unlock()
 	return out
+}
+
+func agyParentWakes(parentConvID, geminiDir string) map[string]string {
+	if parentConvID == "" {
+		return nil
+	}
+	if geminiDir == "" {
+		geminiDir = agyGeminiDir()
+	}
+	path := agyParentTranscriptPath(geminiDir, parentConvID)
+	if path == "" {
+		return nil
+	}
+	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
+		return nil
+	}
+	idx := agyParentIndexFor(path)
+	idx.mu.Lock()
+	idx.sync()
+	var raw map[string]string
+	if len(idx.wakes) > 0 {
+		raw = make(map[string]string, len(idx.wakes))
+		for k, v := range idx.wakes {
+			raw[k] = v
+		}
+	}
+	idx.mu.Unlock()
+	if len(raw) == 0 {
+		return nil
+	}
+	var out map[string]string
+	for cid, at := range raw {
+		if cid == "" || cid == parentConvID || !nativeIDRe.MatchString(cid) {
+			continue
+		}
+		if agyChildPath("", cid) == "" {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[cid] = at
+	}
+	return out
+}
+
+func agyParentEntryForConv(parentConvID, geminiDir, convID string) (agyParentSubagentEntry, bool) {
+	if parentConvID == "" || convID == "" {
+		return agyParentSubagentEntry{}, false
+	}
+	if geminiDir == "" {
+		geminiDir = agyGeminiDir()
+	}
+	path := agyParentTranscriptPath(geminiDir, parentConvID)
+	if path == "" {
+		return agyParentSubagentEntry{}, false
+	}
+	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
+		return agyParentSubagentEntry{}, false
+	}
+	idx := agyParentIndexFor(path)
+	idx.mu.Lock()
+	idx.sync()
+	for i := len(idx.entries) - 1; i >= 0; i-- {
+		if idx.entries[i].ConversationID == convID {
+			e := idx.entries[i]
+			idx.mu.Unlock()
+			return e, true
+		}
+	}
+	idx.mu.Unlock()
+	return agyParentSubagentEntry{}, false
 }
 
 func agyMergeManagedStates(dst, src map[string]agyManagedSubagentState) {
@@ -488,11 +586,23 @@ func agyChildNewerThanManaged(childLastAt string, ms agyManagedSubagentState) bo
 }
 
 func agyApplyManagedState(cst *agyChildState, ms agyManagedSubagentState) {
+	agyApplyManagedStateWithWake(cst, ms, "")
+}
+
+func agyApplyManagedStateWithWake(cst *agyChildState, ms agyManagedSubagentState, wakeAt string) {
 	if ms.Status == "" || ms.Status == "running" {
 		return
 	}
 	if cst.Status != "" && cst.Status != "running" {
 		return
+	}
+	if wakeAt != "" {
+		mt, okM := agyParseTime(firstNonEmpty(ms.ObservedAt, ms.LastAt))
+		wt, okW := agyParseTime(wakeAt)
+		ct, okC := agyParseTime(firstNonEmpty(cst.LastActiveAt, cst.LastAt))
+		if okM && okW && !wt.Before(mt) && okC && ct.After(mt) {
+			return
+		}
 	}
 	if agyChildNewerThanManaged(cst.LastAt, ms) {
 		return

@@ -4,6 +4,8 @@ package sessions
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
@@ -60,6 +62,8 @@ type transcriptCache struct {
 	agyReconciledAt       time.Time
 	agyReconciledOutOff   int64
 	agyReconciledPlatform string
+	agyReconciledAlive    bool
+	agyReconciledStamp    uint64
 }
 
 type transcriptCaches struct {
@@ -193,7 +197,7 @@ func (m *Manager) cachedTranscriptFor(s *Session, in TranscriptInput, item, agen
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	m.syncCacheLocked(c, s, in, agent)
-	if agent == "" && m.maybeReconcileAgyLocked(c, s, in, false) {
+	if agent == "" && m.maybeReconcileAgyLocked(c, s, in, true) {
 		c.last = nil
 	}
 	finalKey := strings.Join([]string{in.Status, in.Error, in.Notice, pyjson.Str(in.Waiting), pyjson.Str(in.Forkable)}, "\x00")
@@ -225,7 +229,8 @@ func (m *Manager) cachedTranscriptFor(s *Session, in TranscriptInput, item, agen
 // maybeReconcileAgyLocked runs antigravityReconcileTranscript when the session
 // is Antigravity or contains historical Antigravity turns, avoiding redundant
 // multi-pass rescans over large non-Antigravity transcripts (e.g. Claude
-// sessions switched from Antigravity) and short-burst polling in Busy().
+// sessions switched from Antigravity) and short-burst polling in Busy() and
+// cachedTranscriptFor().
 func (m *Manager) maybeReconcileAgyLocked(c *transcriptCache, s *Session, in TranscriptInput, throttle bool) bool {
 	if c == nil || c.b == nil {
 		return false
@@ -235,6 +240,7 @@ func (m *Manager) maybeReconcileAgyLocked(c *transcriptCache, s *Session, in Tra
 		return false
 	}
 	now := time.Now()
+	var alive bool
 	if !isAgy {
 		// Historical Antigravity turns inside a non-Antigravity session: once
 		// reconciled, skip unless platform changed or (after agyHistoricalReconcileTTL)
@@ -245,22 +251,123 @@ func (m *Manager) maybeReconcileAgyLocked(c *transcriptCache, s *Session, in Tra
 			}
 		}
 	} else if throttle {
-		// Active Antigravity session queried from Busy(): throttle repeated polls
-		// when no new stdout bytes were appended.
+		// Active Antigravity session queried from Busy() or TranscriptPage():
+		// throttle repeated polls when no new stdout bytes arrived and process
+		// liveness has not changed. (Uses antigravityProcessAlive rather than
+		// in.Status because Busy() leaves in.Status empty while TranscriptPage
+		// populates it.)
+		alive, _ = m.antigravityProcessAlive(s)
+		stamp := m.agyReconcileStamp(s, c.b)
 		if c.agyReconciled && c.agyReconciledPlatform == in.Platform &&
-			c.agyReconciledOutOff == c.outOff && now.Sub(c.agyReconciledAt) < agyBusyReconcileTTL {
+			c.agyReconciledAlive == alive &&
+			c.agyReconciledOutOff == c.outOff &&
+			c.agyReconciledStamp == stamp &&
+			now.Sub(c.agyReconciledAt) < agyBusyReconcileTTL {
 			return false
 		}
+	} else {
+		alive, _ = m.antigravityProcessAlive(s)
 	}
 	changed := m.antigravityReconcileTranscript(s, c.b)
 	c.agyReconciled = true
 	c.agyReconciledAt = now
 	c.agyReconciledOutOff = c.outOff
 	c.agyReconciledPlatform = in.Platform
+	c.agyReconciledAlive = alive
+	if isAgy {
+		c.agyReconciledStamp = m.agyReconcileStamp(s, c.b)
+	} else {
+		c.agyReconciledStamp = 0
+	}
 	if changed {
 		c.busyValid = false
 	}
 	return changed
+}
+
+// agyReconcileStamp computes a stat-only fingerprint of the Antigravity parent
+// and sub-agent transcript files referenced by b so in-place child writes
+// bypass the 1s reconcile throttle immediately while unchanged polls stay fast.
+func (m *Manager) agyReconcileStamp(s *Session, b *transcriptBuilder) uint64 {
+	if s == nil || b == nil {
+		return 0
+	}
+	h := fnv.New64a()
+	var buf [8]byte
+	writeU64 := func(v uint64) {
+		binary.LittleEndian.PutUint64(buf[:], v)
+		_, _ = h.Write(buf[:])
+	}
+	writeStr := func(v string) {
+		_, _ = h.Write([]byte(v))
+		_, _ = h.Write([]byte{0})
+	}
+	statFile := func(path string) {
+		writeStr(path)
+		if path == "" {
+			writeU64(0)
+			return
+		}
+		fi, err := os.Stat(path)
+		if err != nil || !fi.Mode().IsRegular() {
+			writeU64(0)
+			return
+		}
+		writeU64(1)
+		writeU64(uint64(fi.Size()))
+		writeU64(uint64(fi.ModTime().UnixNano()))
+	}
+
+	m.mu.Lock()
+	platform := pytext.Lower(strOr(s.Meta.Value("platform")))
+	parentConv := s.antigravity.native
+	if platform == PlatformAntigravity {
+		parentConv = firstNonEmpty(strOr(s.Meta.Value("native_session_id")), s.antigravity.native, strOr(s.Meta.Value("native_id")))
+	}
+	m.mu.Unlock()
+	geminiDir := agyGeminiDir()
+
+	writeU64(uint64(len(b.items)))
+	writeStr(parentConv)
+	seenParents := map[string]bool{}
+	statParent := func(conv string) {
+		if conv == "" || seenParents[conv] {
+			return
+		}
+		seenParents[conv] = true
+		statFile(agyParentTranscriptPath(geminiDir, conv))
+	}
+	statParent(parentConv)
+
+	seenChildren := map[string]bool{}
+	for _, it := range b.items {
+		if it == nil {
+			continue
+		}
+		typ := it.Value("type")
+		isInvoke := typ == "tool" && pytext.Lower(strOr(it.Value("name"))) == "invoke_subagent"
+		isSynthTask := typ == "task" && func() bool {
+			t, _ := it.Value("task").(*pyjson.Object)
+			return t != nil && pytext.Lower(strOr(t.Value("type"))) == "agent" && strings.HasPrefix(strOr(it.Value("id")), "agy-subagent-")
+		}()
+		if !isInvoke && !isSynthTask {
+			continue
+		}
+		if isInvoke {
+			statParent(agyConvFromToolID(strOr(it.Value("id"))))
+		}
+		ref, _ := antigravityChildRef(PlatformAntigravity, it)
+		writeStr(ref.convID)
+		writeStr(ref.logURI)
+		childPath := agyChildPath(ref.logURI, ref.convID)
+		if childPath != "" && !seenChildren[childPath] {
+			seenChildren[childPath] = true
+			statFile(childPath)
+		} else if childPath == "" {
+			writeU64(0)
+		}
+	}
+	return h.Sum64()
 }
 
 // syncCacheLocked feeds the cached builder the log lines appended since
@@ -277,6 +384,8 @@ func (m *Manager) syncCacheLocked(c *transcriptCache, s *Session, in TranscriptI
 			c.agyReconciledAt = time.Time{}
 			c.agyReconciledOutOff = -1
 			c.agyReconciledPlatform = ""
+			c.agyReconciledAlive = false
+			c.agyReconciledStamp = 0
 			c.b.agent = agent
 			if agent == "" {
 				c.b.enableForkPoints(in)
@@ -318,6 +427,8 @@ func (m *Manager) syncCacheLocked(c *transcriptCache, s *Session, in TranscriptI
 		c.agyReconciledAt = time.Time{}
 		c.agyReconciledOutOff = -1
 		c.agyReconciledPlatform = ""
+		c.agyReconciledAlive = false
+		c.agyReconciledStamp = 0
 		c.b.agent = agent
 	}
 }
@@ -371,6 +482,7 @@ func activityItems(items []*pyjson.Object) []any {
 				"prompt", "Prompt", "role", "Role", "type_name", "TypeName",
 				"conversation_id", "conversationId", "ConversationId",
 				"ConversationIds", "conversation_ids", "conversationIds",
+				"Recipient", "recipient", "to", "resume",
 				"log_uri", "IsDaemon", "is_daemon", "Action", "action",
 				"name", "Name", "brief", "Brief", "tasks", "n", "ScriptPath",
 				"CronExpression", "DurationSeconds", "TimerCondition"} {

@@ -71,6 +71,27 @@ func TestParseFlagsDefaultsAndOverrides(t *testing.T) {
 	if cfg.AllowExec || !cfg.ReadOnly || cfg.TLSConfig == nil || !cfg.TLSConfig.InsecureSkipVerify || cfg.SyncInterval != 50*time.Millisecond {
 		t.Fatalf("unexpected override options: %+v", cfg)
 	}
+	if cfg.AllowUnrestrictedFS {
+		t.Fatal("AllowUnrestrictedFS must default to false")
+	}
+
+	// Repeatable --work-root, --legacy-id, --allow-unrestricted-fs, --control-stdin.
+	cfg, _, err = parseFlags([]string{
+		"--server", "https://ark.example.com",
+		"--mode", "device",
+		"--work-root", "/tmp/a",
+		"--work-root", "/tmp/b,/tmp/c",
+		"--legacy-id", "pc-old-1",
+		"--legacy-id", "pc-old-2",
+		"--allow-unrestricted-fs",
+		"--control-stdin",
+	}, mapEnv(nil), &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags(live-roots): %v", err)
+	}
+	if !cfg.AllowUnrestrictedFS || cfg.ControlReader == nil || len(cfg.WorkRoots) != 3 || len(cfg.LegacyIDs) != 2 {
+		t.Fatalf("unexpected live-roots cfg: %+v", cfg)
+	}
 
 	// --version short-circuits.
 	_, showVer, err = parseFlags([]string{"--version"}, mapEnv(nil), &stderr)

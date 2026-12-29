@@ -9,14 +9,16 @@
 // (which routes, keys, freshness, eviction, delta merge) are in
 // client-cache-model.js.
 import {
-  CACHE_VERSION, DEFAULT_CAP_BYTES, cacheRoute, entryKey, identityScope, planEviction,
-  projectPrefix,
+  CACHE_VERSION, DEFAULT_CAP_BYTES, cacheRoute, entryKey, identityScope, isValidCachedPayload,
+  planEviction, projectPrefix,
 } from "./client-cache-model.js";
 
 const DB_NAME = `ark-client-cache-v${CACHE_VERSION}`;
 const META = "meta";
 const BODY = "body";
 const COMPRESS_FROM = 16 * 1024;
+const COMPRESS_TIMEOUT_MS = 4000;
+const IDB_TIMEOUT_MS = 4000;
 const MEMORY_LIMIT = 96 * 1024 * 1024;
 
 let dbPromise = null;
@@ -30,19 +32,27 @@ let disabled = false;
 const pendingWrites = new Map(); // key -> { meta, text }
 let writeTimer = 0;
 
-function idbRequest(request) {
+export function withTimeout(promise, ms, label = "operation") {
+  let timer = 0;
   return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    Promise.resolve(promise).then(resolve, reject).finally(() => clearTimeout(timer));
   });
 }
 
+function idbRequest(request) {
+  return withTimeout(new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  }), IDB_TIMEOUT_MS, "idb request");
+}
+
 function txDone(tx) {
-  return new Promise((resolve, reject) => {
+  return withTimeout(new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
-  });
+  }), IDB_TIMEOUT_MS, "idb tx");
 }
 
 async function openDb() {
@@ -50,7 +60,7 @@ async function openDb() {
   dbPromise ||= (async () => {
     // Earlier schema versions are dropped, never read.
     try {
-      const names = (await indexedDB.databases?.()) || [];
+      const names = (await withTimeout(indexedDB.databases?.(), IDB_TIMEOUT_MS, "idb databases")) || [];
       for (const item of names) {
         if (/^ark-client-cache-v\d+$/.test(item.name || "") && item.name !== DB_NAME) {
           indexedDB.deleteDatabase(item.name);
@@ -98,7 +108,8 @@ async function gzip(text) {
   if (typeof CompressionStream === "undefined" || text.length < COMPRESS_FROM) return null;
   try {
     const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
-    return await new Response(stream).arrayBuffer();
+    const buf = await withTimeout(new Response(stream).arrayBuffer(), COMPRESS_TIMEOUT_MS, "gzip");
+    return new Uint8Array(buf).slice().buffer;
   } catch {
     return null;
   }
@@ -106,7 +117,7 @@ async function gzip(text) {
 
 async function gunzip(buffer) {
   const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream("gzip"));
-  return new Response(stream).text();
+  return withTimeout(new Response(stream).text(), COMPRESS_TIMEOUT_MS, "gunzip");
 }
 
 function remember(key, data, bytes) {
@@ -241,11 +252,14 @@ export const clientCache = {
           if (body == null) return null;
           text = typeof body === "string" ? body : await gunzip(body);
         } catch {
+          // Drop corrupted or WKWebView-stalled gzip entries so caller refetches cleanly.
+          await deleteKeys([key]);
           return null;
         }
       }
       let data;
       try { data = JSON.parse(text); } catch { await deleteKeys([key]); return null; }
+      if (!isValidCachedPayload(cacheRoute(path), data)) { await deleteKeys([key]); return null; }
       if (!metaIndex.has(key)) return null;
       remember(key, data, meta.bytes || text.length);
       held = memory.get(key);
@@ -280,6 +294,7 @@ export const clientCache = {
     const key = this.keyFor(path, project);
     if (!key || !metaIndex) return;
     const rule = cacheRoute(path);
+    if (!isValidCachedPayload(rule, data)) return;
     const body = text ?? JSON.stringify(data);
     const now = Date.now();
     const meta = {

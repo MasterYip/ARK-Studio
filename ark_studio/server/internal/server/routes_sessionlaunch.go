@@ -24,7 +24,17 @@ import (
 	"arkstudio/go/internal/project"
 )
 
-const maxRunningChildren = 8
+const (
+	maxRunningChildren = 8
+	agentProvidersPath = "/api/agent/v1/providers"
+)
+
+var agentSessionLaunchGoOnly = []PortedRoute{
+	{"goonly:exact:" + agentProvidersPath, "GET,HEAD"},
+	{"goonly:exact:" + agentSessionsListPath, "POST"},
+}
+
+func init() { GoOnlyRoutes = append(GoOnlyRoutes, agentSessionLaunchGoOnly...) }
 
 // accessRank orders access modes from least to most; a child is clamped to
 // its parent's rank.
@@ -154,4 +164,203 @@ func (c *reqCtx) startSessionOnce(key string, start func() (string, *pyjson.Obje
 		}
 		return pyjson.NewObject("session", c.app.Sessions.Public(s, true), "deduplicated", true), nil
 	}
+}
+
+func stripSessionLaunchDetails(out *pyjson.Object) {
+	if out == nil {
+		return
+	}
+	if s, ok := out.Value("session").(*pyjson.Object); ok && s != nil {
+		for _, k := range []string{"prompt", "read_token", "command_preview", "workspace", "read_env"} {
+			s.Delete(k)
+		}
+	}
+}
+
+// launchSession handles POST /api/agent-sessions and POST /api/agent/v1/sessions
+// with identical auth, launch-once idempotency, child clamping, and quota checks.
+func (c *reqCtx) launchSession(body *pyjson.Object, detail bool) error {
+	if body == nil {
+		return apiErr(400, "JSON body is required.", "BAD_REQUEST")
+	}
+	p, err := c.requireSessionLaunch() // write access and a Linux account (session_isolation.go)
+	if err != nil {
+		return err
+	}
+	if p.ID() == demoID {
+		return apiErr(403, "Coding agents are disabled in the demo project. Chat and Assistant are still available.", "DEMO_AGENTS_DISABLED")
+	}
+	m := c.app.Sessions
+	h := c.sessionHooks()
+	out, err := c.startSessionOnce(c.launchOnceKey(p, body), func() (string, *pyjson.Object, error) {
+		c.clampSessionProjectManage(p, body)
+		if err := c.prepareSessionLaunch(p, body); err != nil {
+			return "", nil, err
+		}
+		s, err := c.startProjectSession(h, body)
+		if err != nil {
+			return "", nil, err
+		}
+		return s.ID, pyjson.NewObject("session", m.Public(s, detail)), nil
+	})
+	if err != nil {
+		return err
+	}
+	if !detail {
+		stripSessionLaunchDetails(out)
+	}
+	c.ok(out)
+	return nil
+}
+
+// agentLaunchSessionPost answers POST /api/agent/v1/sessions.
+func (c *reqCtx) agentLaunchSessionPost(path string, body *pyjson.Object) (bool, error) {
+	if path != agentSessionsListPath {
+		return false, nil
+	}
+	if c.app.Sessions == nil {
+		return true, apiErr(503, "Agent sessions are not available on this server.", "SESSIONS_UNAVAILABLE")
+	}
+	return true, c.launchSession(body, false)
+}
+
+func sanitizeStringList(v any) []any {
+	switch list := v.(type) {
+	case []any:
+		out := make([]any, 0, len(list))
+		for _, item := range list {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []string:
+		out := make([]any, 0, len(list))
+		for _, s := range list {
+			out = append(out, s)
+		}
+		return out
+	default:
+		return []any{}
+	}
+}
+
+func sanitizeModelOptions(v any) []any {
+	rawList, ok := v.([]any)
+	if !ok {
+		return []any{}
+	}
+	out := make([]any, 0, len(rawList))
+	for _, raw := range rawList {
+		o, ok := raw.(*pyjson.Object)
+		if !ok || o == nil {
+			continue
+		}
+		id := pytext.Strip(strOrEmptyAny(o.Value("id")))
+		if id == "" {
+			continue
+		}
+		item := pyjson.NewObject("id", id)
+		for _, k := range []string{"label", "default_effort", "description"} {
+			if s := pytext.Strip(strOrEmptyAny(o.Value(k))); s != "" {
+				item.Set(k, s)
+			}
+		}
+		if o.Has("efforts") {
+			item.Set("efforts", sanitizeStringList(o.Value("efforts")))
+		}
+		if o.Has("default") {
+			item.Set("default", pyjson.Truthy(o.Value("default")))
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// agentSessionDiscoveryGet dispatches GET /api/agent/v1/providers and
+// GET /api/agent/v1/sessions so routes_views.go stays under its size ratchet.
+func (c *reqCtx) agentSessionDiscoveryGet(path string) (bool, error) {
+	if handled, err := c.agentProvidersGet(path); handled {
+		return true, err
+	}
+	return c.agentPeerSessionsGet(path)
+}
+
+// agentProvidersGet answers GET /api/agent/v1/providers with a strictly
+// allow-listed, read-only catalog of launchable harnesses, models, efforts,
+// and access modes (never returning credentials, env vars, or account details).
+func (c *reqCtx) agentProvidersGet(path string) (bool, error) {
+	if path != agentProvidersPath {
+		return false, nil
+	}
+	p, err := c.require("read")
+	if err != nil {
+		return true, err
+	}
+	c.noteAgentSeen(p)
+	list := []any{}
+	if c.app.Sessions != nil {
+		presets := c.app.Sessions.PresetsPublic(c.sessionHooks(), c.actor())
+		c.filterShellPresetPublic(presets)
+		for _, preset := range presets {
+			if preset == nil {
+				continue
+			}
+			prov, _ := preset.Value("provider").(*pyjson.Object)
+			caps, _ := preset.Value("provider_capabilities").(*pyjson.Object)
+			available := pyjson.Truthy(preset.Value("available"))
+			installed := available
+			var authenticated any
+			status, authState, version := "", "", ""
+			if prov != nil {
+				installed = pyjson.Truthy(prov.Value("installed"))
+				authenticated = prov.Value("authenticated")
+				status = strOrEmptyAny(prov.Value("status"))
+				authState = strOrEmptyAny(prov.Value("auth_state"))
+				version = strOrEmptyAny(prov.Value("version"))
+			}
+			models := sanitizeStringList(preset.Value("models"))
+			modelOpts := []any{}
+			if caps != nil {
+				if len(models) == 0 {
+					models = sanitizeStringList(caps.Value("models"))
+				}
+				modelOpts = sanitizeModelOptions(caps.Value("model_options"))
+			}
+			entry := pyjson.NewObject(
+				"id", strOrEmptyAny(preset.Value("id")),
+				"label", strOrEmptyAny(preset.Value("label")),
+				"description", strOrEmptyAny(preset.Value("description")),
+				"available", available,
+				"installed", installed,
+				"authenticated", authenticated,
+				"status", status,
+				"auth_state", authState,
+				"version", version,
+				"models", models,
+				"model_options", modelOpts,
+				"efforts", sanitizeStringList(preset.Value("efforts")),
+				"access_modes", sanitizeStringList(preset.Value("access_modes")),
+				"default_permission_mode", strOrEmptyAny(preset.Value("default_permission_mode")),
+				"supports_approval", pyjson.Truthy(preset.Value("supports_approval")),
+				"approval_modes", sanitizeStringList(preset.Value("approval_modes")),
+				"project_enabled", pyjson.Truthy(preset.Value("project_enabled")),
+				"personal_available", pyjson.Truthy(preset.Value("personal_available")),
+				"availability_source", strOrEmptyAny(preset.Value("availability_source")),
+			)
+			if d := strOrEmptyAny(preset.Value("disabled")); d != "" {
+				entry.Set("disabled", d)
+			}
+			if reason := strOrEmptyAny(preset.Value("unavailable_reason")); reason != "" {
+				entry.Set("unavailable_reason", reason)
+			}
+			list = append(list, entry)
+		}
+	}
+	c.ok(pyjson.NewObject(
+		"providers", list,
+		"max_running_children", int64(maxRunningChildren),
+		"launch", c.sessionLaunchState(),
+	))
+	return true, nil
 }

@@ -524,7 +524,7 @@ func (c *reqCtx) sessionHooks() *sessions.Hooks {
 		OnModelAccountUse:   c.modelAccountUsed,
 		ModelAccountServer:  c.modelAccountServer,
 		ModelAccountPick:    c.modelAccountPick,
-		ModelAccountSwitch:  c.modelAccountSwitch, ModelAccountFallback: c.modelAccountFallback, // D-0390
+		ModelAccountSwitch:  c.modelAccountSwitch, ModelAccountFallback: c.modelAccountFallback, FallbackChainPolicy: c.fallbackChainPolicy, FallbackAccountUsable: c.fallbackAccountUsable, // D-0390, T-0937
 		LinuxAccount: func(actor string) (string, error) {
 			// Fails closed (session_isolation.go): a lookup error refuses
 			// the launch instead of running as the server account.
@@ -800,30 +800,7 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 	m := c.app.Sessions
 	h := c.sessionHooks()
 	if path == "/api/agent-sessions" {
-		p, err := c.requireSessionLaunch() // write access and a Linux account (session_isolation.go)
-		if err != nil {
-			return true, err
-		}
-		if p.ID() == demoID {
-			return true, apiErr(403, "Coding agents are disabled in the demo project. Chat and Assistant are still available.", "DEMO_AGENTS_DISABLED")
-		}
-		// One session per launch request, child sessions of agents
-		// (routes_sessionlaunch.go).
-		out, err := c.startSessionOnce(c.launchOnceKey(p, body), func() (string, *pyjson.Object, error) {
-			if err := c.prepareSessionLaunch(p, body); err != nil {
-				return "", nil, err
-			}
-			s, err := c.startProjectSession(h, body)
-			if err != nil {
-				return "", nil, err
-			}
-			return s.ID, pyjson.NewObject("session", m.Public(s, true)), nil
-		})
-		if err != nil {
-			return true, err
-		}
-		c.ok(out)
-		return true, nil
+		return true, c.launchSession(body, true)
 	}
 	write := func(id string) error { return c.guardSessionAccess(id, "write") }
 	// Routes that run or feed the session's process (session_isolation.go).
@@ -846,9 +823,18 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 		if err := c.requireShellPresetAllowed(strOrEmpty(body.Value("platform"))); err != nil {
 			return true, err
 		}
+		if p, pErr := c.currentProject(); pErr == nil {
+			c.clampSessionProjectManage(p, body)
+		} else {
+			c.clampSessionProjectManage(nil, body)
+		}
 		opts := sessions.ContinueOptions{
 			Platform: body.Value("platform"), Model: body.Value("model"), Effort: body.Value("effort"), ModelAccount: body.Value("model_account"),
 			AccessMode: body.Value("access_mode"), Context: body.Value("context"), Actor: c.actor(),
+		}
+		if body.Has("project_manage") {
+			pm := pyjson.Truthy(body.Value("project_manage"))
+			opts.ProjectManage = &pm
 		}
 		applyContinueDeviceOpts(body, &opts)
 		s, err := m.ContinueSession(h, g[1], bodyText(body, "text", "message"), opts)
@@ -1004,6 +990,9 @@ func (c *reqCtx) sessionsPatch(path string, body *pyjson.Object) (bool, error) {
 			}
 			c.ok(pyjson.NewObject("session", s, "closed", true))
 			return true, nil
+		}
+		if handled, err := c.sessionsPatchTurnOptions(g[1], body); handled || err != nil {
+			return true, err
 		}
 		title, ok := body.Get("title")
 		if !ok {

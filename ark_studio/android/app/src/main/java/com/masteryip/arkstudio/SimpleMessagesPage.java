@@ -21,6 +21,7 @@ import androidx.core.graphics.ColorUtils;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
+import com.masteryip.arkstudio.model.SessionFamilyModel;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.Transcript;
 import com.masteryip.arkstudio.model.UnreadBadges;
@@ -82,9 +83,10 @@ final class SimpleMessagesPage extends ShellActivity.Page {
     private String lastRenderSignature = "";
     private LinearLayout activeListSurface;
     private TextView loadMoreSessionsBtn;
-    private List<JSONObject> paginatedSessions = Collections.emptyList();
+    private List<SessionFamilyModel.Family> paginatedFamilies = Collections.emptyList();
     private SimpleFeedModel.MessageQueues paginatedQueues = SimpleFeedModel.MessageQueues.EMPTY;
-    private int renderedSessionCount = 0;
+    private int renderedFamilyCount = 0;
+    private final java.util.Set<String> expandedFamilyIds = new java.util.HashSet<>();
 
     SimpleMessagesPage(ShellActivity activity) {
         super(activity);
@@ -93,7 +95,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         scroll.setClipToPadding(false);
         content.setPadding(0, 0, 0, Ui.dp(a, 32));
         scroll.setOnScrollChangeListener((androidx.core.widget.NestedScrollView.OnScrollChangeListener) (v, sx, sy, osx, osy) -> {
-            if (sy > osy && renderedSessionCount < paginatedSessions.size() && activeListSurface != null) {
+            if (sy > osy && renderedFamilyCount < paginatedFamilies.size() && activeListSurface != null) {
                 int maxScroll = Math.max(0, content.getHeight() - scroll.getHeight());
                 if (maxScroll - sy <= Ui.dp(a, 180)) {
                     appendNextSessionPage();
@@ -125,7 +127,8 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         lastRenderedAssistantBadge = null;
         assistantShortcutDot = null;
         lastRenderSignature = "";
-        renderedSessionCount = 0;
+        renderedFamilyCount = 0;
+        expandedFamilyIds.clear();
     }
 
     @Override
@@ -472,6 +475,11 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                     stub.put("platform", item.optString("platform", ""));
                     stub.put("task_ref", item.optString("task_ref", ""));
                     stub.put("error", item.optString("reason", ""));
+                    copyFieldIfPresent(item, stub, "parent_id");
+                    copyFieldIfPresent(item, stub, "side_chat_of");
+                    copyFieldIfPresent(item, stub, "forked_from");
+                    copyFieldIfPresent(item, stub, "relation");
+                    if (item.has("depth")) stub.put("depth", item.optInt("depth", 0));
                     if (!pid.isEmpty()) stub.put("_project_id", pid);
                     if (!pname.isEmpty()) stub.put("_project_name", pname);
                     existingArr.put(stub);
@@ -479,6 +487,11 @@ final class SimpleMessagesPage extends ShellActivity.Page {
             }
         }
         try { runs.put("sessions", existingArr); } catch (Exception ignored) {}
+    }
+
+    private static void copyFieldIfPresent(JSONObject src, JSONObject dst, String key) {
+        String v = src.optString(key, "").trim();
+        if (!v.isEmpty() && !"null".equalsIgnoreCase(v)) { try { dst.put(key, v); } catch (Exception ignored) {} }
     }
 
     private void render(JSONObject runs, JSONObject board, boolean markRendered) {
@@ -489,12 +502,11 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                 ? Transcript.sortSessions(runs.optJSONArray("sessions"))
                 : Collections.emptyList();
         List<JSONObject> visibleSessions = new ArrayList<>();
-        int activeCount = 0;
         for (JSONObject s : allSessions) {
             if ("archived".equals(s.optString("status"))) continue;
             visibleSessions.add(s);
-            if (Transcript.isActive(s)) activeCount++;
         }
+        SessionFamilyModel.FoldResult folded = SessionFamilyModel.fold(visibleSessions);
         List<JSONObject> conversations = runs != null
                 ? SessionThread.objects(runs.optJSONArray("conversations"))
                 : Collections.emptyList();
@@ -507,7 +519,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         lastRenderedSessionsBadge = BadgeStore.get().sessions();
         lastRenderedAssistantBadge = BadgeStore.get().assistant();
 
-        String nextSig = computeRenderSignature(runs != null, allProjects, queues, visibleSessions, conversations);
+        String nextSig = computeRenderSignature(runs != null, allProjects, queues, folded, conversations);
         if (nextSig.equals(lastRenderSignature) && content.getChildCount() > 0) {
             a.applyBadges();
             if (markRendered) {
@@ -518,7 +530,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         lastRenderSignature = nextSig;
 
         final int prevScrollY = scroll.getScrollY();
-        final int targetSessionCount = Math.max(SESSION_PAGE_SIZE, renderedSessionCount);
+        final int targetFamilyCount = Math.max(SESSION_PAGE_SIZE, renderedFamilyCount);
 
         content.removeAllViews();
         scroll.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(a));
@@ -539,14 +551,16 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         LinearLayout listSurface = Ui.column(a);
         listSurface.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(a));
 
-        listSurface.addView(buildSessionsHeader(activeCount, visibleSessions.size()), Ui.lp(Ui.MATCH, Ui.WRAP));
+        listSurface.addView(
+                buildSessionsHeader(folded.totalRunningCount, folded.families.size(), folded.totalChildCount),
+                Ui.lp(Ui.MATCH, Ui.WRAP));
         listSurface.addView(Ui.divider(a));
 
         activeListSurface = listSurface;
         loadMoreSessionsBtn = null;
-        paginatedSessions = visibleSessions;
+        paginatedFamilies = folded.families;
         paginatedQueues = queues;
-        renderedSessionCount = 0;
+        renderedFamilyCount = 0;
 
         if (runs == null) {
             TextView loadingRow = Ui.label(a, a.getString(R.string.loading), 13.5f,
@@ -554,14 +568,14 @@ final class SimpleMessagesPage extends ShellActivity.Page {
             loadingRow.setGravity(Gravity.CENTER);
             loadingRow.setPadding(Ui.dp(a, 16), Ui.dp(a, 28), Ui.dp(a, 16), Ui.dp(a, 28));
             listSurface.addView(loadingRow, Ui.lp(Ui.MATCH, Ui.WRAP));
-        } else if (visibleSessions.isEmpty()) {
+        } else if (folded.families.isEmpty()) {
             TextView emptyRow = Ui.label(a, a.getString(R.string.no_runs), 13.5f,
                     ZhihuReviewCardView.zhihuMuted(a), false);
             emptyRow.setGravity(Gravity.CENTER);
             emptyRow.setPadding(Ui.dp(a, 16), Ui.dp(a, 32), Ui.dp(a, 16), Ui.dp(a, 32));
             listSurface.addView(emptyRow, Ui.lp(Ui.MATCH, Ui.WRAP));
         } else {
-            appendSessionsUpTo(targetSessionCount);
+            appendSessionsUpTo(targetFamilyCount);
         }
         content.addView(listSurface, Ui.lp(Ui.MATCH, Ui.WRAP));
 
@@ -594,7 +608,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
             boolean hasRuns,
             boolean allProjects,
             SimpleFeedModel.MessageQueues queues,
-            List<JSONObject> visibleSessions,
+            SessionFamilyModel.FoldResult folded,
             List<JSONObject> conversations) {
         StringBuilder sb = new StringBuilder(512);
         sb.append(hasRuns ? '1' : '0').append('|')
@@ -609,20 +623,17 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         for (SimpleFeedModel.MessageItem it : queues.errors) {
             sb.append('E').append(it.key).append(':').append(it.updatedAt).append(':').append(it.title).append(';');
         }
-        sb.append('|').append(visibleSessions.size()).append('|');
+        sb.append('|').append(folded.totalSessionCount).append('/').append(folded.families.size()).append('|');
         BadgeStore store = BadgeStore.get();
-        int cap = Math.min(visibleSessions.size(), Math.max(SESSION_PAGE_SIZE, renderedSessionCount) + 5);
+        int cap = Math.min(folded.families.size(), Math.max(SESSION_PAGE_SIZE, renderedFamilyCount) + 5);
         for (int i = 0; i < cap; i++) {
-            JSONObject s = visibleSessions.get(i);
-            String sid = s.optString("id", "");
-            sb.append(sid).append(',')
-                    .append(Transcript.shownStatus(s)).append(',')
-                    .append(s.optString("title", "")).append(',')
-                    .append(s.optString("last_activity_at", "")).append(',')
-                    .append(s.optString("_project_id", "")).append(',')
-                    .append(store.sessionUnseen(sid)).append(',')
-                    .append(queues.unseenDoneSessionIds.contains(sid) ? '1' : '0').append(',')
-                    .append(queues.sessionBoardState.getOrDefault(sid, "")).append(';');
+            SessionFamilyModel.Family fam = folded.families.get(i);
+            appendSessionSig(sb, fam.root, store, queues);
+            sb.append('[').append(fam.children.size()).append(':').append(fam.runningChildCount).append(':');
+            for (JSONObject child : fam.children) {
+                appendSessionSig(sb, child, store, queues);
+            }
+            sb.append("];");
         }
         sb.append('|').append(conversations.size());
         for (JSONObject c : conversations) {
@@ -630,6 +641,17 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         }
         sb.append("|asst:").append(store.assistant().state.name());
         return sb.toString();
+    }
+
+    private static void appendSessionSig(
+            StringBuilder sb, JSONObject s, BadgeStore store, SimpleFeedModel.MessageQueues queues) {
+        String sid = s.optString("id", "");
+        sb.append(sid).append(',').append(Transcript.shownStatus(s)).append(',')
+                .append(SessionFamilyModel.pendingApprovals(s)).append(',').append(s.optString("title", "")).append(',')
+                .append(s.optString("last_activity_at", "")).append(',').append(s.optString("_project_id", "")).append(',')
+                .append(store.sessionUnseen(sid)).append(',')
+                .append(queues.unseenDoneSessionIds.contains(sid) ? '1' : '0').append(',')
+                .append(queues.sessionBoardState.getOrDefault(sid, "")).append(';');
     }
 
     // --------------------------------------------------------- Top 4-Column Shortcut Bar
@@ -643,32 +665,28 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                 R.drawable.ic_zhihu_comment,
                 a.getString(R.string.simple_msg_replies),
                 queues.unreadReplyCount(),
-                () -> openCategory(SimpleFeedModel.MSG_CATEGORY_REPLY, queues)),
+                new UiOp(UiOp.OPEN_CAT, SimpleFeedModel.MSG_CATEGORY_REPLY, queues, null, null, null, null, false)),
                 Ui.lp(0, Ui.WRAP, 1f));
 
         bar.addView(buildShortcutTile(
                 R.drawable.ic_zhihu_at,
                 a.getString(R.string.simple_msg_mentions),
                 queues.unreadMentionCount(),
-                () -> openCategory(SimpleFeedModel.MSG_CATEGORY_MENTION, queues)),
+                new UiOp(UiOp.OPEN_CAT, SimpleFeedModel.MSG_CATEGORY_MENTION, queues, null, null, null, null, false)),
                 Ui.lp(0, Ui.WRAP, 1f));
 
         bar.addView(buildShortcutTile(
                 R.drawable.ic_zhihu_waiting,
                 a.getString(R.string.simple_msg_waiting),
                 queues.waitingCount(),
-                () -> onTapWaitingShortcut(queues)),
+                new UiOp(UiOp.TAP_WAIT, null, queues, null, null, null, null, false)),
                 Ui.lp(0, Ui.WRAP, 1f));
 
         bar.addView(buildAssistantShortcutTile(
                 R.drawable.ic_web_bulb,
                 a.getString(R.string.simple_msg_assistant),
                 BadgeStore.get().assistant(),
-                () -> {
-                    Intent assistant = new Intent(a, AssistantActivity.class);
-                    if (a instanceof ShellActivity && ((ShellActivity) a).openRightPane("assistant", assistant)) return;
-                    a.startActivity(assistant);
-                }),
+                new UiOp(UiOp.OPEN_ASST, null, null, null, null, null, null, false)),
                 Ui.lp(0, Ui.WRAP, 1f));
 
         return bar;
@@ -708,33 +726,38 @@ final class SimpleMessagesPage extends ShellActivity.Page {
     }
 
     private void appendNextSessionPage() {
-        appendSessionsUpTo(renderedSessionCount + SESSION_PAGE_SIZE);
+        appendSessionsUpTo(renderedFamilyCount + SESSION_PAGE_SIZE);
     }
 
     private void appendSessionsUpTo(int targetCount) {
-        if (activeListSurface == null || paginatedSessions == null) return;
+        if (activeListSurface == null || paginatedFamilies == null) return;
         if (loadMoreSessionsBtn != null) {
             activeListSurface.removeView(loadMoreSessionsBtn);
             loadMoreSessionsBtn = null;
         }
-        int start = renderedSessionCount;
-        int end = Math.min(paginatedSessions.size(), Math.max(start, targetCount));
+        int start = renderedFamilyCount;
+        int end = Math.min(paginatedFamilies.size(), Math.max(start, targetCount));
         for (int i = start; i < end; i++) {
             if (i > 0) {
                 activeListSurface.addView(insetDivider(14));
             }
-            activeListSurface.addView(buildSessionRow(paginatedSessions.get(i), paginatedQueues),
-                    Ui.lp(Ui.MATCH, Ui.WRAP));
+            SessionFamilyModel.Family fam = paginatedFamilies.get(i);
+            View parentRow = buildSessionRow(fam.root, paginatedQueues,
+                    fam.isOrphanChildRoot ? fam.rootRelation : SessionFamilyModel.REL_NONE, false, fam.hasChildren());
+            activeListSurface.addView(fam.hasChildren()
+                    ? SessionFamilyUi.buildFamilyBlock(a, fam, parentRow, expandedFamilyIds, paginatedQueues, true,
+                            child -> buildSessionRow(child, paginatedQueues, SessionFamilyModel.childRelation(child), true, false))
+                    : parentRow, Ui.lp(Ui.MATCH, Ui.WRAP));
         }
-        renderedSessionCount = end;
-        int remaining = paginatedSessions.size() - renderedSessionCount;
+        renderedFamilyCount = end;
+        int remaining = paginatedFamilies.size() - renderedFamilyCount;
         if (remaining > 0) {
             TextView more = Ui.mediumLabel(a,
                     a.getString(R.string.simple_msg_load_more_sessions, remaining),
                     13f, ZhihuReviewCardView.zhihuBlue(a));
             more.setGravity(Gravity.CENTER);
             more.setPadding(Ui.dp(a, 14), Ui.dp(a, 13), Ui.dp(a, 14), Ui.dp(a, 13));
-            Ui.clickable(more, v -> appendNextSessionPage());
+            Ui.clickable(more, new UiOp(UiOp.NEXT_PAGE, null, null, null, null, null, null, false));
             activeListSurface.addView(more, Ui.lp(Ui.MATCH, Ui.WRAP));
             loadMoreSessionsBtn = more;
         }
@@ -817,7 +840,12 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         List<String> keys = SimpleFeedCache.validMessageSeenKeys(it);
         if (keys.isEmpty()) return;
         String pid = safe(it.projectId);
-        keysByProject.computeIfAbsent(pid, k -> new java.util.LinkedHashSet<>()).addAll(keys);
+        java.util.LinkedHashSet<String> bucket = keysByProject.get(pid);
+        if (bucket == null) {
+            bucket = new java.util.LinkedHashSet<>();
+            keysByProject.put(pid, bucket);
+        }
+        bucket.addAll(keys);
     }
 
     private void openCategory(String category, SimpleFeedModel.MessageQueues queues) {
@@ -906,6 +934,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                             : formatBannerSub(R.string.simple_msg_waiting_sub, 1);
                     int pillFg = Ui.semWarn(a);
                     int pillBg = Ui.semWarnBg(a);
+                    Runnable openWait = new UiOp(UiOp.OPEN_ITEM, null, null, item, null, null, null, false);
                     View waitRow = buildHighlightRow(
                             buildIconCircle(Ui.semWarnSolid(a), R.drawable.ic_zhihu_waiting, 20),
                             title,
@@ -915,9 +944,8 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                             a.getString(R.string.simple_msg_waiting),
                             pillFg,
                             pillBg,
-                            () -> openHighlightedItem(item));
-                    NodeMenu.attachFeedItem(a, waitRow, item.toFeedItem(),
-                            () -> openHighlightedItem(item), reloadRun);
+                            openWait);
+                    NodeMenu.attachFeedItem(a, waitRow, item.toFeedItem(), openWait, reloadRun);
                     host.addView(waitRow, Ui.lp(Ui.MATCH, Ui.WRAP));
                 }
             } else {
@@ -932,7 +960,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                         UnreadBadges.cap(waiting.size()),
                         Ui.semOnUnread(a),
                         Ui.semUnreadSolid(a),
-                        () -> openCategory(SimpleFeedModel.MSG_CATEGORY_WAITING, queues)),
+                        new UiOp(UiOp.OPEN_CAT, SimpleFeedModel.MSG_CATEGORY_WAITING, queues, null, null, null, null, false)),
                         Ui.lp(Ui.MATCH, Ui.WRAP));
             }
         }
@@ -948,6 +976,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                             : formatBannerSub(R.string.simple_msg_error_sub, 1);
                     int redFg = Ui.semError(a);
                     int redBg = Ui.semErrorBg(a);
+                    Runnable openErr = new UiOp(UiOp.OPEN_ITEM, null, null, item, null, null, null, false);
                     View errRow = buildHighlightRow(
                             buildTextCircle(Ui.semErrorSolid(a), "!", 19f),
                             title,
@@ -957,9 +986,8 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                             a.getString(R.string.simple_msg_badge_error),
                             redFg,
                             redBg,
-                            () -> openHighlightedItem(item));
-                    NodeMenu.attachFeedItem(a, errRow, item.toFeedItem(),
-                            () -> openHighlightedItem(item), reloadRun);
+                            openErr);
+                    NodeMenu.attachFeedItem(a, errRow, item.toFeedItem(), openErr, reloadRun);
                     host.addView(errRow, Ui.lp(Ui.MATCH, Ui.WRAP));
                 }
             } else {
@@ -974,7 +1002,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                         UnreadBadges.cap(errors.size()),
                         Ui.semOnError(a),
                         Ui.semErrorSolid(a),
-                        () -> openCategory(SimpleFeedModel.MSG_CATEGORY_ERROR, queues)),
+                        new UiOp(UiOp.OPEN_CAT, SimpleFeedModel.MSG_CATEGORY_ERROR, queues, null, null, null, null, false)),
                         Ui.lp(Ui.MATCH, Ui.WRAP));
             }
         }
@@ -1065,7 +1093,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
 
     // --------------------------------------------------------- Sessions List Header & Rows
 
-    private View buildSessionsHeader(int active, int total) {
+    private View buildSessionsHeader(int active, int mainCount, int childCount) {
         LinearLayout header = Ui.column(a);
         header.setPadding(Ui.dp(a, 14), Ui.dp(a, 10), Ui.dp(a, 14), Ui.dp(a, 8));
 
@@ -1079,7 +1107,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         scopePill.setMaxWidth(Ui.dp(a, 148));
         scopePill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 999));
         scopePill.setPadding(Ui.dp(a, 9), Ui.dp(a, 4.5f), Ui.dp(a, 9), Ui.dp(a, 4.5f));
-        Ui.clickable(scopePill, v -> a.openProjectSwitcher());
+        Ui.clickable(scopePill, new UiOp(UiOp.SWITCH_PROJ, null, null, null, null, null, null, false));
         topRow.addView(scopePill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
         topRow.addView(new View(a), Ui.lp(0, 1, 1f));
 
@@ -1087,16 +1115,17 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         if (!a.session.isReadOnly()) {
             topRow.addView(headerPill("+ " + a.getString(R.string.session_new_short),
                     ZhihuReviewCardView.zhihuBlue(a), ZhihuReviewCardView.zhihuBlueSoft(a), true,
-                    allProjects ? () -> a.pickProjectThen(R.string.picker_choose_target, dialogs::launch) : dialogs::launch),
+                    new UiOp(UiOp.LAUNCH, null, null, null, dialogs, null, null, allProjects)),
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
         }
         topRow.addView(headerPill(a.getString(R.string.session_history_short),
                 ZhihuReviewCardView.zhihuMuted(a), ZhihuReviewCardView.zhihuPillBg(a), false,
-                allProjects ? () -> a.pickProjectThen(R.string.picker_choose_target, dialogs::history) : dialogs::history),
+                new UiOp(UiOp.HISTORY, null, null, null, dialogs, null, null, allProjects)),
                 Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
         header.addView(topRow, Ui.lp(Ui.MATCH, Ui.WRAP));
 
-        TextView title = Ui.oneLine(Ui.mediumLabel(a, formatSessionsHeader(active, total), 12f, ZhihuReviewCardView.zhihuMuted(a)));
+        TextView title = Ui.oneLine(Ui.mediumLabel(a,
+                formatSessionsHeader(active, mainCount, childCount), 12f, ZhihuReviewCardView.zhihuMuted(a)));
         header.addView(title, Ui.margins(a, Ui.MATCH, Ui.WRAP, 2, 6, 0, 0));
         return header;
     }
@@ -1110,13 +1139,17 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         return tv;
     }
 
-    private View buildSessionRow(JSONObject s, SimpleFeedModel.MessageQueues queues) {
+    private View buildSessionRow(
+            JSONObject s,
+            SimpleFeedModel.MessageQueues queues,
+            int relationTag,
+            boolean compactChild,
+            boolean hasFoldedChildren) {
         String sessionId = s.optString("id", "");
         String rawTitle = s.optString("title", "");
         String title = rawTitle.isEmpty() ? sessionId : rawTitle;
         String status = Transcript.shownStatus(s);
-        JSONObject approvals = s.optJSONObject("approvals");
-        int pendingApprovals = approvals != null ? approvals.optInt("pending", 0) : 0;
+        int pendingApprovals = SessionFamilyModel.pendingApprovals(s);
         String error = s.optString("error", "");
         if ("null".equals(error)) error = "";
 
@@ -1141,12 +1174,16 @@ final class SimpleMessagesPage extends ShellActivity.Page {
 
         LinearLayout row = Ui.column(a);
         row.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(a));
-        row.setPadding(Ui.dp(a, 14), Ui.dp(a, 11), Ui.dp(a, 14), Ui.dp(a, 11));
+        row.setPadding(
+                Ui.dp(a, compactChild ? 4 : 14),
+                Ui.dp(a, compactChild ? 8 : 11),
+                Ui.dp(a, 14),
+                Ui.dp(a, compactChild ? 8 : (hasFoldedChildren ? 7 : 11)));
 
         // Line 1: Full-width session title (no avatar to maximize reading space) + relative timestamp
         LinearLayout line1 = Ui.row(a);
         line1.setGravity(Gravity.CENTER_VERTICAL);
-        TextView titleView = Ui.oneLine(Ui.label(a, title, 15.5f, ZhihuReviewCardView.zhihuTitle(a), true));
+        TextView titleView = Ui.oneLine(Ui.label(a, title, compactChild ? 14f : 15.5f, ZhihuReviewCardView.zhihuTitle(a), true));
         line1.addView(titleView, Ui.lp(0, Ui.WRAP, 1f));
 
         String ago = Fmt.updatedAgo(a, s);
@@ -1156,9 +1193,14 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         }
         row.addView(line1, Ui.lp(Ui.MATCH, Ui.WRAP));
 
-        // Line 2: Status dot + live status / subagents / background tasks / task_ref + unread badge
+        // Line 2: Optional role tag + Status dot + live status / subagents / background tasks / task_ref + unread badge
         LinearLayout line2 = Ui.row(a);
         line2.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView roleBadge = SessionFamilyUi.relationBadgeView(a, relationTag);
+        if (roleBadge != null) {
+            line2.addView(roleBadge, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+        }
 
         int dotColor;
         String statusText;
@@ -1195,7 +1237,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         boolean crossProject = !sessProjId.isEmpty() && !sessProjId.equals(a.session.projectId);
 
         StringBuilder extra = new StringBuilder();
-        if (allProjects && !sessProjName.isEmpty()) {
+        if (allProjects && !compactChild && !sessProjName.isEmpty()) {
             extra.append(" · #").append(sessProjName);
         }
         if (subagents > 0) {
@@ -1239,24 +1281,11 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         }
         row.addView(line2, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 5, 0, 0));
 
-        Runnable openRun = crossProject
-                ? () -> SimpleFeedPage.openSessionDirectly(a, sessProjId, sessProjName, sessionId, title)
-                : () -> SimpleFeedPage.openSessionDirectly(a, a.session.projectId, a.session.projectName, sessionId, title);
+        String targetPid = crossProject ? sessProjId : a.session.projectId;
+        String targetPname = crossProject ? sessProjName : a.session.projectName;
+        Runnable openRun = new UiOp(UiOp.OPEN_SESS, targetPid, null, null, null, s, targetPname, crossProject);
         Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(openRun));
-        ActionSheet.bindLongPress(row, () -> {
-            if (crossProject) {
-                try {
-                    JSONObject projObj = new JSONObject()
-                            .put("id", sessProjId)
-                            .put("name", sessProjName.isEmpty() ? sessProjId : sessProjName);
-                    SessionMenu.showCrossProject(a, projObj, s, openRun, reloadRun);
-                } catch (org.json.JSONException ignored) {
-                    openRun.run();
-                }
-            } else {
-                SessionMenu.show(a, s, null, true, reloadRun, reloadRun);
-            }
-        });
+        ActionSheet.bindLongPress(row, new UiOp(UiOp.LONG_SESS, targetPid, null, null, null, s, targetPname, crossProject));
         return row;
     }
 
@@ -1325,11 +1354,76 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         return raw;
     }
 
-    private String formatSessionsHeader(int active, int total) {
+    private String formatSessionsHeader(int active, int mainCount, int childCount) {
         try {
-            return a.getString(R.string.simple_msg_sessions_header, active, total);
+            String base = a.getString(R.string.simple_msg_sessions_header, active, mainCount);
+            if (childCount > 0) {
+                return base + " (" + a.getString(R.string.pulse_agents_children, childCount) + ")";
+            }
+            return base;
         } catch (RuntimeException ignored) {
-            return a.getString(R.string.runs_summary, active, total);
+            return a.getString(R.string.runs_summary, active, mainCount + childCount);
+        }
+    }
+
+    private final class UiOp implements Runnable, View.OnClickListener {
+        static final int OPEN_CAT = 1, TAP_WAIT = 2, OPEN_ASST = 3, NEXT_PAGE = 4,
+                OPEN_ITEM = 5, SWITCH_PROJ = 6, LAUNCH = 7, HISTORY = 8, OPEN_SESS = 9, LONG_SESS = 10;
+        final int kind;
+        final String str1, str2;
+        final SimpleFeedModel.MessageQueues queues;
+        final SimpleFeedModel.MessageItem item;
+        final SessionDialogs dialogs;
+        final JSONObject session;
+        final boolean flag;
+
+        UiOp(int kind, String str1, SimpleFeedModel.MessageQueues queues, SimpleFeedModel.MessageItem item,
+             SessionDialogs dialogs, JSONObject session, String str2, boolean flag) {
+            this.kind = kind; this.str1 = str1; this.queues = queues; this.item = item;
+            this.dialogs = dialogs; this.session = session; this.str2 = str2; this.flag = flag;
+        }
+
+        @Override public void onClick(View v) { run(); }
+
+        @Override public void run() {
+            switch (kind) {
+                case OPEN_CAT: openCategory(str1, queues); break;
+                case TAP_WAIT: onTapWaitingShortcut(queues); break;
+                case OPEN_ASST: {
+                    Intent asst = new Intent(a, AssistantActivity.class);
+                    if (!(a instanceof ShellActivity && ((ShellActivity) a).openRightPane("assistant", asst))) a.startActivity(asst);
+                    break;
+                }
+                case NEXT_PAGE: appendNextSessionPage(); break;
+                case OPEN_ITEM: openHighlightedItem(item); break;
+                case SWITCH_PROJ: a.openProjectSwitcher(); break;
+                case LAUNCH:
+                    if (flag) a.pickProjectThen(R.string.picker_choose_target, new UiOp(LAUNCH, null, null, null, dialogs, null, null, false));
+                    else dialogs.launch();
+                    break;
+                case HISTORY:
+                    if (flag) a.pickProjectThen(R.string.picker_choose_target, new UiOp(HISTORY, null, null, null, dialogs, null, null, false));
+                    else dialogs.history();
+                    break;
+                case OPEN_SESS: {
+                    String sid = session.optString("id", ""), rawT = session.optString("title", "");
+                    SimpleFeedPage.openSessionDirectly(a, str1, str2, sid, rawT.isEmpty() ? sid : rawT);
+                    break;
+                }
+                case LONG_SESS:
+                    if (flag) {
+                        Runnable openRun = new UiOp(OPEN_SESS, str1, null, null, null, session, str2, true);
+                        try {
+                            JSONObject projObj = new JSONObject().put("id", str1)
+                                    .put("name", (str2 == null || str2.isEmpty()) ? str1 : str2);
+                            SessionMenu.showCrossProject(a, projObj, session, openRun, reloadRun);
+                        } catch (org.json.JSONException ignored) { openRun.run(); }
+                    } else {
+                        SessionMenu.show(a, session, null, true, reloadRun, reloadRun);
+                    }
+                    break;
+                default: break;
+            }
         }
     }
 }

@@ -20,6 +20,7 @@ line (or on its own line directly above), or wrap a region in
 Usage:
   python scripts/dev/i18n_audit.py            # summary
   python scripts/dev/i18n_audit.py --list     # every finding
+  python scripts/dev/i18n_audit.py --glossary # warn-only glossary check (i18n-zh.js)
   python scripts/dev/i18n_audit.py --json     # machine-readable result
 """
 from __future__ import annotations
@@ -703,12 +704,19 @@ def main(argv=None) -> int:
     ap.add_argument("--list", action="store_true", help="print every finding")
     ap.add_argument("--file", help="only list findings whose path contains this text")
     ap.add_argument("--json", action="store_true", help="print the full result as JSON")
+    ap.add_argument("--glossary", action="store_true",
+                    help="warn-only check of i18n-zh.js for duplicate keys and banned glossary terms")
+    ap.add_argument("--strict", action="store_true",
+                    help="with --glossary, exit 1 if any duplicate keys or banned terms are found")
     ap.add_argument("--lookup", metavar="TEXT", help="find existing keys whose EN or ZH value contains TEXT")
     ap.add_argument("--extra", action="append", default=[], metavar="JSON",
                     help='also treat keys in {"key": {"en": ..., "zh": ...}} files as defined')
     args = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if args.glossary:
+        from i18n_glossary import run_glossary_cli
+        return run_glossary_cli(args, I18N_UI[1], tokenize, DICT_NAMES, rel)
     if args.lookup:
         dicts = load_dicts()
         needle = args.lookup.lower()

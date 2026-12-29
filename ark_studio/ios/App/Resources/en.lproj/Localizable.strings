@@ -20,17 +20,31 @@
 "action_manual_login" = "Sign In Manually";
 "action_sign_in" = "Sign In";
 "action_sign_out" = "Sign Out";
+"action_delete_server" = "Delete Server";
 "action_relink" = "Re-link Tunnel";
 "action_verify_relink" = "Verify & Re-link";
 "action_open_workspace" = "Open Workspace";
 "action_servers" = "Servers";
+"action_refresh" = "Refresh";
+"action_retry" = "Retry";
+"action_ok" = "OK";
 "action_cancel" = "Cancel";
 "action_continue" = "Continue";
 "action_continue_anyway" = "Continue Anyway";
 "action_done" = "Done";
 "action_open_settings" = "Open Settings";
 
+"badge_tunnel" = "Tunnel";
+"badge_read_only" = "· Read-only";
+"badge_signed_out" = "Signed out · Tap to sign in";
+
+"status_online" = "Online";
+"status_signed_out" = "Signed out";
+"status_unreachable" = "Offline";
+
 "login_server_section" = "Server Address";
+"login_server_placeholder" = "https://ark.example.com or 192.168.1.20:8890";
+"login_https_guidance" = "Public servers must use HTTPS (iOS allows plain HTTP only for local network addresses).";
 "login_account_section" = "Account";
 "login_username" = "Username";
 "login_password" = "Password";
@@ -38,11 +52,13 @@
 
 "relink_section_title" = "New Quick Tunnel Address or Short Code";
 "relink_section_footer" = "ARK Studio verifies the new URL against this server's pinned P-256 key before moving your token.";
+"relink_same_server" = "This server is already linked to that address.";
 
 "tunnel_confirm_nav_title" = "Confirm on Computer";
 "tunnel_confirm_title" = "Verify Pairing Code";
 "tunnel_confirm_body" = "Confirm that this 6-digit code matches the prompt on your ARK Studio server to finish pairing through Cloudflare Tunnel.";
-"tunnel_confirm_waiting" = "Waiting for confirmation…";
+"tunnel_confirm_waiting_countdown" = "Waiting for confirmation (%@)…";
+"tunnel_confirm_retrying_countdown" = "Connection hiccup, retrying (%@)…";
 
 "qr_scanner_hint" = "Point the camera at an ARK pairing or re-link QR code";
 "qr_permission_requesting" = "Requesting camera access…";
@@ -54,7 +70,14 @@
 "qr_paste_section_footer" = "Paste an ARK QR link (#pair=… or #relink=…) to connect without the camera.";
 
 "insecure_http_title" = "Unencrypted Connection";
-"insecure_http_body" = "%@ uses plain HTTP over a public network. Credentials and tokens would travel unencrypted. Continue only if you trust this network.";
+"insecure_http_body" = "%@ uses plain HTTP over a public network. iOS App Transport Security restricts plain HTTP to local networks, and credentials would travel unencrypted. Use HTTPS for public servers.";
+
+"web_verifying_tunnel" = "Verifying tunnel server identity…";
+"web_identity_failed_title" = "Tunnel Identity Check Failed";
+"web_tunnel_unreachable_title" = "Tunnel Unreachable";
+"web_notice_title" = "Notice";
+"web_file_link_message" = "This file path is on your ARK server:\n%@";
+"web_download_failed" = "Download failed: %@";
 
 "about_title" = "About & Legal";
 "about_version_label" = "Version";
@@ -75,11 +98,274 @@
 "about_clear_confirm_body" = "This removes all saved servers, tokens, cached pages, and privacy consent on this device. Your self-hosted ARK server data is not affected.";
 "about_clear_confirm_action" = "Clear & Sign Out";
 
+"notice_title" = "Info";
 "error_title" = "Connection Error";
 "error_invalid_qr" = "This QR code does not contain a valid ARK server URL.";
 "error_invalid_server_url" = "Please enter a valid http(s) server URL or quick-tunnel short code.";
+"error_invalid_session" = "The server returned an invalid device session. Please sign in again.";
 "error_no_pinned_identity" = "This server does not have a pinned cryptographic identity. Please pair again.";
 "error_relink_wrong_server" = "This re-link QR belongs to a different ARK server.";
 "error_relink_server_not_found" = "No saved server matches this re-link QR code.";
+"error_relink_https_only" = "Public tunnel re-link addresses must use HTTPS.";
 "error_identity_check_failed" = "Server identity verification failed (%@). Your token was not sent.";
 "error_session_expired" = "Your session has expired or was revoked. Please sign in again.";
+"error_auth_invalid" = "Invalid username or password.";
+"error_auth_rate_limited" = "Too many sign-in attempts. Try again in %d seconds.";
+"error_auth_not_configured" = "Password sign-in is not configured on this server. Scan a pairing QR code instead.";
+"error_http_404_old_server" = "This server does not support the mobile sign-in API (HTTP 404). Update ARK Studio on the server.";
+"error_tunnel_down" = "Cloudflare Tunnel is offline or no longer points to your ARK server.";
+"error_tunnel_unreachable" = "Could not reach %@. The Quick Tunnel may have stopped or rotated to a new address.";
+"error_server_unreachable" = "Could not reach the server. Check the address and your network connection.";
+"error_pairing_rejected" = "The computer declined this pairing request.";
+"error_pairing_confirm_expired" = "This pairing request has expired. Scan the QR code again.";
+"error_tls_failed" = "Secure connection (TLS) verification failed. Your token was not sent.";
+
+/* MARK: - Workspace Alignment & Native Default Edition (T-1100 / T-1091) */
+
+/* Entry, Servers & Offline Demo */
+"servers_subtitle" = "Connect to a LAN or cloud ARK server.";
+"no_servers_title" = "No servers yet";
+"no_servers_body" = "Scan the pairing QR from ARK Settings → Mobile on your computer, or sign in with your ARK account.";
+"server_active" = "ACTIVE";
+"server_unreachable" = "UNREACHABLE";
+"chip_tunnel" = "CLOUDFLARE TUNNEL";
+"chip_unencrypted" = "UNENCRYPTED";
+"perm_full" = "Full access";
+"perm_read_only" = "Read-only";
+"not_signed_in" = "Not signed in";
+"via_password" = "account sign-in";
+"via_qr" = "QR pairing";
+"open" = "Open";
+"refreshing" = "Refreshing…";
+"relink_prompt" = "The address may have changed: re-link";
+"sign_in_scan" = "Scan pairing QR";
+"sign_in_account" = "Sign in with account";
+"pairing_tip" = "Desktop: Settings → Mobile shows the pairing QR. The password is only needed for account sign-in and is never stored on this phone.";
+"change_server" = "Servers";
+"switch_server" = "Switch server";
+"offline_demo_entry" = "Explore offline demo review stream";
+"offline_demo_title" = "Offline Demo Stream";
+"offline_demo_banner" = "Offline demo · Pair with desktop to sync real projects";
+"offline_demo_pair_now" = "Pair now";
+"offline_demo_remaining" = "%d sample items pending";
+"offline_demo_done" = "All sample cards reviewed · Tap to reset";
+"offline_demo_card1" = "Wandering Earth FPS|Delivery · Acceptance|Planetary engine gravity shader stress test complete|60 FPS stable under 120k snowstorm particles on RTX 4090; frame-time P99 dropped from 21.4ms to 13.8ms.";
+"offline_demo_card2" = "Wandering Earth FPS|Plan · Approval|Heavy mech HUD offline asset sharding plan|Splits cockpit UI textures into 3 LOD tiers to cut cold-start memory by 38% before agent coding.";
+"offline_demo_card3" = "Research Workflow|Decision|Multi-agent eval baseline: accuracy or throughput first?|Option A uses 3-pass self-consistency (+6.2% pass@1); Option B runs 2.4x faster for nightly sweeps.";
+
+/* App Settings, Appearance & Language */
+"app_settings" = "App settings";
+"ui_mode_label" = "Mode";
+"ui_mode_default" = "Default";
+"ui_mode_advanced" = "Advanced";
+"ui_mode_web" = "Web";
+"ui_mode_feed_layout" = "Simple feed layout";
+"prefs_light" = "Light";
+"prefs_dark" = "Dark";
+"font_size_label" = "Font size";
+"font_size_compact" = "Compact";
+"font_size_small" = "Small";
+"font_size_normal" = "Standard";
+"font_size_large" = "Large";
+"language" = "Language";
+"language_follow_system" = "Follow system";
+"version_short" = "Version %@";
+"version_line_ios" = "ARK Studio for iOS %1$@ (%2$@)";
+
+/* Navigation, Quick Menu & Common Actions */
+"nav_home" = "Home";
+"nav_map" = "Map";
+"nav_messages" = "Messages";
+"nav_me" = "Me";
+"quick_menu_title" = "Quick menu & scope";
+"quick_menu_server" = "Current server";
+"quick_menu_projects" = "Projects";
+"quick_menu_tools" = "Tools";
+"all_projects" = "All projects";
+"open_in_web" = "Open in Web";
+"loading" = "Loading…";
+"action_bookmark" = "Bookmark";
+"action_reply" = "Reply";
+"action_save" = "Save";
+"undo_action" = "Undo";
+"setp_saved" = "Saved";
+
+/* Feed, Review Actions & Auto-Approval Guard */
+"simple_search_hint" = "Search updates, tasks, projects…";
+"simple_search_btn" = "Search";
+"simple_tab_recommend" = "For You";
+"simple_tab_hot" = "Hot";
+"simple_tab_accept" = "Accept";
+"simple_tab_approval" = "Approval";
+"simple_tab_decision" = "Decide";
+"feed_unread_chip" = "Unread";
+"feed_empty_title" = "All caught up";
+"feed_empty_subtitle" = "No items match this tab or filter right now.";
+"simple_read_more" = "… Read more";
+"stage_acceptance" = "Acceptance";
+"stage_approval" = "Approval";
+"stage_decision" = "Decision";
+"simple_action_accept" = "Accept";
+"needs_approve" = "Approve";
+"needs_approved" = "Approved";
+"needs_kind_decision" = "Decide";
+"needs_send_back" = "Send back";
+"needs_outcome_accepted" = "Accepted";
+"needs_outcome_decided" = "Decided";
+"needs_outcome_sent_back" = "Sent back";
+"aa_redline_blocked_default" = "Blocked by hard redline — human review required";
+"aa_pending_cooldown" = "Auto-approval pending cooldown";
+"aa_assistant_note" = "Assistant review note";
+
+/* Unit Detail & Comments */
+"detail_review_focus" = "Review focus";
+"detail_group_members" = "Included items";
+"detail_decision_options" = "Decision options";
+"detail_confirm_decision" = "Confirm decision";
+"detail_body_heading" = "Details";
+"detail_media_heading" = "Media";
+"detail_attachments_heading" = "Attachments";
+"detail_binary_attachment" = "Binary attachment (%d bytes) — open in Web to download.";
+"detail_comments_heading" = "Comments";
+"detail_no_comments" = "No comments yet.";
+"detail_resolved" = "Resolved";
+"detail_mark_resolved" = "Mark resolved";
+
+/* Quick Dispatch */
+"quick_dispatch_title" = "Quick create & dispatch";
+"dispatch_ask_assistant" = "Ask ARK Assistant";
+"unit_type_idea" = "Idea";
+"unit_type_task" = "Task";
+"unit_type_question" = "Question";
+"dispatch_title_placeholder" = "What do you want to work on?";
+"dispatch_body_placeholder" = "Notes or context for the agent (optional)…";
+"dispatch_to_label" = "Dispatch to";
+"dispatch_new_session" = "Start new agent session";
+"dispatch_save_only" = "Save only";
+"dispatch_hint_wake" = "Wakes or queues this task in the selected agent session.";
+"dispatch_hint_new" = "Creates the unit and launches a new default agent session.";
+"dispatch_hint_save_only" = "Saves the unit to the project without waking an agent.";
+"dispatch_submit_button" = "Create & dispatch";
+"dispatch_submitting" = "Submitting…";
+"dispatch_created" = "Created";
+
+/* Map, Roadmap & Force Graph */
+"simple_map_all_lines" = "All lines";
+"simple_map_empty" = "No nodes match this topic or research line";
+"simple_map_mode_roadmap" = "Roadmap";
+"simple_map_mode_graph" = "Graph";
+"simple_map_mode_timeline" = "Timeline";
+"graph_layout_force" = "Force";
+"graph_layout_layered" = "Layered";
+"graph_layout_radial" = "Radial";
+"graph_layout_focus" = "Focus";
+"graph_zoom_fit" = "Fit";
+"map_goal_heading" = "Goal";
+"map_stalled_days" = "Stalled %dd";
+"map_point_date" = "Date";
+"map_point_lane" = "Lane";
+"map_point_kind" = "Kind";
+"map_linked_units" = "Source nodes";
+
+/* Messages, Sessions & ARK Assistant */
+"simple_msg_mark_all_read" = "Mark all read";
+"simple_msg_all_read_toast" = "All messages marked as read";
+"simple_msg_replies" = "Replies";
+"simple_msg_mentions" = "@Mentions";
+"simple_msg_waiting" = "Waiting";
+"simple_msg_assistant" = "ARK Assistant";
+"simple_msg_category_empty" = "No messages in this category yet.";
+"simple_msg_sessions_header" = "Sessions · %1$d active / %2$d";
+"simple_msg_no_sessions" = "No active agent sessions in this scope.";
+"simple_msg_no_transcript" = "No transcript yet.";
+"simple_msg_input_placeholder" = "Send a message to this session…";
+"assistant_empty_hint" = "The assistant can create ideas, tasks, and claims, link them, search the project, and prepare a dispatch contract. Every write is visible in activity and the graph.";
+"assistant_input_placeholder" = "Ask ARK Assistant…";
+
+/* Me, Global Board, Token Curve & Workspace Settings */
+"me_history_title" = "History";
+"me_history_empty" = "No review or decision history yet.";
+"me_bookmarks_title" = "Bookmarks";
+"me_bookmarks_empty" = "No bookmarked nodes yet.";
+"me_queue_title" = "Queue";
+"me_queue_empty" = "The queue is empty.";
+"me_global_board" = "Board";
+"board_agents" = "Agents";
+"board_gpus" = "GPUs";
+"board_devices" = "Devices";
+"me_sign_out_confirm" = "Sign out of %@? You can sign in again anytime.";
+"simple_me_settings_heading" = "Settings";
+"simple_me_appearance" = "Appearance & Theme";
+"simple_me_layout_zhihu_short" = "Feed";
+"simple_me_layout_waterfall_short" = "Grid";
+"simple_me_all_settings" = "All Workspace Settings";
+"ws_section_display_reading" = "Display & Reading";
+"ws_token_curve_row_title" = "Token Curve";
+"ws_token_curve_sync_footer" = "Token curve settings sync with your ARK account across Desktop, Web, Android, and iOS.";
+"ws_section_workspace" = "Workspace & Admin";
+"ws_open_full_web_settings" = "Open Full Web Settings";
+"token_curve_title" = "Token Curve";
+"token_curve_total" = "Total";
+"token_curve_empty" = "No token traffic in this window.";
+"token_curve_preview" = "Live Preview";
+"token_curve_default_window" = "Default window";
+"token_curve_y_scale" = "Y-axis scale";
+"token_curve_scale_linear" = "Linear";
+"token_curve_scale_sqrt" = "Sqrt";
+"token_curve_scale_log" = "Log";
+"token_curve_style" = "Curve style";
+"token_curve_style_monotone" = "Monotone";
+"token_curve_style_linear" = "Linear";
+"token_curve_smoothing" = "Smoothing (EMA)";
+"token_curve_show_total" = "Show aggregate total line";
+"token_curve_max_lines" = "Max lines";
+"token_curve_reset_default" = "Reset to Defaults";
+
+/* Strict Android APK Parity Strings (Round 3) */
+"simple_map_full_map" = "Full Map";
+"roadmap_view_timeline" = "Timeline";
+"roadmap_info" = "Info";
+"roadmap_info_title" = "Roadmap Legend";
+"roadmap_all_lanes" = "All lanes (%d)";
+"roadmap_stalled_short" = "Stalled";
+"roadmap_now_prefix" = "Now: %@";
+"roadmap_next_prefix" = "Next: %@";
+"roadmap_now_axis" = "Now";
+"roadmap_owner_short" = "Owner";
+"roadmap_kind_start" = "Start";
+"roadmap_kind_ok" = "Valid";
+"roadmap_kind_fail" = "Dropped";
+"roadmap_kind_turn" = "Turn";
+"roadmap_kind_merge" = "Merge";
+"me_history_short" = "History";
+"me_history_sub" = "Approvals & decisions";
+"me_bookmarks_sub" = "Pinned nodes";
+"me_queue_sub" = "Compute & jobs";
+"board_assigned" = "Assigned";
+"board_replies" = "Replies";
+"board_view_list" = "List";
+"board_view_curve" = "Curve";
+"board_view_lanes" = "Lanes";
+"simple_msg_new" = "+ New";
+"simple_msg_history" = "History";
+"status_running" = "Running";
+"status_waiting" = "Waiting";
+"status_idle" = "Idle";
+"detail_chat_chip" = "Chat";
+"detail_round_fmt" = "Round %d";
+"detail_updated_fmt" = "Updated %@";
+"stage_delivery_bundle" = "Delivery";
+"ws_title_short" = "Settings";
+"ws_cat_appearance" = "Appearance & Display";
+"ws_cat_graph" = "Graph";
+"ws_cat_notifications" = "Notifications";
+"ws_cat_switch" = "Switch Workspace";
+"ws_personal_scope" = "Personal";
+"ws_appearance_desc" = "Language, theme, color palette, font size, and feed display.";
+"ws_theme_row" = "Theme";
+"ws_layout_zhihu_full" = "Zhihu Reading Feed";
+"ws_layout_waterfall_full" = "Waterfall Grid";
+"ws_high_contrast" = "High-contrast text & borders";
+"ws_soft_dark" = "Soft dark mode palette";
+"token_curve_off" = "Off";
+"token_curve_dialog_title" = "Token Curve Settings";

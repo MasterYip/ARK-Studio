@@ -91,7 +91,7 @@ func isPublicShareReadPath(path string) bool {
 }
 
 func (c *reqCtx) publicSharesListGet() error {
-	p, err := c.requireManage()
+	p, err := c.requireSessionManage()
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func (c *reqCtx) publicSharesListGet() error {
 }
 
 func (c *reqCtx) publicSharesCreatePost() error {
-	p, err := c.requireManage()
+	p, err := c.requireSessionManage()
 	if err != nil {
 		return err
 	}
@@ -165,7 +165,7 @@ func (c *reqCtx) publicSharesCreatePost() error {
 }
 
 func (c *reqCtx) publicSharesRevokePost(m []string) error {
-	p, err := c.requireManage()
+	p, err := c.requireSessionManage()
 	if err != nil {
 		return err
 	}

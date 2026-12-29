@@ -3,6 +3,9 @@
 
 import SwiftUI
 import AVFoundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// On-demand QR scanner using Apple `AVFoundation` (zero third-party camera SDKs).
 /// Requests camera permission only when presented, and provides a manual paste
@@ -125,6 +128,58 @@ public struct QrScannerView: View {
 }
 
 #if os(iOS)
+/// Keeps all `AVCaptureSession` configuration, start, and stop calls serialized
+/// off the main thread in a Swift 6-friendly wrapper.
+private final class CaptureSessionController: @unchecked Sendable {
+    private final class WeakDelegateBox: @unchecked Sendable {
+        weak var value: (any AVCaptureMetadataOutputObjectsDelegate)?
+        init(_ value: any AVCaptureMetadataOutputObjectsDelegate) {
+            self.value = value
+        }
+    }
+
+    let session = AVCaptureSession()
+    private let sessionQueue = DispatchQueue(label: "com.masteryip.arkstudio.qr.session")
+    private let metadataQueue = DispatchQueue(label: "com.masteryip.arkstudio.qr.metadata")
+    private var configured = false
+
+    func configureAndStart(delegate: any AVCaptureMetadataOutputObjectsDelegate) {
+        let delegateBox = WeakDelegateBox(delegate)
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            if !self.configured {
+                self.session.beginConfiguration()
+                defer { self.session.commitConfiguration() }
+                guard let device = AVCaptureDevice.default(for: .video),
+                      let input = try? AVCaptureDeviceInput(device: device),
+                      self.session.canAddInput(input) else {
+                    return
+                }
+                self.session.addInput(input)
+
+                let metadataOutput = AVCaptureMetadataOutput()
+                guard self.session.canAddOutput(metadataOutput) else { return }
+                self.session.addOutput(metadataOutput)
+                metadataOutput.setMetadataObjectsDelegate(delegateBox.value, queue: self.metadataQueue)
+                metadataOutput.metadataObjectTypes = [.qr]
+                self.configured = true
+            }
+            if !self.session.isRunning {
+                self.session.startRunning()
+            }
+        }
+    }
+
+    func stop() {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            if self.session.isRunning {
+                self.session.stopRunning()
+            }
+        }
+    }
+}
+
 private struct CameraPreviewRepresentable: UIViewControllerRepresentable {
     let onScanned: (String) -> Void
 
@@ -137,9 +192,10 @@ private struct CameraPreviewRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: QrCameraViewController, context: Context) {}
 }
 
+@MainActor
 private final class QrCameraViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     var onScanned: ((String) -> Void)?
-    private let captureSession = AVCaptureSession()
+    private let captureController = CaptureSessionController()
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var delivered = false
 
@@ -147,20 +203,7 @@ private final class QrCameraViewController: UIViewController, AVCaptureMetadataO
         super.viewDidLoad()
         view.backgroundColor = .black
 
-        guard let device = AVCaptureDevice.default(for: .video),
-              let input = try? AVCaptureDeviceInput(device: device),
-              captureSession.canAddInput(input) else {
-            return
-        }
-        captureSession.addInput(input)
-
-        let metadataOutput = AVCaptureMetadataOutput()
-        guard captureSession.canAddOutput(metadataOutput) else { return }
-        captureSession.addOutput(metadataOutput)
-        metadataOutput.setMetadataObjectsDelegate(self, queue: DispatchQueue.main)
-        metadataOutput.metadataObjectTypes = [.qr]
-
-        let preview = AVCaptureVideoPreviewLayer(session: captureSession)
+        let preview = AVCaptureVideoPreviewLayer(session: captureController.session)
         preview.videoGravity = .resizeAspectFill
         preview.frame = view.layer.bounds
         view.layer.addSublayer(preview)
@@ -175,32 +218,33 @@ private final class QrCameraViewController: UIViewController, AVCaptureMetadataO
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         delivered = false
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.captureSession.startRunning()
-        }
+        captureController.configureAndStart(delegate: self)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.captureSession.stopRunning()
-        }
+        captureController.stop()
     }
 
-    func metadataOutput(
+    nonisolated func metadataOutput(
         _ output: AVCaptureMetadataOutput,
         didOutput metadataObjects: [AVMetadataObject],
         from connection: AVCaptureConnection
     ) {
-        guard !delivered,
-              let first = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
-              first.type == .qr,
-              let payload = first.stringValue,
-              !payload.isEmpty else {
-            return
+        let payload = metadataObjects
+            .compactMap { $0 as? AVMetadataMachineReadableCodeObject }
+            .first(where: { $0.type == .qr })?
+            .stringValue
+        guard let payload, !payload.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            self?.deliverPayload(payload)
         }
+    }
+
+    private func deliverPayload(_ payload: String) {
+        guard !delivered else { return }
         delivered = true
-        captureSession.stopRunning()
+        captureController.stop()
         onScanned?(payload)
     }
 }

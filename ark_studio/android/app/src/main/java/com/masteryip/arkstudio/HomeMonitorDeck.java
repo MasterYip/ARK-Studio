@@ -406,7 +406,9 @@ final class HomeMonitorDeck extends LinearLayout {
                         Ui.margins(a, Ui.MATCH, Ui.WRAP, 13, 2, 0, 0));
             }
             if (!it.id.isEmpty()) {
-                Runnable openSession = com.masteryip.arkstudio.ui.Async.start(a, RunActivity.intent(a, it.id, it.title));
+                String projectId = it.projectId.isEmpty() ? a.session.projectId : it.projectId;
+                Runnable openSession = com.masteryip.arkstudio.ui.Async.start(
+                        a, RunActivity.intent(a, it.id, it.title, projectId));
                 Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(openSession));
                 try {
                     org.json.JSONObject stub = new org.json.JSONObject()

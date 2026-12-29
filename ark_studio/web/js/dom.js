@@ -7,11 +7,11 @@ import { saveDownload } from "./download-link.js";
 import { resolveRichUrl, embedKind, hashText, isVizLang, EXPLICIT_ANCHOR_RE, headingAnchors, mermaidNaturalSize, bareWebLinks, standaloneWebUrl } from "./rich-model.js";
 import { vizBlock } from "./viz.js";
 import { sanitizeRichHtml } from "./rich-html.js";
+import { wrapMarkdownTables } from "./markdown-tables.js";
 import { attachInlineVideoAutoplay } from "./video-preview.js";
 import { markdownTokens, markdownInlineTokens, unitLinkRef, bareUnitRefs } from "./markdown.js";
 import {
-  TYPE_COLORS as _TYPE_COLORS, typeColor as _typeColor, STATUS_COLORS as _STATUS_COLORS,
-  IMP_COLORS as _IMP_COLORS, statusColor as _statusColor, impColor as _impColor,
+  TYPE_COLORS as _TYPE_COLORS, typeColor as _typeColor, STATUS_COLORS as _STATUS_COLORS, IMP_COLORS as _IMP_COLORS, statusColor as _statusColor, impColor as _impColor,
   h as _h, autoGrowTextarea as _autoGrowTextarea, append as _append, clear as _clear,
   mount as _mount, iconBtn as _iconBtn, typeBadge as _typeBadge, statusPill as _statusPill,
   impDot as _impDot, tagChip as _tagChip, avatarFor as _avatarFor, isImageUrl as _isImageUrl,
@@ -339,7 +339,7 @@ function htmlNodes(source, opts, slots = []) {
     }
     if (resolved.kind === "media") link.dataset.mediaId = resolved.mediaId;
   }
-  for (const table of [...fragment.querySelectorAll("table")]) { table.classList.add("md-table"); if (!table.parentElement?.classList?.contains("md-table-wrap")) { const wrap = h("div", { class: "md-table-wrap" }); table.replaceWith(wrap); wrap.appendChild(table); } }
+  wrapMarkdownTables(fragment);
   return fragment;
 }
 

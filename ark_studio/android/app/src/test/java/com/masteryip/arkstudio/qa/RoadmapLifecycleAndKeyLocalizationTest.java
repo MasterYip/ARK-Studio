@@ -111,4 +111,65 @@ public final class RoadmapLifecycleAndKeyLocalizationTest {
             assertTrue("ZH strings_graph.xml missing " + key, zhStrings.contains(marker));
         }
     }
+
+    @Test
+    public void nowNextSummaryIsTopLevelAndBothCanvasesKeepSharedSwimlaneRail() throws IOException {
+        String panel = readFile("java/com/masteryip/arkstudio/RoadmapPanel.java");
+        String renderBody = extractMethod(panel, "private void renderBody(boolean preserveViewport)");
+        int canvas = panel.indexOf("new RoadmapCanvasView(owner, this)");
+        assertFalse("RoadmapPanel must not add a generic Now/Next card above the swimlane canvas",
+                renderBody.contains("buildNowNextSection(currentLayout.visibleLanes)"));
+        assertTrue("RoadmapPanel must still create the shared roadmap canvas", canvas >= 0);
+
+        String track = readFile("java/com/masteryip/arkstudio/RoadmapTrackCanvas.java");
+        String wide = readFile("java/com/masteryip/arkstudio/RoadmapWideCanvas.java");
+        assertTrue("Phone canvas must render the original per-lane Now/Next summary", track.contains("col.nowNext.draw(canvas)"));
+        assertTrue("Phone canvas must place the per-lane summary before the date grid",
+                track.indexOf("col.nowNext.draw(canvas)") < track.indexOf("Date-band grid rules"));
+        assertTrue("Phone canvas must reuse finished swimlanes via RoadmapLanePack",
+                track.contains("RoadmapLanePack") && track.contains("layout.laneTracks"));
+        assertTrue("Phone canvas must keep readable column widths and never divide laneW by routeCount",
+                track.contains("RoadmapClarity.railColumnWidthDp") && !track.contains("laneW / Math.max(1, routeCounts"));
+        assertTrue("Phone canvas must anchor active tails to the top rail and remove duplicate bottom summary height",
+                track.contains("tailY = summaryY + summaryH") && !track.contains("nowBlockH"));
+        assertTrue("Phone canvas tails must point upward and render descending sticky dates",
+                track.contains("path.lineTo(tx, tailY + dp(1.5f))")
+                        && track.contains("path.moveTo(tx, tailY + dp(1f))")
+                        && track.contains("labelDescending()"));
+        assertTrue("Wide canvas must retain the desktop Now/Next swimlane summary, packed tracks, sticky cards, and chronological bands",
+                wide.contains("canvas.drawText(line, nowX")
+                        && wide.contains("layout.laneTracks")
+                        && wide.contains("RoadmapLanePack.stickyCardPos")
+                        && wide.contains("RoadmapLanePack.chronologicalBandIndex"));
+        assertTrue("Phone canvas must drive shared-column push-scroll headers with stickyCardPos, packStickySpans, top-bar style, and no side highlight bars",
+                track.contains("RoadmapLanePack.stickyCardPos")
+                        && track.contains("RoadmapLanePack.packStickySpans")
+                        && track.contains("drawSegmentedLaneCard")
+                        && !track.contains("col.left + dp(2.8f)")
+                        && track.contains("drawCurveKind")
+                        && track.contains("fillBranchColors")
+                        && !track.contains("if (shared && !headerLane.name.isEmpty()) nowText = headerLane.name"));
+        assertTrue("Wide canvas must adopt Web branch kinship colors and remove body span washes",
+                wide.contains("fillBranchColors")
+                        && wide.contains("drawWideCurveKind")
+                        && !wide.contains("withAlpha(hue, dark ? 18 : 9)"));
+        assertTrue("RoadmapPanel must route portrait phones vertical and landscape phones/tablets horizontal on rotate (D-1007)",
+                panel.contains("RoadmapClarity.useCompactLayout") && panel.contains("onConfigurationChanged("));
+        assertTrue("Phone canvas must consume the shared PortraitLayout swimlane model",
+                track.contains("RoadmapModel.PortraitLayout"));
+        assertTrue("Wide canvas must consume the shared PortraitLayout swimlane model",
+                wide.contains("RoadmapModel.PortraitLayout"));
+
+        String runSrc = readFile("java/com/masteryip/arkstudio/RunActivity.java");
+        String asstSrc = readFile("java/com/masteryip/arkstudio/AssistantActivity.java");
+        String convSrc = readFile("java/com/masteryip/arkstudio/AgentConversationActivity.java");
+        String compSrc = readFile("java/com/masteryip/arkstudio/SimpleDetailCommentComposer.java");
+        String helperSrc = readFile("java/com/masteryip/arkstudio/RecentImagePreviewHelper.java");
+        assertTrue("All 4 composers must wire RecentImagePreviewHelper (T-1180)",
+                runSrc.contains("RecentImagePreviewHelper") && asstSrc.contains("RecentImagePreviewHelper")
+                        && convSrc.contains("RecentImagePreviewHelper") && compSrc.contains("RecentImagePreviewHelper"));
+        assertTrue("RecentImagePreviewHelper must query MediaStore, listen to window focus, and decode thumbnails asynchronously",
+                helperSrc.contains("MediaStore.Images.Media") && helperSrc.contains("onWindowFocusGained")
+                        && helperSrc.contains("Async.run") && !helperSrc.contains("setImageURI("));
+    }
 }

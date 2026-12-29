@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  CATEGORY_ORDER, CATEGORY_BY_ID, ruleCategory, isRuleActive, categoryCounts, filterLibraryRules,
   pickText, requiredRules, scopeRules, draftFrom, ruleEnabled, ruleParam, setEnabled, setParam,
   hasRuleEntry, ruleOrigin, resetRule,
   addCustom, updateCustom, removeCustom, cleanDraft, estimateTokens,
@@ -86,15 +87,51 @@ test("a draft stores only what differs from the defaults", () => {
   assert.deepEqual(cleanDraft(d).rules, {});
 });
 
-test("custom rules get free ids; empty ones are not sent", () => {
-  let d = draftFrom({ project: { custom: [{ id: "custom-1", enabled: true, text: { en: "x" } }] } }, "project");
+test("custom rules get free ids, preserve title/category, and omit empty optional fields", () => {
+  let d = draftFrom({
+    project: {
+      custom: [
+        { id: "custom-1", enabled: true, text: { en: "x" } },
+        { id: "custom-2", enabled: false, title: { en: "Labels", zh: "标注" }, category: "records", text: { en: "Use zh" } },
+      ],
+    },
+  }, "project");
+  assert.deepEqual(d.custom[0], { id: "custom-1", enabled: true, text: { en: "x", zh: "" } });
+  assert.deepEqual(d.custom[1], {
+    id: "custom-2", enabled: false, title: { en: "Labels", zh: "标注" }, category: "records", text: { en: "Use zh", zh: "" },
+  });
+  assert.deepEqual(cleanDraft(d).custom[0], { id: "custom-1", enabled: true, text: { en: "x", zh: "" } });
+
+  // Backward-compatible call without options defaults to category "custom" and empty text.
   d = addCustom(d);
-  assert.equal(d.custom[1].id, "custom-2");
-  assert.equal(cleanDraft(d).custom.length, 1);
-  d = updateCustom(d, 1, { text: { en: "", zh: "规则" } });
+  assert.equal(d.custom[2].id, "custom-3");
+  assert.equal(d.custom[2].category, "custom");
+  assert.deepEqual(d.custom[2].title, { en: "", zh: "" });
   assert.equal(cleanDraft(d).custom.length, 2);
+
+  // Full options call stores title/text in the active lang and sanitizes invalid category / newlines.
+  d = addCustom(d, { title: "图表标注\n换行", text: "优先用中文", category: "records", lang: "zh" });
+  assert.deepEqual(d.custom[3], {
+    id: "custom-4",
+    enabled: true,
+    title: { en: "", zh: "图表标注 换行" },
+    category: "records",
+    text: { en: "", zh: "优先用中文" },
+  });
+  d = addCustom(d, { title: "Keep short", text: "Concise replies", category: "bogus", lang: "en" });
+  assert.deepEqual(d.custom[4], {
+    id: "custom-5",
+    enabled: true,
+    title: { en: "Keep short", zh: "" },
+    category: "custom",
+    text: { en: "Concise replies", zh: "" },
+  });
+
+  d = updateCustom(d, 2, { text: { en: "", zh: "规则" } });
+  assert.equal(cleanDraft(d).custom.length, 5);
+  assert.deepEqual(cleanDraft(d).custom[2], { id: "custom-3", enabled: true, category: "custom", text: { en: "", zh: "规则" } });
   d = removeCustom(d, 0);
-  assert.deepEqual(d.custom.map((c) => c.id), ["custom-2"]);
+  assert.deepEqual(d.custom.map((c) => c.id), ["custom-2", "custom-3", "custom-4", "custom-5"]);
 });
 
 test("token estimate counts CJK characters one each", () => {
@@ -121,4 +158,66 @@ test("multi params: list items, all stands alone, repo options from setup", asyn
   const catalog = { rules: [{ id: "git-push", kind: "preference", scope: "both" }] };
   assert.equal(m.scopeRules(catalog, "project").length, 1);
   assert.equal(m.scopeRules(catalog, "personal").length, 1);
+});
+
+test("category metadata, active state, counts, and library filtering", () => {
+  assert.deepEqual(CATEGORY_ORDER, ["workflow", "records", "engineering", "compute", "custom", "other"]);
+  assert.equal(CATEGORY_BY_ID["external-queue"], "compute");
+  assert.equal(ruleCategory({ id: "custom-x", category: "workflow" }), "workflow");
+  assert.equal(ruleCategory({ id: "custom-y", category: "custom" }), "custom");
+  assert.equal(ruleCategory({ id: "git-push" }), "engineering");
+  assert.equal(ruleCategory({ id: "unknown-rule" }), "other");
+  assert.equal(ruleCategory({ id: "git-push", category: "invalid" }), "engineering");
+
+  const rules = [
+    { id: "plan-approval", kind: "preference", category: "workflow", default: true,
+      title: { en: "Plan approval", zh: "计划需要我批准" }, text: { en: "Wait", zh: "等待" } },
+    { id: "progress-format", kind: "preference", category: "records", default: false, silent: true,
+      title: { en: "Timestamp", zh: "时间格式" } },
+    { id: "git-push", kind: "preference", category: "engineering", default: false,
+      title: { en: "Push branches", zh: "提交后推送分支" }, text: { en: "Push git", zh: "推送" } },
+    { id: "external-queue", kind: "preference", category: "compute", default: true,
+      title: { en: "External queue", zh: "外部队列" }, text: { en: "Watch jobs", zh: "托管任务" } },
+    { id: "mystery", kind: "preference", default: false,
+      title: { en: "Mystery", zh: "神秘" }, text: { en: "Fallback", zh: "兜底" } },
+  ];
+  const base = { rules: { "git-push": { enabled: true } } };
+  const draft = { rules: { "external-queue": { enabled: false } } };
+
+  // Silent rule is always active even if default is false.
+  assert.equal(isRuleActive(draft, rules[1], base), true);
+  assert.equal(isRuleActive(draft, rules[2], base), true);
+  assert.equal(isRuleActive(draft, rules[3], base), false);
+
+  const counts = categoryCounts(rules, draft, base);
+  assert.deepEqual(counts.workflow, { total: 1, active: 1 });
+  assert.deepEqual(counts.records, { total: 1, active: 1 });
+  assert.deepEqual(counts.engineering, { total: 1, active: 1 });
+  assert.deepEqual(counts.compute, { total: 1, active: 0 });
+  assert.deepEqual(counts.other, { total: 1, active: 0 });
+
+  assert.deepEqual(
+    filterLibraryRules(rules, { query: "推送", lang: "zh", draft, base }).map((r) => r.id),
+    ["git-push"],
+  );
+  assert.deepEqual(
+    filterLibraryRules(rules, { query: "mystery", lang: "en", draft, base }).map((r) => r.id),
+    ["mystery"],
+  );
+  assert.deepEqual(
+    filterLibraryRules(rules, { category: "compute", draft, base }).map((r) => r.id),
+    ["external-queue"],
+  );
+  assert.deepEqual(
+    filterLibraryRules(rules, { origin: "disabled", draft, base }).map((r) => r.id),
+    ["external-queue", "mystery"],
+  );
+  assert.deepEqual(
+    filterLibraryRules(rules, { origin: "personal", draft, base }).map((r) => r.id),
+    ["external-queue"],
+  );
+  assert.deepEqual(
+    filterLibraryRules(rules, { origin: "project", draft, base }).map((r) => r.id),
+    ["git-push"],
+  );
 });

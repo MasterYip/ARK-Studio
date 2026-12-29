@@ -92,6 +92,7 @@ public final class AssistantActivity extends BaseActivity {
     private TextView contextTag;
     private HorizontalScrollView attachmentTrayScroll;
     private LinearLayout attachmentTray;
+    private RecentImagePreviewHelper recentImagePreview;
     private TextView statusDot;
     private TextView scopeChip;
     private AssistantLiveUi liveUi;
@@ -201,6 +202,14 @@ public final class AssistantActivity extends BaseActivity {
         });
         scrollController = new SessionScrollController(
                 this, stage, scroll, content, message, olderLoadAction);
+        if (!session.isReadOnly() && message != null) {
+            recentImagePreview = new RecentImagePreviewHelper(
+                    this,
+                    uri -> stageAttachmentUri(uri, null),
+                    suppressed -> { if (scrollController != null) scrollController.setJumpButtonSuppressed(suppressed); });
+            recentImagePreview.mountInStage(stage, 16, 16);
+            recentImagePreview.maybeRequestMediaPermissionOnce();
+        }
 
         // Align first frame with RunActivity: enter immediately with loading state, defer history mount past frame 1.
         showLoading();
@@ -232,6 +241,7 @@ public final class AssistantActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (recentImagePreview != null) recentImagePreview.attach();
         if (thread != null && session != null) {
             BadgeStore.get().addListener(assistantBadgeSyncListener);
             thread.setScreenActive(true, session);
@@ -254,8 +264,15 @@ public final class AssistantActivity extends BaseActivity {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && recentImagePreview != null) recentImagePreview.onWindowFocusGained();
+    }
+
+    @Override
     protected void onPause() {
         BadgeStore.get().removeListener(assistantBadgeSyncListener);
+        if (recentImagePreview != null) recentImagePreview.detach();
         super.onPause();
         if (thread != null) {
             if (session != null) {
@@ -270,6 +287,7 @@ public final class AssistantActivity extends BaseActivity {
     @Override
     protected void onDestroy() {
         if (root != null) root.removeCallbacks(deferredEnter);
+        if (recentImagePreview != null) recentImagePreview.detach();
         if (liveUi != null) liveUi.detachMount();
         updateHeaderDotPulse(false);
         if (thread != null) thread.unbindScreen(threadListener);
@@ -711,6 +729,7 @@ public final class AssistantActivity extends BaseActivity {
         if (message == null || thread == null || session.isReadOnly()) return;
         String text = rawText == null ? "" : rawText.trim();
         if (text.isEmpty() && stagedAttachments.isEmpty()) return;
+        if (recentImagePreview != null) recentImagePreview.onMessageSent();
         List<AssistantAttachments.Draft> batch = new ArrayList<>(stagedAttachments);
         stagedAttachments.clear();
         renderAttachmentTray();
@@ -810,6 +829,7 @@ public final class AssistantActivity extends BaseActivity {
                     message.requestFocus();
                 });
             }
+
         }
         sheet.show();
     }

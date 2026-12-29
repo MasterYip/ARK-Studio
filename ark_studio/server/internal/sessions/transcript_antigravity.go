@@ -2,29 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
-// Antigravity CLI `--output-format stream-json` events (2026-11-30, agy
-// 1.5.20).  ARK runs agy headless (antigravity.go); every stdout line is one
-// event, named by its "event" field:
-//
-//   init         {conversation_id, init {cwd, tools, permission_mode, model}}
-//   step_update  {step_update {conversation_id, step_index, state ACTIVE|DONE|ERROR,
-//                 step_type, tool_name, text_delta, usage, tool_info
-//                 {name, parameters, output, error {type, message}},
-//                 subagent_info {subagents [{type_name, role, ...}]}}}
-//   result       {result {conversation_id, status, response, error, usage}}
-//
-// step_type user_input repeats the prompt ARK sent (ARK shows the person's
-// own message), agent_response carries the answer in text_delta pieces
-// (ACTIVE pieces, then the DONE piece) that join into one Markdown message
-// per step, tool steps become tool items (ACTIVE when they start, DONE with
-// the output) keyed by their step index, and checkpoint / error_message
-// steps are bookkeeping.  Token usage is taken from the result only (the
-// steps' usage is part of it).  A turn run with --conversation reports the
-// whole conversation (agy 1.5.21), so a later result of the same
-// conversation counts only what it adds.  A run whose output is not JSON (a slash
-// command agy answers itself, such as /model) shows as plain text.  stderr
-// repeats errors ("error: ...", "AGY_ERROR: {...}") and prints the sign-in
-// prompt; antigravityStderrKind sorts it.
+// Antigravity CLI `--output-format stream-json` events (agy 1.5.20+).
+// Events: init, step_update, result; stdout lines parse into messages, tool calls, and usage.
+// Per-turn --conversation usage subtracts prior totals when monotonic; non-JSON stdout shows as text.
 
 import (
 	"regexp"
@@ -181,9 +161,7 @@ func (b *transcriptBuilder) agyErrorOnce(text string, at any) {
 	b.addError(text, at, "stdout")
 }
 
-// agy 1.5.21 puts a header before a tool's output: "Created At: ...",
-// "Completed At: ..." and, for commands, "Command exited with code N." and
-// "Command output:".  A failed command has no error object, only its code.
+// agy 1.5.21 puts a header before a tool's output; failed commands have no error object.
 var (
 	agyOutputTimeRe = regexp.MustCompile(`^(?:Created|Completed) At: [^\n]*(?:\n|$)`)
 	agyExitCodeRe   = regexp.MustCompile(`^Command exited with code (-?\d+)\.[ \t]*(?:\n|$)`)
@@ -601,7 +579,14 @@ func (b *transcriptBuilder) agySubagentEvent(obj *pyjson.Object, at any) {
 	}
 	var tool *pyjson.Object
 	isMatchingSubagentTool := func(cand *pyjson.Object) bool {
-		if cand == nil || pytext.Lower(strOr(cand.Value("name"))) != "invoke_subagent" {
+		if cand == nil {
+			return false
+		}
+		if cand.Value("type") == "task" {
+			t, _ := cand.Value("task").(*pyjson.Object)
+			return cid != "" && t != nil && strOr(t.Value("id")) == cid
+		}
+		if pytext.Lower(strOr(cand.Value("name"))) != "invoke_subagent" {
 			return false
 		}
 		if cid != "" {

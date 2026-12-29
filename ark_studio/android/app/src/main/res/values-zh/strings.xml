@@ -813,6 +813,7 @@
     <string name="simple_msg_empty_waiting">暂无等待回答的会话</string>
     <string name="simple_msg_empty_errors">暂无出错的会话</string>
     <string name="simple_msg_sessions_header">会话 · %1$d 运行中 / 共 %2$d</string>
+    <string name="session_family_toggle">%1$d 个子会话</string>
     <string name="simple_msg_badge_read">已读</string>
     <string name="simple_msg_badge_error">出错</string>
     <string name="simple_msg_subagents_n">%1$d 个智能体</string>
@@ -921,4 +922,6 @@
     <string name="html_too_large_hint">此 HTML 文件超过 10 MB，暂不支持内置预览，请下载或使用其他应用打开。</string>
     <string name="analytics_setting_title">匿名使用统计</string>
     <string name="analytics_setting_hint">每天最多上报一次随机安装 ID、版本号、系统版本与语言，绝不采集服务器地址、项目、文件或账号信息。</string>
+    <string name="recent_image_tap_attach">点击附带</string>
+    <string name="recent_image_dismiss">关闭近期图片预览</string>
 </resources>

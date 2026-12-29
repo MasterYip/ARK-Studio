@@ -27,6 +27,7 @@ import { attachImageContextMenu, copyImageLink, openImageInNewTab } from "./imag
 import { nameFromUrl, saveDownload, saveDownloadAs } from "./download-link.js";
 import { fileExtensionInfo } from "./media-ext.js";
 import { isSameOriginRawMediaUrl, probePdfHead, renderPdfLightboxStage } from "./pdf-preview.js";
+import { isXmindItem, renderXmindLightboxStage } from "./xmind-preview.js";
 import {
   PINCH_COMPOUND_MS, applyPinchWheelStep, clampPan, distance, fitScale, fitView, formatZoom,
   imageWheelIntent, mediaDocKind, mediaLightboxKind, midpoint, panBy, pinchView, stepScale, wheelFactor, wheelPanDelta, zoomAt,
@@ -752,6 +753,8 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
       const audio = h("audio", { class: "iv-audio", src, controls: true, autoplay: true, preload: "metadata" });
       if (src) attachMediaElementContextMenu(audio, { src, filename, isVideo: false, onOpenItem: onOpen ? () => onOpen(item) : null });
       stage.appendChild(audio);
+    } else if (isXmindItem(item, src)) {
+      renderXmindLightboxStage({ stage, src, item, label, filename, isStale, setAbort });
     } else if (kind === "pdf") {
       renderPdfPreview();
     } else if (docKind) {

@@ -1472,12 +1472,8 @@
 
   body[data-tab="ideas"] .ideas-pane .graph-tools,
   body[data-tab="map"] .graph-tools,
-  body[data-tab="plan"] .graph-tools {
-    top: 8px;
-    right: 8px;
-    padding: 2px;
-    gap: 0;
-  }
+  body[data-tab="plan"] .graph-tools, .resources-tools { top: 8px; right: 8px; padding: 2px; gap: 0; }
+  .resources-tools { max-width: calc(100% - 16px); flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
 
   body[data-tab="ideas"] .ideas-pane .graph-help,
   body[data-tab="map"] .graph-help,

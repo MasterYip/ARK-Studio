@@ -170,3 +170,111 @@ func TestNeedsCardsReviewGroupInheritsAssigneeAndLines(t *testing.T) {
 		t.Fatalf("agent:api must not become an assignee, got %q", got)
 	}
 }
+
+func TestNeedsCardsReviewGroupWriterSession(t *testing.T) {
+	st := reviewStore(t)
+	ctx := WithActivitySession(context.Background(), func() (string, string) { return "s_rg_creator", "header" })
+	u1 := mkUnit(t, st, pyjson.NewObject(
+		"type", "task", "title", "RG Member 1", "status", "review",
+		"body", "# Result\nok", "review_note", "Check [Result](#result).",
+	), "agent:MasterYip")
+	u1b := mkUnit(t, st, pyjson.NewObject(
+		"type", "task", "title", "RG Member 1b", "status", "review",
+		"body", "# Result\nok", "review_note", "Check [Result](#result).",
+	), "agent:MasterYip")
+	rg, err := st.CreateReviewGroup(ctx, pyjson.NewObject(
+		"title", "Session RG",
+		"review_note", "Check [M1]("+u1+"#result).",
+		"members", []any{u1, u1b},
+	), "agent:MasterYip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rgID := pyjson.Str(rg.Value("id"))
+
+	findRG := func() NeedsCard {
+		t.Helper()
+		var found *NeedsCard
+		if err := st.read(context.Background(), func(q sqlitedb.Querier) error {
+			cards, rerr := NeedsCards(context.Background(), q)
+			for i := range cards {
+				if cards[i].Kind == "review_group" && cards[i].Ref == rgID {
+					c := cards[i]
+					found = &c
+				}
+			}
+			return rerr
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if found == nil {
+			t.Fatalf("review_group card %s not found", rgID)
+		}
+		return *found
+	}
+
+	c := findRG()
+	if len(c.Items) == 0 || c.Items[0].Writer.Session != "s_rg_creator" {
+		t.Fatalf("expected review_group Writer.Session=s_rg_creator, got %+v", c.Items)
+	}
+
+	// A review.group.reopen activity row (or resubmit) with a newer session updates Writer.Session.
+	if err := st.write(context.Background(), func(w *wtx) error {
+		return w.log("agent:MasterYip", "review.group.reopen", nil, pyjson.NewObject(
+			"review", rgID, "session", "s_rg_reopener",
+		))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c2 := findRG()
+	if len(c2.Items) == 0 || c2.Items[0].Writer.Session != "s_rg_reopener" {
+		t.Fatalf("expected reopened review_group Writer.Session=s_rg_reopener, got %+v", c2.Items)
+	}
+
+	// Legacy group without session on review.group.* falls back to member unit's writerNear.
+	u2 := mkUnit(t, st, pyjson.NewObject(
+		"type", "task", "title", "Legacy RG Member", "status", "review",
+		"body", "# Result\nok", "review_note", "Check [Result](#result).",
+	), "agent:MasterYip")
+	u2b := mkUnit(t, st, pyjson.NewObject(
+		"type", "task", "title", "Legacy RG Member b", "status", "review",
+		"body", "# Result\nok", "review_note", "Check [Result](#result).",
+	), "agent:MasterYip")
+	rgLegacy, err := st.CreateReviewGroup(context.Background(), pyjson.NewObject(
+		"title", "Legacy RG",
+		"review_note", "Check [M2]("+u2+"#result).",
+		"members", []any{u2, u2b},
+	), "agent:MasterYip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rgLegacyID := pyjson.Str(rgLegacy.Value("id"))
+	// Attach session only to the member unit's activity row (no session on review.group.create).
+	if err := st.write(context.Background(), func(w *wtx) error {
+		row, err := unitRow(context.Background(), w.q, u2)
+		if err != nil {
+			return err
+		}
+		return w.log("agent:MasterYip", "unit.needs", row.Int("id"), pyjson.NewObject(
+			"uid", u2, "to", "review", "session", "s_member_fallback",
+		))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var legacyCard *NeedsCard
+	if err := st.read(context.Background(), func(q sqlitedb.Querier) error {
+		cards, rerr := NeedsCards(context.Background(), q)
+		for i := range cards {
+			if cards[i].Kind == "review_group" && cards[i].Ref == rgLegacyID {
+				c := cards[i]
+				legacyCard = &c
+			}
+		}
+		return rerr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if legacyCard == nil || len(legacyCard.Items) == 0 || legacyCard.Items[0].Writer.Session != "s_member_fallback" {
+		t.Fatalf("expected legacy review_group Writer.Session=s_member_fallback, got %+v", legacyCard)
+	}
+}

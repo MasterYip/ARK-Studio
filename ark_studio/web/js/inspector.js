@@ -8,7 +8,7 @@ import { createImageViewer, mediaFilename, mediaLightboxKind, openImageLightbox,
 import { isSameOriginDownloadUrl, saveDownloadAs } from "./download-link.js";
 import { attachImageContextMenu } from "./image-copy.js";
 import { collapsibleReadBodySection, inspectorRichBody } from "./inspector-body.js";
-import { buildAutoResearchStrip } from "./auto-research-ui.js"; import { inspectorDispatchBtn } from "./quick-dispatch.js";
+import { inspectorDispatchBtn } from "./quick-dispatch.js";
 import { attachVideoPreview } from "./video-preview.js";
 import { fileExtensionInfo } from "./media-ext.js";
 import { api, mediaUrl } from "./api.js";
@@ -1115,7 +1115,6 @@ function renderInspector(ctx, unit, {
       },
     }, unit.title),
     hideReview ? null : reviewPanel(ctx, unit),
-    preview ? null : buildAutoResearchStrip(ctx, unit),
     hideMetadata ? null : h("div", { class: "read-facts" },
       readFact(t("common.type"), typeLabel(unit.type)), readFact(t("common.status"), statusLabel(unit.status)),
       readFact(t("common.importance"), impLabel(unit.importance)), readFact(t("assignee.label"), assigneeLabel(unit)),

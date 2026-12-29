@@ -91,7 +91,7 @@ final class RoadmapPanel extends LinearLayout
     private String scope = "";
     private long loadedRevision = -1L, loadedProjectRevision = -1L;
     private int fetchGen, detailMaxH;
-    private boolean loading, derived, released;
+    private boolean loading, derived, released, lastCompact = true;
     private MapGuidanceUi.EmptyHost emptyHost;
     RoadmapPanel(BaseActivity owner, Consumer<RoadmapModel.SourceUnit> onOpenUnit) {
         this(owner, onOpenUnit, "");
@@ -131,9 +131,12 @@ final class RoadmapPanel extends LinearLayout
         syncBackCallback();
     }
     private void syncBackCallback() {
-        if (detailBack != null && detailSlot != null) {
-            detailBack.setEnabled(getVisibility() == VISIBLE && detailSlot.getVisibility() == VISIBLE);
-        }
+        if (detailBack != null && detailSlot != null) detailBack.setEnabled(getVisibility() == VISIBLE && detailSlot.getVisibility() == VISIBLE);
+    }
+    @Override
+    protected void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (doc != null && canvasView != null && phoneCompact(newConfig) != lastCompact) renderBody(false);
     }
     @Override
     public void onClick(View v) {
@@ -165,10 +168,7 @@ final class RoadmapPanel extends LinearLayout
     public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
         if (detailMaxH > 0 && b - t > detailMaxH) {
             LayoutParams lp = (LayoutParams) v.getLayoutParams();
-            if (lp.height != detailMaxH) {
-                lp.height = detailMaxH;
-                v.setLayoutParams(lp);
-            }
+            if (lp.height != detailMaxH) { lp.height = detailMaxH; v.setLayoutParams(lp); }
         }
     }
     void setEmptyHost(MapGuidanceUi.EmptyHost host) { emptyHost = host; }
@@ -367,6 +367,7 @@ final class RoadmapPanel extends LinearLayout
         float savedPanY = keep ? canvasView.getPanY() : 0f;
         currentLayout = RoadmapModel.layoutPortrait(doc, selectedLaneId);
         boolean compact = phoneCompact();
+        lastCompact = compact;
         LinearLayout col = Ui.column(owner);
         col.setPadding(0, dp(4), 0, 0);
         col.addView(buildCompactHeader(), mar(Ui.MATCH, Ui.WRAP, 10, 0, 10, 4));
@@ -386,8 +387,9 @@ final class RoadmapPanel extends LinearLayout
         replaceChild(contentSlot, col);
     }
 
-    private boolean phoneCompact() {
-        return RoadmapClarity.isPhone(owner.getResources().getConfiguration().screenWidthDp);
+    private boolean phoneCompact() { return phoneCompact(owner.getResources().getConfiguration()); }
+    private static boolean phoneCompact(android.content.res.Configuration c) {
+        return RoadmapClarity.useCompactLayout(c.screenWidthDp, c.screenHeightDp, c.smallestScreenWidthDp);
     }
 
     private LinearLayout buildCompactHeader() {
@@ -778,8 +780,7 @@ final class RoadmapPanel extends LinearLayout
         if ("start".equals(kind)) return str(R.string.roadmap_kind_start);
         if ("fail".equals(kind)) return str(R.string.roadmap_kind_fail);
         if ("turn".equals(kind)) return str(R.string.roadmap_kind_turn);
-        if ("merge".equals(kind)) return str(R.string.roadmap_kind_merge);
-        return str(R.string.roadmap_kind_ok);
+        return str("merge".equals(kind) ? R.string.roadmap_kind_merge : R.string.roadmap_kind_ok);
     }
 
     private String emptyTitle() { return str(scope.isEmpty() ? R.string.roadmap_empty : R.string.roadmap_empty_scoped); }

@@ -207,12 +207,8 @@ func (c *Catalog) discoverDSHRemote() discovery {
 	if c.Runner == nil {
 		return result("api:GET /models", nil, "", "", "", false)
 	}
-	if c.remote == nil {
-		c.remote = map[string]discovery{}
-	}
 	base, key := dshEndpoint()
 	cacheKey := dshCacheKey(base, key)
-	remote, ok := c.remote["dsh"]
 	t := now()
 	ttl := c.TTL.Seconds()
 	// The remote list follows the catalog TTL so a long-running server picks
@@ -221,21 +217,31 @@ func (c *Catalog) discoverDSHRemote() discovery {
 	// Also expire when the catalog snapshot cache itself has elapsed: its
 	// timestamp predates the probe, so relying on dshRemoteAt alone could keep
 	// a remote list one extra TTL in a real Snapshot flow.
+	c.stateMu.Lock()
+	remote, ok := c.remote["dsh"]
 	stale := c.TTL > 0 && (t-c.dshRemoteAt >= ttl ||
 		(c.cached != nil && t-c.cachedAt >= ttl))
 	sameTarget := ok && c.dshRemoteKey == cacheKey
+	c.stateMu.Unlock()
 	if c.explicit || !sameTarget || stale {
 		fresh := dshAPIModels(base, key, c.Runner.HTTPGet)
 		// An automatic TTL refresh that fails keeps the last good remote list
 		// so a transient outage does not drop already-discovered models.
 		if stale && !c.explicit && sameTarget && fresh.err != "" && len(remote.models) > 0 {
+			c.stateMu.Lock()
 			c.dshRemoteAt = now()
+			c.stateMu.Unlock()
 			return remote
 		}
 		remote = fresh
+		c.stateMu.Lock()
+		if c.remote == nil {
+			c.remote = map[string]discovery{}
+		}
 		c.remote["dsh"] = remote
 		c.dshRemoteKey = cacheKey
 		c.dshRemoteAt = now()
+		c.stateMu.Unlock()
 	}
 	return remote
 }

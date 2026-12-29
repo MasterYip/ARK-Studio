@@ -165,6 +165,8 @@ func (p *codexParent) sync() {
 			// rollout, read below, has the details.
 			if known {
 				switch ev.Item.Kind {
+				case "started", "interacted":
+					p.agents[i].Status, p.agents[i].EndedAt, p.agents[i].Reason = "running", "", ""
 				case "completed":
 					p.agents[i].Status, p.agents[i].EndedAt = "completed", r.Timestamp
 				case "errored", "failed":

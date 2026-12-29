@@ -346,6 +346,10 @@ func resetComplianceNudgesLocked(s *Session, text string) {
 	if intOr(st.Value("consecutive_compliance_nudges"), 0) != 0 {
 		st.Set("consecutive_compliance_nudges", int64(0))
 	}
+	st.Delete("compliance_recheck_pending")
+	if te, ok := s.Meta.Value("turn_end").(*pyjson.Object); ok {
+		te.Delete("compliance_escalated")
+	}
 }
 
 // decorateAgyACPPromptLocked applies unified turn anchoring and resume-fallback

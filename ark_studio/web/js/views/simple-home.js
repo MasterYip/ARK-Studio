@@ -5,7 +5,7 @@
 // modal + visual media strip), Hot List, and Xiaohongshu Multi-Column Waterfall,
 // with full NeedsYou interactive actions and Property Inspector Drawer via ctx.openUnit.
 import { h, clear, relativeTime, fmtDateTime, richText, typesetMath } from "../dom.js";
-import { applyRevalidatedUnit, updateCardCommentButtonInCard } from "./simple-home-comments.js"; import { isImeComposing, trackImeComposition } from "../ime-guard.js"; import { optionMarkdownNodes } from "../inline-md.js";
+import { applyRevalidatedUnit, resolveCardStarTarget, updateCardCommentButtonInCard } from "./simple-home-comments.js"; import { isImeComposing, trackImeComposition } from "../ime-guard.js"; import { optionMarkdownNodes } from "../inline-md.js";
 import { t, hasKey, getLang } from "../i18n.js";
 import { icon } from "../icons.js"; import { isRoadmapProposalItem, openRoadmapProposalCard, roadmapProposalCardActions } from "../roadmap-proposal.js"; import { buildDecisionQuickCapsules } from "../concept-help.js"; import { simpleFeedOptions, simpleModeActive } from "../simple-mode-ui.js";
 import { api, apiFor, projectApi, projectRequest, authenticatedUrl, syncState } from "../api.js";
@@ -1695,16 +1695,18 @@ export function renderSimpleHome(ctx, ov, {
     }
   };
 
-  /** Builds APK-style right-side utility icons: comment bubble, star marker, attachment clip. */
+  /** Builds APK-style right-side utility icons: star marker, comment bubble, attachment clip. */
   const buildCardUtils = (item, { compact = false, onOpenModal = null } = {}) => {
-    if (!item?.unitUid) return [];
+    const starTarget = resolveCardStarTarget(item);
+    const hasCommentTarget = Boolean(item?.unitUid || item?.reviewGroupId);
+    if (!starTarget && !hasCommentTarget) return [];
     const pCtx = targetCtxFor(item);
     const icoSize = compact ? "xs" : "sm";
     const commentCnt = Number(item.commentCount) || 0;
     const commentTitle = commentCnt > 0 ? t("simple_feed.comments_n", { n: commentCnt }) : t("simple_feed.modal.tab_comments");
     const mediaCnt = itemMediaCount(item);
     const attachTitle = mediaCnt > 0 ? t("simple_feed.attachments_n", { n: mediaCnt }) : t("simple_feed.modal.tab_attachments");
-    const commentBtn = (commentCnt > 0 || !feedUi.hideEmptyComments) ? h("button", {
+    const commentBtn = (hasCommentTarget && (commentCnt > 0 || !feedUi.hideEmptyComments)) ? h("button", {
       type: "button",
       class: `sf-util-btn${compact ? " is-compact" : ""}${commentCnt > 0 ? "" : " is-empty"}`,
       dataset: { sfAction: "open-comments" },
@@ -1714,30 +1716,25 @@ export function renderSimpleHome(ctx, ov, {
         e.stopPropagation();
         if (isCommentChannelItem(item)) markCommentCardRead(item);
         if (onOpenModal) onOpenModal("comments");
-        else commentUnit(pCtx, rawUnitFor(item));
+        else if (item.unitUid) commentUnit(pCtx, rawUnitFor(item));
+        else if (item.rawItem) reviewGroupComment(pCtx, item.rawItem);
       },
     }, icon("message", icoSize), commentCnt > 0 ? h("span", { class: "sf-util-cnt" }, String(commentCnt)) : null) : null;
 
-    const starBtn = createMarkerStarButton({
-      ctx: pCtx,
-      unitUid: item.unitUid,
-      initialTags: item.tags || [],
-      resolveTags: async () => (await fetchFullUnit(item))?.tags || null,
-      onTagsUpdated: (nextTags) => syncCardTags(item, nextTags),
-      className: `sf-util-btn sf-star-btn${compact ? " is-compact" : ""}`,
-      iconSize: icoSize,
-    });
+    const starBtn = starTarget ? createMarkerStarButton({
+      ctx: pCtx, unitUid: starTarget.uid, initialTags: starTarget.initialTags,
+      resolveTags: starTarget.isPrimary ? async () => (await fetchFullUnit(item))?.tags || null : null,
+      onTagsUpdated: starTarget.isPrimary ? (nextTags) => syncCardTags(item, nextTags) : null,
+      className: `sf-util-btn sf-star-btn${compact ? " is-compact" : ""}`, iconSize: icoSize,
+    }) : null;
 
-    const attachBtn = (onOpenModal && (mediaCnt > 0 || !feedUi.hideEmptyAttachments)) ? h("button", {
+    const attachBtn = (item.unitUid && onOpenModal && (mediaCnt > 0 || !feedUi.hideEmptyAttachments)) ? h("button", {
       type: "button",
       class: `sf-util-btn${compact ? " is-compact" : ""}${mediaCnt > 0 ? "" : " is-empty"}`,
       dataset: { sfAction: "open-attachments" },
       title: attachTitle,
       "aria-label": attachTitle,
-      onclick: (e) => {
-        e.stopPropagation();
-        onOpenModal("attachments");
-      },
+      onclick: (e) => { e.stopPropagation(); onOpenModal("attachments"); },
     }, icon("paperclip", icoSize), mediaCnt > 0 ? h("span", { class: "sf-util-cnt" }, String(mediaCnt)) : null) : null;
 
     return [starBtn, commentBtn, attachBtn].filter(Boolean);
@@ -2690,7 +2687,7 @@ export function renderSimpleHome(ctx, ov, {
 
   /** Zhihu-style centered floating modal with dual tabs: Comments & Attachments. */
   const openCommentsAttachmentsModal = (item, { initialTab = "comments", focusCommentId = null } = {}) => {
-    const groupId = item?.targetKind === "review_group" ? (item.reviewGroupId || item.rawItem?.id || "") : "";
+    const groupId = item?.reviewGroupId || (item?.targetKind === "review_group" ? (item.rawItem?.id || "") : "");
     if (!item?.unitUid && !groupId) return;
     document.querySelector(".sf-ca-backdrop")?.__sfCaClose?.();
     const pCtx = targetCtxFor(item);
@@ -2921,7 +2918,7 @@ export function renderSimpleHome(ctx, ov, {
 
     const onKey = (ev) => {
       if (ev.key !== "Escape") return;
-      if (document.querySelector(".iv-overlay, .modal-backdrop, .mention-pop")) return;
+      if (document.querySelector(".iv-overlay, .modal-backdrop, .mention-pop, .prompt-pop")) return;
       ev.preventDefault();
       close();
     };
@@ -3060,7 +3057,16 @@ export function renderSimpleHome(ctx, ov, {
       onclick: (e) => { if (!e.target.closest("button, a, textarea, input, audio, video")) openItem(item); },
       onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === card) { e.preventDefault(); openItem(item); } },
     }), item);
-    const actionsRow = h("div", { class: "sf-card-actions" }, ...buildCardActions(item, card, { compact: true }));
+    const hotStarTarget = resolveCardStarTarget(item);
+    const hotStarBtn = hotStarTarget ? createMarkerStarButton({
+      ctx: targetCtxFor(item), unitUid: hotStarTarget.uid, initialTags: hotStarTarget.initialTags,
+      resolveTags: hotStarTarget.isPrimary ? async () => (await fetchFullUnit(item))?.tags || null : null,
+      onTagsUpdated: hotStarTarget.isPrimary ? (nextTags) => syncCardTags(item, nextTags) : null,
+      className: "sf-util-btn sf-star-btn is-compact", iconSize: "xs",
+    }) : null;
+    const hotCommentCnt = Number(item.commentCount) || 0;
+    const hotCommentTitle = hotCommentCnt > 0 ? t("simple_feed.comments_n", { n: hotCommentCnt }) : t("simple_feed.modal.tab_comments");
+    const actionsRow = h("div", { class: "sf-card-actions" }, ...buildCardActions(item, card, { compact: true }), hotStarBtn ? h("div", { class: "sf-foot-utils is-compact" }, hotStarBtn) : null);
     card.append(
       h("div", { class: `sf-hot-rank ${rankCls}`.trim() }, String(rank)),
       h("div", { class: "sf-hot-main" },
@@ -3077,13 +3083,15 @@ export function renderSimpleHome(ctx, ov, {
         h("div", { class: "sf-card-foot" },
           h("div", { class: "sf-card-meta" },
             h("span", { class: "sf-heat" }, t("simple_feed.heat_value", { n: heat })),
-            (item.unitUid || item.reviewGroupId) && item.commentCount > 0 ? h("button", {
+            (item.unitUid || item.reviewGroupId) ? h("button", {
               type: "button",
-              class: "ghost-btn xs sf-meta-link-btn",
+              class: `ghost-btn xs sf-meta-link-btn${hotCommentCnt > 0 ? "" : " is-empty"}`,
               dataset: { sfAction: "open-comments" },
+              title: hotCommentTitle,
+              "aria-label": hotCommentTitle,
               onclick: (e) => { e.stopPropagation(); openCommentsAttachmentsModal(item, { initialTab: "comments" }); },
-            }, icon("message", "xs"), h("span", { class: "sf-meta-link-lbl" }, t("simple_feed.comments_n", { n: item.commentCount }))) : (
-              item.commentCount > 0 ? h("span", { class: "muted" }, t("simple_feed.comments_n", { n: item.commentCount })) : null
+            }, icon("message", "xs"), hotCommentCnt > 0 ? h("span", { class: "sf-meta-link-lbl" }, t("simple_feed.comments_n", { n: hotCommentCnt })) : null) : (
+              hotCommentCnt > 0 ? h("span", { class: "muted" }, t("simple_feed.comments_n", { n: hotCommentCnt })) : null
             ),
             item.unitUid && itemMediaCount(item) > 0 ? h("button", {
               type: "button",
@@ -3572,7 +3580,7 @@ export function renderSimpleHome(ctx, ov, {
           topCollapseBtn)
         : null);
 
-    const cardUtils = buildCardUtils(item, { compact: false, onOpenModal: item.unitUid ? openModal : null });
+    const cardUtils = buildCardUtils(item, { compact: false, onOpenModal: canOpenModal ? openModal : null });
     const cardUtilsEl = cardUtils.length ? h("div", { class: "sf-foot-utils" }, ...cardUtils) : null;
 
     card.append(

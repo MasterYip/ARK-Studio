@@ -564,3 +564,13 @@ test("the Topics view: a left view, last in the default preset, placed for store
   assert.equal(mod.containerOf(moved, "topics"), "right");
   assert.equal(mod.containerOf(mod.normalizeWorkbench(JSON.parse(mod.serializeWorkbench(moved))), "topics"), "right");
 });
+
+test("changes view uses canonical clock icon distinct from gitgraph", () => {
+  const changes = mod.VIEW_DEFAULTS.find((view) => view.id === "changes");
+  const gitgraph = mod.VIEW_DEFAULTS.find((view) => view.id === "gitgraph");
+  assert.ok(changes, "VIEW_DEFAULTS has changes");
+  assert.ok(gitgraph, "VIEW_DEFAULTS has gitgraph");
+  assert.equal(changes.icon, "clock");
+  assert.equal(gitgraph.icon, "git");
+  assert.notEqual(changes.icon, gitgraph.icon);
+});

@@ -522,9 +522,16 @@ final class SessionScrollController {
     }
 
     private void syncJumpButton() {
-        int vis = state.isJumpButtonVisible() ? View.VISIBLE : View.GONE;
+        int vis = jumpButtonSuppressed ? View.GONE : (state.isJumpButtonVisible() ? View.VISIBLE : View.GONE);
         if (jumpButton.getVisibility() != vis) {
             jumpButton.setVisibility(vis);
         }
+    }
+
+    private boolean jumpButtonSuppressed;
+
+    void setJumpButtonSuppressed(boolean suppressed) {
+        jumpButtonSuppressed = suppressed;
+        syncJumpButton();
     }
 }

@@ -689,6 +689,7 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                             R.string.prefs_light,
                             R.string.prefs_dark,
                             R.string.language,
+                            R.string.pulse_var_token_curve,
                             R.string.setp_display_high_contrast,
                             R.string.setp_display_dark_soft,
                             R.string.setp_palette_title,

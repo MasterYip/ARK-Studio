@@ -18,8 +18,10 @@ public final class AdaptiveWidth {
     public static final int READING_MAX_DP = 720;
     /** Card grids and side-by-side panes may use more of a landscape tablet. */
     public static final int GRID_MAX_DP = 1200;
+    /** Detail articles in a tablet split pane need more line length than a phone reading column. */
+    public static final int DETAIL_MAX_DP = 1080;
 
-    public enum Column { READING, GRID }
+    public enum Column { READING, DETAIL, GRID }
 
     private AdaptiveWidth() {
     }
@@ -35,7 +37,14 @@ public final class AdaptiveWidth {
     /** Widest the content column may grow inside a window {@code windowDp} wide; phones keep the full width. */
     public static int maxContentDp(int windowDp, Column kind) {
         if (windowDp < TABLET_MIN_DP) return Math.max(0, windowDp);
-        int cap = kind == Column.GRID && windowDp >= WIDE_MIN_DP ? GRID_MAX_DP : READING_MAX_DP;
+        int cap;
+        if (kind == Column.GRID && windowDp >= WIDE_MIN_DP) {
+            cap = GRID_MAX_DP;
+        } else if (kind == Column.DETAIL && windowDp >= TABLET_MIN_DP) {
+            cap = DETAIL_MAX_DP;
+        } else {
+            cap = READING_MAX_DP;
+        }
         return Math.min(windowDp, cap);
     }
 
@@ -48,6 +57,15 @@ public final class AdaptiveWidth {
     public static int toDp(int px, float density) {
         if (px <= 0 || density <= 0f) return 0;
         return (int) (px / density);
+    }
+
+    /**
+     * Returns the current usable window width from a measured view, with a stable display fallback
+     * for the first frame before the view hierarchy has been measured.
+     */
+    public static int windowDp(android.view.View view) {
+        android.util.DisplayMetrics metrics = view.getResources().getDisplayMetrics();
+        return toDp(view.getWidth() > 0 ? view.getWidth() : metrics.widthPixels, metrics.density);
     }
 
     public static int contentWidthPx(int windowPx, float density, Column kind) {

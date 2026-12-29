@@ -223,6 +223,18 @@ func Prefs(r sqlitedb.Row) *pyjson.Object {
 	if v := settings.TokenCurvePrefsLenient(data.Value("token_curve")); v != nil {
 		out.Set("token_curve", v)
 	}
+	if v := settings.PluginConfigPrefsLenient(data.Value("plugin_configs")); v != nil {
+		out.Set("plugin_configs", v)
+	}
+	if v := settings.StickyNotesPrefsLenient(data.Value("sticky_notes")); v != nil {
+		out.Set("sticky_notes", v)
+	}
+	if v := settings.OfficialPluginsPrefsLenient(data.Value("official_plugins")); v != nil {
+		out.Set("official_plugins", v)
+	}
+	if v := settings.AssistantTaskBudgetPrefsLenient(data.Value("assistant_task_budget")); v != nil {
+		out.Set("assistant_task_budget", v)
+	}
 	return out
 }
 

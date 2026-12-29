@@ -18,7 +18,6 @@ import { agentMessageMenuItem } from "./agent-messages.js";
 import { installMovePlanLinks, projectSplitMenuItem } from "./project-move.js";
 import { isLocateShortcut, locateInMapItem, locateUnit } from "./locate-map.js";
 import { pluginUnitMenuItems } from "./plugin-host.js";
-import { autoResearchMenuItem } from "./auto-research-ui.js";
 import { dispatchMenuItem } from "./quick-dispatch.js";
 import { unitShareMenuItem } from "./unit-share-ui.js";
 import { filterUnitMenuItems, simpleModeActive } from "./simple-mode-ui.js";
@@ -93,7 +92,7 @@ export function unitMenuItems(ctx, unit, event = null) {
     ];
   }
   const project = ctx?.S?.project?.id || "";
-  const pluginItems = pluginUnitMenuItems(unit);
+  const pluginItems = pluginUnitMenuItems(unit, { crossProject: Boolean(ctx?.crossProject) });
   return filterUnitMenuItems([
     {
       id: "open-details", label: t("unit_menu.open_details"), icon: "search",
@@ -105,7 +104,6 @@ export function unitMenuItems(ctx, unit, event = null) {
     { separator: true },
     assignMenuItem([unit], ctx),
     dispatchMenuItem(ctx, unit),
-    autoResearchMenuItem(ctx, unit),
     agentMessageMenuItem(ctx, unit), // experimental, null while off
     exportBundleMenuItem([{ uid }], undefined, { project }),
     ctx?.crossProject ? null : unitShareMenuItem(ctx, unit),

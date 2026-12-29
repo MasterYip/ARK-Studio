@@ -172,6 +172,7 @@ final class SettingsAppearanceSection {
                     a.settingsHeading(a.tab);
                     a.doneRefreshing();
                     JSONObject me = bundle.optJSONObject("me");
+                    PulseWindowStore.applyFromMe(a, me);
                     JSONObject profile = me == null ? null : me.optJSONObject("profile");
                     JSONObject prefs = profile == null ? null : profile.optJSONObject("prefs");
                     JSONObject proj = bundle.optJSONObject("project");
@@ -304,6 +305,15 @@ final class SettingsAppearanceSection {
         }
 
         card.addView(Ui.divider(a));
+        SettingsUi.selectRow(
+                a,
+                card,
+                a.getString(R.string.pulse_var_token_curve),
+                PulseWindowStore.curvePrefsSummary(a),
+                true,
+                () -> PulseWindowStore.showCurveSettingsDialog(a, a::reload));
+
+        card.addView(Ui.divider(a));
         JSONObject display = prefs == null ? null : prefs.optJSONObject("display");
         boolean highContrast = display != null && display.optBoolean("high_contrast", false);
         double fontScale = display == null ? 1.0 : display.optDouble("font_scale", 1.0);
@@ -376,13 +386,6 @@ final class SettingsAppearanceSection {
 
         if (!a.session.isReadOnly()) {
             LinearLayout actions = Ui.row(a);
-            SettingsUi.actionButton(
-                    a,
-                    actions,
-                    (AutoApprovalUi.isZh(a) ? "Token 曲线：" : "Token curve: ") + PulseWindowStore.curvePrefsSummary(a),
-                    false,
-                    false,
-                    () -> PulseWindowStore.showCurveSettingsDialog(a, a::reload));
             SettingsUi.actionButton(
                     a,
                     actions,

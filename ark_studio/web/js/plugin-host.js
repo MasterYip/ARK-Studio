@@ -34,9 +34,11 @@ import {
   pluginRegistry, matchesKeybinding, hasModifierShortcut,
   loadPluginConfig, getPluginConfigValue, setPluginConfigValue, clearPluginConfig,
 } from "./plugin-core.js";
+import { PLUGIN_CONFIG_CHANGED, OFFICIAL_PLUGINS_CHANGED } from "./plugin-configs.js";
 import { validateSplitTree } from "./split-layout-model.js";
 import { openSplitWorkspace, closeSplitWorkspace, closeAllSplitWorkspacesForPlugin } from "./split-layout-ui.js";
 import { syncStickyNotesPlugin } from "./plugin-sticky-notes.js";
+import { syncAutoResearchPlugin } from "./plugin-auto-research.js"; import { syncFallbackChainPlugin } from "./plugin-fallback-chain.js";
 import { registerPluginHomeWidgets } from "./plugin-home-widgets.js";
 import { setPluginMenuContextProvider, pluginMenuItems, pluginTitleActions, pluginUnitMenuItems } from "./plugin-menus.js";
 
@@ -44,7 +46,7 @@ export { pluginMenuItems, pluginTitleActions, pluginUnitMenuItems };
 
 export const registry = createRegistry();
 export const PLUGINS_CHANGED = "ark:plugins-changed";
-export const PLUGIN_CONFIG_CHANGED = "ark:plugin-config-changed";
+export { PLUGIN_CONFIG_CHANGED };
 let hostCtx = null;
 const contributedCatalog = new Map(); // viewId -> { id, container, icon, plugin }
 
@@ -190,6 +192,7 @@ function wireEvents() {
       frameCtl.event("config:changed", payload, { force: true });
     }
   });
+  window.addEventListener(OFFICIAL_PLUGINS_CHANGED, refreshOfficialPlugins);
 }
 
 function touchedUids(ids) {
@@ -202,6 +205,7 @@ function touchedUids(ids) {
 export function initPluginHost(ctx) {
   hostCtx = ctx;
   wireEvents();
+  syncAutoResearchPlugin(ctx); syncFallbackChainPlugin(ctx);
   for (const record of registry.list()) if (record.api) record.api.ctx = ctx;
 }
 
@@ -519,6 +523,7 @@ function registerContributedViews(item, scope) {
 
 export function refreshOfficialPlugins() {
   syncStickyNotesPlugin(hostCtx);
+  syncAutoResearchPlugin(hostCtx); syncFallbackChainPlugin(hostCtx);
   window.dispatchEvent(new CustomEvent(PLUGINS_CHANGED));
 }
 
@@ -535,6 +540,7 @@ export async function loadUserPlugins() {
   }
   userPluginItems.clear();
   syncStickyNotesPlugin(hostCtx);
+  syncAutoResearchPlugin(hostCtx); syncFallbackChainPlugin(hostCtx);
   if (!userPluginsEnabled()) {
     if (seq !== loadPluginsSeq) return [];
     initialPluginsLoaded = true;
@@ -626,11 +632,50 @@ export function pluginInspectorSlots(target, unit) {
       el = safely(() => slot.render({ ctx: hostCtx, unit, target }));
     }
     if (!el) continue;
+    if (slot.bare) {
+      out.push({ mode: slot.mode, el });
+      continue;
+    }
     const wrap = h("div", {
       class: "plugin-slot-mount",
       dataset: { pluginId: slot.pluginId, slotTarget: target, slotMode: slot.mode },
     }, el);
     out.push({ mode: slot.mode, el: wrap });
+  }
+  return out;
+}
+
+export function pluginSessionComposerModeControl(session, opts = {}, ctxOverride = null) {
+  if (!pluginRegistry.hasActiveExtensions()) return null;
+  const matching = pluginRegistry.getSlots("session/composerMode", getPluginWhenContext());
+  for (const slot of matching) {
+    if (typeof slot.render !== "function") continue;
+    const el = safely(() => slot.render({ ctx: ctxOverride || hostCtx, session, opts, target: "session/composerMode" }));
+    if (el) return el;
+  }
+  return null;
+}
+
+export function pluginSessionDetailsSlots(session, ctxOverride = null) {
+  if (!pluginRegistry.hasActiveExtensions()) return [];
+  const matching = pluginRegistry.getSlots("session/details", getPluginWhenContext());
+  const out = [];
+  for (const slot of matching) {
+    if (typeof slot.render !== "function") continue;
+    const el = safely(() => slot.render({ ctx: ctxOverride || hostCtx, session, target: "session/details" }));
+    if (el) out.push(el);
+  }
+  return out;
+}
+
+export function pluginTaskLaunchActions(getTask, ctxOverride = null) {
+  if (!pluginRegistry.hasActiveExtensions()) return [];
+  const matching = pluginRegistry.getSlots("tasks/launchAction", getPluginWhenContext());
+  const out = [];
+  for (const slot of matching) {
+    if (typeof slot.render !== "function") continue;
+    const action = safely(() => slot.render({ ctx: ctxOverride || hostCtx, getTask, target: "tasks/launchAction" }));
+    if (action) out.push(action);
   }
   return out;
 }

@@ -70,6 +70,31 @@ export function workspaceLabelKey(id, mode = "full", fallbackKey = "") {
 }
 
 /**
+ * Desktop top-bar tabs: Simple Mode places Resources right after Sessions
+ * while keeping visibleWorkspaces() strictly equal to real workspace IDs.
+ */
+export function desktopTopTabs(workspaces = [], mode = "full") {
+  const list = visibleWorkspaces(workspaces, mode);
+  if (normalizeUiMode(mode) !== "simple") return list;
+  const out = [];
+  for (const entry of list) {
+    out.push(entry);
+    const id = Array.isArray(entry) ? entry[0] : entry?.id;
+    if (id === "execute") out.push(["resources", "resources.tab", "cpu"]);
+  }
+  return out;
+}
+
+/** Active-state check for desktop top-bar tabs (keeps Sessions & Resources mutually exclusive). */
+export function isTopTabActive(tabId, activeWorkspace, taskView = "", mode = "full") {
+  if (normalizeUiMode(mode) === "simple") {
+    if (tabId === "resources") return activeWorkspace === "execute" && taskView === "resources";
+    if (tabId === "execute") return activeWorkspace === "execute" && taskView !== "resources";
+  }
+  return tabId === activeWorkspace;
+}
+
+/**
  * Computes the universal 3-step zero-friction onboarding loop shared by both
  * Simple Mode and Full/Advanced Mode:
  *   1. copy    — Copy the "Set up this project" prompt into your AI tool

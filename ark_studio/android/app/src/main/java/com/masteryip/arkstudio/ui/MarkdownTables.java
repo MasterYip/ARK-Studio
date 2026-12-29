@@ -33,6 +33,9 @@ import java.util.function.Function;
  * scrollbars, fading edges, and fixed per-column dp widths.
  */
 public final class MarkdownTables {
+    /** Marker used by prose styling passes to leave table typography untouched. */
+    public static final String TABLE_TAG = "ark.markdown.table";
+
     private static final int UNBREAKABLE_TOKEN_SCROLL_THRESHOLD = 32;
     private static final float FLOOR_2_COLS = 0.24f;
     private static final float FLOOR_3_COLS = 0.20f;
@@ -364,6 +367,7 @@ public final class MarkdownTables {
         if (!wide) {
             float[] weights = compactColumnWeights(table);
             LinearLayout card = Ui.column(c);
+            card.setTag(TABLE_TAG);
             card.setBackground(Ui.rounded(cardBg, borderColor, c, 8));
             card.setClipToOutline(true);
             card.setPadding(borderPx, borderPx, borderPx, borderPx);
@@ -387,6 +391,7 @@ public final class MarkdownTables {
         }
 
         HorizontalScrollView scroller = new HorizontalScrollView(c);
+        scroller.setTag(TABLE_TAG);
         scroller.setHorizontalScrollBarEnabled(true);
         scroller.setScrollbarFadingEnabled(false);
         scroller.setHorizontalFadingEdgeEnabled(true);

@@ -159,6 +159,41 @@ public class HomePulseModelTest {
     }
 
     @Test
+    public void aggregateAllKeepsProjectScopeForCrossProjectSessionRoutes() throws Exception {
+        JSONObject board = new JSONObject().put("projects", new JSONArray().put(
+                new JSONObject().put("id", "proj-b").put("name", "Project B")
+                        .put("pulse", new JSONObject()
+                                .put("agents", new JSONObject().put("running", 1).put("total", 1)
+                                        .put("items", new JSONArray().put(new JSONObject()
+                                                .put("id", "session-b").put("title", "Shared title")
+                                                .put("state", "running")))))));
+
+        HomePulseModel model = HomePulseModel.aggregateAll(board, null, "");
+        assertNotNull(model);
+        assertEquals(1, model.agents.items.size());
+        assertEquals("proj-b", model.agents.items.get(0).projectId);
+    }
+
+    @Test
+    public void aggregateAllPreservesEachProjectScopeAfterMergingPulses() throws Exception {
+        JSONObject board = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject().put("id", "proj-a").put("pulse", new JSONObject()
+                        .put("agents", new JSONObject().put("running", 1).put("total", 1)
+                                .put("items", new JSONArray().put(new JSONObject()
+                                        .put("id", "session-a").put("title", "A").put("state", "running"))))))
+                .put(new JSONObject().put("id", "proj-b").put("pulse", new JSONObject()
+                        .put("agents", new JSONObject().put("running", 1).put("total", 1)
+                                .put("items", new JSONArray().put(new JSONObject()
+                                        .put("id", "session-b").put("title", "B").put("state", "running")))))));
+
+        HomePulseModel model = HomePulseModel.aggregateAll(board, null, "");
+        assertNotNull(model);
+        assertEquals(2, model.agents.items.size());
+        assertEquals("proj-a", model.agents.items.get(0).projectId);
+        assertEquals("proj-b", model.agents.items.get(1).projectId);
+    }
+
+    @Test
     public void reconcilesNeedsBreakdownWithLiveClientEntries() throws Exception {
         HomePulseModel.NeedsBreakdown base = HomePulseModel.NeedsBreakdown.parse(
                 new JSONObject().put("agent", 2).put("agent_unread", 2).put("blocked", 1).put("overdue", 3));

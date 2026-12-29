@@ -258,31 +258,191 @@ func TestBudgetConfigOmittedDeltaBeta1GetDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := cfg.Normalize()
-	if n.Budget.Delta != 0.005 || n.Budget.Beta1 != 0.5 || n.Budget.Beta0 != 0 {
-		t.Fatalf("omitted budget fields: delta=%v beta0=%v beta1=%v", n.Budget.Delta, n.Budget.Beta0, n.Budget.Beta1)
+	if n.Budget.StallWindow != 3 || n.Budget.Delta != 0.005 || n.Budget.Beta1 != 0.5 || n.Budget.Beta0 != 0 {
+		t.Fatalf("omitted budget fields: stall_window=%v delta=%v beta0=%v beta1=%v", n.Budget.StallWindow, n.Budget.Delta, n.Budget.Beta0, n.Budget.Beta1)
 	}
 
 	var noBudget RunConfig
 	if err := json.Unmarshal([]byte(`{"metric":"score"}`), &noBudget); err != nil {
 		t.Fatal(err)
 	}
-	if n := noBudget.Normalize(); n.Budget.Delta != 0.005 || n.Budget.Beta1 != 0.5 {
-		t.Fatalf("missing budget: delta=%v beta1=%v", n.Budget.Delta, n.Budget.Beta1)
+	if n := noBudget.Normalize(); n.Budget.StallWindow != 3 || n.Budget.Delta != 0.005 || n.Budget.Beta1 != 0.5 {
+		t.Fatalf("missing budget: stall_window=%v delta=%v beta1=%v", n.Budget.StallWindow, n.Budget.Delta, n.Budget.Beta1)
 	}
 
 	var explicit RunConfig
-	if err := json.Unmarshal([]byte(`{"budget":{"delta":0,"beta1":0}}`), &explicit); err != nil {
+	if err := json.Unmarshal([]byte(`{"budget":{"stall_window":0,"delta":0,"beta1":0}}`), &explicit); err != nil {
 		t.Fatal(err)
 	}
-	if n := explicit.Normalize(); n.Budget.Delta != 0 || n.Budget.Beta1 != 0 {
-		t.Fatalf("explicit zero must be kept: delta=%v beta1=%v", n.Budget.Delta, n.Budget.Beta1)
+	if n := explicit.Normalize(); n.Budget.StallWindow != 0 || n.Budget.Delta != 0 || n.Budget.Beta1 != 0 {
+		t.Fatalf("explicit zero must be kept: stall_window=%v delta=%v beta1=%v", n.Budget.StallWindow, n.Budget.Delta, n.Budget.Beta1)
+	}
+
+	var neg RunConfig
+	if err := json.Unmarshal([]byte(`{"budget":{"stall_window":-2}}`), &neg); err != nil {
+		t.Fatal(err)
+	}
+	if n := neg.Normalize(); n.Budget.StallWindow != 3 {
+		t.Fatalf("negative stall_window must normalize to 3: got %v", n.Budget.StallWindow)
 	}
 
 	var set RunConfig
-	if err := json.Unmarshal([]byte(`{"budget":{"delta":0.02,"beta1":0.25}}`), &set); err != nil {
+	if err := json.Unmarshal([]byte(`{"budget":{"stall_window":5,"delta":0.02,"beta1":0.25}}`), &set); err != nil {
 		t.Fatal(err)
 	}
-	if n := set.Normalize(); n.Budget.Delta != 0.02 || n.Budget.Beta1 != 0.25 {
-		t.Fatalf("explicit values: delta=%v beta1=%v", n.Budget.Delta, n.Budget.Beta1)
+	if n := set.Normalize(); n.Budget.StallWindow != 5 || n.Budget.Delta != 0.02 || n.Budget.Beta1 != 0.25 {
+		t.Fatalf("explicit values: stall_window=%v delta=%v beta1=%v", n.Budget.StallWindow, n.Budget.Delta, n.Budget.Beta1)
+	}
+}
+
+func TestStallWindowZeroDisablesStallTriggerInHistoryAndEngine(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	mgr := NewManager()
+	defer mgr.Close()
+
+	cfg := RunConfig{
+		Metric:            "acc",
+		Direction:         "higher_is_better",
+		EvalCommand:       "pytest eval.py",
+		BaselineScore:     0.70,
+		BaselineCost:      100,
+		ReadonlyPaths:     []string{"eval.py"},
+		Budget:            BudgetConfig{MaxRounds: 10, MaxGPUHours: 8, MaxTokens: 1_000_000, StallWindow: 0, Delta: 0.01, Beta0: 0, Beta1: 0.5, BMin: 1, BMax: 3},
+		AutoApproveRounds: true,
+	}
+	run, err := mgr.StartRun(ctx, dir, "prj_s", "T-STALL0", "owner", cfg)
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	if run.Config.Budget.StallWindow != 0 {
+		t.Fatalf("StartRun must preserve stall_window=0, got %d", run.Config.Budget.StallWindow)
+	}
+	pol := autoapprove.DefaultProjectPolicy()
+	comps := []string{"config", "prompt", "memory", "skill"}
+	for i := 0; i < 4; i++ {
+		out, err := mgr.EvaluateAndAdvance(ctx, dir, "T-STALL0", "owner", pol, RoundCandidate{
+			Variant:      comps[i],
+			Component:    comps[i],
+			Hypothesis:   "no gain",
+			ChangedFiles: []string{"src/a.py"},
+			Score:        f64(0.69),
+			Cost:         f64(100),
+		})
+		if err != nil {
+			t.Fatalf("round %d failed: %v", i+1, err)
+		}
+		if out.NeedDecision || out.Run.Status != StatusProposing {
+			t.Fatalf("round %d unexpectedly stalled/escalated with stall_window=0: needDec=%v status=%s hits=%+v", i+1, out.NeedDecision, out.Run.Status, out.Run.RedlineHits)
+		}
+	}
+	stored, rounds, err := mgr.GetByUnit(ctx, dir, "T-STALL0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := BuildHistorySnapshot(stored, rounds, 5)
+	if err != nil {
+		t.Fatalf("BuildHistorySnapshot with stall_window=0 failed: %v", err)
+	}
+	if sum.StallFlag || sum.ReservedComponent != "" {
+		t.Fatalf("expected no stall flag/reserved_component with stall_window=0, got stall=%v reserved=%q", sum.StallFlag, sum.ReservedComponent)
+	}
+}
+
+func TestMaxTokensZeroUnlimitedAndNegativeRejected(t *testing.T) {
+	for _, p := range DefaultPresets() {
+		if p.Config.Budget.MaxTokens != 0 {
+			t.Fatalf("preset %s expected MaxTokens=0, got %d", p.ID, p.Config.Budget.MaxTokens)
+		}
+	}
+
+	var omitted RunConfig
+	if err := json.Unmarshal([]byte(`{"metric":"score","eval_command":"pytest","readonly_paths":["eval.py"]}`), &omitted); err != nil {
+		t.Fatal(err)
+	}
+	if got := omitted.Normalize().Budget.MaxTokens; got != 0 {
+		t.Fatalf("omitted max_tokens expected 0 after Normalize, got %d", got)
+	}
+	negCfg := omitted
+	negCfg.Budget.MaxTokens = -5
+	if errs, _ := ValidateConfig(negCfg); len(errs) == 0 || !strings.Contains(strings.Join(errs, "; "), "budget.max_tokens must be >= 0") {
+		t.Fatalf("ValidateConfig expected negative max_tokens error, got %v", errs)
+	}
+	if got := negCfg.Normalize().Budget.MaxTokens; got != 0 {
+		t.Fatalf("negative max_tokens expected 0 after Normalize, got %d", got)
+	}
+
+	zeroCfg := RunConfig{
+		Metric:            "acc",
+		Direction:         "higher_is_better",
+		EvalCommand:       "pytest eval.py",
+		BaselineScore:     0.70,
+		BaselineCost:      100,
+		ReadonlyPaths:     []string{"eval.py"},
+		Budget:            BudgetConfig{MaxRounds: 5, MaxGPUHours: 8, MaxTokens: 0, StallWindow: 3, Delta: 0.01, Beta0: 0, Beta1: 0.5},
+		AutoApproveRounds: true,
+	}
+	if errs, _ := ValidateConfig(zeroCfg); len(errs) > 0 {
+		t.Fatalf("ValidateConfig rejected max_tokens=0: %v", errs)
+	}
+
+	dir := t.TempDir()
+	ctx := context.Background()
+	mgr := NewManager()
+	defer mgr.Close()
+
+	badCfg := zeroCfg
+	badCfg.Budget.MaxTokens = -1
+	if _, err := mgr.StartRun(ctx, dir, "prj_tok", "T-TOK-NEG", "owner", badCfg); err == nil || !strings.Contains(err.Error(), "budget.max_tokens must be >= 0") {
+		t.Fatalf("StartRun expected ErrInvalidSpec for max_tokens=-1, got %v", err)
+	}
+
+	run, err := mgr.StartRun(ctx, dir, "prj_tok", "T-TOK-0", "owner", zeroCfg)
+	if err != nil {
+		t.Fatalf("StartRun max_tokens=0 failed: %v", err)
+	}
+	if run.Config.Budget.MaxTokens != 0 {
+		t.Fatalf("expected persisted MaxTokens=0, got %d", run.Config.Budget.MaxTokens)
+	}
+	pol := autoapprove.DefaultProjectPolicy()
+	out, err := mgr.EvaluateAndAdvance(ctx, dir, "T-TOK-0", "owner", pol, RoundCandidate{
+		Variant:      "r1_huge_tokens",
+		ChangedFiles: []string{"src/a.py"},
+		Score:        f64(0.75),
+		Cost:         f64(100),
+		TokensSpent:  99_000_000,
+	})
+	if err != nil {
+		t.Fatalf("EvaluateAndAdvance unlimited tokens failed: %v", err)
+	}
+	if out.NeedDecision || out.Run.Status != StatusProposing {
+		t.Fatalf("max_tokens=0 must not trigger budget_exhausted: status=%s hits=%+v", out.Run.Status, out.Run.RedlineHits)
+	}
+
+	// Positive cap still enforces budget_exhausted.
+	capCfg := zeroCfg
+	capCfg.Budget.MaxTokens = 1_000
+	if _, err := mgr.StartRun(ctx, dir, "prj_tok", "T-TOK-CAP", "owner", capCfg); err != nil {
+		t.Fatalf("StartRun capped failed: %v", err)
+	}
+	cappedOut, err := mgr.EvaluateAndAdvance(ctx, dir, "T-TOK-CAP", "owner", pol, RoundCandidate{
+		Variant:      "r1_over_cap",
+		ChangedFiles: []string{"src/a.py"},
+		Score:        f64(0.75),
+		Cost:         f64(100),
+		TokensSpent:  2_000,
+	})
+	if err != nil {
+		t.Fatalf("EvaluateAndAdvance capped failed: %v", err)
+	}
+	foundBudget := false
+	for _, h := range cappedOut.Run.RedlineHits {
+		if h.Code == RedlineBudgetExhausted {
+			foundBudget = true
+			break
+		}
+	}
+	if !foundBudget || cappedOut.Run.Status != StatusWaitingHuman {
+		t.Fatalf("positive max_tokens cap must trigger budget_exhausted: status=%s hits=%+v", cappedOut.Run.Status, cappedOut.Run.RedlineHits)
 	}
 }

@@ -108,19 +108,20 @@ func (p Param) render(v, lang string) string {
 
 // Rule is one catalog entry.
 type Rule struct {
-	ID      string          `json:"id"`
-	Kind    string          `json:"kind"`  // "required" or "preference"
-	Scope   string          `json:"scope"` // "ark", "project", "personal" or "both" (project base, personal overrides)
-	Order   int             `json:"order"`
-	Default bool            `json:"default,omitempty"`
-	Silent  bool            `json:"silent,omitempty"` // only params, no line of its own
-	Marker  string          `json:"marker,omitempty"` // own marker letter (G for G1, G2...); default C or P
-	Title   Text            `json:"title"`
-	Text    Text            `json:"text,omitempty"`
-	OffText *Text           `json:"off_text,omitempty"`
-	Params  []Param         `json:"params,omitempty"`
-	TextBy  string          `json:"text_by,omitempty"`
-	Texts   map[string]Text `json:"texts,omitempty"`
+	ID       string          `json:"id"`
+	Kind     string          `json:"kind"`               // "required" or "preference"
+	Scope    string          `json:"scope"`              // "ark", "project", "personal" or "both" (project base, personal overrides)
+	Category string          `json:"category,omitempty"` // optional UI grouping for preference rules
+	Order    int             `json:"order"`
+	Default  bool            `json:"default,omitempty"`
+	Silent   bool            `json:"silent,omitempty"` // only params, no line of its own
+	Marker   string          `json:"marker,omitempty"` // own marker letter (G for G1, G2...); default C or P
+	Title    Text            `json:"title"`
+	Text     Text            `json:"text,omitempty"`
+	OffText  *Text           `json:"off_text,omitempty"`
+	Params   []Param         `json:"params,omitempty"`
+	TextBy   string          `json:"text_by,omitempty"`
+	Texts    map[string]Text `json:"texts,omitempty"`
 }
 
 // Catalog is catalog.json.
@@ -159,9 +160,11 @@ type RuleSetting struct {
 
 // Custom is a rule a project or person writes themselves.
 type Custom struct {
-	ID      string `json:"id"`
-	Enabled bool   `json:"enabled"`
-	Text    Text   `json:"text"`
+	ID       string `json:"id"`
+	Enabled  bool   `json:"enabled"`
+	Title    Text   `json:"title,omitempty"`
+	Category string `json:"category,omitempty"`
+	Text     Text   `json:"text"`
 }
 
 // Settings is what one scope stores.
@@ -197,9 +200,20 @@ type Composed struct {
 }
 
 const (
-	maxCustom     = 20
-	maxCustomText = 600
+	maxCustom      = 20
+	maxCustomText  = 600
+	maxCustomTitle = 80
 )
+
+var validCustomCategories = map[string]bool{
+	"":            true,
+	"workflow":    true,
+	"records":     true,
+	"engineering": true,
+	"compute":     true,
+	"custom":      true,
+	"other":       true,
+}
 
 var (
 	reCustomID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
@@ -260,6 +274,13 @@ func (c *Catalog) Validate(scope string, s Settings) error {
 			return fmt.Errorf("custom rule id %q must be unique, lowercase letters, digits and dashes", cu.ID)
 		}
 		seen[cu.ID] = true
+		if utf8.RuneCountInString(cu.Title.EN) > maxCustomTitle || utf8.RuneCountInString(cu.Title.ZH) > maxCustomTitle ||
+			strings.ContainsAny(cu.Title.EN, "\n\r") || strings.ContainsAny(cu.Title.ZH, "\n\r") {
+			return fmt.Errorf("custom rule %q title must be one line of at most %d characters", cu.ID, maxCustomTitle)
+		}
+		if !validCustomCategories[cu.Category] {
+			return fmt.Errorf("custom rule %q has invalid category %q", cu.ID, cu.Category)
+		}
 		if strings.TrimSpace(cu.Text.EN) == "" && strings.TrimSpace(cu.Text.ZH) == "" {
 			return fmt.Errorf("custom rule %q has no text", cu.ID)
 		}
@@ -430,8 +451,19 @@ func (c *Catalog) Compose(project, personal Settings) Composed {
 			if t.ZH == "" {
 				t.ZH = t.EN
 			}
+			title := cu.Title
+			if strings.TrimSpace(title.EN) == "" && strings.TrimSpace(title.ZH) == "" {
+				title = Text{EN: cu.ID, ZH: cu.ID}
+			} else {
+				if strings.TrimSpace(title.EN) == "" {
+					title.EN = title.ZH
+				}
+				if strings.TrimSpace(title.ZH) == "" {
+					title.ZH = title.EN
+				}
+			}
 			eff = append(eff, Effective{ID: list.scope + ":" + cu.ID, Kind: "preference", Scope: list.scope,
-				Enabled: cu.Enabled, Source: list.scope, Text: t, Custom: true, Title: Text{EN: cu.ID, ZH: cu.ID}})
+				Enabled: cu.Enabled, Source: list.scope, Text: t, Custom: true, Title: title})
 		}
 	}
 	fillLang := func(s, lang string) string {

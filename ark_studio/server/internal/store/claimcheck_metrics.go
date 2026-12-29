@@ -15,6 +15,7 @@ import (
 // ArkMetricEntry represents one structured experiment round record embedded in
 // a fenced ```ark-metrics (or ```ark_metrics) JSON block inside an ARK unit.
 type ArkMetricEntry struct {
+	RunID        string   `json:"run_id,omitempty"`
 	Round        *int     `json:"round,omitempty"`
 	Metric       string   `json:"metric,omitempty"`
 	Score        *float64 `json:"score"`
@@ -189,6 +190,7 @@ func decodeArkMetricObject(tag string, m map[string]any) (ArkMetricEntry, []stri
 		}
 	}
 
+	e.RunID = strings.TrimSpace(asString(m["run_id"]))
 	e.Metric = strings.TrimSpace(asString(m["metric"]))
 	e.Direction = strings.ToLower(strings.TrimSpace(asString(m["direction"])))
 	if e.Direction != "" && e.Direction != "higher_is_better" && e.Direction != "lower_is_better" {

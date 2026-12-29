@@ -46,6 +46,7 @@ public final class AgentConversationActivity extends BaseActivity {
     private EditText draft;
     private Button send;
     private ProjectMessageImages images;
+    private RecentImagePreviewHelper recentImages;
     private LinearLayout chips;
     private final LinkedHashSet<String> refs = new LinkedHashSet<>();
     private final List<JSONObject> earlier = new ArrayList<>();
@@ -170,6 +171,8 @@ public final class AgentConversationActivity extends BaseActivity {
             composer.addView(references);
             draft = Ui.multiline(new androidx.appcompat.widget.AppCompatEditText(this), getString(R.string.ext_message));
             images=new ProjectMessageImages(this,draft);
+            recentImages = new RecentImagePreviewHelper(this, uri -> images.receive(uri, null), null);
+            composer.addView(recentImages.buildHeaderSlot(4), Ui.lp(Ui.MATCH, Ui.WRAP));
             draft.setMaxLines(4);
             draft.setFilters(new InputFilter[]{new InputFilter.LengthFilter(4000)});
             composer.addView(draft);
@@ -213,8 +216,10 @@ public final class AgentConversationActivity extends BaseActivity {
         state.putStringArrayList("refs",new ArrayList<>(refs));
     }
 
-    @Override protected void onResume() { super.onResume(); visible = true; if (target != null) reload(); }
-    @Override protected void onPause() { visible = false; timer.removeCallbacks(tick); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); visible = true; if (recentImages != null) recentImages.attach(); if (target != null) reload(); }
+    @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus && recentImages != null) recentImages.onWindowFocusGained(); }
+    @Override protected void onPause() { visible = false; if (recentImages != null) recentImages.detach(); timer.removeCallbacks(tick); super.onPause(); }
+    @Override protected void onDestroy() { if (recentImages != null) recentImages.detach(); super.onDestroy(); }
 
     @Override protected void reload() { fetch(false); }
     private void fetch(boolean old) {
@@ -402,6 +407,7 @@ public final class AgentConversationActivity extends BaseActivity {
         String text=draft.getText().toString().trim();
         if (images!=null && images.pending(text)) {toast(getString(R.string.ext_uploading));return;}
         if (text.isEmpty()) {draft.setError(getString(R.string.ext_message));return;}
+        if (recentImages != null) recentImages.onMessageSent();
         ArrayList<String> attached=new ArrayList<>(refs);
         send.setEnabled(false);
         Async.run(this, () -> {

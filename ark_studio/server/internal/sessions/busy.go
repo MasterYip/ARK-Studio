@@ -3,8 +3,6 @@
 package sessions
 
 import (
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,7 +11,6 @@ import (
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/platform/clock"
-	"arkstudio/go/internal/secretredact"
 )
 
 // Background work of a long-lived Claude Code session between turns
@@ -105,17 +102,31 @@ func busyFromItems(items []*pyjson.Object) Busy {
 }
 
 func busyStatsFromItems(items []*pyjson.Object) busyStats {
-	killed := map[string]bool{}
-	settledTasks := map[string]bool{}
+	killedIdx := map[string]int{}
+	latestTaskRunning := map[string]bool{}
+	lastWakeIdx := map[string]int{}
 	for _, it := range items {
 		if task, _ := it.Value("task").(*pyjson.Object); task != nil {
-			if tid := strOr(task.Value("id")); tid != "" && !taskRunning(strOr(task.Value("status"))) {
-				settledTasks[tid] = true
+			if tid := strOr(task.Value("id")); tid != "" {
+				latestTaskRunning[tid] = taskRunning(strOr(task.Value("status")))
 			}
 		}
 	}
-	isSettled := func(id string) bool {
-		return id != "" && (killed[id] || settledTasks[id])
+	isSettled := func(id string, effIdx ...int) bool {
+		if id == "" {
+			return false
+		}
+		if running, ok := latestTaskRunning[id]; ok && !running {
+			return true
+		}
+		kIdx, killed := killedIdx[id]
+		if !killed {
+			return false
+		}
+		if len(effIdx) > 0 {
+			return effIdx[0] < kIdx
+		}
+		return true
 	}
 	lastKillAllIdx := -1
 	lastZeroListIdx := -1
@@ -137,49 +148,38 @@ func busyStatsFromItems(items []*pyjson.Object) busyStats {
 		switch {
 		case killTools[name]:
 			if id := firstString(in, "shell_id", "bash_id", "task_id", "agent_id", "job_id", "id"); id != "" {
-				killed[id] = true
+				killedIdx[id] = idx
 			}
-			switch list := in.Value("receivers").(type) {
-			case []any:
-				for _, raw := range list {
-					if id := pytext.Strip(strOr(raw)); id != "" {
-						killed[id] = true
-					}
-				}
-			case []string:
-				for _, raw := range list {
-					if id := pytext.Strip(raw); id != "" {
-						killed[id] = true
-					}
-				}
+			for _, id := range busyStringSlice(in.Value("receivers")) {
+				killedIdx[id] = idx
+			}
+		case name == "send_message" || name == "sendmessage":
+			if id := firstString(in, "Recipient", "recipient", "to"); id != "" {
+				lastWakeIdx[id] = idx
+			}
+		case name == "codex.send_input" || name == "send_input" || name == "codex.resume_agent" || name == "resume_agent":
+			for _, id := range busyStringSlice(in.Value("receivers")) {
+				lastWakeIdx[id] = idx
+			}
+			if id := firstString(in, "agent_id", "id", "resume"); id != "" {
+				lastWakeIdx[id] = idx
 			}
 		case name == "manage_task":
 			if pytext.Lower(firstString(in, "Action", "action")) == "kill" {
 				if id := firstString(in, "TaskId", "task_id", "taskId", "id"); id != "" {
-					killed[id] = true
+					killedIdx[id] = idx
 				}
 			}
 		case name == "manage_subagents":
 			action := pytext.Lower(firstString(in, "Action", "action"))
 			if action == "kill" {
 				for _, key := range []string{"ConversationIds", "conversation_ids", "conversationIds"} {
-					switch list := in.Value(key).(type) {
-					case []any:
-						for _, raw := range list {
-							if id := pytext.Strip(strOr(raw)); id != "" {
-								killed[id] = true
-							}
-						}
-					case []string:
-						for _, raw := range list {
-							if id := pytext.Strip(raw); id != "" {
-								killed[id] = true
-							}
-						}
+					for _, id := range busyStringSlice(in.Value(key)) {
+						killedIdx[id] = idx
 					}
 				}
 				if id := firstString(in, "ConversationId", "conversation_id", "conversationId", "id"); id != "" {
-					killed[id] = true
+					killedIdx[id] = idx
 				}
 				for _, role := range agyExtractKilledRoles(strOr(it.Value("output"))) {
 					killedRoleIdx[strings.ToLower(role)] = idx
@@ -205,29 +205,46 @@ func busyStatsFromItems(items []*pyjson.Object) busyStats {
 			}
 		case isSwarmKill(name, in):
 			if wid := swarmWorkerTaskID(in, ""); wid != "" {
-				killed[wid] = true
+				killedIdx[wid] = idx
 			}
 		}
 	}
+	effectiveIdxOf := func(idx int, it *pyjson.Object, tid string) int {
+		eff := idx
+		if tid != "" {
+			if wIdx, ok := lastWakeIdx[tid]; ok {
+				if it.Value("type") == "task" && strings.HasPrefix(strOr(it.Value("id")), "agy-subagent-") {
+					return wIdx
+				}
+				if wIdx > eff {
+					eff = wIdx
+				}
+			}
+		}
+		return eff
+	}
 	subSettledByManage := func(idx int, it *pyjson.Object, tid string) bool {
-		if idx < lastKillAllIdx {
+		effIdx := effectiveIdxOf(idx, it, tid)
+		if effIdx < lastKillAllIdx {
 			return true
 		}
-		if pytext.Lower(strOr(it.Value("name"))) != "invoke_subagent" {
+		isAgySub := pytext.Lower(strOr(it.Value("name"))) == "invoke_subagent" ||
+			(it.Value("type") == "task" && strings.HasPrefix(strOr(it.Value("id")), "agy-subagent-"))
+		if !isAgySub {
 			return false
 		}
-		if idx < lastZeroListIdx {
+		if effIdx < lastZeroListIdx {
 			return true
 		}
 		in, _ := it.Value("input").(*pyjson.Object)
 		if role := strings.ToLower(firstString(in, "Role", "role", "description")); role != "" {
-			if kIdx, ok := killedRoleIdx[role]; ok && idx < kIdx {
+			if kIdx, ok := killedRoleIdx[role]; ok && effIdx < kIdx {
 				return true
 			}
 		}
 		if tid != "" {
 			for i := len(subLists) - 1; i >= 0; i-- {
-				if idx < subLists[i].idx && !subLists[i].present[tid] {
+				if effIdx < subLists[i].idx && !subLists[i].present[tid] {
 					return true
 				}
 			}
@@ -239,7 +256,8 @@ func busyStatsFromItems(items []*pyjson.Object) busyStats {
 		task, _ := it.Value("task").(*pyjson.Object)
 		if task != nil {
 			tid := strOr(task.Value("id"))
-			if !taskRunning(strOr(task.Value("status"))) || isSettled(tid) {
+			effIdx := effectiveIdxOf(idx, it, tid)
+			if !taskRunning(strOr(task.Value("status"))) || isSettled(tid, effIdx) {
 				continue
 			}
 			agent := isSubagentToolItem(it)
@@ -445,6 +463,10 @@ func (m *Manager) Busy(s *Session) Busy {
 			}
 			b = stats.busy
 		}
+		staleSubRecent := false
+		if turnState == "waiting" && hasLastActivity && clock.Stamp().Sub(lastActivity) > busySubagentStaleGrace && c.b != nil && b.NativeSubagents > 0 {
+			staleSubRecent = hasRecentSubagentActivity(busyWindow(c.b.items), platform, clock.Stamp(), busySubagentStaleGrace)
+		}
 		c.mu.Unlock()
 
 		waiting := turnState == "waiting"
@@ -453,7 +475,7 @@ func (m *Manager) Busy(s *Session) Busy {
 			idleAge = clock.Stamp().Sub(lastActivity)
 		}
 		staleBgIdle := waiting && hasLastActivity && idleAge > busyStaleGrace
-		staleSubIdle := waiting && hasLastActivity && idleAge > busySubagentStaleGrace
+		staleSubIdle := waiting && hasLastActivity && idleAge > busySubagentStaleGrace && !staleSubRecent
 
 		// DSH internal sub-agents run their foreground commands as descendants
 		// of the root DSH process, and those commands never appear in the
@@ -733,34 +755,4 @@ func (d BackgroundDone) Line() string {
 		b.WriteString(" (exit " + strconv.FormatInt(*d.ExitCode, 10) + ")")
 	}
 	return b.String()
-}
-
-// outputTail is the last lines of a task's output file (Claude Code writes
-// one per background command), secrets redacted; "" when unreadable.
-func outputTail(path string) string {
-	if path == "" || !filepath.IsAbs(path) {
-		return ""
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() {
-		return ""
-	}
-	off := max(st.Size()-bgTailMax, 0)
-	buf := make([]byte, st.Size()-off)
-	if n, err := f.ReadAt(buf, off); err != nil && n < len(buf) {
-		return ""
-	}
-	text := strings.ToValidUTF8(string(buf), "")
-	if off > 0 {
-		if i := strings.IndexByte(text, '\n'); i >= 0 {
-			text = text[i+1:] // drop the cut first line
-		}
-	}
-	text, _ = secretredact.Text(text, nil)
-	return text
 }

@@ -127,3 +127,10 @@ export function pendingSteerItems(session = {}) {
   return (session?.steer_queue || []).filter((item) => item.status === "queued" || item.status === "failed"
     || (confirmable && item.status === "delivered" && ["pending", "not_confirmed", "resend_queued", "unknown"].includes(item.confirm)));
 }
+
+/** Whether a queued steer message should start folded in the composer queue panel. */
+export function isLongSteerText(text, { maxChars = 160, maxLines = 3 } = {}) {
+  const str = String(text ?? "");
+  if (!str) return false;
+  return str.length > maxChars || str.split(/\r?\n/).length > maxLines;
+}

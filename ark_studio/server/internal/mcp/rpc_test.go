@@ -20,15 +20,15 @@ func (s *stubCaller) Do(_ context.Context, method, path string, _ url.Values, _ 
 	return []byte(`{"ok":true}`), 200, nil
 }
 
-func TestCatalogHasAll30ToolsAndReadOnlyClassification(t *testing.T) {
+func TestCatalogHasAll33ToolsAndReadOnlyClassification(t *testing.T) {
 	tools := Tools()
-	if len(tools) != 30 {
-		t.Fatalf("expected 30 MCP tools, got %d", len(tools))
+	if len(tools) != 33 {
+		t.Fatalf("expected 33 MCP tools, got %d", len(tools))
 	}
 	if !IsReadOnlyTool("ark_context_read", nil) || !IsReadOnlyTool("ark_setup_read", nil) || !IsReadOnlyTool("ark_rules_read", nil) {
 		t.Fatalf("context/setup/rules read tools must be classified read-only")
 	}
-	if !IsReadOnlyTool("ark_unit_read", nil) || !IsReadOnlyTool("ark_unit_list", nil) || !IsReadOnlyTool("ark_device_list", nil) {
+	if !IsReadOnlyTool("ark_unit_read", nil) || !IsReadOnlyTool("ark_unit_list", nil) || !IsReadOnlyTool("ark_device_list", nil) || !IsReadOnlyTool("ark_providers_list", nil) || !IsReadOnlyTool("ark_sessions_list", nil) {
 		t.Fatalf("read tools must be classified read-only")
 	}
 	if !IsReadOnlyTool("ark_device_fs", map[string]any{"op": "list"}) || !IsReadOnlyTool("ark_device_fs", map[string]any{"op": "read"}) {
@@ -46,7 +46,7 @@ func TestCatalogHasAll30ToolsAndReadOnlyClassification(t *testing.T) {
 	if IsReadOnlyTool("ark_auto_research_control", map[string]any{"action": "pause"}) {
 		t.Fatalf("auto-research pause must require write scope")
 	}
-	for _, w := range []string{"ark_ask", "ark_presence", "ark_media_upload", "ark_unit_create", "ark_unit_update", "ark_unit_checkout", "ark_unit_release", "ark_link_create", "ark_review_submit", "ark_comment_reply", "ark_gpu_submit", "ark_queue_submit", "ark_queue_watch_external", "ark_peer_message", "ark_device_exec"} {
+	for _, w := range []string{"ark_ask", "ark_presence", "ark_media_upload", "ark_unit_create", "ark_unit_update", "ark_unit_checkout", "ark_unit_release", "ark_link_create", "ark_review_submit", "ark_comment_reply", "ark_gpu_submit", "ark_queue_submit", "ark_queue_watch_external", "ark_session_spawn", "ark_peer_message", "ark_device_exec"} {
 		if IsReadOnlyTool(w, nil) {
 			t.Fatalf("write tool %s must not be read-only", w)
 		}
@@ -65,6 +65,9 @@ func TestCatalogHasAll30ToolsAndReadOnlyClassification(t *testing.T) {
 		{"ark_ask", map[string]any{"question": "Pick A or B?"}, "POST /ask"},
 		{"ark_presence", map[string]any{"state": "active"}, "POST /presence"},
 		{"ark_media_upload", map[string]any{"unit": "X-0001", "filename": "a.png", "data": "iVBORw0KGgo="}, "POST /media/upload"},
+		{"ark_providers_list", nil, "GET /providers"},
+		{"ark_sessions_list", map[string]any{"include_stopped": true}, "GET /sessions"},
+		{"ark_session_spawn", map[string]any{"platform": "codex", "title": "Sub", "prompt": "hi"}, "POST /sessions"},
 	}
 	for i, tc := range cases {
 		if _, err := CallTool(context.Background(), caller, "s_1", tc.name, tc.args); err != nil {

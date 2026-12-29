@@ -2791,7 +2791,7 @@ function sideHead() {
     onclick: () => { session.sideMode = mode; paintSide(); },
   }, icon(iconName, "sm"), t(label));
   return h("div", { class: "ed-side-head" },
-    classic ? h("div", { class: "ed-side-tabs" }, tab("files", "editor.explorer", "folder"), tab("changes", "workbench.view.changes", "git"))
+    classic ? h("div", { class: "ed-side-tabs" }, tab("files", "editor.explorer", "folder"), tab("changes", "workbench.view.changes", "clock"))
       : h("span", null, t("editor.explorer")),
     session.sideMode === "files" || !classic ? h("button", {
       class: "icon-btn", type: "button", title: t("action.refresh"), "aria-label": t("action.refresh"),

@@ -28,6 +28,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"arkstudio/go/internal/platform/procx"
 	"runtime"
 	"strings"
 	"time"
@@ -122,6 +124,7 @@ var AgyModels = func(key, proxy string, direct bool) ([]ListedModel, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), agyListTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program, "--settings", `{"modelProvider":"gemini"}`, "models")
+	procx.HideWindow(cmd)
 	unset, extra := proxyEnv(proxy, direct)
 	drop := map[string]bool{"GEMINI_API_KEY": true, "GOOGLE_API_KEY": true}
 	for _, k := range unset {

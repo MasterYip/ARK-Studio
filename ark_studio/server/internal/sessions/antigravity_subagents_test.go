@@ -1688,6 +1688,11 @@ func TestAntigravityReconcileAdvancesSignature(t *testing.T) {
 	}
 	_, _ = f.WriteString(`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + time.Now().UTC().Add(time.Second).Format(time.RFC3339Nano) + `","total_tokens":1500,"content":"Finished work cleanly."}` + "\n")
 	_ = f.Close()
+	// Advance past the reconcile throttle window without waiting wall-clock time.
+	c := m.transcriptCacheFor(s.ID)
+	c.mu.Lock()
+	c.agyReconciledAt = time.Now().Add(-agyBusyReconcileTTL - time.Millisecond)
+	c.mu.Unlock()
 
 	p2, err := m.TranscriptPage(s.ID, TranscriptOptions{Tail: 50, Known: sig1})
 	if err != nil {

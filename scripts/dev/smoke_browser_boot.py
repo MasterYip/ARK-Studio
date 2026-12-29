@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import glob
 import json
 import os
+import secrets
 import shutil
 import socket
 import struct
@@ -27,7 +29,14 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
+
+try:
+    from scripts.dev.preflight_reap import reap_temp_session_relays
+except ImportError:
+    from preflight_reap import reap_temp_session_relays  # type: ignore[no-redef]
 
 
 class CDP:
@@ -154,21 +163,33 @@ def find_chromium() -> str | None:
     return None
 
 
-def start_server(binary: str, root: str, fake_home: str, port: int, asset_ver: str) -> subprocess.Popen:
+def start_server(
+    binary: str,
+    root: str,
+    fake_home: str,
+    port: int,
+    asset_ver: str | None = None,
+    *,
+    auth_user: str = "",
+    auth_password: str = "",
+    log_name: str | None = None,
+) -> subprocess.Popen:
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": fake_home,
-        "ARK_ASSET_VERSION": asset_ver,
         "ARK_GPU_QUEUE_DISABLED": "1",
+        "ARK_SESSION_RELAY": "0",
     }
-    log_path = os.path.join(os.path.dirname(root), f"server-{asset_ver}.log")
+    if asset_ver:
+        env["ARK_ASSET_VERSION"] = asset_ver
+    cmd = [binary, "serve", "--root", root, "--host", "127.0.0.1", "--port", str(port), "--no-demo", "--no-gpu-queue"]
+    if auth_user:
+        cmd.extend(["--require-auth", "--auth-user", auth_user])
+        env["ARK_AUTH_PASSWORD"] = auth_password
+    tag = log_name or asset_ver or "default"
+    log_path = os.path.join(os.path.dirname(root), f"server-{tag}.log")
     with open(log_path, "w", encoding="utf-8", errors="replace") as log_fh:
-        proc = subprocess.Popen(
-            [binary, "serve", "--root", root, "--host", "127.0.0.1", "--port", str(port), "--no-gpu-queue"],
-            env=env,
-            stdout=log_fh,
-            stderr=subprocess.STDOUT,
-        )
+        proc = subprocess.Popen(cmd, env=env, stdout=log_fh, stderr=subprocess.STDOUT)
     deadline = time.time() + 12.0
     while time.time() < deadline:
         if proc.poll() is not None:
@@ -187,6 +208,217 @@ def start_server(binary: str, root: str, fake_home: str, port: int, asset_ver: s
             time.sleep(0.1)
     proc.terminate()
     raise RuntimeError("ark-server did not become healthy within 12s")
+
+
+def verify_declared_modules(port: int, modules: list[str], build_ver: str, *, max_workers: int = 8) -> None:
+    if not modules:
+        raise AssertionError("#ark-modules list is empty")
+
+    def _check_one(rel: str) -> str | None:
+        clean = str(rel).lstrip("./")
+        qs = f"?v={urllib.parse.quote(build_ver)}" if build_ver else ""
+        url = f"http://127.0.0.1:{port}/{clean}{qs}"
+        try:
+            with urllib.request.urlopen(url, timeout=5) as resp:
+                status = int(resp.status)
+                ct = (resp.headers.get("Content-Type") or "").lower()
+                body = resp.read()
+        except urllib.error.HTTPError as exc:
+            return f"HTTP {exc.code} for {clean}"
+        except Exception as exc:
+            return f"error fetching {clean}: {exc}"
+        if status != 200:
+            return f"HTTP {status} for {clean}"
+        if "javascript" not in ct:
+            return f"unexpected Content-Type {ct!r} for {clean}"
+        if not body:
+            return f"empty body for {clean}"
+        return None
+
+    bad: list[str] = []
+    with ThreadPoolExecutor(max_workers=max(1, max_workers)) as pool:
+        for err in pool.map(_check_one, modules):
+            if err:
+                bad.append(err)
+    if bad:
+        sample = "; ".join(bad[:12])
+        more = f" (+{len(bad) - 12} more)" if len(bad) > 12 else ""
+        raise AssertionError(f"#ark-modules check failed ({len(bad)}/{len(modules)}): {sample}{more}")
+
+
+def launch_chromium(chrome_bin: str, cdp_port: int, profile: str) -> tuple[subprocess.Popen, CDP]:
+    chrome = subprocess.Popen(
+        [
+            chrome_bin,
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--enable-unsafe-swiftshader",
+            f"--remote-debugging-port={cdp_port}",
+            f"--user-data-dir={profile}",
+            "about:blank",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    ws_url = None
+    for _ in range(60):
+        try:
+            tabs = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json", timeout=0.5).read())
+            for t in tabs:
+                if t.get("type") == "page":
+                    ws_url = t["webSocketDebuggerUrl"]
+                    break
+            if ws_url:
+                break
+        except Exception:
+            time.sleep(0.1)
+    if not ws_url:
+        chrome.terminate()
+        try:
+            chrome.wait(timeout=5)
+        except Exception:
+            chrome.kill()
+        raise RuntimeError("Chromium CDP endpoint did not start")
+    cdp = CDP(ws_url)
+    cdp.send("Runtime.enable")
+    cdp.send("Network.enable")
+    cdp.send("Page.enable")
+    return chrome, cdp
+
+
+def wait_login_form(cdp: CDP, timeout_s: float = 15.0) -> None:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        cdp.drain(0.2)
+        if cdp.eval("Boolean(document.querySelector('.login-form:not(.login-signup) input[name=\"username\"]'))"):
+            return
+    raise AssertionError(f"Login form did not appear within {timeout_s}s")
+
+
+def wait_sw_active(cdp: CDP, timeout_s: float = 15.0) -> dict:
+    res = cdp.eval(
+        f"""(async () => {{
+          if (!('serviceWorker' in navigator)) return {{ ok: false, reason: 'no serviceWorker API' }};
+          const reg = await Promise.race([
+            navigator.serviceWorker.ready,
+            new Promise((_, rej) => setTimeout(() => rej(new Error('sw ready timeout')), {int(timeout_s * 1000)})),
+          ]);
+          return {{
+            ok: Boolean(reg && reg.active),
+            state: reg?.active?.state || '',
+            controlled: Boolean(navigator.serviceWorker.controller),
+          }};
+        }})()"""
+    ) or {}
+    if not res.get("ok"):
+        raise AssertionError(f"Service worker did not activate: {res}")
+    return res
+
+
+def run_auth_sw_transition(chrome_bin: str, prev_binary: str, new_binary: str) -> str:
+    with tempfile.TemporaryDirectory(prefix="ark-smoke-auth-") as tmp:
+        root = os.path.join(tmp, "root")
+        fake_home = os.path.join(tmp, "home")
+        profile = os.path.join(tmp, "chrome")
+        os.makedirs(root)
+        os.makedirs(fake_home)
+        os.makedirs(profile)
+        port = free_port()
+        cdp_port = free_port()
+        auth_user = "smoke"
+        auth_password = secrets.token_urlsafe(18)
+
+        srv = start_server(prev_binary, root, fake_home, port, auth_user=auth_user, auth_password=auth_password, log_name="prev")
+        chrome = None
+        cdp = None
+        try:
+            chrome, cdp = launch_chromium(chrome_bin, cdp_port, profile)
+            cdp.send("Page.navigate", {"url": f"http://127.0.0.1:{port}/"})
+            wait_login_form(cdp)
+            cdp.eval(
+                f"""(() => {{
+                  const form = document.querySelector('.login-form:not(.login-signup)');
+                  const u = form.querySelector('input[name="username"]');
+                  const p = form.querySelector('input[name="password"]');
+                  const r = form.querySelector('input[name="remember"]');
+                  u.value = {json.dumps(auth_user)};
+                  u.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                  p.value = {json.dumps(auth_password)};
+                  p.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                  if (r) r.checked = true;
+                  const btn = form.querySelector('.login-submit');
+                  if (form.requestSubmit) form.requestSubmit(btn || undefined);
+                  else if (btn) btn.click();
+                  else form.submit();
+                }})()"""
+            )
+            st_prev = wait_boot_ready(cdp)
+            prev_build = st_prev.get("build", "")
+            cdp.eval(
+                """(() => {
+                  const done = JSON.stringify({ completedAt: Date.now(), tourPending: false });
+                  for (const u of ['smoke', 'local']) {
+                    localStorage.setItem(`ark.unifiedOnboarding.v1:${u}`, done);
+                    localStorage.setItem(`ark.uiMode.v1:${u}`, 'full');
+                  }
+                })()"""
+            )
+            # Reload once onboarding is dismissed and ensure the SW controls the page
+            # (matches a real signed-in tab before a production hot-deploy).
+            sw_state = wait_sw_active(cdp)
+            cdp.send("Page.reload", {"ignoreCache": False})
+            wait_boot_ready(cdp)
+            sw_state = wait_sw_active(cdp)
+            assert sw_state.get("controlled"), f"expected page to be SW-controlled before upgrade: {sw_state}"
+            prev_failures = collect_failures(cdp.events)
+            if prev_failures:
+                raise AssertionError("prev-binary auth+SW boot failed: " + "; ".join(prev_failures[:6]))
+
+            srv.terminate()
+            srv.wait(timeout=15)
+            srv = start_server(new_binary, root, fake_home, port, auth_user=auth_user, auth_password=auth_password, log_name="new")
+
+            cdp.send("Page.reload", {"ignoreCache": False})
+            st_new = wait_boot_ready(cdp)
+            probe = cdp.eval(
+                """(async () => {
+                  const r = await fetch('./js/boot.js?v=smoke-stale-probe', { cache: 'no-store', credentials: 'same-origin' });
+                  return {
+                    status: r.status,
+                    stale: r.headers.get('X-ARK-Stale-Build') || '',
+                    build: r.headers.get('X-ARK-Build') || '',
+                  };
+                })()"""
+            ) or {}
+            expected_build = probe.get("build", "")
+            assert probe.get("status") == 200 and probe.get("stale") == "1", f"stale probe failed on new binary: {probe}"
+            assert expected_build and st_new.get("build") == expected_build, (
+                f"meta[name='ark-build'] mismatch after auth+SW upgrade: page={st_new.get('build')!r}, server={expected_build!r}"
+            )
+            for hsh in ("#/sessions", "#/settings", "#/tasks", "#/home"):
+                cdp.eval(f"location.hash = {json.dumps(hsh)};")
+                cdp.drain(0.45)
+
+            failures = collect_failures(cdp.events)
+            if failures:
+                raise AssertionError("auth+SW transition errors: " + "; ".join(failures[:8]))
+            return f"{prev_build or 'unknown'} -> {expected_build}"
+        finally:
+            if cdp:
+                cdp.close()
+            if chrome:
+                chrome.terminate()
+                try:
+                    chrome.wait(timeout=5)
+                except Exception:
+                    chrome.kill()
+            srv.terminate()
+            try:
+                srv.wait(timeout=15)
+            except Exception:
+                srv.kill()
+            reap_temp_session_relays(tmp)
 
 
 def wait_boot_ready(cdp: CDP, timeout_s: float = 25.0) -> dict:
@@ -242,15 +474,19 @@ def collect_failures(events: list[dict]) -> list[str]:
     return failures
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Headless Chromium boot & hot-deploy smoke gate")
     ap.add_argument("--binary", default=os.path.expanduser("~/.local/bin/ark-server"))
+    ap.add_argument("--prev-binary", default="", help="Previous ark-server binary for auth+SW hot-deploy transition test")
     ap.add_argument("--require-browser", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if not os.path.isfile(args.binary) or not os.access(args.binary, os.X_OK):
         print(f"SKIP: ark-server binary not found at {args.binary}")
         return 0
+    if args.prev_binary and (not os.path.isfile(args.prev_binary) or not os.access(args.prev_binary, os.X_OK)):
+        print(f"FAIL: --prev-binary not found or not executable: {args.prev_binary}", file=sys.stderr)
+        return 1
     chrome_bin = find_chromium()
     if not chrome_bin:
         if args.require_browser:
@@ -270,51 +506,22 @@ def main() -> int:
         cdp_port = free_port()
 
         srv = start_server(args.binary, root, fake_home, port, "smoke-v1")
-        chrome = subprocess.Popen(
-            [
-                chrome_bin,
-                "--headless=new",
-                "--no-sandbox",
-                "--disable-gpu",
-                "--enable-unsafe-swiftshader",
-                f"--remote-debugging-port={cdp_port}",
-                f"--user-data-dir={profile}",
-                "about:blank",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        chrome = None
         cdp = None
         try:
-            ws_url = None
-            for _ in range(60):
-                try:
-                    tabs = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json", timeout=0.5).read())
-                    for t in tabs:
-                        if t.get("type") == "page":
-                            ws_url = t["webSocketDebuggerUrl"]
-                            break
-                    if ws_url:
-                        break
-                except Exception:
-                    time.sleep(0.1)
-            if not ws_url:
-                raise RuntimeError("Chromium CDP endpoint did not start")
+            chrome, cdp = launch_chromium(chrome_bin, cdp_port, profile)
 
-            cdp = CDP(ws_url)
-            cdp.send("Runtime.enable")
-            cdp.send("Network.enable")
-            cdp.send("Page.enable")
-
-            # Phase 1: Cold boot on smoke-v1 + complete onboarding + Simple Mode checks
+            # Phase 1: Cold boot on smoke-v1 + declared module & stylesheet verification + Simple Mode checks
             cdp.send("Page.navigate", {"url": f"http://127.0.0.1:{port}/"})
             st1 = wait_boot_ready(cdp)
             assert st1.get("build") == "smoke-v1", f"expected build smoke-v1, got {st1}"
+            modules = cdp.eval("JSON.parse(document.getElementById('ark-modules')?.textContent || '[]')") or []
+            verify_declared_modules(port, modules, "smoke-v1")
             # Load test (T-0816): every declared stylesheet must have attached a
             # CSSStyleSheet; a missing/failed one would leave the boot screen on
             # "Stylesheet unavailable" or silently lose styles.
             style_check = cdp.eval(
-                """(() => {
+                r"""(() => {
                   const declared = [...document.querySelectorAll('link[data-ark-style]')].map((l) => l.getAttribute('href'));
                   const sheets = [...document.querySelectorAll('link[rel="stylesheet"]')];
                   const css = sheets.filter((l) => /\.css(\?|$)/.test(l.href));
@@ -370,7 +577,7 @@ def main() -> int:
             st2 = wait_boot_ready(cdp)
             assert st2.get("build") == "smoke-v2", f"expected upgraded build smoke-v2, got {st2}"
             style_check2 = cdp.eval(
-                """(() => {
+                r"""(() => {
                   const sheets = [...document.querySelectorAll('link[rel="stylesheet"]')]
                     .filter((l) => /\.css(\?|$)/.test(l.href));
                   return sheets.filter((l) => !l.sheet || l.sheet.disabled).map((l) => l.getAttribute('href'));
@@ -386,22 +593,36 @@ def main() -> int:
                 for f in failures:
                     print("  -", f, file=sys.stderr)
                 return 1
-
-            print("OK: Headless Chromium boot + lazy routes + Simple/Full UI + hot-deploy (smoke-v1 -> smoke-v2) passed with 0 errors.")
-            return 0
         finally:
             if cdp:
                 cdp.close()
-            chrome.terminate()
+            if chrome:
+                chrome.terminate()
+                try:
+                    chrome.wait(timeout=5)
+                except Exception:
+                    chrome.kill()
             srv.terminate()
-            try:
-                chrome.wait(timeout=5)
-            except Exception:
-                chrome.kill()
             try:
                 srv.wait(timeout=15)
             except Exception:
                 srv.kill()
+            reap_temp_session_relays(tmp)
+
+    transition_note = ""
+    if args.prev_binary:
+        try:
+            ver_swap = run_auth_sw_transition(chrome_bin, args.prev_binary, args.binary)
+            transition_note = f" + auth+SW upgrade ({ver_swap})"
+        except Exception as exc:
+            print(f"FAIL: Auth+SW hot-deploy transition failed: {exc}", file=sys.stderr)
+            return 1
+
+    print(
+        f"OK: Headless Chromium boot + {len(modules)} #ark-modules + lazy routes + "
+        f"Simple/Full UI + hot-deploy (smoke-v1 -> smoke-v2){transition_note} passed with 0 errors."
+    )
+    return 0
 
 
 if __name__ == "__main__":

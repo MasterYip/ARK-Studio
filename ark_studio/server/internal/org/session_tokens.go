@@ -94,8 +94,8 @@ func (m *Manager) EnsureSessionToken(ctx context.Context, username, sessionID, s
 	if err != nil {
 		return "", "", false, err
 	}
-	if scope != "read" && scope != "write" {
-		return "", "", false, orgErr(400, "scope must be read or write", "AGENT_TOKEN_SCOPE_INVALID")
+	if scope != "read" && scope != "write" && scope != "write:manage" {
+		return "", "", false, orgErr(400, "scope must be read, write or write:manage", "AGENT_TOKEN_SCOPE_INVALID")
 	}
 	uid := user.Str("id")
 	var (
@@ -150,6 +150,17 @@ func (m *Manager) EnsureSessionToken(ctx context.Context, username, sessionID, s
 		}
 	}
 	return secret, id, reused, nil
+}
+
+// IsSessionTokenID reports whether tokenID belongs to a real ARK-launched
+// session recorded in session_token_secrets (preventing label spoofing by
+// manually created personal agent tokens).
+func (m *Manager) IsSessionTokenID(ctx context.Context, tokenID string) bool {
+	if tokenID == "" || m == nil || m.DB == nil {
+		return false
+	}
+	_, ok, err := m.row(ctx, "SELECT 1 AS ok FROM session_token_secrets WHERE token_id=?", tokenID)
+	return err == nil && ok
 }
 
 // DeleteSessionTokenSecrets drops cached sealed secrets for one session on close/delete.

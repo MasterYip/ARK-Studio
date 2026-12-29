@@ -28,6 +28,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"arkstudio/go/internal/platform/procx"
 )
 
 // ThumbWidth is the default preview width (2x and more of the 64 px list thumbnails).
@@ -331,6 +333,7 @@ func videoPoster(ctx context.Context, path string, width int) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, ffmpegPath, "-hide_banner", "-loglevel", "error", "-nostdin",
 		"-ss", "0.1", "-i", path, "-frames:v", "1",
 		"-vf", "scale='min("+strconv.Itoa(width)+",iw)':-2", "-f", "image2", "-c:v", "mjpeg", "-q:v", "5", "pipe:1")
+	procx.HideWindow(cmd)
 	out := &cappedThumbBuffer{limit: thumbMaxVideoBytes}
 	cmd.Stdout = out
 	if err := cmd.Run(); err != nil || out.exceeded || out.buf.Len() == 0 {

@@ -24,14 +24,16 @@ function worker() {
     async delete(name) { return stores.delete(name); },
   };
   let fetcher, calls = 0;
+  const posted = [];
   const self = { location: new URL("https://ark.test/prefix/sw.js"),
-    addEventListener(type, fn) { handlers[type] = fn; }, skipWaiting: async () => {}, clients: { claim: async () => {} } };
+    addEventListener(type, fn) { handlers[type] = fn; }, skipWaiting: async () => {},
+    clients: { claim: async () => {}, matchAll: async () => [{ postMessage: (msg) => posted.push(msg) }] } };
   vm.runInNewContext(fs.readFileSync(new URL("../../ark_studio/web/sw.js", import.meta.url), "utf8"), {
     self, URL, caches, Response, Headers, setTimeout, clearTimeout,
     fetch: (...args) => { calls++; return fetcher(...args); },
   });
   return {
-    self, caches, stores, handlers,
+    self, caches, stores, handlers, posted,
     set fetch(fn) { fetcher = fn; }, get calls() { return calls; },
     async request(path, destination = "script", mode = "cors") {
       let response;
@@ -209,6 +211,36 @@ test("stale-build response (X-ARK-Stale-Build: 1) evicts cached INDEX across all
   assert.equal(await w.caches.match("https://ark.test/prefix/js/views/settings.js?v=old"), undefined);
   assert.equal(await prevCache.match("https://ark.test/prefix/index.html"), undefined);
   assert.equal(await curCache.match("https://ark.test/prefix/index.html"), undefined);
+  assert.deepEqual(JSON.parse(JSON.stringify(w.posted)), [{ type: "ark-stale-build", build: "new" }]);
+});
+
+test("handleStaleBuildMessage reloads once per build and avoids reload loops", async () => {
+  const { handleStaleBuildMessage } = await import("../../ark_studio/web/js/mobile-core.js");
+  const mem = new Map();
+  const storage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+  let reloads = 0;
+  const reload = () => { reloads += 1; };
+
+  assert.equal(handleStaleBuildMessage({ type: "other", build: "v2" }, { currentBuild: "v1", storage, reload }), false);
+  assert.equal(handleStaleBuildMessage({ type: "ark-stale-build", build: "v1" }, { currentBuild: "v1", storage, reload }), false);
+  assert.equal(reloads, 0);
+
+  assert.equal(handleStaleBuildMessage({ type: "ark-stale-build", build: "v2" }, { currentBuild: "v1", storage, reload }), true);
+  assert.equal(handleStaleBuildMessage({ type: "ark-stale-build", build: "v2" }, { currentBuild: "v1", storage, reload }), false);
+  assert.equal(reloads, 1);
+
+  assert.equal(handleStaleBuildMessage({ type: "ark-stale-build", build: "v3" }, { currentBuild: "v2", storage, reload }), true);
+  assert.equal(reloads, 2);
+
+  const brokenStorage = {
+    getItem: () => { throw new Error("storage blocked"); },
+    setItem: () => { throw new Error("storage blocked"); },
+  };
+  assert.equal(handleStaleBuildMessage({ type: "ark-stale-build", build: "v4" }, { currentBuild: "v3", storage: brokenStorage, reload }), false);
+  assert.equal(reloads, 2);
 });
 
 test("login redirect on static or navigation clears INDEX across all older ark-shell caches", async () => {

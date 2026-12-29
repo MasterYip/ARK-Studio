@@ -25,13 +25,14 @@ import (
 // ComputeSupervisorConfig configures the detached compute job & telemetry engine
 // running inside a compute/hybrid ark-worker.
 type ComputeSupervisorConfig struct {
-	WorkerID      string
-	StateDir      string
-	WorkRoots     []string
-	GPUAllow      []int
-	Labels        []string
-	AllowExec     bool
-	AllowEnvSetup bool
+	WorkerID            string
+	StateDir            string
+	WorkRoots           []string
+	GPUAllow            []int
+	Labels              []string
+	AllowExec           bool
+	AllowUnrestrictedFS bool
+	AllowEnvSetup       bool
 	// GPUProbeFn optionally overrides local nvidia-smi probing (for unit tests).
 	GPUProbeFn func(ctx context.Context) ([]GPUDeviceTelemetry, bool, error)
 }
@@ -40,8 +41,12 @@ type ComputeSupervisorConfig struct {
 // collection, work-root sandboxing, and declarative environment provisioning.
 type ComputeSupervisor struct {
 	cfg      ComputeSupervisorConfig
-	roots    []string
 	gpuAllow map[int]bool
+
+	rootsMu             sync.RWMutex
+	roots               []string
+	allowUnrestrictedFS bool
+	allowExec           bool
 
 	// CancelGrace overrides the default 5s SIGTERM->SIGKILL grace period when graceSec <= 0 (tests).
 	CancelGrace time.Duration
@@ -75,26 +80,8 @@ func NewComputeSupervisor(cfg ComputeSupervisorConfig) (*ComputeSupervisor, erro
 		return nil, fmt.Errorf("create envs dir: %w", err)
 	}
 
-	var roots []string
-	seen := map[string]bool{}
-	for _, r := range cfg.WorkRoots {
-		r = strings.TrimSpace(r)
-		if r == "" {
-			continue
-		}
-		abs, err := filepath.Abs(r)
-		if err != nil {
-			continue
-		}
-		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-			abs = resolved
-		}
-		if !seen[abs] {
-			seen[abs] = true
-			roots = append(roots, abs)
-		}
-	}
-	if len(roots) == 0 {
+	roots := canonicalizeWorkRoots(cfg.WorkRoots)
+	if len(roots) == 0 && !cfg.AllowUnrestrictedFS {
 		cwd, _ := os.Getwd()
 		if cwd != "" {
 			if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
@@ -115,10 +102,45 @@ func NewComputeSupervisor(cfg ComputeSupervisorConfig) (*ComputeSupervisor, erro
 	}
 
 	return &ComputeSupervisor{
-		cfg:      cfg,
-		roots:    roots,
-		gpuAllow: allow,
+		cfg:                 cfg,
+		roots:               roots,
+		allowUnrestrictedFS: cfg.AllowUnrestrictedFS,
+		allowExec:           cfg.AllowExec,
+		gpuAllow:            allow,
 	}, nil
+}
+
+// SetConfig atomically updates work roots, AllowUnrestrictedFS, and AllowExec.
+// When allowUnrestrictedFS is true, empty roots are preserved (never falling
+// back to cwd, "/" or "C:\").
+func (s *ComputeSupervisor) SetConfig(roots []string, allowUnrestrictedFS, allowExec bool) {
+	clean := canonicalizeWorkRoots(roots)
+	s.rootsMu.Lock()
+	s.roots = clean
+	s.allowUnrestrictedFS = allowUnrestrictedFS
+	s.allowExec = allowExec
+	s.rootsMu.Unlock()
+}
+
+// Roots returns a snapshot copy of the configured work roots.
+func (s *ComputeSupervisor) Roots() []string {
+	s.rootsMu.RLock()
+	defer s.rootsMu.RUnlock()
+	return append([]string(nil), s.roots...)
+}
+
+// AllowUnrestrictedFS reports whether non-mirrored unrestricted FS access is enabled.
+func (s *ComputeSupervisor) AllowUnrestrictedFS() bool {
+	s.rootsMu.RLock()
+	defer s.rootsMu.RUnlock()
+	return s.allowUnrestrictedFS
+}
+
+// AllowExec reports whether command execution is currently enabled.
+func (s *ComputeSupervisor) AllowExec() bool {
+	s.rootsMu.RLock()
+	defer s.rootsMu.RUnlock()
+	return s.allowExec
 }
 
 // SetOnJobChange registers a callback invoked when a managed job finishes.
@@ -146,7 +168,7 @@ func (s *ComputeSupervisor) Capabilities(ctx context.Context) ComputeCapabilitie
 		HasConda:      hasConda,
 		HasUV:         hasUV,
 		AllowEnvSetup: s.cfg.AllowEnvSetup,
-		WorkRoots:     append([]string(nil), s.roots...),
+		WorkRoots:     s.Roots(),
 		GPUAllow:      append([]int(nil), s.cfg.GPUAllow...),
 		Labels:        append([]string(nil), s.cfg.Labels...),
 	}
@@ -157,52 +179,62 @@ func lookPath(name string) (string, bool) {
 	return p, err == nil && p != ""
 }
 
-// ValidateWorkDir enforces that workDir lies within one of the configured work roots.
+// ValidateWorkDir enforces that workDir lies within one of the configured work roots
+// (unless AllowUnrestrictedFS is explicitly enabled).
 func (s *ComputeSupervisor) ValidateWorkDir(raw string) (string, error) {
+	if strings.ContainsRune(raw, 0) {
+		return "", errors.New("work_dir contains NUL byte")
+	}
+	s.rootsMu.RLock()
+	roots := append([]string(nil), s.roots...)
+	unrestricted := s.allowUnrestrictedFS
+	s.rootsMu.RUnlock()
+
 	dir := strings.TrimSpace(raw)
 	if dir == "" {
-		if len(s.roots) == 0 {
-			return "", errors.New("no work_roots configured on compute worker")
+		if len(roots) > 0 {
+			return roots[0], nil
 		}
-		return s.roots[0], nil
+		if unrestricted {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				return home, nil
+			}
+			if cwd, err := os.Getwd(); err == nil && cwd != "" {
+				return cwd, nil
+			}
+		}
+		return "", errors.New("no work_roots configured on compute worker")
 	}
 	if !filepath.IsAbs(dir) {
-		if len(s.roots) == 0 {
+		if len(roots) > 0 {
+			dir = filepath.Join(roots[0], dir)
+		} else if unrestricted {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				dir = filepath.Join(home, dir)
+			} else {
+				return "", errors.New("relative work_dir requires configured work_roots")
+			}
+		} else {
 			return "", errors.New("relative work_dir requires configured work_roots")
 		}
-		dir = filepath.Join(s.roots[0], dir)
 	}
-	abs, err := filepath.Abs(dir)
+	resolved, err := resolveSymlinksAllowMissing(dir)
 	if err != nil {
 		return "", fmt.Errorf("invalid work_dir: %w", err)
 	}
-	resolved := resolveExistingPrefix(abs)
-	for _, root := range s.roots {
-		rel, err := filepath.Rel(root, resolved)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+	if unrestricted {
+		return resolved, nil
+	}
+	for _, root := range roots {
+		evalRoot := root
+		if r, rerr := resolveSymlinksAllowMissing(root); rerr == nil {
+			evalRoot = r
+		}
+		if pathWithinRoot(resolved, evalRoot) {
 			return resolved, nil
 		}
 	}
-	return "", fmt.Errorf("work_dir %q is outside allowed work_roots %v", raw, s.roots)
-}
-
-func resolveExistingPrefix(p string) string {
-	cur := filepath.Clean(p)
-	var tail []string
-	for {
-		if r, err := filepath.EvalSymlinks(cur); err == nil {
-			for i := len(tail) - 1; i >= 0; i-- {
-				r = filepath.Join(r, tail[i])
-			}
-			return filepath.Clean(r)
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return filepath.Clean(p)
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-	}
+	return "", fmt.Errorf("work_dir %q is outside allowed work_roots %v", raw, roots)
 }
 
 func (s *ComputeSupervisor) jobDir(jobID string) string {
@@ -230,7 +262,7 @@ func (s *ComputeSupervisor) readStatus(jobID string) (ManagedJobState, bool) {
 
 // Launch starts a detached setsid compute job that survives WebSocket disconnects.
 func (s *ComputeSupervisor) Launch(req JobLaunchPayload) (JobLaunchedPayload, error) {
-	if !s.cfg.AllowExec {
+	if !s.AllowExec() {
 		return JobLaunchedPayload{JobID: req.JobID, Status: "errored", Error: "remote compute execution disabled (--no-exec)"},
 			errors.New("remote compute execution disabled (--no-exec)")
 	}
@@ -375,7 +407,7 @@ func (s *ComputeSupervisor) ProbeTelemetry(ctx context.Context) TelemetryReportP
 	}
 	report.Load1, report.CPUPct = readLoadStats(report.CPUCores)
 	report.RAMTotalMB, report.RAMUsedMB, report.RAMFreeMB = readMemoryStats()
-	for _, root := range s.roots {
+	for _, root := range s.Roots() {
 		if total, free, pct, ok := diskFreeStats(root); ok {
 			report.Disks = append(report.Disks, DiskTelemetry{
 				Path:    root,

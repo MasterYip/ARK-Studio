@@ -127,7 +127,7 @@ test('phone chat: bubbles stay on screen', { skip: !chromium || !SERVER, timeout
   const base = `http://127.0.0.1:${port}`;
   const server = spawn(SERVER, ['serve', '--root', path.join(dir, 'projects'), '--host', '127.0.0.1', '--port', String(port),
     '--no-demo', '--sessions-root', path.join(dir, 'sessions'), '--web-root', path.resolve(__dirname, '../../ark_studio/web')],
-  { stdio: 'ignore', env: { ...process.env, ARK_TASK_CUSTOM_COMMAND: `"${process.execPath}" "${FAKE}"`, ARK_TASK_CUSTOM_LABEL: 'Wide stream', ARK_TASK_CUSTOM_FOLLOWUP: '0' } });
+  { stdio: 'ignore', env: { ...process.env, ARK_SESSION_RELAY: '0', ARK_TASK_CUSTOM_COMMAND: `"${process.execPath}" "${FAKE}"`, ARK_TASK_CUSTOM_LABEL: 'Wide stream', ARK_TASK_CUSTOM_FOLLOWUP: '0' } });
   let browser;
   let session;
   const failures = [];

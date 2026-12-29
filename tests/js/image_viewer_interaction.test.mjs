@@ -202,6 +202,7 @@ async function loadImageViewerHarness() {
     "./download-link.js": { nameFromUrl: () => "demo.png", saveDownload() {}, saveDownloadAs() {} },
     "./media-ext.js": { fileExtensionInfo: () => ({ kind: "file", label: "FILE" }) },
     "./pdf-preview.js": { isSameOriginRawMediaUrl: () => false, probePdfHead() {}, renderPdfLightboxStage() {} },
+    "./xmind-preview.js": { isXmindItem: () => false, renderXmindLightboxStage() {} },
     "./image-viewer-model.js": viewerModel,
   };
   const src = await readFile(new URL("../../ark_studio/web/js/image-viewer.js", import.meta.url), "utf8");

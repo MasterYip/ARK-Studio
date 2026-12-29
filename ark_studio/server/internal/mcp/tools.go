@@ -31,7 +31,7 @@ type ToolDef struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-// Tools returns the typed schema catalog for all 30 ARK core agent tools.
+// Tools returns the typed schema catalog for all 33 ARK core agent tools.
 func Tools() []ToolDef {
 	return []ToolDef{
 		{
@@ -251,6 +251,33 @@ func Tools() []ToolDef {
 			}),
 		},
 		{
+			Name:        "ark_providers_list",
+			Description: "List installed/available agent harnesses, models, effort levels, and allowed access modes (GET /api/agent/v1/providers, read-only).",
+			InputSchema: objSchema(nil, map[string]any{}),
+		},
+		{
+			Name:        "ark_sessions_list",
+			Description: "List peer and child ARK sessions in the current project (GET /api/agent/v1/sessions, read-only).",
+			InputSchema: objSchema(nil, map[string]any{
+				"include_stopped": boolProp("If true, also include stopped/inactive sessions."),
+			}),
+		},
+		{
+			Name:        "ark_session_spawn",
+			Description: "Spawn a child ARK session on any available harness/model (POST /api/agent/v1/sessions). Automatically binds parent_id to this session, clamps access_mode to parent's, enforces max 8 running children, and requires write scope.",
+			InputSchema: objSchema([]string{"platform", "prompt"}, map[string]any{
+				"platform":          strProp("Target harness ID from ark_providers_list (e.g. codex, claude, antigravity, dsh, opencode, gemini)."),
+				"prompt":            strProp("Initial task prompt for the child session."),
+				"title":             strProp("Short human-readable session title."),
+				"model":             strProp("Optional model ID supported by the target harness."),
+				"effort":            strProp("Optional reasoning effort supported by the target model."),
+				"task_ref":          strProp("Optional linked ARK unit UID (e.g. T-1165)."),
+				"access_mode":       strProp("Optional access mode (read_only, plan, ask, accept_edits, full_access); clamped to parent's mode. Only full_access grants a write-scoped $ARKT."),
+				"client_request_id": strProp("Optional idempotency key so retries return the existing session (deduplicated: true)."),
+				"parent_id":         strProp("Optional parent session ID (defaults to this session; same project and account only)."),
+			}),
+		},
+		{
 			Name:        "ark_peer_message",
 			Description: "Send a message to a peer session in the same project. Supports delivery_mode='note' (zero-wakeup background note attached on next real turn) and idempotency_key.",
 			InputSchema: objSchema([]string{"session_id", "body"}, map[string]any{
@@ -350,7 +377,8 @@ func IsReadOnlyTool(name string, args map[string]any) bool {
 	switch name {
 	case "ark_context_read", "ark_setup_read", "ark_rules_read",
 		"ark_unit_read", "ark_unit_list", "ark_claim_checks", "ark_updates_poll",
-		"ark_setup_paths", "ark_rrsi_eval", "ark_auto_research_decide", "ark_repo_maintenance_validate",
+		"ark_setup_paths", "ark_providers_list", "ark_sessions_list",
+		"ark_rrsi_eval", "ark_auto_research_decide", "ark_repo_maintenance_validate",
 		"ark_device_list":
 		return true
 	case "ark_auto_research_control":
@@ -520,6 +548,19 @@ func CallTool(ctx context.Context, caller Caller, defaultSessionID, name string,
 			payload["session"] = defaultSessionID
 		}
 		data, _, err = caller.Do(ctx, "POST", "/queue/jobs/watch", nil, payload)
+	case "ark_providers_list":
+		data, _, err = caller.Do(ctx, "GET", "/providers", nil, nil)
+	case "ark_sessions_list":
+		q := url.Values{}
+		if optBool(args, "include_stopped") {
+			q.Set("include_stopped", "true")
+		}
+		data, _, err = caller.Do(ctx, "GET", "/sessions", q, nil)
+	case "ark_session_spawn":
+		if reqStr(args, "platform") == "" || reqStr(args, "prompt") == "" {
+			return "", errors.New("platform and prompt are required")
+		}
+		data, _, err = caller.Do(ctx, "POST", "/sessions", nil, args)
 	case "ark_peer_message":
 		sid := reqStr(args, "session_id")
 		if sid == "" {

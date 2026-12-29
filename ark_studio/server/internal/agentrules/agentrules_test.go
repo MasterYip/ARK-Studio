@@ -107,8 +107,9 @@ func TestDefaultsCompose(t *testing.T) {
 		"P6. Parallelize independent work",
 		"P7. Periodic task-space Git sync",
 		"P8. Plain-language acceptance summaries",
+		"P9. External queue for third-party jobs",
 		"SELF-CHECK before every reply to me",
-		"P1-P8?",
+		"P1-P9?",
 	} {
 		if !strings.Contains(en, want) {
 			t.Fatalf("missing %q in\n%s", want, en)
@@ -527,6 +528,72 @@ func TestPlainAcceptanceSummaryRule(t *testing.T) {
 	}
 }
 
+func TestExternalQueuePreferenceRule(t *testing.T) {
+	c, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := c.Compose(Settings{}, Settings{})
+	if len(base.Lines.EN) != len(base.Lines.ZH) {
+		t.Fatalf("EN/ZH line count mismatch: %d vs %d", len(base.Lines.EN), len(base.Lines.ZH))
+	}
+	en := strings.Join(base.Lines.EN, "\n")
+	zh := strings.Join(base.Lines.ZH, "\n")
+	for _, want := range []string{
+		"P9. External queue for third-party jobs:",
+		"ark_queue_watch_external",
+		"timeout_minutes: 0",
+		"enable_callback: true",
+		"cbsec_*",
+	} {
+		if !strings.Contains(en, want) {
+			t.Fatalf("default EN missing %q in\n%s", want, en)
+		}
+	}
+	for _, want := range []string{
+		"P9. 第三方任务优先走 ARK 外部队列：",
+		"ark_queue_watch_external",
+		"timeout_minutes: 0",
+		"enable_callback: true",
+		"cbsec_*",
+	} {
+		if !strings.Contains(zh, want) {
+			t.Fatalf("default ZH missing %q in\n%s", want, zh)
+		}
+	}
+	findRule := func(comp Composed) Effective {
+		for _, x := range comp.Rules {
+			if x.ID == "external-queue" {
+				return x
+			}
+		}
+		t.Fatal("external-queue not found")
+		return Effective{}
+	}
+	e := findRule(base)
+	if !e.Enabled || e.Source != "default" || e.Scope != "both" || e.Marker != "P9" {
+		t.Fatalf("unexpected default effective rule: %+v", e)
+	}
+	off := Settings{Rules: map[string]RuleSetting{"external-queue": {Enabled: on(false)}}}
+	gotOff := c.Compose(off, Settings{})
+	if gotOff.Version == base.Version {
+		t.Fatal("version did not change when disabling external-queue")
+	}
+	if e = findRule(gotOff); e.Source != "project" || !strings.Contains(e.Text.EN, "without registering them in ARK's external queue") {
+		t.Fatalf("project off failed: %+v", e)
+	}
+	onSetting := Settings{Rules: map[string]RuleSetting{"external-queue": {Enabled: on(true)}}}
+	gotPersOn := c.Compose(off, onSetting)
+	if e = findRule(gotPersOn); e.Source != "personal" || !strings.Contains(e.Text.EN, "ark_queue_watch_external") {
+		t.Fatalf("personal re-enable over project off failed: %+v", e)
+	}
+	for _, scope := range []string{"project", "personal"} {
+		if err := c.Validate(scope, off); err != nil {
+			t.Fatalf("%s scope rejected valid external-queue setting: %v", scope, err)
+		}
+	}
+}
+
 func TestUnifiedInheritanceOrderAndOffTextDefaultSource(t *testing.T) {
 	// Synthetic catalog to also verify default-off rule with off_text keeps source="default".
 	cat := &Catalog{
@@ -565,5 +632,98 @@ func TestUnifiedInheritanceOrderAndOffTextDefaultSource(t *testing.T) {
 	gotEmpty := cat.Compose(projOn, emptyPers)
 	if gotEmpty.Rules[0].Source != "project" || gotEmpty.Rules[0].Text.EN != "ON" {
 		t.Fatalf("empty personal entry should not override project source: %+v", gotEmpty.Rules[0])
+	}
+}
+
+func TestPreferenceCategoriesAndVersionUnchanged(t *testing.T) {
+	c := mustCatalog(t)
+	valid := map[string]bool{
+		"workflow":    true,
+		"records":     true,
+		"engineering": true,
+		"compute":     true,
+	}
+	prefCount := 0
+	for _, r := range c.Rules {
+		if r.Kind != "preference" {
+			continue
+		}
+		prefCount++
+		if !valid[r.Category] {
+			t.Fatalf("%s: invalid or missing category %q", r.ID, r.Category)
+		}
+	}
+	if prefCount != 17 {
+		t.Fatalf("expected 17 preference rules, got %d", prefCount)
+	}
+	// Adding category metadata must not alter the composed version hash.
+	got := c.Compose(Settings{}, Settings{})
+	if got.Version != "r-80b8fea5" {
+		t.Fatalf("composed version changed: want r-80b8fea5, got %s", got.Version)
+	}
+}
+
+func TestCustomTitleAndCategory(t *testing.T) {
+	c := mustCatalog(t)
+	for _, cat := range []string{"", "workflow", "records", "engineering", "compute", "custom", "other"} {
+		s := Settings{Custom: []Custom{{
+			ID:       "custom-1",
+			Enabled:  true,
+			Title:    Text{EN: "Chart labels", ZH: "图表标注"},
+			Category: cat,
+			Text:     Text{EN: "Use Chinese labels.", ZH: "优先使用中文图表标注。"},
+		}}}
+		if err := c.Validate("personal", s); err != nil {
+			t.Fatalf("category %q rejected: %v", cat, err)
+		}
+		if err := c.Validate("project", s); err != nil {
+			t.Fatalf("project category %q rejected: %v", cat, err)
+		}
+	}
+
+	tooLong := strings.Repeat("甲", 81)
+	bad := []Custom{
+		{ID: "t-long-zh", Title: Text{ZH: tooLong}, Text: Text{ZH: "内容"}},
+		{ID: "t-long-en", Title: Text{EN: strings.Repeat("a", 81)}, Text: Text{EN: "body"}},
+		{ID: "t-nl-zh", Title: Text{ZH: "标题\n换行"}, Text: Text{ZH: "内容"}},
+		{ID: "t-cr-en", Title: Text{EN: "Title\rbreak"}, Text: Text{EN: "body"}},
+		{ID: "bad-cat", Category: "invalid", Text: Text{EN: "body"}},
+	}
+	for _, cu := range bad {
+		if err := c.Validate("personal", Settings{Custom: []Custom{cu}}); err == nil {
+			t.Fatalf("expected custom rule %q to fail validation", cu.ID)
+		}
+	}
+
+	// Compose passes non-empty Title through with EN/ZH fallback and keeps ID fallback when empty.
+	proj := Settings{Custom: []Custom{
+		{ID: "proj-zh", Enabled: true, Title: Text{ZH: "仅中文标题"}, Category: "records", Text: Text{ZH: "中文规则"}},
+		{ID: "proj-empty", Enabled: true, Text: Text{EN: "Legacy rule"}},
+	}}
+	pers := Settings{Custom: []Custom{
+		{ID: "pers-en", Enabled: true, Title: Text{EN: "English only"}, Category: "custom", Text: Text{EN: "English body"}},
+		{ID: "pers-both", Enabled: true, Title: Text{EN: "Both EN", ZH: "双语标题"}, Category: "workflow", Text: Text{EN: "E", ZH: "Z"}},
+	}}
+	comp := c.Compose(proj, pers)
+	byID := map[string]Effective{}
+	for _, r := range comp.Rules {
+		byID[r.ID] = r
+	}
+	if byID["project:proj-zh"].Title != (Text{EN: "仅中文标题", ZH: "仅中文标题"}) {
+		t.Fatalf("proj-zh title fallback failed: %+v", byID["project:proj-zh"].Title)
+	}
+	if byID["project:proj-empty"].Title != (Text{EN: "proj-empty", ZH: "proj-empty"}) {
+		t.Fatalf("proj-empty title should fall back to id: %+v", byID["project:proj-empty"].Title)
+	}
+	if byID["personal:pers-en"].Title != (Text{EN: "English only", ZH: "English only"}) {
+		t.Fatalf("pers-en title fallback failed: %+v", byID["personal:pers-en"].Title)
+	}
+	if byID["personal:pers-both"].Title != (Text{EN: "Both EN", ZH: "双语标题"}) {
+		t.Fatalf("pers-both title mismatch: %+v", byID["personal:pers-both"].Title)
+	}
+
+	// Default composition version hash remains completely unchanged.
+	if def := c.Compose(Settings{}, Settings{}); def.Version != "r-80b8fea5" {
+		t.Fatalf("default version changed: want r-80b8fea5, got %s", def.Version)
 	}
 }

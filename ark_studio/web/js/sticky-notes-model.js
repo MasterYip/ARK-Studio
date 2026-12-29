@@ -13,6 +13,8 @@ export const STICKY_COLORS = Object.freeze(["neutral", "amber", "mint", "sky", "
 export const STICKY_MAX_ITEMS = 48;
 
 const DEFAULT_STATE = Object.freeze({ version: 1, items: [] });
+const HEADING_ANCHOR_RE = /\s*\{#[A-Za-z0-9_.-]+\}\s*/g;
+let stickyChangeListener = null;
 
 function safeStorage(storage) {
   if (storage) return storage;
@@ -72,6 +74,7 @@ export function compactMarkdownExcerpt(body, maxLen = 220, title = "") {
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/<[^>]+>/g, " ")
     .replace(/^#{1,6}\s+/gm, "")
+    .replace(HEADING_ANCHOR_RE, " ")
     .replace(/^>\s?/gm, "")
     .replace(/^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/gm, "")
     .replace(/\|/g, " · ")
@@ -97,7 +100,7 @@ export function parseStickyExcerptBlocks(excerpt, title = "") {
   const rawLines = String(excerpt || "")
     .replace(/\r\n/g, "\n")
     .split("\n")
-    .map((l) => l.trim())
+    .map((l) => l.replace(HEADING_ANCHOR_RE, " ").trim())
     .filter(Boolean);
   const titleNorm = normTitleCmp(title);
   while (rawLines.length && titleNorm) {
@@ -188,14 +191,115 @@ export function readStickyNotes(projectId, storage = null) {
   }
 }
 
-export function writeStickyNotes(projectId, state, storage = null) {
+export function readAllStickyNotes(storage = null) {
+  const store = safeStorage(storage);
+  const out = {};
+  if (!store || typeof store.length !== "number" || typeof store.key !== "function") return out;
+  for (let i = 0; i < store.length; i += 1) {
+    const key = store.key(i);
+    if (!key || !key.startsWith(STICKY_STORAGE_PREFIX)) continue;
+    const pid = key.slice(STICKY_STORAGE_PREFIX.length).trim();
+    if (!pid || !/^[A-Za-z0-9._-]{1,80}$/.test(pid)) continue;
+    try {
+      const raw = store.getItem(key);
+      if (!raw) continue;
+      const st = normalizeStickyState(JSON.parse(raw));
+      if (st.items.length) out[pid] = st;
+    } catch { /* ignore malformed entry */ }
+  }
+  return out;
+}
+
+export function onStickyNotesChange(fn) {
+  stickyChangeListener = typeof fn === "function" ? fn : null;
+}
+
+/**
+ * Adopt account `prefs.sticky_notes` from the server (server wins and syncs
+ * deletions across devices), or return non-empty local sticky-note state to
+ * upload once when the account has never stored it.
+ */
+export function adoptStickyNotes(prefs, storage = null) {
+  const store = safeStorage(storage);
+  if (prefs && Object.hasOwn(prefs, "sticky_notes")) {
+    if (!store) return null;
+    try {
+      const map = prefs.sticky_notes && typeof prefs.sticky_notes === "object" && !Array.isArray(prefs.sticky_notes)
+        ? prefs.sticky_notes : {};
+      const nextEntries = [];
+      for (const [pid, rawState] of Object.entries(map)) {
+        if (!/^[A-Za-z0-9._-]{1,80}$/.test(pid)) continue;
+        nextEntries.push([stickyStorageKey(pid), JSON.stringify(normalizeStickyState(rawState))]);
+      }
+      nextEntries.sort(([a], [b]) => a.localeCompare(b));
+      let changed = false;
+      if (typeof store.length === "number" && typeof store.key === "function") {
+        const existingKeys = [];
+        const prevEntries = [];
+        for (let i = 0; i < store.length; i += 1) {
+          const k = store.key(i);
+          if (!k || !k.startsWith(STICKY_STORAGE_PREFIX)) continue;
+          existingKeys.push(k);
+          prevEntries.push([k, store.getItem(k)]);
+        }
+        prevEntries.sort(([a], [b]) => a.localeCompare(b));
+        changed = JSON.stringify(prevEntries) !== JSON.stringify(nextEntries);
+        if (changed) {
+          for (const k of existingKeys) store.removeItem(k);
+          for (const [k, val] of nextEntries) store.setItem(k, val);
+        }
+      } else {
+        for (const [k, val] of nextEntries) {
+          if (store.getItem(k) !== val) {
+            store.setItem(k, val);
+            changed = true;
+          }
+        }
+      }
+      if (changed && typeof window !== "undefined" && typeof CustomEvent === "function") {
+        window.dispatchEvent(new CustomEvent("ark:sticky-notes-changed", { detail: {} }));
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+  const local = readAllStickyNotes(store);
+  return Object.keys(local).length ? local : null;
+}
+
+export function writeStickyNotes(projectId, state, storage = null, { notify = true } = {}) {
+  const pid = String(projectId || "default").trim() || "default";
   const normalized = normalizeStickyState(state);
   const store = safeStorage(storage);
   if (!store) return normalized;
   try {
-    store.setItem(stickyStorageKey(projectId), JSON.stringify(normalized));
+    store.setItem(stickyStorageKey(pid), JSON.stringify(normalized));
   } catch { /* quota or disabled storage */ }
+  if (notify && stickyChangeListener) stickyChangeListener({ [pid]: normalized });
   return normalized;
+}
+
+let stickyStorageSyncHandler = null;
+
+/** Relay cross-tab localStorage updates for sticky notes into the active tab. */
+export function installStickyStorageSync() {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return () => {};
+  if (!stickyStorageSyncHandler) {
+    stickyStorageSyncHandler = (event) => {
+      const key = event?.key;
+      if (key !== null && (typeof key !== "string" || !key.startsWith(STICKY_STORAGE_PREFIX))) return;
+      const pid = typeof key === "string" ? key.slice(STICKY_STORAGE_PREFIX.length).trim() : "";
+      if (typeof CustomEvent !== "function") return;
+      window.dispatchEvent(new CustomEvent("ark:sticky-notes-changed", {
+        detail: pid ? { projectId: pid, fromStorage: true } : { fromStorage: true },
+      }));
+    };
+    window.addEventListener("storage", stickyStorageSyncHandler);
+  }
+  return () => {
+    if (!stickyStorageSyncHandler) return;
+    window.removeEventListener?.("storage", stickyStorageSyncHandler);
+    stickyStorageSyncHandler = null;
+  };
 }
 
 export function isStickyPinned(state, uid) {

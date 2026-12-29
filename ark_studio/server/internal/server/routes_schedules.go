@@ -90,7 +90,7 @@ func (c *reqCtx) schedulesGet() error {
 	if err != nil {
 		return err
 	}
-	canEdit := c.refuseArchivedWrite(p, "write") == nil && c.mobileProjectManageCapsFor(p.ID()).Has(org.CapManageProject)
+	canEdit := c.refuseArchivedWrite(p, "write") == nil && c.sessionScheduleManageCapsFor(p.ID()).Has(org.CapManageProject)
 	payload := c.schedulesPayloadWithRoadmap(c.ctx, p, f, canEdit, reason, env, clock.Now())
 	c.app.attachHeartbeatQueue(payload, p.ID())
 	c.ok(payload)
@@ -183,8 +183,11 @@ func schedulesPayloadMerged(f *schedules.File, canEdit bool, keyReason, keyEnv s
 // roadmap suggestions under T-0822).
 func (c *reqCtx) schedulesPost(body *pyjson.Object) error {
 	action := pyjson.Str(body.Value("action"))
-	p, err := c.requireMobileProjectManage()
-	canEdit := err == nil
+	p, err := c.require("read")
+	canEdit := err == nil && (c.app.Auth() == nil || c.sessionScheduleManageCapsFor(p.ID()).Has(org.CapManageProject))
+	if err == nil && !canEdit {
+		err = apiErr(403, capabilityDeniedMessage(org.CapManageProject), codeCapabilityForbidden)
+	}
 	if err != nil && action == "accept_roadmap" && c.hasCap(org.CapEditGraph) {
 		// T-0822: graph editors without manage_project may still accept a roadmap suggestion.
 		p, err = c.require("read")
@@ -325,7 +328,29 @@ func (c *reqCtx) scheduleTranscriptGet() error {
 	if !strings.HasPrefix(id, "sr_") || strings.ContainsAny(id, `/\.`) {
 		return apiErr(400, "run is required", "")
 	}
-	raw, err := os.ReadFile(filepath.Join(p.Path, "logs", "schedules", id+".json"))
+	tPath := filepath.Join(p.Path, "logs", "schedules", id+".json")
+	if c.app.Auth() != nil {
+		f, _ := schedules.Load(p.Path)
+		found := false
+		if f != nil {
+			for _, run := range f.Runs {
+				if run.ID == id {
+					found = true
+					if run.OwnerOnly && !sameActor(c.actor(), run.Owner) {
+						return apiErr(404, "no transcript for this run", "")
+					}
+					break
+				}
+			}
+		}
+		// If an owner-only run was pruned past MaxRuns, its transcript keeps mode 0600.
+		if !found {
+			if fi, serr := os.Stat(tPath); serr == nil && fi.Mode().Perm()&0o077 == 0 {
+				return apiErr(404, "no transcript for this run", "")
+			}
+		}
+	}
+	raw, err := os.ReadFile(tPath)
 	if err != nil {
 		return apiErr(404, "no transcript for this run", "")
 	}
@@ -400,7 +425,11 @@ func (a *App) runSchedule(ctx context.Context, p *project.Project, t schedules.T
 		run.Writes, run.Proposals, run.Stopped, run.Model = len(result.Writes), len(result.Proposals), result.Stopped, result.Model
 		if dir := filepath.Join(p.Path, "logs", "schedules"); os.MkdirAll(dir, 0o755) == nil {
 			if raw := pyjson.Dumps(result.Transcript); len(raw) > 0 {
-				_ = os.WriteFile(filepath.Join(dir, run.ID+".json"), raw, 0o644)
+				perm := os.FileMode(0o644)
+				if run.OwnerOnly {
+					perm = 0o600
+				}
+				_ = os.WriteFile(filepath.Join(dir, run.ID+".json"), raw, perm)
 			}
 		}
 	}
@@ -408,8 +437,17 @@ func (a *App) runSchedule(ctx context.Context, p *project.Project, t schedules.T
 	if run.Status == "ok" || run.Status == "stopped" {
 		_ = schedules.RecordRunAccounting(p.Path, t, run.CostUSD, actEpoch, actID, "", now)
 	}
-	_ = p.Store.LogActivity(ctx, scheduleActorPrefix+t.ID, "schedule.run", nil, pyjson.NewObject("id", t.ID, "name", t.Name,
-		"run", run.ID, "status", run.Status, "mode", t.Mode, "touched", int64(len(run.Touched)), "review", run.Review, "error", run.Error))
+	actDetail := pyjson.NewObject("id", t.ID, "name", t.Name,
+		"run", run.ID, "status", run.Status, "mode", t.Mode, "touched", int64(len(run.Touched)), "review", run.Review)
+	if run.OwnerOnly {
+		actDetail.Set("private", true)
+		if run.Error != "" {
+			actDetail.Set("error_redacted", true)
+		}
+	} else {
+		actDetail.Set("error", run.Error)
+	}
+	_ = p.Store.LogActivity(ctx, scheduleActorPrefix+t.ID, "schedule.run", nil, actDetail)
 }
 
 func truncate(s string, n int) string {
@@ -440,7 +478,8 @@ func (a *App) executeSchedule(ctx context.Context, p *project.Project, t schedul
 	env := &chat.Env{Ctx: ctx, Store: p.Store, ProjectID: p.ID(), ProjectName: p.Name(), ProjectPath: p.Path, Config: config,
 		AgentToken: a.AgentToken(), Who: who, Actor: actor}
 	extra := scheduleTools(ctx, p.Store, actor, who)
-	extra = append(extra, scheduleSessionTools(ctx, a, p, t, actor)...)
+	sessTools, sessBridge := scheduleSessionToolsWithBridge(ctx, a, p, t, actor)
+	extra = append(extra, sessTools...)
 	req := chat.ScheduledRequest{Name: t.Name, Prompt: t.Prompt, Suggest: t.Mode != "apply", MaxSteps: t.MaxSteps,
 		MaxWrites: t.MaxWrites, MaxTokens: t.MaxTokens, Extra: extra}
 	if isRoadmapScheduleTask(t) {
@@ -454,13 +493,24 @@ func (a *App) executeSchedule(ctx context.Context, p *project.Project, t schedul
 		}
 	}
 	result, err := runner(env, req)
+	if sessBridge.isPrivateRun() {
+		run.OwnerOnly = true
+	}
 	if err != nil {
 		if result == nil {
 			return nil, err
 		}
 		return result, err
 	}
-	if hasRoadmapProposal(result.Proposals) {
+	if run.OwnerOnly {
+		// Never copy details derived from private (shared=false) sessions into
+		// project-wide artifacts or roadmap review cards visible to other readers.
+		if req.Suggest && len(result.Proposals) > 0 {
+			run.ProposalSummary = truncate(summarizeProposals(result.Proposals), 600)
+			run.CanApplyRoadmap = false
+			saveRunProposals(p.Path, run.ID, result.Proposals)
+		}
+	} else if hasRoadmapProposal(result.Proposals) {
 		run.ProposalSummary = truncate(summarizeProposals(result.Proposals), 600)
 		backfillLegacyRoadmapProposals(ctx, p)
 		staged, serr := stageScheduledRoadmapProposal(ctx, p, t, *run, result, actor, who)

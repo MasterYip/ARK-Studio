@@ -33,6 +33,11 @@ func (a *App) sessionAgentToken(actor, sessionID, access string) (string, string
 	scope := "read"
 	if access == "full_access" {
 		scope = "write"
+		if a.Sessions != nil && sessionID != "" {
+			if s, err := a.Sessions.Get(sessionID); err == nil && s != nil && a.Sessions.ProjectManage(s) {
+				scope = scopeSessionWriteManage
+			}
+		}
 	}
 	secret, id, _, err := a.Org.EnsureSessionToken(context.Background(), actor, sessionID, scope, sessionTokenTTL)
 	return secret, id, err

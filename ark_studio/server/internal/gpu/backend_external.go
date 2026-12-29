@@ -335,7 +335,14 @@ func (b *externalScriptBackend) Poll(ctx context.Context, server, job, _ *pyjson
 	}
 	obj, res := b.invoke(ctx, server, "poll", req, 20)
 	if obj == nil {
-		return PollResult{Unknown: true, Error: res.Message}, nil
+		errMsg := res.Message
+		// A failing adapter explains itself in its JSON reply; the exit status alone does not.
+		if reply, ok := pyjson.LoadsObject(strings.TrimSpace(res.Stdout)); ok && reply != nil {
+			if detail := strings.TrimSpace(pyjson.Str(orEmpty(reply.Value("error")))); detail != "" {
+				errMsg += ": " + detail
+			}
+		}
+		return PollResult{Unknown: true, Error: pytext.Prefix(errMsg, 500)}, nil
 	}
 	respExtID := strings.TrimSpace(pyjson.Str(orEmpty(obj.Value("external_id"))))
 	if !validExternalID(respExtID) {

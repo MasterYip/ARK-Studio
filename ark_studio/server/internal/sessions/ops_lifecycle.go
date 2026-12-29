@@ -21,20 +21,16 @@ type ContinueOptions struct {
 	Context                                           any
 	Actor                                             string
 	Resume                                            bool
+	ProjectManage                                     *bool
 	KeepQueue                                         bool // send-now: other queued messages stay queued
-	// Fresh: a new conversation seeded with the previous output, never a
-	// provider-native resume (another account cannot read the first
-	// one's history); AccountSwitch: ARK started it after switching the
-	// account (account_switch.go).
+	// Fresh: seeded new conversation (never native resume); AccountSwitch: auto switch.
 	Fresh, AccountSwitch bool
-	// WorkerID and WorkerExplicit allow switching, attaching, or detaching a
-	// remote workstation mirror on the next turn (T-0262). When WorkerExplicit
-	// is false the session keeps its current remote worker (if any); when true
-	// and WorkerID is "", any attached remote worker is detached.
+	// WorkerID / WorkerExplicit attach or detach a remote worker mirror (T-0262).
 	WorkerID          string
 	WorkerExplicit    bool
 	PreferredDevices  []string
 	PreferredExplicit bool
+	ExpectedStopGen   *uint64 // atomic manual-stop guard for auto recovery (F-0461)
 }
 
 func isNoneOrEmpty(v any) bool { return v == nil || v == "" }
@@ -54,7 +50,9 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	if err := m.checkPreTurnBudget(s, actor, "continue"); err != nil {
 		return nil, err
 	}
-	m.mu.Lock()
+	if err := m.lockAndCheckContinueStopGuard(s, o); err != nil {
+		return nil, err
+	}
 	if actor == "" {
 		actor = strOr(s.Meta.Value("actor"))
 	}
@@ -124,8 +122,13 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	if err := checkPrompt("the message", text); err != nil {
 		return nil, err
 	}
-	text, _ = m.ConsumePendingNotes(s, text)
+	if o.ExpectedStopGen == nil {
+		text, _ = m.ConsumePendingNotes(s, text)
+	}
 	if m.IsActive(s) {
+		if o.ExpectedStopGen != nil {
+			return nil, serr("session was active during guarded automatic continuation", 409, "SESSION_STOPPED")
+		}
 		// Values equal to the session's own are not a change.
 		m.mu.Lock()
 		changes := func(v any, key string) bool {
@@ -145,7 +148,8 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 				accountOverride = reqAcct != curAcct
 			}
 		}
-		overrides := changes(o.Platform, "platform") || changes(o.Model, "model") || changes(o.Effort, "effort") || changes(o.AccessMode, "access_mode") || accountOverride || workerChanged
+		pmChanged := o.ProjectManage != nil && *o.ProjectManage != pyjson.Truthy(s.Meta.Value("project_manage"))
+		overrides := changes(o.Platform, "platform") || changes(o.Model, "model") || changes(o.Effort, "effort") || changes(o.AccessMode, "access_mode") || pmChanged || accountOverride || workerChanged
 		waitingStream := isStream(s) && s.Meta.Value("turn_state") == "waiting"
 		m.mu.Unlock()
 		if overrides && waitingStream {
@@ -368,18 +372,13 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	} else if cwd, err = safeRelative(cwdMeta, "cwd"); err != nil {
 		return nil, err
 	}
-	if text != "" || len(entries) > 0 {
-		shown := text
-		if shown == "" {
-			shown = "Use the attached context."
-		} else {
-			m.autoTitle(s, text)
-		}
-		m.appendEvent(s, "stdout", "› "+shown, "input")
-		m.recordMedia(s, entries)
+	if err := m.lockAndCheckContinueStopGuard(s, o); err != nil {
+		return nil, err
 	}
-	m.Reopen(s)
-	m.mu.Lock()
+	if o.ExpectedStopGen != nil {
+		text, _ = m.drainPendingNotesLocked(s, text)
+	}
+	m.clearClosedForManualContinueLocked(s, o)
 	if m.expirePendingLocked(s, "a new turn started before a decision") > 0 {
 		m.saveLocked(s)
 	}
@@ -419,16 +418,17 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 		SetPreferredDevices(meta, o.PreferredDevices)
 	}
 	turn := intOr(meta.Value("turn"), 1) + 1
+	nextPM := nextProjectManageFlag(meta, newAccess, o.ProjectManage)
 	meta.Set("platform", preset.Value("id")).Set("platform_label", preset.Value("label")).Set("actor", actor).
 		Set("model", newModel).Set("effort", newEffort).Set("access_mode", newAccess).Set("permission_mode", newAccess).
-		Set("turn", turn)
+		Set("project_manage", nextPM).Set("turn", turn)
 	history, ok := meta.Value("permission_history").([]any)
 	if !ok {
 		history = []any{}
 	}
 	meta.Set("permission_history", append(history, pyjson.NewObject("mode", newAccess, "at", NowISO(), "turn", turn, "source", "continue")))
 	if !o.AccountSwitch {
-		meta.Delete("account_switch_tried") // a turn the person started: every account may be tried again
+		resetAutoRecoveryTried(meta) // a turn the person started: reset tried accounts and fallback steps
 	}
 	meta.Set("followup", pyjson.Truthy(preset.Value("followup")))
 	if worktree != nil {
@@ -454,6 +454,7 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	}
 	meta.Set("read_token_issued_at", NowISO())
 	m.mu.Unlock()
+	m.recordContinueInput(s, text, entries)
 	workspace := s.Workspace()
 	artifacts := filepath.Join(workspace, "artifacts")
 	_ = os.MkdirAll(artifacts, 0o755)
@@ -719,6 +720,7 @@ func (m *Manager) Relaunch(h *Hooks, id, baseURL, actor string) (*Session, error
 	}
 	body := pyjson.NewObject("platform", meta.Value("platform"), "title", meta.Value("title"), "model", meta.Value("model"),
 		"effort", or(meta.Value("effort"), ""), "access_mode", or(meta.Value("access_mode"), "read_only"),
+		"project_manage", pyjson.Truthy(meta.Value("project_manage")),
 		"agent", meta.Value("agent"), "task", meta.Value("task_ref"), "cwd", cwd,
 		"worktree", strOr(worktree.Value("path")), "allow_shared_worktree", pyjson.Truthy(meta.Value("allow_shared_worktree")),
 		"prompt", prompt, "parent_id", or(meta.Value("parent_id"), ""),

@@ -1248,10 +1248,13 @@ func (c *reqCtx) buildDevicesPulse(projectID string, proj *project.Project) *pyj
 	seenIDs := map[string]bool{}
 	aliases := c.userDeviceAliases()
 
-	// 1) Live remote computer workers (T-0247 / D-0104) connected over WSS.
+	// 1) Live remote computer workers (T-0247 / D-0104) connected over WSS,
+	//    grouped per physical computer (same rule as T-1083 groupTunnelDevices)
+	//    with heartbeat recency preferred (T-1097).
 	if c.app.Workers != nil {
 		owner := c.workerOwner()
-		for _, w := range c.app.Workers.ListWorkers(owner) {
+		for _, gw := range groupPulseWorkers(c.app.Workers.ListWorkers(owner)) {
+			w := gw.primary
 			id := "worker:" + w.ID
 			if seenIDs[id] {
 				continue
@@ -1259,20 +1262,28 @@ func (c *reqCtx) buildDevicesPulse(projectID string, proj *project.Project) *pyj
 			seenIDs[id] = true
 			workerN++
 			state := "online"
-			if !w.Online {
+			if !gw.online {
 				state = "offline"
 				offlineN++
 			} else {
 				onlineN++
 			}
 			defaultLabel := strings.TrimSpace(w.Name)
-			if defaultLabel == "" {
-				defaultLabel = strings.TrimSpace(w.RootName)
+			if defaultLabel == "" && len(gw.roots) > 0 {
+				defaultLabel = gw.roots[0]
 			}
 			if defaultLabel == "" {
 				defaultLabel = w.ID
 			}
 			alias := aliases[id]
+			if alias == "" {
+				for _, mid := range gw.allIDs {
+					if a := aliases["worker:"+mid]; a != "" {
+						alias = a
+						break
+					}
+				}
+			}
 			label := defaultLabel
 			if alias != "" {
 				label = alias
@@ -1285,13 +1296,17 @@ func (c *reqCtx) buildDevicesPulse(projectID string, proj *project.Project) *pyj
 				}
 				metaParts = append(metaParts, osStr)
 			}
-			if w.RootName != "" && w.RootName != defaultLabel {
-				metaParts = append(metaParts, w.RootName)
+			if len(gw.roots) > 0 {
+				joined := strings.Join(gw.roots, " · ")
+				if joined != defaultLabel {
+					metaParts = append(metaParts, joined)
+				}
 			}
-			lastAt := w.LastSyncAt
-			if lastAt == "" {
-				lastAt = w.ConnectedAt
+			rootsAny := make([]any, 0, len(gw.roots))
+			for _, rn := range gw.roots {
+				rootsAny = append(rootsAny, rn)
 			}
+			lastAt := gw.lastSeenAt
 			prio := 0
 			if state != "online" {
 				prio = 4
@@ -1308,9 +1323,10 @@ func (c *reqCtx) buildDevicesPulse(projectID string, proj *project.Project) *pyj
 					"state", state,
 					"scope", "personal",
 					"owner", owner,
-					"running_jobs", int64(w.ActiveJobs),
+					"running_jobs", int64(gw.activeJobs),
 					"os", w.OS,
 					"arch", w.Arch,
+					"roots", rootsAny,
 					"last_seen_at", lastAt,
 					"reason", strings.Join(metaParts, " · "),
 				),

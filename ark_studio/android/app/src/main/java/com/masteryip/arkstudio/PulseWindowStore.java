@@ -718,14 +718,18 @@ final class PulseWindowStore {
     private static void saveCurvePrefsToServer(
             BaseActivity a, TokenCurveScale.CurvePrefs next, Runnable onApplied) {
         TokenCurveScale.CurvePrefs effective = next == null ? TokenCurveScale.CurvePrefs.DEFAULT : next;
-        setCurvePrefs(a, effective, true);
-        if (onApplied != null) onApplied.run();
-        if (a.api == null || a.session == null || a.session.isReadOnly()) return;
+        if (a.api == null || a.session == null || a.session.isReadOnly()) {
+            setCurvePrefs(a, effective, true);
+            if (onApplied != null) onApplied.run();
+            return;
+        }
         a.call(() -> a.api.patch("/api/me", new JSONObject().put("prefs",
                 new JSONObject().put("token_curve", next == null ? JSONObject.NULL : next.toJson()))),
                 ok -> {
+                    setCurvePrefs(a, effective, true);
                     if (ok != null) SimpleFeedCache.saveMe(a.session, ok);
                     a.toast(a.getString(R.string.setp_saved));
+                    if (onApplied != null) onApplied.run();
                 });
     }
 }

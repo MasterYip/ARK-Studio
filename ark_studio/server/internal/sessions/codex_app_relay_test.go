@@ -19,6 +19,8 @@ func TestCodexAppSurvivesRestart(t *testing.T) {
 	root := t.TempDir()
 	old, log, gate := codexAppManager(t, root)
 	old.Relay = true
+	old.SetScopePrefixForTest(testRelayPrefix(root))
+	t.Cleanup(func() { reapTestManagerRelays(old) })
 	s, err := old.Start(nil, pyjson.NewObject("platform", "codex", "prompt", "slow work"), "http://127.0.0.1:1", "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +42,8 @@ func TestCodexAppSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Presets, m.Relay = old.Presets, true
-	t.Cleanup(func() { killAll(m) })
+	m.SetScopePrefixForTest(testRelayPrefix(root))
+	t.Cleanup(func() { reapTestManagerRelays(m) })
 	again, err := m.Get(s.ID)
 	if err != nil {
 		t.Fatal(err)

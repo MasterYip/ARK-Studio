@@ -6,6 +6,133 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.5.3] - 2026-12-29
+
+
+### Added
+
+- **Official Built-In Auto-Research (RRSI) Cordis Plugin & Session Controls (`T-1071`, `T-1109`, `T-1112`, `T-1116`, `T-1125`, `T-1127`, `T-1128`, `D-0947`, `D-0962`, `D-0963`)**:
+  - Enforced RRSI history constraints, added server-side evaluation verification (`eval.go`) and a Critic hook (`critic.go`), and regenerated `config-parity.md` (`T-1071`, `e9e82ec2`, `c82cd93e`).
+  - Added a session-level RRSI mode toggle and conditional RSI details strip inside the session composer/sidebar (`T-1109`, `4c02e93a`), hid discarded outliers by default and sorted chart rounds in convergence charts (`T-1112`, `76471622`).
+  - Upgraded Auto-Research with authoritative per-round metrics, idempotent round advancement, richer writeback, eval-job integration, safe config hot-update (`T-1116`, `818c70b6`), `agent_permissions` and `stall_window=0` support with a setup/hot-update modal (`T-1125`, `0c02ccec`), and unlimited default `max_tokens` (`0`) displayed in `M` (millions) units (`T-1128`, `6e564838`).
+  - Packaged Auto-Research (RRSI) as an official built-in Cordis plugin (`plugin-auto-research.js`) with global default presets in Settings › Plugins (`T-1127`, `b3ca60cc`, accepted via `RG-413`).
+- **Unified Plugin Settings Sub-View & Account-Synced Overrides (`T-1066`, `T-1098`, `T-1136`)**:
+  - Added a unified plugin settings sub-view (`plugin-settings-ui.js`, `plugin-settings.css`) with account-synced overrides via `plugin-configs.js` and `internal/settings/syncprefs.go` (`T-1066`, `1b887010`, `df6251f5`).
+  - Synced pinned Sticky Notes items and card layout across devices via `prefs.sticky_notes` (`internal/settings/sticky_notes_prefs.go`) and stripped `{#anchor}` heading IDs from rendered excerpts (`T-1098`, `63d476fb`).
+- **Live Multi-Root Remote Computer Hot-Update & Unified Device Grouping (`T-1068`, `T-1069`, `T-1099`, `T-1142`, `T-1147`, `D-0977`, `D-0979`)**:
+  - Added live multi-root configuration hot-updates, `legacy_ids` redirects, and default-off unrestricted filesystem mode across server, `ark-worker`, desktop `worker_bridge_ipc.rs`, and web (`T-1068`, `T-1069`, `d4f2caf6`).
+  - Unified multi-root worker grouping with sibling `/fs` and `/exec` routing (`routes_devices_group.go`, `T-1099`, `0ace5e2b`, `07c71ddd`).
+  - Standardized the device connection menu term to **Seamless device link** / **无缝设备接入** (distinguished from connected **remote computer** / **远程电脑** entities) and simplified the device link drawer around preferred chips and a local checkbox (`T-1142`, `3184811b`; `T-1147`, `fa58ef68`).
+  - Added a collapsible device-access section in the active sidebar drawer with preferred device chips (clamped on overflow), narrow local-card row stacking, and a disclosure chevron (`T-1158`, `4387b676`, `f5cdfe93`, accepted via `RG-438`).
+- **Categorized Agent Preference Library, Default-On External Queue Rule & Two-Column Modal (`T-1143`, `T-1144`, `T-1148`, `T-1150`, `T-1151`, `RG-429`)**:
+  - Added default-on external-queue preference rule `P9` (`r-80b8fea5`) guiding agents to route third-party jobs through ARK external queues (`T-1143`, `925b6669`).
+  - Split active agent preferences from categorized library cards with search and parameter disclosure (`T-1144`, `db48600f`), moved the preference library and editors into a wide two-column independent-scroll modal (`T-1148`, `T-1150`, `b3e4089a`, `4c5437d5`).
+  - Polished the two-column Edit Preferences modal: enlarged column headings, removed redundant checkboxes, labeled inherited project rules, supported adding custom preference titles in Go/Web (`agentrules.go`, `agent-rules-modal.js`), and eliminated outer scrollbars (`T-1151`, `0d045421`).
+- **Wave 1+2 Compliance UI & Assistant Task Budget Tiers (`T-1141`, `D-0976`)**:
+  - Added `compliance_rules.go` and `session-compliance-ui.js` for Wave 1+2 turn-compliance detection and auto-correction visibility, plus account-synced Assistant task budget tiers (`assistant_budget_prefs.go`, `assistant-budget-ui.js`) (`ca7322d9`, `e5671b69`).
+- **Resources 2D Compact Hub-Grid Layout & Simple-Mode Resources Tab (`T-1070`, `T-1078`)**:
+  - Added compact 2D hub-grid layout with smooth fold transitions and a Simple-mode desktop Resources tab (`T-1070`, `11294886`).
+  - Raised `GRID_LAYOUT_THRESHOLD` from `6` to `12` so small clusters stay layered, consolidated to a single grid toggle button, and reset layout mode to `auto` on leave (`T-1078`, `b961b818`, `527643b7`).
+- **Fold Long Queued Steer Messages (`T-1113`)**:
+  - Folded long queued steer messages in the session workspace with an expand/collapse toggle (`9bbb8429`, `f44f9332`).
+- **Android Sub-Session Root-Family Folding (`T-1119`, `D-0960`, `D-0961`, `vc151`)**:
+  - Added pure-Java `SessionFamilyModel` and `SessionFamilyUi` to group child sessions (`parent_id`, `side_chat_of`, `forked_from`) under root families with cycle protection, aggregated alert badges, collapsible strips, and family-based pagination across `SimpleMessagesPage`, `RunsPage`, and `SessionRail` (`ff0a0bec`).
+- **Android Recent-Image Auto-Preview, Desktop-Parity Vertical Roadmap & Landscape Wide Mode (`T-1180`, `T-1181`, `D-1007`, `RG-453`, `vc153`–`vc165`)**:
+  - Added WeChat-style recent-image auto-preview with one-tap attach in the Android composer, stabilized tablet preload width and keyboard send, and preserved project scope when opening sessions from the Global Board (`99c9dee9`, `3c2f8079`, `197064a1`, `33e68418`, `deae7c4a`, `2fd77f1b`).
+  - Rebuilt the Android portrait roadmap bottom-up with latest nodes at the top, chronological left-to-right wide layout (jumping to `NOW`), zero-gap sticky push-scroll lane cards, automatic horizontal layout on landscape phones and tablets (`onConfigurationChanged`), Desktop Web–matched `28dp` branch spacing, thick/thin rails, kinship colors (`RoadmapBranchPalette`), early-fork / late-merge curves, and unified top-bar lane headers (`774f6a6c`, `21283c66`, `c8667e20`, `f7b10f4a`, `b6c75ce2`, `2fd77f1b`, `2b9bfd29`, `40982bc3`, `1ba1f92a`, `201b79be`; merged via `ffc58ee1` aligning Android/iOS build numbers to `165`).
+- **Cross-Harness Child-Session API v1, MCP Tools & Prompt Picker (`T-1163`, `T-1165`, `D-1008`, `RG-456`)**:
+  - Exposed cross-harness child-session API v1 endpoints, MCP tools, and agent prompt guidance (`95ecabd8`).
+  - Added a `/` prompt candidate picker across Web session composers with Go backend support (`816d355b`, merge `59df125c`).
+- **XMind Read-Only Preview & Phase 2 Safe Patch Write-Back (`T-1177`, `T-1184`, `T-1187`, `D-0998`, `D-1003`, `D-1008`, `D-1010`)**:
+  - Added Phase 1 read-only `.xmind` preview and agent projection (`e5f6ef9c`, `664f4987`, `f4f8290b`).
+  - Added Phase 2 Mind-like editing with safe patch write-back, no-follow pre-commit CAS verification, `O_EXCL` backups, and Windows `LockFileEx` + POSIX rename CAS (`9bcf9087`, `4e91d388`, `56dc2bf7`, `a81589aa`, merge `73e29e5e`).
+- **Default-Off Fallback Chain Plugin & Visual Priority Editor (`T-0937`, `T-1186`, `D-1000`, `D-1008`, `D-1010`)**:
+  - Added the default-off `fallback-chain` plugin and guarded `ContinueSession` against concurrent manual `RequestStop` via atomic `ExpectedStopGen` checks and deferred `pending_notes` drain (`a9e83f7f`, `8d7ddcf6`, `934ab67e`, `511c20ab`, `fd35bf58`, `1eb5af7a`).
+  - Added a visual floating modal editor for fallback-chain priority sequence configuration (`a1d8d548`, merge `e0d39e3c`).
+- **iOS Entry Layer & Native 4-Tab Workspace Parity with Android APK (`T-1073`, `T-1100`, `T-1106`, `F-0399`, `RG-403`)**:
+  - Implemented Wave 1–2 security/UX parity (`LinkPolicy`, `AutoApprovalGuard`, `KeychainStore`, macOS-15 simulator verify workflow), aligned the iOS entry layer (`NodeSeaSplashView`, `ServerListView`, `OfflineDemoView`, `AppSettingsView`) and native 4-Tab workspace (`FeedTabView`, `MapTabView`, `MessagesTabView`, `MeTabView`, `UnitDetailView`, `WorkspaceSettingsView`) 1:1 with the Android APK, and aligned `MARKETING_VERSION` to `2.5.3` and `CURRENT_PROJECT_VERSION` / `ArkStudioApp.swift` fallback to `165` (`a34a8ccc`, `a3efb8e2`, `e40be88f`, `c994fcd3`, `d1113cc3`, `8ca3d4ba`, `ffc58ee1`).
+- **Canonical Glossary & `--glossary` Audit Guard (`T-1117`, `RG-409`)**:
+  - Landed `docs/GLOSSARY.md` as the single authoritative ZH/EN terminology reference, applied Wave 1 terminology updates across Web (`i18n-zh.js`, `i18n-en.js`, `i18n_server_zh.js`) and Go (`docs_tools.go`, `ui_targets.go`), and added `i18n_audit.py --glossary` (`70662e6a`).
+
+### Changed
+
+- **Composer Configuration Panel & Device Drawer Streamlining (`T-1149`, `T-1153`, `RG-428`, `RG-430`)**:
+  - Streamlined the next-turn composer configuration panel and device drawers across the workbench and sidebar (`T-1149`, `1e6fb85a`).
+  - Moved Advanced to the bottom, folded Access inside, aligned Model/Mode controls, tightened typography scale, and added real-time draft and settings sync between the sidebar and main workspace (`T-1153`, `d16221f8`).
+- **Session Schedule Whitelist & Opt-In `project_manage` Permissions (`T-1107`, `D-0948`, `D-0949`)**:
+  - Enforced the v2.1 session schedules whitelist and introduced opt-in A-class `project_manage` capability controls (`session_manage_caps.go`, `routes_session_permission_matrix_test.go`, `1abbd206`).
+- **Flattened Phone Pairing Layout & Multi-Path Tunnel Grouping (`T-1083`, `RG-385`)**:
+  - Flattened phone pairing UI, grouped multi-path tunnel devices, removed dead vertical gaps, simplified QR copy, and aligned Step 2 typography tokens (`a7fda37a`, `cd8fa125`).
+- **Plugins Page Layout & Built-In View Titles (`T-1081`, `T-1087`)**:
+  - Restored localized titles and right-aligned badges for built-in views, merged the Official plugins section (`T-1081`, `598eab3d`), and removed the duplicate inner Plugins heading while placing the scope pill beside the lead copy (`T-1087`, `cd2a39b3`).
+- **Sticky Notes Board Header Alignment (`T-1085`)**:
+  - Aligned Sticky Notes panel header typography, padding, and 24 px button height with native Home panels (`4cb9b3a7`, `0a41cc34`).
+
+### Fixed
+
+- **External Jobs Stuck in "Running" After Large Output (`T-1089`, `X-0112`, `D-0929`, `D-0930`)**:
+  - `external_script` adapter replies were previously truncated at 64 KiB like display text, breaking JSON parsing when final log lines exceeded that limit. Replies are now read whole up to 4 MiB with explicit errors beyond the cap, and `status_detail` records the reason after 3 consecutive failed polls until recovery (new `gpu_jobs.poll_error` column) (`5c545049`).
+- **Graph Sync & Client Cache Hardening (`T-1090`)**:
+  - Rejected malformed cached payloads, added timeouts for IndexedDB/gzip operations, and scoped `cache-updated` events to prevent blank graph states and stuck sync indicators (`0723cc28` (`RG-390`)).
+- **Sticky Notes Project Isolation & Account Sync (`T-1136`, `D-0971`)**:
+  - Isolated per-project fetches and timers so sticky notes cannot leak across projects, completed account-level official plugin and sticky-note preference merging (`official_plugins_prefs.go`), and stabilized profile VM harnesses (`d75a3c2d`, `9b00474d`, `eb2dad02`).
+- **Composer Next-Turn Preservation, Effort Suffixes & Access Border (`T-1135`, `D-0969`)**:
+  - Preserved next-turn composer choices across project switches, fixed Antigravity reasoning-effort suffixes, and restored the Access dropdown border (`bf783ff2`).
+- **Turn-Inspect JSON Truncation (`T-1141`, `D-0976`)**:
+  - Fixed JSON truncation during `turn_inspect` completion handling (`complete.go`, `deepseek.go`, `turn_inspect.go`, `ca7322d9`).
+- **Subagent Wake & Discovery Gaps (`T-1110`, `D-0951`)**:
+  - Closed subagent wake/discovery gaps across Antigravity, Codex, Claude, and DSH bridges, backed by a new `-race` subagent matrix test (`subagent_matrix_test.go`) (`4e7cc0f4`, `142b73d9`).
+- **Scheduled Assistant Session Access & Private Run Isolation (`T-1088`)**:
+  - Aligned scheduled assistant session access with interactive assistant behavior while isolating private runs, and extracted `scheduleSessionTools` into `assistant_sessions_schedule.go` (`a4403eea`, `4be366ff`).
+- **Remote Worker Initial Scan & Capability Probe (`T-1069`, `T-1084`)**:
+  - Probed worker capabilities before WebSocket dial to avoid hello read-timeouts (`T-1069`, `aea70153`), and moved initial mirror scans off the blocking startup path so large roots never starve ping/RPC (`T-1084`, `1be4a2ba`).
+- **Home Devices Widget Grouping & Heartbeat (`T-1097`)**:
+  - Grouped multi-root workers in the Home Devices widget and used `LastSeenAt` heartbeat timestamps (`4632c557`).
+- **Simple Home Card Controls Always Visible (`T-1077`, `T-1086`)**:
+  - Kept star and comment controls visible on 0-comment, review-group, and Hot cards (`c146ff91`, `ecb7be66`).
+- **Android Token Curve Settings Entry, ReadCache Race & Feed Card Cleanup (`T-1072`, `D-0925`, `vc150`)**:
+  - Moved Token curve settings from "Me" to Workspace Settings › Display, fixed the save/reset `ReadCache` race in `PulseWindowStore.saveCurvePrefsToServer()`, removed the redundant "New" tag from reading feed cards, prevented `authorRow` right-pill clipping, and bumped Android `versionCode` to `150` (`6fa97f60`, `2b5b1bbc`, `27c716b9`).
+- **Android Rich-Document Wide Markdown Table Rendering (`T-1137`, `T-1138`, `T-1139`, `RG-431`, `vc152`)**:
+  - Shared `web/js/markdown-tables.js` table-wrapping logic between Web and Android (`document-renderer` rebuilt `renderer.js.gz`), added horizontal-scroll wrapping with minimum column widths, locked gesture axis directions, isolated native table text sizing, added DOM/JVM guard tests, registered `markdown-tables.js` in `sw.js` (`ark-shell-v877`), and bumped Android `versionCode` to `152` (`bb8aee8c`).
+- **Canonical Clock Icon for Changes View (`T-1152`)**:
+  - Unified the Changes activity bar icon to the canonical `clock` glyph to deduplicate it from the Git Graph `git` icon (`9e661a36`).
+- **Compliance Detection Wave 3 False Positives & Duplicate Approvals (`T-1161`, `D-0992`)**:
+  - Fixed 5 session compliance false-positive and duplicate-approval defects across `session_needs_dedup.go`, `turn_inspect.go`, `compliance_corrector.go`, and `needscards.go`, with new regression coverage in `session_turn_inspect_test.go`, `harness_context_matrix_test.go`, and `needsopen_test.go` (`26a031ad`, merge `2a5958d8`, accepted via `RG-440`).
+- **Providers Cold Probe Latency & Server 60% CPU Hotspot (`T-1156`, `T-1159`, `T-1162`, `X-0118`)**:
+  - Migrated `secretredact` regexes to RE2, added `(size, mtime)` caching to `outputTail`, and throttled Antigravity `reconcile` loops (`T-1156`, `1e4fbbfb`, merge `86b1b108` (`RG-436`)).
+  - Included parent/child transcript `(size, mtime)` stamps in the Antigravity reconcile throttle so finished subagents promptly clear busy status (`T-1159`, `ac680446`, merge `f601592c`, accepted via `RG-439`).
+  - Parallelized `Catalog.snapshotUncached()` CLI probes via `catalog_parallel.go` (`stateMu`-guarded, deterministic `sort.SliceStable` output), cutting cold `GET /api/providers` from `13.09s` to `9.535s` (warm `0.001s`) and cold `GET /api/settings/effective` from `13.34s` to `9.580s` (`T-1162`, `535ec0a6`, merge `c0ef95e0`, accepted via `RG-441`).
+- **Sticky Notes Account Prefs Sync & Dynamic Menu Labels (`T-1185`, `D-1006`, `D-1008`)**:
+  - Hardened account-level preference sync and dynamic context-menu labels (`33cf81f1`, merge `19ac6d80`).
+- **Windows Silent Subprocess Execution (`T-1188`, `D-1008`)**:
+  - Suppressed console window popups across `remoteworker` and helper subprocesses on Windows (`c0afad8d`, merge `638a90ff`).
+- **Stream `stopRequested` Reset & `SendInput` Rejection Guard (`T-1154`, `F-0482`, `F-0483`)**:
+  - Added `clearStopOnFreshTurnLocked` in `ops_steer.go` to reset stale `stopRequested` flags only on waiting fresh manual turns without touching `stopGen`, fixing a `8d7ddcf6` regression in `TestStreamTurnEnds` while preserving stale-fallback protection (`ae9f40b0`).
+  - Deferred `clearStopOnFreshTurnLocked` in `SendInput` past `ConsumePendingNotes` and `maxPrompt` validation so rejected oversized inputs keep `stopRequested` and `stopGen` intact (`TestSendInputTooLongPreservesStopRequested`), and stabilized `matrixLimitFlow` wait synchronization (`907cbcb9`).
+
+### Security
+
+- **Default-Off Unrestricted Worker Filesystem Mode (`T-1068`, `T-1069`)**: kept unrestricted remote-worker filesystem access disabled by default during live multi-root hot-update (`d4f2caf6`).
+- **Private Scheduled Run Isolation (`T-1088`)**: isolated private scheduled assistant runs from unintended cross-session visibility (`a4403eea`).
+- **Session Permission Matrix v2.1 (`T-1107`, `D-0948`, `D-0949`)**: restricted session schedule operations to an explicit whitelist and made A-class `project_manage` capabilities opt-in (`1abbd206`).
+- **Sticky Notes Cross-Project Data Isolation (`T-1136`, `D-0971`)**: prevented sticky-note fetches and timers from leaking state across switched projects (`d75a3c2d`).
+
+### Engineering / Gates
+
+- **Mandatory Deploy Module/SW Boot Gate & Boot Preload Cap (`T-1145`)**: enforced module loading, Service Worker cache consistency, and authenticated boot checks inside G2 (`deploy_local.sh` / `preflight.py` / `smoke_browser_boot.py`), and capped eager boot preloads (`6d96c9af`).
+- **Subagent `-race` Matrix & Harness Test Stability**: added `subagent_matrix_test.go` (`T-1110`, `4e7cc0f4`), updated composer eval stubs (`c8ade973`, `6e53f4f4`), and fixed VM `SIGSEGV` risk in profile test harnesses (`9b00474d`, `eb2dad02`).
+- **G4 Release Gate Blockers & Public-Export Hygiene (`T-1155`, `F-0436`, `T-1162`, `F-0450`)**:
+  - Resolved all 6 initial G4 blockers (`go-test-race-all`, `public-export` sanitization + external `TMPDIR`, `biome`, `ruff`, `actionlint`, and device-ID / `.online` tightening) (`fcb021d0`, `5ec0c695`).
+  - Stabilized remaining Playwright G4 specs (`launch_dialog.test.cjs` protocol guard, `session_sidebar.test.cjs` menu reopen race), reaching strict G4 **`38 PASS / 0 FAIL / 0 WARN / 0 SKIP`** on `c0ef95e0` (`1266.67s`, plus Android Gate 6 `6/6 PASS`) (`535ec0a6`, merge `c0ef95e0`).
+- **Orphaned `session-relay` Test/Preflight Exit Reaper (`T-1157`, `D-0989`)**:
+  - Added `scripts/dev/preflight_reap.py` and test/browser-smoke cleanup hooks so orphaned `session-relay` process trees are reclaimed on exit (`c979653d`, merge `c4e2ecb9` (`RG-437`)).
+- **Mobile Build-Number Parity Gate (`T-1106`, `F-0399`)**:
+  - Added `scripts/release/version.mjs --check-build-numbers` and wired `release-build-number-parity` into G4 (`scripts/dev/preflight.py`), verifying Android `versionCode`, iOS `CURRENT_PROJECT_VERSION`, and `ArkStudioApp.swift` fallback all match (`165`).
+- **Release Branch Gate Verification (`T-1154`, `F-0482`, `F-0483`)**:
+  - Kept `dom.js` within the `arch-ratchet` ceiling (`9b95b85e`), aligned `Cargo.lock` to `2.5.3`, added the `./markdown-tables.js` stub in `mermaid_render.test.mjs`, sanitized test fixtures for `public-export` (`ae9f40b0`), and passed full `go test -race -count=1 ./...` (`83/83` packages, `0` failures, `0` data races) and `playwright-browser-e2e` (`50/50` files, `53` pass / `0` fail / `2` env-optional skips) on `907cbcb9` (`F-0483` P12 `GO`).
+- **Service Worker Cache Progression**: advanced `ark-shell-v846` (`v2.5.2`) → `ark-shell-v875` (`d6b2424a`) → `ark-shell-v876` (`c0ef95e0`) → `ark-shell-v877` (precaching `js/markdown-tables.js`) → `ark-shell-v878` (`T-0937`) → `ark-shell-v879` (`T-1187`).
+- **Private Promo Video Assets (not exported)**: 18 internal `misc/promo-video/` commits (`T-1076`, `T-1079`, `T-1126`, `T-1130`) are excluded from the public export by `publish_public.py`.
+
 ## [2.5.2] - 2026-12-27
 
 ### Added

@@ -19,10 +19,10 @@ const allSections = () => SETTINGS_TABS.flatMap((tab) => [...tab.sections, ...(t
 test("settings are grouped into four scopes", () => {
   assert.deepEqual(SETTINGS_SCOPES, ["personal", "project", "admin", "device"]);
   assert.deepEqual(ids("home"), ["common"]);
-  assert.deepEqual(ids("personal"), ["profile", "personalAgents", "display", "graphs", "notifications", "input", "projects", "tokens", "mobile"]);
+  assert.deepEqual(ids("personal"), ["profile", "personalAgents", "display", "graphs", "notifications", "input", "projects", "tokens", "mobile", "plugins"]);
   assert.deepEqual(ids("project"), ["projectInfo", "lines", "schedules", "budgets", "webhooks", "sharing", "agents", "data", "trash", "members", "resources"]);
   assert.deepEqual(ids("admin"), ["admin", "storage", "health", "providers", "gpu", "remoteAccess"]);
-  assert.deepEqual(ids("device"), ["app", "browser", "plugins"]);
+  assert.deepEqual(ids("device"), ["app", "browser"]);
   assert.deepEqual(ids("about"), ["about"]);
   assert.equal(DEFAULT_SETTINGS_TAB, "common");
   for (const tab of SETTINGS_TABS) {
@@ -40,10 +40,10 @@ test("each setting sits in the scope it applies to", () => {
     common: "home", about: "about",
     // Personal: the account on this server.
     profile: "personal", account: "personal", environment: "personal",
-    personalAgents: "personal", sessionDefaults: "personal", assistant: "personal", autoApproval: "personal", personalAgentRules: "personal",
+    personalAgents: "personal", sessionDefaults: "personal", assistant: "personal", assistantTaskBudget: "personal", autoApproval: "personal", personalAgentRules: "personal",
     display: "personal", homeLayout: "personal", homeFilter: "personal",
     uiTheme: "personal", graph: "personal", notifications: "personal", othersReviews: "personal", agentAccess: "personal",
-    mobile: "personal", myProjects: "personal", shortcuts: "personal", guidance: "personal", experimental: "personal",
+    mobile: "personal", myProjects: "personal", shortcuts: "personal", guidance: "personal", experimental: "personal", plugins: "personal",
     // Project, including the "Just me" view of shared settings.
     markers: "project", lines: "project", schedules: "project", budgets: "project", webhooks: "project", publicShares: "project", templates: "project", projectAgents: "project", projectModelAccounts: "project",
     agentRules: "project", projectAssistant: "project", projectAutoApprovalPolicy: "project", skills: "project", worktrees: "project",
@@ -53,7 +53,7 @@ test("each setting sits in the scope it applies to", () => {
     admin: "admin", inviteSignup: "admin", projectStorage: "admin", allProjects: "admin", health: "admin", serverEnv: "admin",
     serverTerminal: "admin", globalAssistant: "admin", providers: "admin", gpu: "admin", remoteAccess: "admin", tunnel: "admin",
     // This device.
-    app: "device", notifyPermission: "device", cache: "device", localWorker: "device", remote: "device", plugins: "device",
+    app: "device", notifyPermission: "device", cache: "device", localWorker: "device", remote: "device",
   };
   for (const [section, scope] of Object.entries(where)) assert.equal(sectionScope(section), scope, section);
   assert.deepEqual(Object.keys(where).sort(), allSections().sort());
@@ -69,7 +69,7 @@ test("Resources has a Just me view on its project page; Agents & AI no longer ov
   assert.deepEqual(tabSections("agents"),
     ["projectAgents", "projectModelAccounts", "projectAssistant", "projectAutoApprovalPolicy", "agentRules", "skills", "worktrees"]);
   assert.deepEqual(tabSections("personalAgents"),
-    ["personalAgents", "sessionDefaults", "assistant", "autoApproval", "personalAgentRules"]);
+    ["personalAgents", "sessionDefaults", "assistant", "assistantTaskBudget", "autoApproval", "personalAgentRules"]);
   assert.deepEqual(tabSections("resources"), ["setupResources", "personalResources"]);
   assert.deepEqual(tabSections("nope"), []);
   assert.equal(sectionView("personalResources"), "mine");
@@ -78,10 +78,10 @@ test("Resources has a Just me view on its project page; Agents & AI no longer ov
   }
   // Personal coding agents live once under Personal; no personal page repeats project settings.
   const personal = SETTINGS_TABS.filter((tab) => tab.scope === "personal").flatMap((tab) => tab.sections);
-  for (const id of ["appearanceOverride", "graphOverride", "projectAgents", "projectModelAccounts", "projectAssistant", "agentRules", "localWorker", "plugins"]) {
+  for (const id of ["appearanceOverride", "graphOverride", "projectAgents", "projectModelAccounts", "projectAssistant", "agentRules", "localWorker"]) {
     assert.ok(!personal.includes(id), id);
   }
-  for (const id of ["personalAgents", "sessionDefaults", "assistant", "autoApproval", "personalAgentRules"]) {
+  for (const id of ["personalAgents", "sessionDefaults", "assistant", "autoApproval", "personalAgentRules", "plugins"]) {
     assert.ok(personal.includes(id), id);
   }
   assert.deepEqual(OVERRIDE_GROUPS, ["palette", "graph", "arrows", "graph_display"]);
@@ -144,7 +144,7 @@ test("old settings links and remembered tabs open the new places", () => {
     // This device.
     shortcuts: ["input", "", "", "personal"], guidance: ["input", "guidance", "", "personal"],
     advanced: ["input", "experimental", "", "personal"], experimental: ["input", "experimental", "", "personal"],
-    plugins: ["plugins", "", "", "device"],
+    plugins: ["plugins", "", "", "personal"],
     browser: ["browser", "", "", "device"],
     remote: ["browser", "remote", "", "device"],
   };
@@ -199,7 +199,7 @@ test("which scopes a session sees", () => {
   assert.equal(isTabVisibleInMode("mobile", true), true);
   assert.equal(isTabVisibleInMode("projectInfo", true), true);
   assert.equal(isTabVisibleInMode("projectInfo", false), true);
-  for (const hiddenId of ["autoApproval", "projectAutoApprovalPolicy", "agentRules", "personalAgentRules", "skills", "worktrees", "homeFilter"]) {
+  for (const hiddenId of ["assistantTaskBudget", "autoApproval", "projectAutoApprovalPolicy", "agentRules", "personalAgentRules", "skills", "worktrees", "homeFilter"]) {
     assert.ok(SIMPLE_HIDDEN_SECTION_IDS.has(hiddenId), hiddenId);
     assert.equal(isSectionVisibleInMode(hiddenId, true), false, hiddenId);
     assert.equal(isSectionVisibleInMode(hiddenId, false), true, hiddenId);
@@ -218,6 +218,10 @@ test("which scopes a session sees", () => {
   assert.deepEqual(
     visibleSections(personalAgentsTab.sections, { local: true }, { simpleMode: true }),
     ["personalAgents", "sessionDefaults", "assistant"],
+  );
+  assert.ok(
+    visibleSections(personalAgentsTab.sections, { local: true }, { simpleMode: false }).includes("assistantTaskBudget"),
+    "assistantTaskBudget must be visible in Full Mode under personalAgents",
   );
   assert.ok(
     visibleSections(personalAgentsTab.sections, { local: true }, { simpleMode: false }).includes("autoApproval"),

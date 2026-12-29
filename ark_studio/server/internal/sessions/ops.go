@@ -34,6 +34,8 @@ func (m *Manager) RequestStop(id string) (*pyjson.Object, error) {
 		return nil, err
 	}
 	m.mu.Lock()
+	s.stopGen++ // manual stop generation; prevents auto-recovery from swallowing it (T-0937 / F-0459)
+	s.stopRequested = true
 	p := s.proc
 	if p == nil || !p.running() {
 		active := activeStatuses[strOr(s.Meta.Value("status"))]
@@ -60,7 +62,6 @@ func (m *Manager) RequestStop(id string) (*pyjson.Object, error) {
 		m.stopStream(s)
 		return m.Public(s, false), nil
 	}
-	s.stopRequested = true
 	s.Meta.Set("status", "stopping")
 	m.saveLocked(s)
 	m.mu.Unlock()

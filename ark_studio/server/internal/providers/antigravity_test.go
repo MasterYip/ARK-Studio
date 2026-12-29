@@ -115,6 +115,43 @@ func TestAntigravityProbe(t *testing.T) {
 	}
 }
 
+func TestAntigravityEffortSuffixes(t *testing.T) {
+	for _, tc := range []struct {
+		id   string
+		want bool
+	}{
+		{"gemini-4-neon-high", true},
+		{"gemini-3.8-flash-medium", true},
+		{"Gemini-4-Neon-LOW", true},
+		{"  gemini-3.1-pro-xhigh  ", true},
+		{"gemini-3.1-pro-max", true},
+		{"gemini-3.8-flash", false},
+		{"gemini-4-neon", false},
+	} {
+		if got := AntigravityHasEffortSuffix(tc.id); got != tc.want {
+			t.Errorf("AntigravityHasEffortSuffix(%q) = %v, want %v", tc.id, got, tc.want)
+		}
+	}
+	preset := pyjson.NewObject("id", AntigravityID, "efforts", []string{})
+	merged := mergeModels(preset, []discovery{
+		result("cli:agy models", []*pyjson.Object{
+			entry("gemini-4-neon-high", "detected", "cli", "Gemini 4 Neon (High)", nil, ""),
+			entry("gemini-3.8-flash", "detected", "cli", "Gemini 3.8 Flash", nil, ""),
+		}, "", "", "", true),
+	}, nil, "", true)
+	byID := map[string]*pyjson.Object{}
+	for _, raw := range merged.Value("options").([]any) {
+		obj := raw.(*pyjson.Object)
+		byID[pyjson.Str(obj.Value("id"))] = obj
+	}
+	if !byID["gemini-4-neon-high"].Has("efforts") || len(stringsOf(byID["gemini-4-neon-high"].Value("efforts"))) != 0 {
+		t.Fatalf("suffixed model should emit efforts: [], got %v", byID["gemini-4-neon-high"].Value("efforts"))
+	}
+	if got := strings.Join(stringsOf(byID["gemini-3.8-flash"].Value("efforts")), ","); got != "low,medium,high,xhigh,max" {
+		t.Fatalf("unsuffixed model efforts = %q, want low,medium,high,xhigh,max", got)
+	}
+}
+
 func TestAntigravityPreset(t *testing.T) {
 	t.Setenv("ARK_TASK_ANTIGRAVITY_COMMAND", "")
 	presets, err := DefaultPresets()

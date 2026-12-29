@@ -51,6 +51,12 @@ func parseFlags(args []string, getenv func(string) string, stderr io.Writer) (re
 	scope := fs.String("scope", remoteworker.ScopePersonal, "Device sharing scope: personal | project | org")
 	projectID := fs.String("project", getenv("ARK_PROJECT"), "Optional ARK project ID when --scope project")
 	workRoots := fs.String("work-roots", "", "Comma-separated allowed root directories (default: $HOME in device mode)")
+	var workRootList multiStringFlag
+	fs.Var(&workRootList, "work-root", "Allowed root directory (repeatable; accepts comma-separated paths)")
+	var legacyIDList multiStringFlag
+	fs.Var(&legacyIDList, "legacy-id", "Legacy derived worker ID to redirect to this primary ID (repeatable)")
+	allowUnrestrictedFS := fs.Bool("allow-unrestricted-fs", false, "Allow non-mirrored fs access across paths permitted by the OS user (default false)")
+	controlStdin := fs.Bool("control-stdin", false, "Read newline-delimited JSON config.update frames from stdin for live hot-reload")
 	gpuAllow := fs.String("gpu-allow", "", "Comma-separated GPU indices to expose")
 	labels := fs.String("labels", "", "Comma-separated device labels")
 	stateDir := fs.String("state-dir", "", "Directory for detached job state & logs (default: ~/.ark-worker)")
@@ -90,27 +96,43 @@ func parseFlags(args []string, getenv func(string) string, stderr io.Writer) (re
 	if *insecure {
 		tlsCfg = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
 	}
+	var ctrlReader io.Reader
+	if *controlStdin {
+		ctrlReader = os.Stdin
+	}
 	return remoteworker.ClientConfig{
-		ServerURL:         *serverURL,
-		Token:             *token,
-		Dir:               dirVal,
-		WorkerID:          *id,
-		Name:              *name,
-		Mode:              modeVal,
-		Scope:             *scope,
-		ProjectID:         strings.TrimSpace(*projectID),
-		WorkRoots:         splitCSV(*workRoots),
-		GPUAllow:          gpuIdx,
-		Labels:            splitCSV(*labels),
-		StateDir:          *stateDir,
-		AllowExec:         !*noExec,
-		AllowEnvSetup:     *allowEnvSetup,
-		ReadOnly:          *readOnly,
-		SyncInterval:      time.Duration(max(50, *intervalMS)) * time.Millisecond,
-		TelemetryInterval: time.Duration(max(2, *telemetrySec)) * time.Second,
-		TLSConfig:         tlsCfg,
-		Version:           version,
+		ServerURL:           *serverURL,
+		Token:               *token,
+		Dir:                 dirVal,
+		WorkerID:            *id,
+		Name:                *name,
+		Mode:                modeVal,
+		Scope:               *scope,
+		ProjectID:           strings.TrimSpace(*projectID),
+		WorkRoots:           append(splitCSV(*workRoots), workRootList...),
+		LegacyIDs:           legacyIDList,
+		GPUAllow:            gpuIdx,
+		Labels:              splitCSV(*labels),
+		StateDir:            *stateDir,
+		AllowExec:           !*noExec,
+		AllowUnrestrictedFS: *allowUnrestrictedFS,
+		AllowEnvSetup:       *allowEnvSetup,
+		ReadOnly:            *readOnly,
+		ControlReader:       ctrlReader,
+		SyncInterval:        time.Duration(max(50, *intervalMS)) * time.Millisecond,
+		TelemetryInterval:   time.Duration(max(2, *telemetrySec)) * time.Second,
+		TLSConfig:           tlsCfg,
+		Version:             version,
 	}, false, nil
+}
+
+type multiStringFlag []string
+
+func (m *multiStringFlag) String() string { return strings.Join(*m, ",") }
+
+func (m *multiStringFlag) Set(val string) error {
+	*m = append(*m, splitCSV(val)...)
+	return nil
 }
 
 func splitCSV(raw string) []string {

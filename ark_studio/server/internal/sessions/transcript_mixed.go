@@ -303,7 +303,7 @@ func (b *transcriptBuilder) isAgyOwnedItem(it, task *pyjson.Object) bool {
 	}
 	if task != nil {
 		tid := strOr(task.Value("id"))
-		if strings.HasPrefix(tid, "agy-") || strings.HasPrefix(tid, "swarm-") {
+		if strings.HasPrefix(tid, "agy-") || strings.HasPrefix(tid, "swarm:") || strings.HasPrefix(tid, "swarm-") {
 			return true
 		}
 	}

@@ -383,7 +383,7 @@ export function renderDevicesWidget(pulse, variant, {
         return h("span", {
           class: `hw-dev-chip tone-${tone}`,
           dataset: { deviceId: d.id, aliased: resolved.hasAlias ? "1" : "0" },
-          title: [resolved.label, deviceKindLabel(d.kind), deviceStateLabel(d.state), d.reason].filter(Boolean).join(" · "),
+          title: [resolved.label, deviceKindLabel(d.kind), deviceStateLabel(d.state), Array.isArray(d.roots) && d.roots.length > 1 ? d.roots.join(", ") : "", d.reason].filter(Boolean).join(" · "),
           oncontextmenu: (e) => openDeckMenu(e, buildDeviceItemMenuItems(ctx, d, resolved, devicesBoardMenuItems(), {
             onRenameDevice, onRestoreDevice, onOpenDeviceSettings: openSettings,
           })),
@@ -411,7 +411,7 @@ export function renderDevicesWidget(pulse, variant, {
           role: "button",
           tabindex: "0",
           dataset: { deviceId: d.id, state: d.state, kind: d.kind, aliased: resolved.hasAlias ? "1" : "0" },
-          title: [resolved.label, deviceKindLabel(d.kind), deviceStateLabel(d.state), d.owner, d.reason].filter(Boolean).join(" · "),
+          title: [resolved.label, deviceKindLabel(d.kind), deviceStateLabel(d.state), d.owner, Array.isArray(d.roots) && d.roots.length > 1 ? d.roots.join(", ") : "", d.reason].filter(Boolean).join(" · "),
           onclick: () => onOpenDevices?.(),
           onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpenDevices?.(); } },
           oncontextmenu: (e) => openDeckMenu(e, buildDeviceItemMenuItems(ctx, d, resolved, devicesBoardMenuItems(), {

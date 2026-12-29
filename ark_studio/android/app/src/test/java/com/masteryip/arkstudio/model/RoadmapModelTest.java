@@ -101,7 +101,7 @@ public class RoadmapModelTest {
     }
 
     @Test
-    public void portraitLayoutOrdersTopToBottomRespectingSameDayDependencies() throws Exception {
+    public void portraitLayoutPlacesNewestAtTopAndKeepsSameDayChildAboveParent() throws Exception {
         JSONObject raw = sampleRoadmapResponse();
         RoadmapModel.RoadmapDocument doc = RoadmapModel.parseResponse(raw);
         assertNotNull(doc);
@@ -115,17 +115,19 @@ public class RoadmapModelTest {
         assertEquals(2, layout.trackCount);
         assertEquals(5, layout.points.size());
 
-        // Same-day causal order: p2b depends on p2a even though p2b appeared first in JSON.
+        // Same-day causal order now flows upward: p2b depends on p2a and appears above it.
         int idx2a = layout.byId.get("p2a").rowIndex;
         int idx2b = layout.byId.get("p2b").rowIndex;
-        assertTrue("Parent p2a must appear above child p2b", idx2a < idx2b);
+        assertTrue("Child p2b must appear above parent p2a", idx2b < idx2a);
 
-        // Overall date order runs strictly top-to-bottom.
+        // Overall date order runs newest-to-oldest from the top.
         for (int i = 1; i < layout.points.size(); i++) {
             String prevDate = layout.points.get(i - 1).point.date;
             String curDate = layout.points.get(i).point.date;
-            assertTrue(prevDate.compareTo(curDate) <= 0);
+            assertTrue(prevDate.compareTo(curDate) >= 0);
         }
+        assertEquals("q1", layout.points.get(0).point.id);
+        assertEquals("p1", layout.points.get(layout.points.size() - 1).point.id);
 
         // Unlinked/inferred edges are sorted before confirmed/linked edges for rendering priority.
         assertFalse(layout.edges.isEmpty());
@@ -143,6 +145,76 @@ public class RoadmapModelTest {
         // Inferred-from labels match unlinked predecessors.
         List<String> inferred = RoadmapModel.inferredFromLabels(doc.pointById.get("q1"), doc);
         assertEquals(Arrays.asList("改用 DAgger 扩增动作数据"), inferred);
+    }
+
+    @Test
+    public void portraitLayoutNormalizesTimestampBandsAndKeepsPointsInTheirDateRange() throws Exception {
+        JSONObject raw = new JSONObject()
+                .put("ok", true)
+                .put("revision", 1)
+                .put("roadmap", new JSONObject()
+                        .put("lanes", new JSONArray().put(new JSONObject().put("id", "lane").put("name", "Lane")))
+                        .put("points", new JSONArray()
+                                .put(pt("old", "lane", "2026-12-01T09:00:00Z", "start", new String[]{}))
+                                .put(pt("new", "lane", "2026-12-03T18:30:00Z", "ok", new String[]{"old"}))));
+
+        RoadmapModel.PortraitLayout layout = RoadmapModel.layoutPortrait(
+                RoadmapModel.parseResponse(raw), "");
+        assertEquals("2026-12-03", layout.bands.get(0).from);
+        assertEquals("2026-12-01", layout.bands.get(layout.bands.size() - 1).to);
+        assertEquals(0, layout.byId.get("new").bandIndex);
+        assertEquals(layout.bands.size() - 1, layout.byId.get("old").bandIndex);
+        assertEquals("12-03 – 12-01", new RoadmapModel.DateBand("2026-12-01", "2026-12-03", 2).labelDescending());
+    }
+
+    @Test
+    public void packLaneTracksReusesFinishedSwimlanesLikeDesktopWeb() throws Exception {
+        JSONObject raw = new JSONObject()
+                .put("ok", true)
+                .put("revision", 2)
+                .put("updated_at", "2026-12-28T00:00:00Z")
+                .put("roadmap", new JSONObject()
+                        .put("lanes", new JSONArray()
+                                .put(new JSONObject().put("id", "compute").put("name", "GPU 基础设施"))
+                                .put(new JSONObject().put("id", "clients").put("name", "移动端与桌面端"))
+                                .put(new JSONObject().put("id", "infohub").put("name", "InfoHub 重写")))
+                        .put("points", new JSONArray()
+                                .put(pt("c1", "compute", "2026-11-16", "start", new String[]{}))
+                                .put(pt("c2", "compute", "2026-12-24", "fail", new String[]{"c1"}))
+                                .put(pt("m1", "clients", "2026-11-16", "start", new String[]{}))
+                                .put(pt("m2", "clients", "2026-12-28", "ok", new String[]{"m1"}))
+                                .put(pt("i1", "infohub", "2026-12-26", "start", new String[]{}))));
+
+        RoadmapModel.PortraitLayout layout = RoadmapModel.layoutPortrait(
+                RoadmapModel.parseResponse(raw), "");
+        assertEquals("Finished compute lane and later infohub lane must reuse one swimlane track",
+                2, layout.trackCount);
+        assertEquals(2, layout.laneTracks.size());
+        assertEquals(layout.laneTrackIndex.get("compute"), layout.laneTrackIndex.get("infohub"));
+        assertTrue(layout.laneTracks.get(layout.laneTrackIndex.get("compute")).shared);
+        assertEquals("infohub", layout.laneTracks.get(layout.laneTrackIndex.get("compute")).nowLane.id);
+
+        // Exact CSS position:sticky math across all 3 scroll phases (before / stuck / push-out).
+        assertEquals(100f, RoadmapLanePack.stickyCardPos(20f, 100f, 300f, 50f), 0.01f);
+        assertEquals(180f, RoadmapLanePack.stickyCardPos(180f, 100f, 300f, 50f), 0.01f);
+        assertEquals(250f, RoadmapLanePack.stickyCardPos(270f, 100f, 300f, 50f), 0.01f);
+        // Wide canvas reverses newest-first bands back to chronological left-to-right order.
+        assertEquals(3, RoadmapLanePack.chronologicalBandIndex(0, 4));
+        assertEquals(0, RoadmapLanePack.chronologicalBandIndex(3, 4));
+        // Continuous zero-gap sticky span packing keeps header anchored at 0 and eliminates dead gap.
+        float[][] spans = RoadmapLanePack.packStickySpans(
+                new float[]{12f, 240f}, new float[]{180f, 600f}, 66f, 0f, 0f, 700f);
+        assertEquals(0f, spans[0][0], 0.01f);
+        assertEquals(240f, spans[0][1], 0.01f);
+        assertEquals(240f, spans[1][0], 0.01f);
+        assertEquals(600f, spans[1][1], 0.01f);
+        // Tight/overlapping segments push start forward to preserve full card height with zero overlap.
+        float[][] tight = RoadmapLanePack.packStickySpans(
+                new float[]{0f, 40f}, new float[]{120f, 200f}, 66f, 0f, 0f, 250f);
+        assertEquals(0f, tight[0][0], 0.01f);
+        assertEquals(66f, tight[0][1], 0.01f);
+        assertEquals(66f, tight[1][0], 0.01f);
+        assertEquals(200f, tight[1][1], 0.01f);
     }
 
     @Test

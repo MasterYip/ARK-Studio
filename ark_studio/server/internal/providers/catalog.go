@@ -449,7 +449,7 @@ func (c *Catalog) authFor(id string) *pyjson.Object {
 		}
 		return base("unauthenticated", false, nil, sources, authDetail["gemini"])
 	case AntigravityID:
-		return antigravityAuth(home, c.antigravityListed)
+		return antigravityAuth(home, c.getAntigravityListed())
 	case "cursor":
 		if len(sources) > 0 {
 			return base("authenticated", true, "environment", sources, "CURSOR_API_KEY found in the environment.")
@@ -982,7 +982,11 @@ func mergeModels(preset *pyjson.Object, results []discovery, checkedAt any, assi
 	if pe := builtinEfforts[id]; len(pe) > 0 {
 		for _, item := range options {
 			if !item.Has("efforts") {
-				item.Set("efforts", append([]string{}, pe...))
+				if id == AntigravityID && AntigravityHasEffortSuffix(pyjson.Str(item.Value("id"))) {
+					item.Set("efforts", []string{})
+				} else {
+					item.Set("efforts", append([]string{}, pe...))
+				}
 			}
 		}
 	}
@@ -1236,6 +1240,7 @@ type Catalog struct {
 	}
 
 	mu          sync.Mutex
+	stateMu     sync.Mutex
 	remote      map[string]discovery
 	explicit    bool
 	cached      *pyjson.Object
@@ -1276,12 +1281,12 @@ func (c *Catalog) discoverModels(preset *pyjson.Object, resolved string) *pyjson
 	}
 	switch {
 	case installed && id == "codex":
-		remote, hasRemote := c.remote[id]
+		remote, hasRemote := c.getRemote(id)
 		// The account's own list: fetched on the first look and on Refresh
 		// (the bundled list only knows the models of the CLI's release).
 		if c.explicit || !hasRemote {
 			remote, hasRemote = codexCLIModels(resolved, c.Runner.List, false), true
-			c.remote[id] = remote
+			c.setRemote(id, remote)
 		}
 		if hasRemote && len(remote.models) > 0 {
 			results = append(results, remote)
@@ -1293,29 +1298,30 @@ func (c *Catalog) discoverModels(preset *pyjson.Object, resolved string) *pyjson
 			results = append(results, bundled)
 		}
 	case installed && id == "claude":
-		remote, ok := c.remote[id]
+		remote, ok := c.getRemote(id)
 		if c.explicit || !ok {
 			remote = claudeAPIModels(c.Home, c.Runner.HTTPGet)
-			c.remote[id] = remote
+			c.setRemote(id, remote)
 		}
 		results = append(results, remote)
 	case installed && id == "opencode":
 		results = append(results, opencodeCLIModels(resolved, c.Runner.List))
 	case installed && id == "gemini":
-		remote, ok := c.remote[id]
+		remote, ok := c.getRemote(id)
 		if c.explicit || !ok {
 			remote = geminiCLIModels(resolved, c.Runner.List)
-			c.remote[id] = remote
+			c.setRemote(id, remote)
 		}
 		results = append(results, remote)
 		if len(remote.models) == 0 {
 			results = append(results, geminiAliases())
 		}
 	case installed && id == AntigravityID:
-		remote, ok := c.remote[id]
+		remote, ok := c.getRemote(id)
 		if c.explicit || !ok {
-			remote, c.antigravityListed = antigravityCLIModels(resolved, c.Runner.List)
-			c.remote[id] = remote
+			var listed string
+			remote, listed = antigravityCLIModels(resolved, c.Runner.List)
+			c.setAntigravityRemote(remote, listed)
 		}
 		results = append(results, remote)
 		if len(remote.models) == 0 {
@@ -1431,10 +1437,7 @@ func platformName() string {
 
 func (c *Catalog) snapshotUncached() *pyjson.Object {
 	started := time.Now()
-	providers := make([]*pyjson.Object, 0, len(c.Presets))
-	for _, p := range c.Presets {
-		providers = append(providers, c.probeOne(p))
-	}
+	providers := c.probeAll(c.Presets)
 	sort.SliceStable(providers, func(i, j int) bool {
 		oi, ok := statusOrder[pyjson.Str(providers[i].Value("status"))]
 		if !ok {

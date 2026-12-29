@@ -88,7 +88,7 @@ test('switching projects keeps each page; picker badges show new reviews', { ski
   const base = `http://127.0.0.1:${port}`;
   const server = spawn(SERVER, ['serve', '--root', path.join(dir, 'projects'), '--host', '127.0.0.1', '--port', String(port),
     '--no-demo', '--sessions-root', path.join(dir, 'sessions'), '--web-root', WEB],
-  { stdio: 'ignore', env: { ...process.env, ARK_TASK_CUSTOM_COMMAND: `"${process.execPath}" "${FAKE}"`, ARK_TASK_CUSTOM_LABEL: 'Recorded' } });
+  { stdio: 'ignore', env: { ...process.env, ARK_SESSION_RELAY: '0', ARK_TASK_CUSTOM_COMMAND: `"${process.execPath}" "${FAKE}"`, ARK_TASK_CUSTOM_LABEL: 'Recorded' } });
   let browser;
   const sessions = [];
   try {

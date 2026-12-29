@@ -38,8 +38,9 @@ func matrixWorkSteer(t *testing.T, text string) (*Manager, *Session, *pyjson.Obj
 func matrixLimitFlow(t *testing.T, text string) (*Manager, *Session, *pyjson.Object) {
 	t.Helper()
 	m, s, st := matrixWorkSteer(t, text)
+	before := len(stdinLog(s))
 	play(m, s, fixtureLines(t, "claude_opus_5_5_resend_no_confirm_1.jsonl")...)
-	waitLog(t, s, len(stdinLog(s)))
+	waitLog(t, s, before+1)
 	play(m, s, fixtureLines(t, "claude_opus_5_5_resend_no_confirm_2.jsonl")...)
 	return m, s, st
 }

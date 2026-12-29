@@ -260,3 +260,12 @@ export function slowConnection(connection) {
   if (connection.saveData) return true;
   return ["slow-2g", "2g"].includes(String(connection.effectiveType || ""));
 }
+
+/** Guard against caching or rendering truncated/non-JSON payloads (T-1090). */
+export function isValidCachedPayload(rule, data) {
+  if (!data || typeof data !== "object" || data._parseError) return false;
+  if (!rule) return true;
+  if (rule.kind === "snapshot") return Array.isArray(data.nodes) && Array.isArray(data.edges);
+  if (rule.kind === "bodies") return Array.isArray(data.bodies);
+  return true;
+}

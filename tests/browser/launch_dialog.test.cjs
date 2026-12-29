@@ -42,7 +42,7 @@ test('launch dialog: effort, defaults, advanced, remembered choice', { skip: !ch
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^ARK_TASK_/i.test(k)));
   const server = spawn(SERVER, ['serve', '--root', path.join(dir, 'projects'), '--host', '127.0.0.1', '--port', String(port),
     '--no-demo', '--sessions-root', path.join(dir, 'sessions'), '--web-root', path.resolve(__dirname, '../../ark_studio/web')],
-  { stdio: 'ignore', env: { ...env, ANTHROPIC_API_KEY: 'test-key', ARK_TASK_CLAUDE_COMMAND: `"${claude}" -p "{prompt}"` } });
+  { stdio: 'ignore', env: { ...env, ARK_SESSION_RELAY: '0', ANTHROPIC_API_KEY: 'test-key', ARK_TASK_CLAUDE_COMMAND: `"${claude}" -p "{prompt}"` } });
   let browser;
   const started = [];
   try {
@@ -52,6 +52,7 @@ test('launch dialog: effort, defaults, advanced, remembered choice', { skip: !ch
       const zh = lang === 'zh';
       const context = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
       await context.addInitScript((l) => {
+        if (!/^https?:$/.test(location.protocol)) return;
         localStorage.setItem('ark.prefsV2', '1');
         localStorage.setItem('ark.lang', l);
         localStorage.setItem('ark.welcome.v1:local', '1');

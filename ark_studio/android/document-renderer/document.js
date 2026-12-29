@@ -6,6 +6,7 @@
 import "./compat.js";
 import {marked} from "../../web/vendor/marked/marked.esm.js";
 import DOMPurify from "../../web/vendor/dompurify/purify.es.js";
+import {wrapMarkdownTables} from "../../web/js/markdown-tables.js";
 
 marked.use({renderer:{checkbox({checked}) { return checked ? "☑ " : "☐ "; }}});
 
@@ -223,6 +224,7 @@ async function render(source) {
         USE_PROFILES:{html:true}, FORBID_TAGS:["style","form","iframe","object","embed","input","video","audio"],
         FORBID_ATTR:["style","id","name","srcset"]
     });
+    wrapMarkdownTables(host);
 
     // Normalize links & apply desktop pill styling for unit/media/anchor references
     for (const link of host.querySelectorAll("a[href]")) {

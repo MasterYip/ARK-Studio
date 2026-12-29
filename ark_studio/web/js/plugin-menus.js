@@ -57,6 +57,18 @@ function orderGroupedMenus(menus) {
   return ordered;
 }
 
+function resolveMenuField(value, payload, ctxObj, fallback) {
+  if (typeof value === "function") {
+    try {
+      const resolved = value(payload, ctxObj);
+      return typeof resolved === "string" && resolved.trim() ? resolved : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  return typeof value === "string" && value.trim() ? value : fallback;
+}
+
 /**
  * Resolve plugin-contributed menu items for a host menu location.
  * Returns items shaped for `openContextMenu` (`{ id, label, icon, onClick }`
@@ -76,10 +88,13 @@ export function pluginMenuItems(location, contextObj = null, payload = null, { r
     }
     prevGroup = group;
     const cmd = registry.getCommand(item.command);
+    const label = resolveMenuField(item.title, payload, ctxObj, cmd?.title || item.command);
+    const iconName = resolveMenuField(item.icon, payload, ctxObj, cmd?.icon || "puzzle");
     out.push({
-      id: `plugin-menu:${item.uid}`,
-      label: item.title || cmd?.title || item.command,
-      icon: item.icon || cmd?.icon || "puzzle",
+      id: item.id || `plugin-menu:${item.uid}`,
+      command: item.command,
+      label,
+      icon: iconName,
       onClick: () => {
         if (typeof item.handler === "function") return item.handler(payload);
         return registry.executeCommand(item.command, payload);
@@ -102,8 +117,8 @@ export function pluginTitleActions(location, contextObj = null, payload = null, 
   if (!menus.length) return [];
   return orderGroupedMenus(menus).map(({ item }) => {
     const cmd = registry.getCommand(item.command);
-    const label = item.title || cmd?.title || item.command;
-    const iconName = item.icon || cmd?.icon || "puzzle";
+    const label = resolveMenuField(item.title, payload, ctxObj, cmd?.title || item.command);
+    const iconName = resolveMenuField(item.icon, payload, ctxObj, cmd?.icon || "puzzle");
     return h("button", {
       class: className,
       type: "button",
@@ -124,6 +139,7 @@ export function pluginUnitMenuItems(unit, options = {}) {
     unitType: String(unit.type || ""),
     unitStatus: String(unit.status || ""),
     unitUid: String(unit.uid || ""),
+    crossProject: Boolean(options?.crossProject || options?.ctx?.crossProject),
   } : null;
   return pluginMenuItems("node/context", unitCtx, unit, options);
 }

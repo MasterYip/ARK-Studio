@@ -3,7 +3,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { mismatches, readVersion, TARGETS } from "../../scripts/release/version.mjs";
+import {
+  BUILD_NUMBER_TARGETS,
+  buildNumberMismatches,
+  mismatches,
+  readBuildNumbers,
+  readVersion,
+  TARGETS,
+} from "../../scripts/release/version.mjs";
 import { overlay } from "../../scripts/release/ci-tauri-config.mjs";
 import { buildManifest, ghName, REQUIRED } from "../../scripts/release/updater-json.mjs";
 
@@ -11,6 +18,9 @@ test("VERSION is the single source: every copy agrees", () => {
   assert.match(readVersion(), /^\d+\.\d+\.\d+/);
   assert.deepEqual(mismatches(), []);
   assert.ok(TARGETS.some(([file]) => file === "ark_studio/desktop/src-tauri/tauri.conf.json"));
+  assert.ok(TARGETS.some(([file]) => file === "ark_studio/ios/project.yml"));
+  assert.ok(TARGETS.some(([file]) => file === "ark_studio/ios/Sources/ArkCore/ArkApiClient.swift"));
+  assert.ok(TARGETS.some(([file]) => file === "ark_studio/ios/App/ArkStudioApp.swift"));
   assert.equal(TARGETS.filter(([file]) => file === "ark_studio/desktop/package-lock.json").length, 2);
 });
 
@@ -126,4 +136,38 @@ test("latest.json: a missing platform fails, no key writes nothing", () => {
   assert.ok(unmatched.problems.some((p) => p.includes("no matching release asset")));
   const unsigned = buildManifest({ files: [{ name: "ARK Studio_2.1.0_x64-setup.exe", size: 1 }], assets: [], version: "2.1.0", tag: "v2.1.0", repo: "o/r" });
   assert.deepEqual([unsigned.signed, unsigned.problems], [0, []]);
+});
+
+test("build numbers: iOS fallback matches project.yml and --check-build-numbers detects Android/iOS drift", () => {
+  assert.equal(BUILD_NUMBER_TARGETS.length, 3);
+  const live = readBuildNumbers();
+  assert.deepEqual(live.errors, []);
+  assert.ok(Number.isInteger(live.values.android) && live.values.android > 0);
+  assert.ok(Number.isInteger(live.values.ios) && live.values.ios > 0);
+  assert.equal(live.values.iosFallback, live.values.ios);
+
+  const makeFixture = (androidVc, iosVer, iosFallback) => {
+    const base = mkdtempSync(join(tmpdir(), "ark-build-num-"));
+    mkdirSync(join(base, "ark_studio/android/app"), { recursive: true });
+    mkdirSync(join(base, "ark_studio/ios/App"), { recursive: true });
+    writeFileSync(join(base, "ark_studio/android/app/build.gradle"), `        versionCode ${androidVc}\n`);
+    writeFileSync(join(base, "ark_studio/ios/project.yml"), `    CURRENT_PROJECT_VERSION: "${iosVer}"\n`);
+    writeFileSync(
+      join(base, "ark_studio/ios/App/ArkStudioApp.swift"),
+      `        let build = (info["CFBundleVersion"] as? String) ?? "${iosFallback}"\n`,
+    );
+    return base;
+  };
+
+  assert.deepEqual(buildNumberMismatches(makeFixture(150, 150, 150)), []);
+  const drifted = buildNumberMismatches(makeFixture(150, 149, 149));
+  assert.equal(drifted.length, 1);
+  assert.match(drifted[0], /CURRENT_PROJECT_VERSION 149 != .*versionCode 150/);
+
+  const fallbackDrift = buildNumberMismatches(makeFixture(150, 150, 149));
+  assert.equal(fallbackDrift.length, 1);
+  assert.match(fallbackDrift[0], /fallback build 149 != .*CURRENT_PROJECT_VERSION 150/);
+
+  const missingDir = mkdtempSync(join(tmpdir(), "ark-build-num-empty-"));
+  assert.equal(buildNumberMismatches(missingDir).length, 3);
 });

@@ -186,7 +186,7 @@ public class ArkClientTest {
     }
 
     @Test
-    public void nonJsonErrorAndNetworkFailure() {
+    public void nonJsonErrorAndNetworkFailure() throws IOException {
         try {
             new ArkClient(base, "").get("/api/html");
             fail();
@@ -194,10 +194,11 @@ public class ArkClientTest {
             assertEquals(500, expected.getStatus());
             assertEquals("HTTP_500", expected.getCode());
         }
-        server.stop();
-        ArkClient.clearReadCache();
-        try {
-            new ArkClient(base, "").withTimeouts(500, 500).getFresh("/api/health");
+        // Reserve a loopback port without listening. No other test can reuse it.
+        try (java.net.Socket reserved = new java.net.Socket()) {
+            reserved.bind(new java.net.InetSocketAddress("127.0.0.1", 0));
+            String offline = "http://127.0.0.1:" + reserved.getLocalPort();
+            new ArkClient(offline, "").withTimeouts(500, 500).getFresh("/api/health");
             fail();
         } catch (ApiException expected) {
             assertTrue(expected.isNetwork());

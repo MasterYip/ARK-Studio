@@ -456,6 +456,12 @@ may also configure:
     calls (`timeout_seconds`). When omitted, `submit` falls back to `timeout_seconds`.
     Stale `starting` reconciliation automatically uses `max(90s, submit_timeout_seconds + 30s)`
     so long submissions are never reaped prematurely.
+  - **Reply size**: each reply is one JSON document of at most 4 MiB on stdout;
+    a larger reply fails with `command output exceeded 4 MiB`. ARK keeps the last
+    8192 characters of `log_tail`, so adapters should bound it by size as well as
+    by line count.
+  - **Failing `poll` calls** leave the job status unchanged. After 3 failures in a
+    row, `status_detail` shows the reason until a poll succeeds.
   - **Optional `gpu_indices` persistence & dual-key blue-bar ownership**:
     `submit` and `poll` responses may include `"gpu_indices": [0, 1, ...]`
     (non-negative integers), which ARK persists to `gpu_jobs.gpu_indices` across

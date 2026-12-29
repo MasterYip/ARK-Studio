@@ -75,6 +75,7 @@ public class RunActivity extends BaseActivity {
     private String queueKey = "";
     private boolean sending;
     private SessionScrollController scrollController;
+    private RecentImagePreviewHelper recentImages;
     private TextView acceptedMessage;
     private String sentText = "";
     private final Set<String> priorUserMessages = new HashSet<>();
@@ -167,6 +168,10 @@ public class RunActivity extends BaseActivity {
                 triggerLoadOlder();
             }
         });
+        if (!session.isReadOnly() && composer != null) {
+            recentImages = new RecentImagePreviewHelper(this, controls::addExternalImageUri, s -> { if (scrollController != null) scrollController.setJumpButtonSuppressed(s); });
+            recentImages.mountInStage(stage, 16, 16); recentImages.maybeRequestMediaPermissionOnce();
+        }
         if (savedInstanceState != null) {
             raw.stream = savedInstanceState.getString("stream","stdout");
             raw.following = savedInstanceState.getBoolean("following",true);
@@ -362,16 +367,16 @@ public class RunActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (raw != null) raw.resume();
+        if (raw != null) raw.resume(); if (recentImages != null) recentImages.attach();
         if (!ready()) return;
         BadgeStore.get().markSessionSeenIfClears(session, api, id);
         polling = true;
         poll();
     }
 
-    @Override
-    protected void onPause() {
-        if (raw != null) raw.pause();
+    @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus && recentImages != null) recentImages.onWindowFocusGained(); }
+    @Override protected void onPause() {
+        if (raw != null) raw.pause(); if (recentImages != null) recentImages.detach();
         super.onPause();
         polling = false;
         ++requestVersion;
@@ -1366,13 +1371,13 @@ public class RunActivity extends BaseActivity {
         if (composer.hasFocus() && composer.getParent() instanceof View) {
             ((View) composer.getParent()).requestFocus();
         }
-        if (scrollController != null) scrollController.onMessageSent();
+        if (scrollController != null) scrollController.onMessageSent(); if (recentImages != null) recentImages.onMessageSent();
         composer.setEnabled(false);
         Async.run(this, () -> controls.send(text), result -> {
             sending = false;
             attach.setEnabled(true);
             controls.clear();
-            if (scrollController != null) scrollController.onMessageSent();
+            if (scrollController != null) scrollController.onMessageSent(); if (recentImages != null) recentImages.onMessageSent();
             composer.setEnabled(true);
             send.setEnabled(true);
             composer.setText("");

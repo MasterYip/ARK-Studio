@@ -48,6 +48,7 @@ final class RoadmapCanvasView extends View {
     private float downX, downY, lastX, lastY;
     private float lastFocusX, lastFocusY;
     private boolean moved;
+    private boolean pendingWideScrollToNow;
 
 
     // Shared lane palette + marker path used by the vertical/horizontal renderers and legends.
@@ -259,8 +260,14 @@ final class RoadmapCanvasView extends View {
 
     private void resetView() {
         zoom = RoadmapClarity.DEFAULT_ZOOM;
-        panX = 0f;
         panY = 0f;
+        if (!compact && viewportW > 0 && contentW > 0) {
+            panX = Math.min(0f, viewportW - contentW * zoom);
+            pendingWideScrollToNow = false;
+        } else {
+            panX = 0f;
+            pendingWideScrollToNow = !compact;
+        }
         clampPan();
         invalidate();
     }
@@ -306,8 +313,8 @@ final class RoadmapCanvasView extends View {
         if (layout == null) return;
         float nx = nodeX(pointId), ny = nodeY(pointId);
         float sx = nx * zoom + panX, sy = ny * zoom + panY;
-        float marginLeft = compact ? trackCanvas.axisWidth() * zoom + dp(18f) : dp(46f);
-        float marginTop = compact ? trackCanvas.headerHeight() * zoom + dp(18f) : dp(46f);
+        float marginLeft = compact ? trackCanvas.axisWidth() * zoom + dp(18f) : wideCanvas.labelWidth() * zoom + dp(18f);
+        float marginTop = compact ? trackCanvas.headerHeight() * zoom + dp(18f) : wideCanvas.axisHeight() * zoom + dp(18f);
         float marginRight = dp(46f);
         if (sx < marginLeft || sx > viewportW - marginRight || sy < marginTop || sy > viewportH - dp(80f)) {
             panX = (viewportW + (compact ? trackCanvas.axisWidth() * zoom : 0f)) * 0.5f - nx * zoom;
@@ -347,6 +354,10 @@ final class RoadmapCanvasView extends View {
         if (height <= 0) height = Math.max(dpInt(160f), Math.min(contentH, getResources().getDisplayMetrics().heightPixels / 2));
         viewportW = width;
         viewportH = height;
+        if (pendingWideScrollToNow && !compact && contentW > 0) {
+            panX = Math.min(0f, width - contentW * zoom);
+            pendingWideScrollToNow = false;
+        }
         clampPan();
         setMeasuredDimension(width, height);
     }
@@ -367,12 +378,13 @@ final class RoadmapCanvasView extends View {
         canvas.save();
         canvas.translate(panX, panY);
         canvas.scale(zoom, zoom);
+        float z = Math.max(0.001f, zoom);
+        float visLeft = Math.max(0f, -panX / z);
+        float visTop = Math.max(0f, -panY / z);
         if (compact) {
-            float z = Math.max(0.001f, zoom);
-            trackCanvas.draw(canvas, selectedId, Ui.isDark(getContext()),
-                    Math.max(0f, -panX / z), Math.max(0f, -panY / z));
+            trackCanvas.draw(canvas, selectedId, Ui.isDark(getContext()), visLeft, visTop);
         } else {
-            wideCanvas.draw(canvas, selectedId, Ui.isDark(getContext()));
+            wideCanvas.draw(canvas, selectedId, Ui.isDark(getContext()), visLeft, visTop);
         }
         canvas.restore();
     }
@@ -433,6 +445,9 @@ final class RoadmapCanvasView extends View {
 
     private RoadmapModel.Point hitPoint(float x, float y) {
         if (compact && (x < trackCanvas.axisWidth() * zoom || y < trackCanvas.headerHeight() * zoom)) {
+            return null;
+        }
+        if (!compact && (x < wideCanvas.labelWidth() * zoom || y < wideCanvas.axisHeight() * zoom)) {
             return null;
         }
         float cx = (x - panX) / zoom;

@@ -22,6 +22,10 @@ const {
   mergeAddedDir,
   removeDirAt,
   isLocalWorker,
+  hasUnrestrictedFS,
+  workerMatchesSyncState,
+  renderLocalWorkerCard,
+  localWorkerSettingsTarget,
   patchBridgeDirs,
   markWorkerSelectChanged,
   isWorkerSelectClickThrough,
@@ -270,6 +274,234 @@ test("T-0434 createLocalWorkerSettingsPanel renders in browser and desktop modes
     await (mintBtn.onclick || mintBtn.listeners.click?.[0])();
     assert.equal(minted, 1);
     assert.ok(collectText(panel).includes("wkt_demo_token"), "expected minted token in command");
+  } finally {
+    if (prevNode === undefined) delete globalThis.Node;
+    else globalThis.Node = prevNode;
+    globalThis.document.createElement = prevCreate;
+    globalThis.document.createElementNS = prevCreateNS;
+    globalThis.document.createTextNode = prevCreateText;
+  }
+});
+
+test("T-1068/T-1069: legacyIds, hasUnrestrictedFS, work_roots polling, confirm dialog, and canRemove", async () => {
+  // legacyIds match in isLocalWorker
+  const bridge = { workerId: "pc-main", legacyIds: ["pc-main-old123"], entries: [{ dir: "/a", workerId: "pc-main", running: true }] };
+  assert.equal(isLocalWorker({ id: "pc-main-old123" }, bridge), true);
+
+  // hasUnrestrictedFS checks both field and capabilities_list
+  assert.equal(hasUnrestrictedFS({ allow_unrestricted_fs: false, capabilities_list: ["exec", "fs"] }), false);
+  assert.equal(hasUnrestrictedFS({ allow_unrestricted_fs: true }), true);
+  assert.equal(hasUnrestrictedFS({ capabilities_list: ["fs", "fs_unrestricted"] }), true);
+
+  // work_roots & flags polling
+  const wOnline = { id: "pc-main", online: true, allow_exec: true, allow_unrestricted_fs: false, capabilities: { work_roots: ["E:\\Repo\\", "/opt/data"] } };
+  assert.equal(workerMatchesSyncState(wOnline, { expectedId: "pc-main", expectedDir: "e:/repo" }), true);
+  assert.equal(workerMatchesSyncState(wOnline, { expectedId: "pc-main", expectedDir: "/missing" }), false);
+  assert.equal(workerMatchesSyncState(wOnline, { expectedId: "pc-main", removedDir: "e:/repo" }), false);
+  assert.equal(workerMatchesSyncState(wOnline, { expectedId: "pc-main", removedDir: "/gone" }), true);
+  assert.equal(workerMatchesSyncState(wOnline, { expectedId: "pc-main", expectedUnrestricted: true }), false);
+  assert.equal(workerMatchesSyncState(wOnline, { expectedId: "pc-main", expectedExec: true }), true);
+
+  // renderLocalWorkerCard: confirm dialog on enable, immediate off, unrestricted badge & canRemove on last dir
+  const prevNode = globalThis.Node;
+  const prevCreate = globalThis.document.createElement;
+  const prevCreateNS = globalThis.document.createElementNS;
+  const prevCreateText = globalThis.document.createTextNode;
+  class MockNode {
+    constructor(tag) {
+      this.tagName = String(tag || "").toUpperCase();
+      this.attrs = {};
+      this.children = [];
+      this.style = {};
+      this.className = "";
+      this.listeners = {};
+      this.classList = { toggle() {}, add() {}, remove() {} };
+    }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    appendChild(c) { this.children.push(c); return c; }
+    append(...cs) { this.children.push(...cs); }
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+  }
+  const makeNode = (tag) => new MockNode(tag);
+  globalThis.Node = MockNode;
+  globalThis.document.createElement = makeNode;
+  globalThis.document.createElementNS = (_ns, tag) => makeNode(tag);
+  globalThis.document.createTextNode = (txt) => { const n = new MockNode("#text"); n.nodeType = 3; n.textContent = String(txt); return n; };
+  const findAttr = (n, attr) => {
+    if (!n || typeof n !== "object") return null;
+    if (n.attrs && Object.prototype.hasOwnProperty.call(n.attrs, attr)) return n;
+    for (const c of n.children || []) { const hit = findAttr(c, attr); if (hit) return hit; }
+    return null;
+  };
+  try {
+    let confirmCalls = 0;
+    let confirmResult = false;
+    const toggled = [];
+    const cardOff = renderLocalWorkerCard({
+      bridge: { start() {} },
+      info: { running: true, allowAccess: true, allowExec: true, allowUnrestrictedFs: false, workerId: "pc-main", entries: [{ dir: "/only", workerId: "pc-main", running: true }] },
+      onRemoveDir: () => {},
+      onToggleExec: (v) => toggled.push(["exec", v]),
+      onToggleUnrestrictedFs: (v) => toggled.push(["unrestricted", v]),
+      confirmDialog: async () => { confirmCalls += 1; return confirmResult; },
+    });
+    assert.equal(findAttr(cardOff, "data-unrestricted-badge"), null);
+    // Cancel confirm must NOT enable unrestricted FS and must reset checkbox.
+    const unresInput = findAttr(cardOff, "data-worker-unrestricted-toggle");
+    const fakeEventCancel = { target: { checked: true } };
+    await unresInput.listeners.change[0](fakeEventCancel);
+    assert.equal(confirmCalls, 1);
+    assert.equal(fakeEventCancel.target.checked, false);
+    assert.deepEqual(toggled, []);
+
+    // Accept confirm enables unrestricted FS.
+    confirmResult = true;
+    const fakeEventOk = { target: { checked: true } };
+    await unresInput.listeners.change[0](fakeEventOk);
+    assert.equal(confirmCalls, 2);
+    assert.deepEqual(toggled, [["unrestricted", true]]);
+
+    // Unrestricted ON shows badge, allows disabling without confirm, and allows removing last dir.
+    const cardOn = renderLocalWorkerCard({
+      bridge: { start() {} },
+      info: { running: true, allowAccess: true, allowExec: true, allowUnrestrictedFs: true, workerId: "pc-main", entries: [{ dir: "/only", workerId: "pc-main", running: true }] },
+      onRemoveDir: () => {},
+      onToggleUnrestrictedFs: (v) => toggled.push(["unrestricted", v]),
+      confirmDialog: async () => { confirmCalls += 1; return true; },
+    });
+    assert.ok(findAttr(cardOn, "data-unrestricted-badge"));
+    assert.ok(findAttr(cardOn, "aria-label")); // remove button present on last dir when unrestricted ON
+    await findAttr(cardOn, "data-worker-unrestricted-toggle").listeners.change[0]({ target: { checked: false } });
+    assert.equal(confirmCalls, 2);
+    assert.deepEqual(toggled, [["unrestricted", true], ["unrestricted", false]]);
+  } finally {
+    if (prevNode === undefined) delete globalThis.Node;
+    else globalThis.Node = prevNode;
+    globalThis.document.createElement = prevCreate;
+    globalThis.document.createElementNS = prevCreateNS;
+    globalThis.document.createTextNode = prevCreateText;
+  }
+});
+
+test("T-1142: compact local worker card shows 1 checkbox, brief status, and settings link only", async () => {
+  const prevNode = globalThis.Node;
+  const prevCreate = globalThis.document.createElement;
+  const prevCreateNS = globalThis.document.createElementNS;
+  const prevCreateText = globalThis.document.createTextNode;
+  class MockNode {
+    constructor(tag) {
+      this.tagName = String(tag || "").toUpperCase();
+      this.attrs = {};
+      this.children = [];
+      this.style = {};
+      this.className = "";
+      this.listeners = {};
+      this.classList = { toggle() {}, add() {}, remove() {} };
+    }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    appendChild(c) { this.children.push(c); return c; }
+    append(...cs) { this.children.push(...cs); }
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+  }
+  const makeNode = (tag) => new MockNode(tag);
+  globalThis.Node = MockNode;
+  globalThis.document.createElement = makeNode;
+  globalThis.document.createElementNS = (_ns, tag) => makeNode(tag);
+  globalThis.document.createTextNode = (txt) => { const n = new MockNode("#text"); n.nodeType = 3; n.textContent = String(txt); return n; };
+  const findAll = (n, pred, out = []) => {
+    if (!n || typeof n !== "object") return out;
+    if (pred(n)) out.push(n);
+    for (const c of n.children || []) findAll(c, pred, out);
+    return out;
+  };
+  const collectText = (n) => {
+    if (!n) return "";
+    if (typeof n === "string") return n;
+    if (n.nodeType === 3) return n.textContent || "";
+    return (n.children || []).map(collectText).join(" ");
+  };
+  try {
+    let settingsOpened = 0;
+    let allowToggled = null;
+    const compactCard = renderLocalWorkerCard({
+      bridge: { start() {} },
+      info: { running: true, allowAccess: true, allowExec: true, allowUnrestrictedFs: true, workerId: "pc-main", entries: [{ dir: "/secret/path", workerId: "pc-main", running: true }] },
+      compact: true,
+      onOpenSettings: () => { settingsOpened += 1; },
+      onToggleAllow: (v) => { allowToggled = v; },
+      onAddDir: () => { throw new Error("should not render add-dir"); },
+      onRemoveDir: () => { throw new Error("should not render remove-dir"); },
+      onToggleExec: () => { throw new Error("should not render exec toggle"); },
+      onToggleUnrestrictedFs: () => { throw new Error("should not render unrestricted toggle"); },
+    });
+
+    assert.equal(compactCard.getAttribute("data-worker-local-compact"), "");
+    assert.ok(!String(compactCard.className).includes("ssb-worker-local-card"), "compact card must not render outer nested card class");
+    assert.equal(compactCard.style.display, "flex");
+    assert.equal(compactCard.style.alignItems, "center");
+    assert.equal(compactCard.style.justifyContent, "space-between");
+    assert.equal(compactCard.style.flexWrap, "wrap");
+    const checkboxes = findAll(compactCard, (n) => n.tagName === "INPUT" && n.getAttribute("type") === "checkbox");
+    assert.equal(checkboxes.length, 1, "compact card must render exactly 1 checkbox");
+    checkboxes[0].listeners.change[0]({ target: { checked: false } });
+    assert.equal(allowToggled, false);
+
+    assert.equal(findAll(compactCard, (n) => n.getAttribute("data-worker-exec-toggle") !== null).length, 0);
+    assert.equal(findAll(compactCard, (n) => n.getAttribute("data-worker-unrestricted-toggle") !== null).length, 0);
+    assert.equal(findAll(compactCard, (n) => String(n.className).includes("ssb-worker-dir-list")).length, 0);
+    assert.equal(findAll(compactCard, (n) => String(n.className).includes("ssb-worker-dir-rm")).length, 0);
+    assert.equal(findAll(compactCard, (n) => n.tagName === "DETAILS").length, 0);
+    assert.ok(!collectText(compactCard).includes("/secret/path"), "compact card must not render dir paths");
+
+    const settingsBtns = findAll(compactCard, (n) => n.getAttribute("data-worker-open-settings") !== null);
+    assert.equal(settingsBtns.length, 1, "compact card must render settings link button");
+    settingsBtns[0].listeners.click[0]();
+    assert.equal(settingsOpened, 1);
+
+    // Compact browser mode (!bridge) still renders the settings link button and no checkbox.
+    let webSettingsOpened = 0;
+    const webCompact = renderLocalWorkerCard({
+      bridge: null,
+      compact: true,
+      onOpenSettings: () => { webSettingsOpened += 1; },
+    });
+    assert.equal(findAll(webCompact, (n) => n.tagName === "INPUT").length, 0);
+    assert.ok(!String(webCompact.className).includes("ssb-worker-local-card"), "web compact row must not render outer nested card class");
+    assert.equal(webCompact.style.display, "flex");
+    assert.equal(webCompact.style.alignItems, "center");
+    assert.equal(webCompact.style.justifyContent, "space-between");
+    const tipSpan = findAll(webCompact, (n) => n.tagName === "SPAN" && n.getAttribute("title"))[0];
+    assert.ok(tipSpan, "web compact tip must carry full tooltip title");
+    assert.equal(tipSpan.style.whiteSpace, "nowrap");
+    assert.equal(tipSpan.style.textOverflow, "ellipsis");
+    const webSettingsBtn = findAll(webCompact, (n) => n.getAttribute("data-worker-open-settings") !== null);
+    assert.equal(webSettingsBtn.length, 1);
+    webSettingsBtn[0].listeners.click[0]();
+    assert.equal(webSettingsOpened, 1);
+
+    // Default compact=false retains full dir list, add-dir button, exec toggle, unrestricted toggle.
+    const fullCard = renderLocalWorkerCard({
+      bridge: { start() {} },
+      info: { running: true, allowAccess: true, allowExec: true, allowUnrestrictedFs: false, workerId: "pc-main", entries: [{ dir: "/dir/a", workerId: "pc-main", running: true }, { dir: "/dir/b", workerId: "pc-b", running: false }] },
+      onAddDir: () => {},
+      onRemoveDir: () => {},
+      onToggleExec: () => {},
+      onToggleUnrestrictedFs: () => {},
+    });
+    assert.equal(fullCard.getAttribute("data-worker-local-compact"), null);
+    assert.ok(String(fullCard.className).includes("ssb-worker-local-card"), "full card keeps ssb-worker-local-card");
+    assert.equal(findAll(fullCard, (n) => n.tagName === "INPUT" && n.getAttribute("type") === "checkbox").length, 3);
+    assert.equal(findAll(fullCard, (n) => String(n.className).includes("ssb-worker-dir-list")).length, 1);
+    assert.equal(findAll(fullCard, (n) => String(n.className).includes("ssb-worker-dir-add")).length, 1);
+    assert.ok(collectText(fullCard).includes("/dir/a"));
+    assert.equal(findAll(fullCard, (n) => n.getAttribute("data-worker-exec-toggle") !== null).length, 1);
+    assert.equal(findAll(fullCard, (n) => n.getAttribute("data-worker-unrestricted-toggle") !== null).length, 1);
+
+    // localWorkerSettingsTarget routes desktop -> "app", browser -> "localWorker".
+    assert.equal(localWorkerSettingsTarget({ hub: { context() {} } }), "app");
+    assert.equal(localWorkerSettingsTarget(null), "localWorker");
   } finally {
     if (prevNode === undefined) delete globalThis.Node;
     else globalThis.Node = prevNode;

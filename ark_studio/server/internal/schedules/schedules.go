@@ -110,6 +110,7 @@ type Run struct {
 	Name            string   `json:"name"`
 	Trigger         string   `json:"trigger"` // schedule | manual | wake
 	Mode            string   `json:"mode"`
+	OwnerOnly       bool     `json:"owner_only,omitempty"` // true when run accessed owner's private (shared=false) agent sessions in auth mode
 	TargetKind      string   `json:"target_kind,omitempty"`
 	SessionID       string   `json:"session_id,omitempty"`
 	Owner           string   `json:"owner"`

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/platform/procx"
 	"arkstudio/go/internal/providers"
 )
 
@@ -193,6 +194,7 @@ var AgyUsage = func(dir, proxy string, direct bool) ([]byte, string) {
 		args = append(args, "--gemini_dir="+filepath.Clean(dir))
 	}
 	cmd := exec.CommandContext(ctx, program, args...)
+	procx.HideWindow(cmd)
 	tmp, err := os.MkdirTemp("", "ark-agy-usage-")
 	if err == nil {
 		defer os.RemoveAll(tmp)

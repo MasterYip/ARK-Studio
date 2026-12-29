@@ -46,7 +46,7 @@ func TokenProjectCap(scope string) int {
 	switch strings.ToLower(strings.TrimSpace(scope)) {
 	case "read":
 		return 1
-	case "write":
+	case "write", "write:manage":
 		return 2
 	case "admin":
 		return 3
@@ -76,7 +76,7 @@ func TokenSetupRank(scope string) int {
 	switch strings.ToLower(strings.TrimSpace(scope)) {
 	case "read":
 		return 1
-	case "write", "settings:write":
+	case "write", "write:manage", "settings:write":
 		return 2
 	case "admin":
 		return 3

@@ -12,6 +12,7 @@ import android.widget.TextView;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
+import com.masteryip.arkstudio.model.SessionFamilyModel;
 import com.masteryip.arkstudio.model.Transcript;
 import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.ui.ActionSheet;
@@ -20,13 +21,17 @@ import com.masteryip.arkstudio.ui.Ui;
 
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 
 /** Agent runs (sessions) list, refreshed while visible like the web Runs view. */
 final class RunsPage extends ShellActivity.Page {
     private final Runnable reloadRun = new Runnable() { @Override public void run() { load(true); } };
+    private final Set<String> expandedFamilyIds = new HashSet<>();
     static void buildFrame(BaseActivity activity) {
         activity.buildWorkspaceFrame(activity.getString(R.string.nav_runs), MobileWorkspaceBar.Workspace.EXECUTE);
         String[] routes = {WebRoutes.RUNS, WebRoutes.BOARD, WebRoutes.GPU, "#/execute/resources", WebRoutes.EDITOR};
@@ -46,6 +51,12 @@ final class RunsPage extends ShellActivity.Page {
     @Override
     long periodMs() {
         return 5000;
+    }
+
+    @Override
+    void invalidate() {
+        super.invalidate();
+        expandedFamilyIds.clear();
     }
 
     @Override
@@ -128,52 +139,72 @@ final class RunsPage extends ShellActivity.Page {
     }
 
     private void render(JSONObject result) {
+        final int prevScrollY = scroll.getScrollY();
         content.removeAllViews();
         List<JSONObject> sessions = Transcript.sortSessions(result.optJSONArray("sessions"));
-        int active = 0;
-        for (JSONObject s : sessions) if (Transcript.isActive(s)) active++;
-        content.addView(Ui.heading(a, a.getString(R.string.runs_summary, active, sessions.size())));
+        List<JSONObject> visibleSessions = new ArrayList<>();
+        for (JSONObject s : sessions) {
+            if ("archived".equals(s.optString("status"))) continue;
+            visibleSessions.add(s);
+        }
+        SessionFamilyModel.FoldResult folded = SessionFamilyModel.fold(visibleSessions);
+        String summaryText = a.getString(R.string.runs_summary, folded.totalRunningCount, folded.families.size());
+        if (folded.totalChildCount > 0) {
+            summaryText = summaryText + " (" + a.getString(R.string.pulse_agents_children, folded.totalChildCount) + ")";
+        }
+        content.addView(Ui.heading(a, summaryText));
         SessionDialogs dialogs = new SessionDialogs(a);
-        java.util.List<ReviewUi.Action> topActions = new java.util.ArrayList<>();
+        List<ReviewUi.Action> topActions = new ArrayList<>();
         if (!a.session.isReadOnly()) {
             topActions.add(new ReviewUi.Action(R.drawable.ic_web_plus, a.getString(R.string.session_new), true,
-                    v -> dialogs.launch()));
+                    new UiOp(UiOp.LAUNCH, dialogs, null, null, 0)));
         }
         topActions.add(new ReviewUi.Action(R.drawable.ic_web_list, a.getString(R.string.session_switch), false,
-                v -> dialogs.sessions(null)));
+                new UiOp(UiOp.SWITCH, dialogs, null, null, 0)));
         topActions.add(new ReviewUi.Action(R.drawable.ic_web_history, a.getString(R.string.session_history), false,
-                v -> dialogs.history()));
+                new UiOp(UiOp.HISTORY, dialogs, null, null, 0)));
         content.addView(ReviewUi.actionBar(a, topActions));
-        if (sessions.isEmpty()) {
+        if (folded.families.isEmpty()) {
             TextView empty = Ui.small(a, a.getString(R.string.no_runs));
             empty.setPadding(0, Ui.dp(a, 12), 0, Ui.dp(a, 12));
             content.addView(empty);
         }
-        for (JSONObject s : sessions) {
-            if ("archived".equals(s.optString("status"))) continue;
-            content.addView(card(s));
+        for (SessionFamilyModel.Family family : folded.families) {
+            View parentCard = card(family.root, family.isOrphanChildRoot ? family.rootRelation : SessionFamilyModel.REL_NONE, false);
+            content.addView(family.hasChildren()
+                    ? SessionFamilyUi.buildFamilyBlock(
+                            a, family, parentCard, expandedFamilyIds, null, false,
+                            child -> card(child, SessionFamilyModel.childRelation(child), true))
+                    : parentCard);
         }
         List<JSONObject> conversations = SessionThread.objects(result.optJSONArray("conversations"));
         if (!conversations.isEmpty()) content.addView(Ui.heading(a,a.getString(R.string.ext_agents)));
         for (JSONObject row : conversations) AgentConversationActivity.addRow(a,content,row);
+        if (prevScrollY > 0) {
+            scroll.post(new UiOp(UiOp.SCROLL, null, null, null, prevScrollY));
+        }
         rendered();
     }
 
-    private View card(JSONObject s) {
+    private View card(JSONObject s, int relationTag, boolean compactChild) {
         LinearLayout card = Ui.card(a);
-        card.setPadding(Ui.dp(a, 11), Ui.dp(a, 8), Ui.dp(a, 8), Ui.dp(a, 9));
+        card.setPadding(
+                Ui.dp(a, compactChild ? 9 : 11),
+                Ui.dp(a, compactChild ? 6 : 8),
+                Ui.dp(a, compactChild ? 6 : 8),
+                Ui.dp(a, compactChild ? 7 : 9));
         String status = Transcript.shownStatus(s);
         String sessionId = s.optString("id");
         LinearLayout row = Ui.row(a);
         String unseenOutcome = BadgeStore.get().sessionUnseen(sessionId);
         if (!unseenOutcome.isEmpty()) {
-            boolean errDot = "error".equals(unseenOutcome);
             boolean waitRing = "waiting".equals(unseenOutcome);
             row.addView(Ui.unreadDot(a, Ui.unreadBadge(a), waitRing));
         }
         row.addView(Ui.chip(a, "● " + RunActivity.statusLabel(a, status),
                 Ui.statusColor(a, status), Ui.statusSoft(a, status)));
-        row.addView(Ui.oneLine(Ui.label(a, s.optString("title", s.optString("id")), 14.5f, Ui.text(a), true)),
+        row.addView(Ui.oneLine(Ui.label(a, s.optString("title", s.optString("id")),
+                        compactChild ? 13.5f : 14.5f, Ui.text(a), true)),
                 Ui.lp(0, Ui.WRAP, 1));
         {
             SessionDialogs dialogs = new SessionDialogs(a);
@@ -185,7 +216,7 @@ final class RunsPage extends ShellActivity.Page {
             more.setPadding(pad, pad, pad, pad);
             more.setContentDescription(a.getString(R.string.run_session_actions));
             more.setTooltipText(a.getString(R.string.run_session_actions));
-            Ui.clickable(more, v -> dialogs.listMenu(more, s, null, reloadRun));
+            Ui.clickable(more, new UiOp(UiOp.LIST_MENU, dialogs, s, more, 0));
             row.addView(more, Ui.lp(Ui.dp(a, 34), Ui.dp(a, 34)));
         }
         card.addView(row);
@@ -204,9 +235,18 @@ final class RunsPage extends ShellActivity.Page {
         if (!task.isEmpty() && !"null".equals(task)) meta.append(meta.length() > 0 ? " · " : "").append(task);
         String ago = Fmt.ago(a, s.optString("last_activity_at", s.optString("started_at", "")));
         if (!ago.isEmpty()) meta.append(meta.length() > 0 ? " · " : "").append(ago);
-        TextView line = Ui.oneLine(Ui.small(a, meta.toString()));
-        line.setPadding(0, Ui.dp(a, 3), 0, 0);
-        card.addView(line);
+        TextView roleBadge = SessionFamilyUi.relationBadgeView(a, relationTag);
+        if (roleBadge != null) {
+            LinearLayout metaRow = Ui.row(a);
+            metaRow.setPadding(0, Ui.dp(a, 3), 0, 0);
+            metaRow.addView(roleBadge, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+            metaRow.addView(Ui.oneLine(Ui.small(a, meta.toString())), Ui.lp(0, Ui.WRAP, 1));
+            card.addView(metaRow);
+        } else {
+            TextView line = Ui.oneLine(Ui.small(a, meta.toString()));
+            line.setPadding(0, Ui.dp(a, 3), 0, 0);
+            card.addView(line);
+        }
         JSONObject approvals = s.optJSONObject("approvals");
         if (approvals != null && approvals.optInt("pending") > 0) {
             card.addView(Ui.chip(a, "⚠ " + a.getString(R.string.approvals_pending, approvals.optInt("pending")),
@@ -219,7 +259,34 @@ final class RunsPage extends ShellActivity.Page {
             card.addView(err, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 3, 0, 0));
         }
         Ui.clickable(card, com.masteryip.arkstudio.ui.Async.startClick(a, RunActivity.intent(a, s.optString("id"), s.optString("title"))));
-        ActionSheet.bindLongPress(card, () -> SessionMenu.show(a, s, null, true, reloadRun, reloadRun));
+        ActionSheet.bindLongPress(card, new UiOp(UiOp.LONG_MENU, null, s, null, 0));
         return card;
+    }
+
+    private final class UiOp implements Runnable, View.OnClickListener {
+        static final int LAUNCH = 1, SWITCH = 2, HISTORY = 3, LIST_MENU = 4, LONG_MENU = 5, SCROLL = 6;
+        final int kind, scrollY;
+        final SessionDialogs dialogs;
+        final JSONObject session;
+        final View anchor;
+
+        UiOp(int kind, SessionDialogs dialogs, JSONObject session, View anchor, int scrollY) {
+            this.kind = kind;
+            this.dialogs = dialogs;
+            this.session = session;
+            this.anchor = anchor;
+            this.scrollY = scrollY;
+        }
+
+        @Override public void onClick(View v) { run(); }
+
+        @Override public void run() {
+            if (kind == LAUNCH) dialogs.launch();
+            else if (kind == SWITCH) dialogs.sessions(null);
+            else if (kind == HISTORY) dialogs.history();
+            else if (kind == LIST_MENU) dialogs.listMenu(anchor, session, null, reloadRun);
+            else if (kind == LONG_MENU) SessionMenu.show(a, session, null, true, reloadRun, reloadRun);
+            else if (kind == SCROLL) scroll.scrollTo(0, scrollY);
+        }
     }
 }

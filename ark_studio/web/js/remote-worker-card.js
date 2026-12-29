@@ -5,6 +5,13 @@
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
+import { groupTunnelDevices } from "./deploy-command-model.js";
+import { inDesktopApp } from "./desktop-update-model.js";
+
+/** Settings section id for full local-device link controls (App on desktop, Browser otherwise). */
+export function localWorkerSettingsTarget(desktop = undefined) {
+  return inDesktopApp(desktop) ? "app" : "localWorker";
+}
 
 // Cross-view single-flight lock & click-through guard for desktop worker bridge (T-0262).
 let bridgeOpInFlight = null;
@@ -179,8 +186,64 @@ export function isLocalWorker(worker, localBridge) {
   const id = typeof worker === "string" ? worker.trim() : String(worker?.id || "").trim();
   if (!id || !localBridge || typeof localBridge !== "object") return false;
   if (localBridge.workerId && String(localBridge.workerId).trim() === id) return true;
+  if (Array.isArray(localBridge.legacyIds) && localBridge.legacyIds.some((lid) => String(lid || "").trim() === id)) return true;
   const { entries } = normalizeWorkerDirs(localBridge);
   return entries.some((entry) => entry.workerId && entry.workerId === id);
+}
+
+/** Returns true when a worker advertises unrestricted non-mirrored FS access (T-1068). */
+export function hasUnrestrictedFS(worker) {
+  if (!worker || typeof worker !== "object") return false;
+  return Boolean(
+    worker.allow_unrestricted_fs
+    || (Array.isArray(worker.capabilities_list) && worker.capabilities_list.includes("fs_unrestricted")),
+  );
+}
+
+/** Checks whether an online worker has propagated the expected hot-updated state (T-1069). */
+export function workerMatchesSyncState(candidate, {
+  expectedId = "",
+  expectedDir = "",
+  removedDir = "",
+  expectedUnrestricted = null,
+  expectedExec = null,
+} = {}) {
+  if (!candidate || !candidate.online) return false;
+  if (expectedId && candidate.id !== expectedId) return false;
+  const roots = Array.isArray(candidate.capabilities?.work_roots)
+    ? candidate.capabilities.work_roots.map(dirMatchKey)
+    : [];
+  if (expectedDir && !roots.includes(dirMatchKey(expectedDir))) return false;
+  if (removedDir && roots.includes(dirMatchKey(removedDir))) return false;
+  if (typeof expectedUnrestricted === "boolean" && Boolean(candidate.allow_unrestricted_fs) !== expectedUnrestricted) return false;
+  if (typeof expectedExec === "boolean" && Boolean(candidate.allow_exec) !== expectedExec) return false;
+  return true;
+}
+
+/** Polls `/api/workers` until `expectedId` reflects hot-updated `work_roots` / flags. */
+export async function waitForWorkerRoots(api, expectedId, opts = {}, maxAttempts = 14) {
+  let latest = [];
+  for (let i = 0; i < maxAttempts; i += 1) {
+    await new Promise((r) => setTimeout(r, 200));
+    try {
+      const data = await api.workers();
+      latest = Array.isArray(data?.workers) ? data.workers : latest;
+      const match = latest.find((w) => workerMatchesSyncState(w, { expectedId, ...opts }));
+      if (match) return { match, workers: latest };
+    } catch { /* keep polling */ }
+  }
+  return { match: null, workers: latest };
+}
+
+async function confirmUnrestrictedEnable(confirmFn) {
+  const fn = typeof confirmFn === "function"
+    ? confirmFn
+    : (await import("./components.js")).confirmDialog;
+  return fn(t("session.sidebar.worker_unrestricted_confirm_body"), {
+    title: t("session.sidebar.worker_unrestricted_confirm_title"),
+    danger: true,
+    confirmLabel: t("session.sidebar.worker_unrestricted_confirm_btn"),
+  });
 }
 
 /**
@@ -224,16 +287,30 @@ export function renderLocalWorkerCard({
   info,
   busy = false,
   onlineWorkers = [],
+  compact = false,
+  stacked = false,
+  onOpenSettings = null,
   onToggleAllow,
   onAddDir,
   onRemoveDir,
+  onToggleUnrestrictedFs,
+  onToggleExec,
+  confirmDialog: confirmFn = null,
 } = {}) {
+  const compactRowStyle = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", padding: "2px 0", minWidth: "0" };
   if (!bridge) {
-    return h("div", { class: "ssb-worker-web-hint muted" },
-      icon("info", "sm"),
-      h("span", null, t("session.sidebar.worker_desktop_tip")));
+    const tip = t("session.sidebar.worker_desktop_tip");
+    if (!compact || !onOpenSettings) return h("div", { class: "ssb-worker-web-hint muted" }, icon("info", "sm"), h("span", null, tip));
+    return h("div", { "data-worker-local-compact": "", style: compactRowStyle },
+      h("div", { class: "ssb-worker-web-hint muted", style: { flex: "1 1 0", minWidth: "0", alignItems: "center" } },
+        icon("info", "sm"),
+        h("span", { title: tip, style: { minWidth: "0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, tip)),
+      h("button", { class: "link ssb-worker-dir-add", type: "button", "data-worker-open-settings": "", onclick: () => onOpenSettings() },
+        t("session.sidebar.worker_open_settings")));
   }
   const allowOn = Boolean(info?.allowAccess);
+  const unrestrictedOn = Boolean(info?.allowUnrestrictedFs);
+  const allowExecOn = info?.allowExec !== false;
   const { entries } = normalizeWorkerDirs(info);
   const onlineList = Array.isArray(onlineWorkers) ? onlineWorkers : [];
   const onlineIds = new Set(onlineList.filter((w) => w && w.online && w.id).map((w) => w.id));
@@ -247,7 +324,32 @@ export function renderLocalWorkerCard({
         ? t("session.sidebar.worker_dirs_n", { n: runningCount || entries.length })
         : t("session.sidebar.worker_state_running"))
       : t("session.sidebar.worker_state_stopped");
-  const canRemove = Boolean(onRemoveDir) && (entries.length > 1 || !running);
+  if (compact) {
+    const labelEl = h("label", {
+      class: "ssb-worker-toggle",
+      style: { alignItems: "center", gap: "5px", fontSize: "var(--fs-sm)" },
+      onclick: (e) => { if (isWorkerSelectClickThrough()) { e.preventDefault(); e.stopPropagation(); } },
+    },
+    h("input", {
+      type: "checkbox", style: { marginTop: "0" }, checked: allowOn, disabled: Boolean(busy),
+      onchange: (e) => { if (isWorkerSelectClickThrough()) { e.target.checked = allowOn; return; } onToggleAllow?.(Boolean(e.target.checked)); },
+    }),
+    h("span", { class: "ssb-worker-toggle-text" }, h("b", null, t("session.sidebar.worker_allow_label"))));
+    const stateEl = h("span", { class: `ssb-worker-state ${running ? "is-on" : ""}`.trim(), style: { fontSize: "var(--fs-xs)" } }, h("i"), stateLabel);
+    const settingsBtn = onOpenSettings
+      ? h("button", { class: "link ssb-worker-dir-add", type: "button", "data-worker-open-settings": "", onclick: () => onOpenSettings() },
+        t("session.sidebar.worker_open_settings"))
+      : null;
+    if (stacked) {
+      return h("div", { "data-worker-local-compact": "", style: { display: "flex", flexDirection: "column", gap: "3px", padding: "2px 0", minWidth: "0" } },
+        labelEl,
+        h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", width: "100%", minWidth: "0" } }, stateEl, settingsBtn));
+    }
+    return h("div", { "data-worker-local-compact": "", style: compactRowStyle },
+      h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", minWidth: "0" } }, labelEl, stateEl),
+      settingsBtn);
+  }
+  const canRemove = Boolean(onRemoveDir) && (entries.length > 1 || !running || unrestrictedOn);
 
   return h("div", { class: "ssb-worker-local-card" },
     h("label", {
@@ -278,6 +380,13 @@ export function renderLocalWorkerCard({
       h("span", { class: `ssb-worker-state ${running ? "is-on" : ""}`.trim() },
         h("i"),
         stateLabel),
+      unrestrictedOn
+        ? h("span", {
+          class: "pill warn device-badge-unrestricted",
+          "data-unrestricted-badge": "1",
+          title: t("devices.unrestricted_title"),
+        }, t("devices.unrestricted_badge"))
+        : null,
       h("span", { class: "spacer" }),
       h("button", {
         class: "link ssb-worker-dir-add",
@@ -306,7 +415,45 @@ export function renderLocalWorkerCard({
               }, "×")
               : null);
         }))
-      : h("div", { class: "ssb-worker-dir-empty muted" }, t("session.sidebar.worker_dirs_empty")));
+      : h("div", { class: "ssb-worker-dir-empty muted" }, t("session.sidebar.worker_dirs_empty")),
+    onToggleExec
+      ? h("label", { class: "ssb-worker-toggle ssb-worker-perm-toggle" },
+        h("input", {
+          type: "checkbox",
+          checked: allowExecOn,
+          disabled: Boolean(busy),
+          "data-worker-exec-toggle": "",
+          onchange: (e) => onToggleExec(Boolean(e.target.checked)),
+        }),
+        h("span", { class: "ssb-worker-toggle-text" },
+          h("b", null, t("session.sidebar.worker_exec_label")),
+          h("small", { class: "muted" }, t("session.sidebar.worker_exec_hint"))))
+      : null,
+    onToggleUnrestrictedFs
+      ? h("label", { class: `ssb-worker-toggle ssb-worker-risk-toggle ${unrestrictedOn ? "is-on" : ""}`.trim() },
+        h("input", {
+          type: "checkbox",
+          checked: unrestrictedOn,
+          disabled: Boolean(busy),
+          "data-worker-unrestricted-toggle": "",
+          onchange: async (e) => {
+            const want = Boolean(e.target.checked);
+            if (!want) {
+              onToggleUnrestrictedFs(false);
+              return;
+            }
+            const ok = await confirmUnrestrictedEnable(confirmFn);
+            if (!ok) {
+              e.target.checked = false;
+              return;
+            }
+            onToggleUnrestrictedFs(true);
+          },
+        }),
+        h("span", { class: "ssb-worker-toggle-text" },
+          h("b", null, t("session.sidebar.worker_unrestricted_label")),
+          h("small", { class: "ssb-worker-risk-note" }, t("session.sidebar.worker_unrestricted_hint"))))
+      : null);
 }
 
 /**
@@ -368,7 +515,15 @@ export function createLocalWorkerSettingsPanel({
     }
   }
 
-  async function startWithDirs({ dirs = null, addDir = null, removeDir = null, allowAccess = true, toastKey = "" } = {}) {
+  async function startWithDirs({
+    dirs = null,
+    addDir = null,
+    removeDir = null,
+    allowAccess = true,
+    allowUnrestrictedFs = null,
+    allowExec = null,
+    toastKey = "",
+  } = {}) {
     if (!bridge?.start) {
       notify(t("session.sidebar.worker_desktop_needed"), "err");
       return;
@@ -380,11 +535,16 @@ export function createLocalWorkerSettingsPanel({
         const cur = info || (await bridge.status?.().catch(() => null)) || {};
         const curDirs = normalizeWorkerDirs(cur).dirs;
         const targetDirs = Array.isArray(dirs) ? dirs : (curDirs.length ? curDirs : null);
-        if (Array.isArray(targetDirs) && targetDirs.length === 0) {
+        const effUnrestricted = typeof allowUnrestrictedFs === "boolean" ? allowUnrestrictedFs : Boolean(cur.allowUnrestrictedFs);
+        const patchFlags = {};
+        if (typeof allowUnrestrictedFs === "boolean") patchFlags.allowUnrestrictedFs = allowUnrestrictedFs;
+        if (typeof allowExec === "boolean") patchFlags.allowExec = allowExec;
+        if (Array.isArray(targetDirs) && targetDirs.length === 0 && !effUnrestricted) {
           info = await bridge.start({
             dirs: [],
             ...(removeDir ? { removeDir } : {}),
             allowAccess: false,
+            ...patchFlags,
           });
           const data = await api?.workers?.().catch(() => null);
           if (data && Array.isArray(data.workers)) workers = data.workers;
@@ -396,18 +556,24 @@ export function createLocalWorkerSettingsPanel({
         const workerId = cur.workerId || "";
         const tokRes = await api.workerToken({ name, worker_id: workerId, persistent: allowAccess });
         const opts = {
-          dir: addDir || (Array.isArray(targetDirs) ? targetDirs[0] : "") || cur.dir || cur.defaultDir || "",
+          dir: addDir || (Array.isArray(targetDirs) ? targetDirs[0] : "") || (effUnrestricted ? "" : (cur.dir || cur.defaultDir || "")),
           token: tokRes?.token || "",
           name: tokRes?.name || name,
           workerId: tokRes?.worker_id || workerId,
           allowAccess,
+          ...patchFlags,
         };
         if (Array.isArray(targetDirs)) opts.dirs = targetDirs;
         if (addDir) opts.addDir = addDir;
         if (removeDir) opts.removeDir = removeDir;
         info = await bridge.start(opts);
-        const data = await api?.workers?.().catch(() => null);
-        if (data && Array.isArray(data.workers)) workers = data.workers;
+        const polled = await waitForWorkerRoots(api, info?.workerId || workerId, {
+          expectedDir: addDir || "",
+          removedDir: removeDir || "",
+          expectedUnrestricted: typeof allowUnrestrictedFs === "boolean" ? allowUnrestrictedFs : null,
+          expectedExec: typeof allowExec === "boolean" ? allowExec : null,
+        });
+        if (Array.isArray(polled.workers) && polled.workers.length) workers = polled.workers;
         broadcastWorkerBridge({ localBridge: info, workers });
         if (toastKey) notify(t(toastKey), "ok");
       } catch (err) {
@@ -495,7 +661,7 @@ export function createLocalWorkerSettingsPanel({
             await startWithDirs({
               dirs: nextDirs,
               removeDir: target,
-              allowAccess: nextDirs.length > 0 ? Boolean(cur.allowAccess) : false,
+              allowAccess: nextDirs.length > 0 || Boolean(cur.allowUnrestrictedFs) ? Boolean(cur.allowAccess) : false,
               toastKey: "session.sidebar.worker_dir_removed_toast",
             });
           } else {
@@ -506,14 +672,43 @@ export function createLocalWorkerSettingsPanel({
           notify(err?.message || String(err), "err");
         }
       },
+      onToggleUnrestrictedFs: async (checked) => {
+        if (busy) return;
+        const cur = info || (await bridge?.status?.().catch(() => null)) || {};
+        await startWithDirs({
+          allowAccess: Boolean(cur.allowAccess || checked),
+          allowUnrestrictedFs: checked,
+          toastKey: checked ? "session.sidebar.worker_unrestricted_on_toast" : "session.sidebar.worker_unrestricted_off_toast",
+        });
+      },
+      onToggleExec: async (checked) => {
+        if (busy) return;
+        const cur = info || (await bridge?.status?.().catch(() => null)) || {};
+        if (cur.running || cur.allowAccess) {
+          await startWithDirs({
+            allowAccess: Boolean(cur.allowAccess),
+            allowExec: checked,
+            toastKey: checked ? "session.sidebar.worker_exec_on_toast" : "session.sidebar.worker_exec_off_toast",
+          });
+        } else {
+          info = { ...cur, allowExec: checked };
+          draw();
+        }
+      },
     });
 
-    const onlineList = onlineWorkers.length
+    const groupedOnline = groupTunnelDevices(onlineWorkers);
+    const onlineList = groupedOnline.length
       ? h("div", { class: "ssb-worker-dir-list", "data-local-worker-online": "" },
-        onlineWorkers.map((w) => h("div", { class: "ssb-worker-dir-item" },
-          h("span", { class: "ssb-worker-dir-dot is-on", title: t("tasks.launcher.worker_state_online") }),
-          h("span", { class: "ssb-worker-dir-path", title: w.root_name || w.name || w.id },
-            `${w.name || w.id} · ${w.os || "?"}${w.root_name ? ` · ${w.root_name}` : ""}`))))
+        groupedOnline.map((w) => {
+          const roots = (Array.isArray(w.paths) ? w.paths : []).map((p) => p?.label || p?.root_name).filter(Boolean).join(" · ")
+            || (Array.isArray(w.roots) ? w.roots.filter(Boolean).join(" · ") : "")
+            || w.root_name || "";
+          return h("div", { class: "ssb-worker-dir-item" },
+            h("span", { class: "ssb-worker-dir-dot is-on", title: t("tasks.launcher.worker_state_online") }),
+            h("span", { class: "ssb-worker-dir-path", title: roots || w.name || w.id },
+              `${w.name || w.id} · ${w.os || "?"}${roots ? ` · ${roots}` : ""}`));
+        }))
       : null;
 
     const manualDisclosure = h("details", {

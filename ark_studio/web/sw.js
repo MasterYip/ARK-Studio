@@ -7,7 +7,7 @@
 // The shell list is intentionally explicit.  A Python test compares it with the
 // files under web/js so a new module cannot silently be missing from offline
 // mode.  Bump CACHE_VERSION whenever the shell changes.
-const CACHE_VERSION = "ark-shell-v846";
+const CACHE_VERSION = "ark-shell-v879";
 const SHELL_ASSETS = [
   "./vendor/dompurify/purify.es.js",
   "./vendor/marked/marked.esm.js",
@@ -16,6 +16,7 @@ const SHELL_ASSETS = [
   "./js/simple-mode-ui.js",
   "./js/roadmap-dispatch-ui.js",
   "./js/auto-research-model.js",
+  "./js/auto-research-setup-modal.js",
   "./js/auto-research-ui.js",
   "./js/pm-wave1-ui.js",
   "./js/pm-wave2-model.js",
@@ -93,6 +94,7 @@ const SHELL_ASSETS = [
   "./css/pwa-status.css",
   "./css/home-layout.css",
   "./css/sticky-notes.css",
+  "./css/plugin-settings.css",
   "./css/agent-tokens.css",
   "./css/my-devices.css",
   "./css/mobile.css",
@@ -100,6 +102,7 @@ const SHELL_ASSETS = [
   "./css/style-presets.css",
   "./css/style-editor.css",
   "./css/quick-dispatch.css",
+  "./css/prompt-picker.css",
   "./vendor/katex/katex.min.css",
   "./vendor/katex/katex.min.js",
   "./js/app.js",
@@ -109,12 +112,18 @@ const SHELL_ASSETS = [
   "./js/split-layout-ui.js",
   "./js/sticky-notes-model.js",
   "./js/plugin-sticky-notes.js",
+  "./js/plugin-auto-research.js",
+  "./js/plugin-fallback-chain.js",
+  "./js/fallback-chain-editor-model.js",
+  "./js/fallback-chain-editor.js",
   "./js/view-plugins.js",
   "./js/plugin-bundle.js",
   "./js/plugin-store.js",
   "./js/plugin-home-widgets.js",
   "./js/plugin-menus.js",
   "./js/plugin-host.js",
+  "./js/plugin-configs.js",
+  "./js/plugin-settings-ui.js",
   "./js/plugins-panel.js",
   "./js/git-graph-model.js",
   "./js/git-graph-detail.js",
@@ -192,6 +201,7 @@ const SHELL_ASSETS = [
   "./js/graph-sprites.js",
   "./js/mind-layout.js",
   "./js/resources-model.js",
+  "./js/resources-grid-layout.js",
   "./js/resources-view.js",
   "./js/arrows.js",
   "./js/floating-position.js",
@@ -260,6 +270,7 @@ const SHELL_ASSETS = [
   "./js/dom-core.js",
   "./js/ime-guard.js",
   "./js/dom.js",
+  "./js/markdown-tables.js",
   "./js/drafts.js",
   "./js/editor-model.js",
   "./js/synced-switches.js",
@@ -320,6 +331,9 @@ const SHELL_ASSETS = [
   "./js/icons.js",
   "./js/image-viewer.js",
   "./js/pdf-preview.js",
+  "./js/xmind-detail-ui.js",
+  "./js/xmind-editor-model.js",
+  "./js/xmind-preview.js",
   "./js/image-copy.js",
   "./js/image-copy-model.js",
   "./js/image-paste.js",
@@ -395,6 +409,8 @@ const SHELL_ASSETS = [
   "./js/notifications-center.js",
   "./js/session-presets.js",
   "./js/session-composer-store.js",
+  "./js/session-compliance-ui.js",
+  "./js/assistant-budget-ui.js",
   "./js/rename-dialogs.js",
   "./js/session-sidebar-model.js",
   "./js/launch-dialog-model.js",
@@ -443,6 +459,8 @@ const SHELL_ASSETS = [
   "./js/home-center-model.js",
   "./js/mention-model.js",
   "./js/mention-picker.js",
+  "./js/prompt-picker-model.js",
+  "./js/prompt-picker.js",
   "./js/import-ark-model.js",
   "./js/project-move.js",
   "./js/project-move-model.js",
@@ -492,6 +510,7 @@ const SHELL_ASSETS = [
   "./js/task-handoff-model.js",
   "./js/inbox.js",
   "./js/views/agent-rules-panel.js",
+  "./js/views/agent-rules-modal.js",
   "./js/views/projects-list-panel.js",
   "./js/views/archive-panel.js",
   "./js/views/project-info-panel.js",
@@ -806,6 +825,15 @@ async function cachedStatic(request) {
     const stale = response?.headers?.get?.("X-ARK-Stale-Build") === "1";
     if (stale) {
       await clearAllShellIndex();
+      const build = response.headers.get("X-ARK-Build") || "";
+      try {
+        const windows = await self.clients?.matchAll?.({ type: "window" });
+        if (Array.isArray(windows)) {
+          for (const client of windows) {
+            client.postMessage?.({ type: "ark-stale-build", build });
+          }
+        }
+      } catch { /* ignore */ }
       return response;
     }
     if (response?.ok && !response.redirected && (!versioned || response.headers.get("Cache-Control")?.includes("immutable")) && !response.headers.get("Content-Type")?.includes("text/html")) {

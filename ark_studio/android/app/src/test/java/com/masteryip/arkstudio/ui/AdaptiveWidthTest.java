@@ -13,6 +13,7 @@ import org.junit.Test;
 
 public class AdaptiveWidthTest {
     private static final AdaptiveWidth.Column READING = AdaptiveWidth.Column.READING;
+    private static final AdaptiveWidth.Column DETAIL = AdaptiveWidth.Column.DETAIL;
     private static final AdaptiveWidth.Column GRID = AdaptiveWidth.Column.GRID;
 
     @Test
@@ -56,6 +57,15 @@ public class AdaptiveWidthTest {
         assertEquals(2400, AdaptiveWidth.contentWidthPx(2560, 2f, GRID));
         assertEquals(80, AdaptiveWidth.sideInsetPx(2560, 2f, GRID));
         assertEquals(560, AdaptiveWidth.sideInsetPx(2560, 2f, READING));
+    }
+
+    @Test
+    public void tabletDetailUsesAWiderColumnWithoutChangingPhoneReading() {
+        assertEquals(600, AdaptiveWidth.maxContentDp(600, DETAIL));
+        assertEquals(1080, AdaptiveWidth.maxContentDp(1280, DETAIL));
+        assertEquals(1080, AdaptiveWidth.contentWidthPx(1440, 1f, DETAIL));
+        assertEquals(180, AdaptiveWidth.sideInsetPx(1440, 1f, DETAIL));
+        assertEquals(411, AdaptiveWidth.maxContentDp(411, DETAIL));
     }
 
     @Test

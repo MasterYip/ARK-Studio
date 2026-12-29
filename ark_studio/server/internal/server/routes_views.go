@@ -533,7 +533,7 @@ func (c *reqCtx) agentGet() (bool, error) {
 		}
 		return true, err
 	}
-	if handled, err := c.agentPeerSessionsGet(path); handled { // Go only (routes_agentpeer.go)
+	if handled, err := c.agentSessionDiscoveryGet(path); handled { // Go only (routes_sessionlaunch.go, routes_agentpeer.go)
 		return true, err
 	}
 	if handled, err := c.agentSessionsGet(path); handled {

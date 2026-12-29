@@ -1,16 +1,8 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip).
 // SPDX-License-Identifier: AGPL-3.0-only
-// Execute › Resources: a node graph of devices (ARK server, GPU servers,
-// members' machines, phones, git hosts), the resources on each device and
-// how devices connect.  Data: GET /api/resources/graph (read-only, never
-// probes).  Layout and curves come from node-graph-layout.js.
-//
-// Controls follow the Node graph (graph.js): the same toolbar (read / edit
-// mode, zoom, fit, ? help), keys (resources-model.js resourcesKeyAction),
-// mouse (left-drag box select, right-drag pan, wheel zoom, Ctrl / Shift +
-// wheel pan, right-click menu, drag a card to move it) and selection /
-// details behaviour (read mode: a click opens the details panel; edit mode:
-// a click only selects).  Each card's details fold like Mind's cards.
+// Execute › Resources: read-only device/resource graph (GET /api/resources/graph).
+// Supports compact 2D hub-grid and legacy layered layouts, fold/expand tweens,
+// and Node-graph controls (read/edit mode, zoom, fit, drag, keyboard nav).
 import { h, clear, copyText } from "./dom.js";
 import { t, hasKey } from "./i18n.js";
 import { icon } from "./icons.js";
@@ -19,6 +11,10 @@ import { openContextMenu } from "./context-menu.js";
 import { pluginMenuItems, resourceMenuContext } from "./plugin-menus.js";
 import { mergeDevices } from "./device-merge.js";
 import { layeredLayout, routeNodeEdges } from "./node-graph-layout.js";
+import {
+  gridLayout, routeGridEdges, defaultResourcesLayout, shouldAutoCollapse, normalizeLayoutMode,
+  FOLD_ANIM_MS, captureVisualMap, interpolateCard, linkDrawStyle, createFoldAnimator,
+} from "./resources-grid-layout.js";
 import {
   RESOURCE_TYPES, buildResourcesModel, utilisation, ageSeconds, agoKey, rowBox, CARD_METRICS,
   usageTone, formatBytes, collapseToggleBox, setCollapsed, toggleCollapsed, collapsibleIds,
@@ -74,16 +70,11 @@ function reasonText(st) {
 }
 
 function roundRect(ctx, x, y, w, h, r) {
-  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y);
-  ctx.arcTo(x + w, y, x + w, y + h, radius);
-  ctx.arcTo(x + w, y + h, x, y + h, radius);
-  ctx.arcTo(x, y + h, x, y, radius);
-  ctx.arcTo(x, y, x + w, y, radius);
-  ctx.closePath();
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath(); ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad); ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad); ctx.arcTo(x, y, x + w, y, rad); ctx.closePath();
 }
-
 function ellipsis(ctx, text, width) {
   const value = String(text ?? "");
   if (ctx.measureText(value).width <= width) return value;
@@ -95,51 +86,38 @@ function ellipsis(ctx, text, width) {
   return value.slice(0, lo) + "…";
 }
 
-function loadFilters() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(FILTER_KEY) || "{}");
-    return { types: new Set(Array.isArray(raw.types) ? raw.types : []), mineOnly: raw.mineOnly === true };
-  } catch { return { types: new Set(), mineOnly: false }; }
-}
-
-function saveFilters(filters) {
-  try { localStorage.setItem(FILTER_KEY, JSON.stringify({ types: [...filters.types], mineOnly: filters.mineOnly })); }
-  catch { /* storage unavailable */ }
-}
-
-function loadJSON(key, fallback) {
-  try { return JSON.parse(localStorage.getItem(key) || "null") ?? fallback; } catch { return fallback; }
-}
-
-function saveJSON(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage unavailable */ }
-}
-
-function loadSavedPositions() {
-  if (getMindSettings().rememberPositions === false) return new Map();
-  const raw = loadJSON(POSITIONS_KEY, {});
-  const out = new Map();
-  if (raw && typeof raw === "object") {
-    for (const [id, pos] of Object.entries(raw)) {
-      if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.top)
-          && Math.abs(pos.x) <= 1e5 && Math.abs(pos.top) <= 1e5) {
-        out.set(id, { x: pos.x, top: pos.top });
+  function loadFilters() {
+    try { const raw = JSON.parse(localStorage.getItem(FILTER_KEY) || "{}");
+      return { types: new Set(Array.isArray(raw.types) ? raw.types : []), mineOnly: raw.mineOnly === true };
+    } catch { return { types: new Set(), mineOnly: false }; }
+  }
+  function saveFilters(f) { try { localStorage.setItem(FILTER_KEY, JSON.stringify({ types: [...f.types], mineOnly: f.mineOnly })); } catch { /* ignore */ } }
+  function loadJSON(key, fb) { try { return JSON.parse(localStorage.getItem(key) || "null") ?? fb; } catch { return fb; } }
+  function saveJSON(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* ignore */ } }
+  function loadSavedPositions() {
+    if (getMindSettings().rememberPositions === false) return new Map();
+    const raw = loadJSON(POSITIONS_KEY, {}), out = new Map();
+    if (raw && typeof raw === "object") {
+      for (const [id, pos] of Object.entries(raw)) {
+        if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.top) && Math.abs(pos.x) <= 1e5 && Math.abs(pos.top) <= 1e5) {
+          out.set(id, { x: pos.x, top: pos.top });
+        }
       }
     }
+    return out;
   }
-  return out;
-}
 
 export function resourcesGraphPanel(ctx) {
   const embedded = ctx.resourceHost;
   const filters = loadFilters();
   const savedMode = (() => { try { return localStorage.getItem(MODE_KEY); } catch { return null; } })();
-  const state = { payload: null, model: null, layout: null, routes: null, zoom: 1, pan: { x: 0, y: 0 },
+  const hasSavedCollapsed = (() => { try { return localStorage.getItem(COLLAPSED_KEY) !== null; } catch { return false; } })();
+  const state = { payload: null, model: null, layout: null, routes: null, gridMeta: null, zoom: 1, pan: { x: 0, y: 0 },
     hover: null, selected: null, selectedIds: new Set(), detailsOpen: false, fitted: false, timer: 0,
     loading: false, error: "", mode: savedMode === "edit" ? "edit" : "read",
-    collapsed: new Set(loadJSON(COLLAPSED_KEY, [])),
-    positions: loadSavedPositions(),
-    selectBox: null, anim: 0 };
+    layoutMode: null, autoCollapseApplied: false, hasSavedCollapsed,
+    collapsed: new Set(loadJSON(COLLAPSED_KEY, [])), positions: loadSavedPositions(),
+    selectBox: null, anim: 0, foldAnim: null, pendingFoldFrom: null, pendingKeepCols: null, pendingAllFold: false };
   // SSH connections for "Open in VS Code" / "Open SSH terminal" (resource-open.js).
   const connections = connectionStore();
   const canvas = h("canvas", { class: "resources-canvas", "aria-label": t("resources.title") });
@@ -154,19 +132,22 @@ export function resourcesGraphPanel(ctx) {
   }, content);
   const modeReadBtn = tool(t("graph.mode.read_title"), t("graph.mode.read"), () => setMode("read"), { class: "graph-mode-btn" });
   const modeEditBtn = tool(t("graph.mode.edit_title"), t("graph.mode.edit"), () => setMode("edit"), { class: "graph-mode-btn" });
+  const layoutToggleBtn = h("button", {
+    type: "button", class: "resources-fold-toggle", "data-resources-layout": "grid-toggle",
+    title: t("resources.layout_grid_title"), "aria-label": t("resources.layout_toggle"), "aria-pressed": "false",
+    onclick: () => setLayoutMode(state.layoutMode === "grid" ? "layered" : "grid"),
+  }, icon("overview", "sm"), h("span", null, t("resources.layout_grid")));
   const foldToggleBtn = h("button", {
-    type: "button",
-    class: "resources-fold-toggle",
-    "data-resources-tool": "fold-toggle",
-    title: t("resources.collapse_all_title"),
-    "aria-label": t("topic.fold_all"),
-    "aria-pressed": "false",
+    type: "button", class: "resources-fold-toggle", "data-resources-tool": "fold-toggle",
+    title: t("resources.collapse_all_title"), "aria-label": t("topic.fold_all"), "aria-pressed": "false",
     onclick: () => toggleFoldAll(),
   }, icon("chevronRight", "sm"), h("span", null, t("topic.fold_all")));
   const fullscreenBtn = tool(t("graph.fullscreen"), icon("expand", "sm"), () => toggleFullscreen(),
     { "data-resources-tool": "fullscreen" });
   const tools = h("div", { class: "graph-tools resources-tools", "data-resources-tools": "" },
     h("div", { class: "graph-mode" }, modeReadBtn, modeEditBtn),
+    h("span", { class: "sep" }),
+    layoutToggleBtn,
     h("span", { class: "sep" }),
     foldToggleBtn,
     tool(t("resources.reset_layout"), icon("refresh", "sm"), () => resetLayout(), { "data-resources-tool": "reset-layout" }),
@@ -223,17 +204,36 @@ export function resourcesGraphPanel(ctx) {
     embedded.error = message => { state.error = message; status.textContent = message; };
   }
 
-  // relayout: a fresh layered layout (first load, filters, Reset layout);
-  // otherwise cards keep their place (top edge) and only new ones are placed.
   function rebuild({ relayout = false } = {}) {
     if (!state.payload) return;
+    const foldFrom = state.pendingFoldFrom;
+    const keepCols = state.pendingKeepCols;
+    state.pendingFoldFrom = null;
+    state.pendingKeepCols = null;
     const previous = relayout || !state.fitted ? null : state.layout;
+    if (!state.layoutMode || (!state.hasSavedCollapsed && !state.autoCollapseApplied)) {
+      const prelim = buildResourcesModel(state.payload, { ...filters, collapsed: state.collapsed });
+      if (!state.layoutMode) state.layoutMode = defaultResourcesLayout(prelim.cards);
+      if (!state.hasSavedCollapsed && !state.autoCollapseApplied && shouldAutoCollapse(state.payload.devices)) {
+        state.collapsed = new Set(collapsibleIds(prelim.cards));
+        state.autoCollapseApplied = true;
+      }
+    }
+    syncLayoutBtns();
     state.model = buildResourcesModel(state.payload, { ...filters, collapsed: state.collapsed });
     const nodes = state.model.cards.map((card) => ({ id: card.id, w: card.w, h: card.h }));
     const edges = state.model.links.map((link) => ({ id: link.id, source: link.source, target: link.target }));
-    // Pack unconnected devices to suit the stage's shape.
     const { w, h: hh } = size();
-    const { positions, waypoints } = layeredLayout(nodes, edges, { maxLayer: 12, layerGap: 90, aspect: Math.max(0.6, Math.min(2, w / hh)) });
+    let positions, waypoints = null;
+    if (state.layoutMode === "grid") {
+      const laid = gridLayout(state.model.cards, edges, { aspect: Math.max(0.75, Math.min(2.8, w / hh)), fixedCols: keepCols, anchorTop: keepCols ? state.gridMeta?.rightTop : null });
+      positions = laid.positions; state.gridMeta = laid.meta;
+    } else {
+      const laid = layeredLayout(nodes, edges, { maxLayer: 12, layerGap: 90, aspect: Math.max(0.6, Math.min(2, w / hh)) });
+      positions = laid.positions;
+      waypoints = laid.waypoints;
+      state.gridMeta = null;
+    }
     let pristine = true;
     state.layout = new Map(state.model.cards.map((card) => {
       const old = previous?.get(card.id);
@@ -249,7 +249,6 @@ export function resourcesGraphPanel(ctx) {
       }
       return [card.id, { ...card, ...pos }];
     }));
-    // Hand-placed cards and changed heights can overlap: push them apart.
     const pinned = new Set([...state.layout.keys()].filter((id) => state.positions.has(id)));
     if (pinned.size || !pristine) {
       const separated = separateCards([...state.layout.values()], pinned);
@@ -258,7 +257,7 @@ export function resourcesGraphPanel(ctx) {
         if (card.x !== pos.x || card.y !== pos.y) { state.layout.set(id, { ...card, ...pos }); pristine = false; }
       }
     }
-    state.waypoints = pristine ? waypoints : null;
+    state.waypoints = pristine && state.layoutMode !== "grid" ? waypoints : null;
     reroute();
     syncFoldToggleBtn();
     renderFilters();
@@ -275,12 +274,16 @@ export function resourcesGraphPanel(ctx) {
       state.selected = { device: state.selected.device, resource: fresh || null };
     }
     renderDetails();
-    draw();
+    if (foldFrom && foldFrom.size) startFoldAnim(foldFrom);
+    else draw();
   }
 
   function reroute() {
     const edges = state.model.links.map((link) => ({ id: link.id, source: link.source, target: link.target }));
-    state.routes = routeNodeEdges([...state.layout.values()], edges, state.waypoints ? { waypoints: state.waypoints } : {});
+    const cards = [...state.layout.values()];
+    state.routes = state.layoutMode === "grid" && state.gridMeta
+      ? routeGridEdges(cards, edges, state.gridMeta, (ns, es) => routeNodeEdges(ns, es, {}))
+      : routeNodeEdges(cards, edges, state.waypoints ? { waypoints: state.waypoints } : {});
   }
 
   function renderFilters() {
@@ -327,6 +330,19 @@ export function resourcesGraphPanel(ctx) {
   }
 
   // ------------------------------------------------------- mode, help
+  function syncLayoutBtns() {
+    const grid = state.layoutMode === "grid";
+    layoutToggleBtn.classList.toggle("active", grid);
+    layoutToggleBtn.setAttribute("aria-pressed", String(grid));
+    layoutToggleBtn.title = grid ? t("resources.layout_layered_title") : t("resources.layout_grid_title");
+  }
+  function setLayoutMode(mode) {
+    state.layoutMode = normalizeLayoutMode(mode) || "grid";
+    cancelFoldAnim();
+    syncLayoutBtns();
+    state.fitted = false;
+    rebuild({ relayout: true });
+  }
   function setMode(mode) {
     state.mode = mode === "edit" ? "edit" : "read";
     stage.dataset.mode = state.mode;
@@ -349,32 +365,22 @@ export function resourcesGraphPanel(ctx) {
     const row = (keys, text) => h("div", { class: "graph-help-row" }, h("kbd", null, keys), h("span", null, text));
     const readMode = state.mode === "read";
     helpEl.append(
-      h("div", { class: "graph-help-head" },
-        h("b", null, t(readMode ? "graph.help.title_read" : "graph.help.title_edit")),
+      h("div", { class: "graph-help-head" }, h("b", null, t(readMode ? "graph.help.title_read" : "graph.help.title_edit")),
         h("button", { class: "icon-btn", type: "button", title: t("action.close"), onclick: () => toggleHelp(false) }, icon("x", "sm"))),
       h("div", { class: "graph-help-group" }, h("h5", null, t("graph.help.navigation")),
-        row("← → ↑ ↓", t("graph.help.move_selection")),
-        row("R / E", t("graph.help.read_edit_mode")),
-        row("F", t("graph.help.fit_graph")),
-        row("?", t("graph.help.this_help")),
-        row("Enter", t("resources.help.open_details")),
-        row("Esc", t("graph.help.clear_selection"))),
+        row("← → ↑ ↓", t("graph.help.move_selection")), row("R / E", t("graph.help.read_edit_mode")),
+        row("F", t("graph.help.fit_graph")), row("?", t("graph.help.this_help")),
+        row("Enter", t("resources.help.open_details")), row("Esc", t("graph.help.clear_selection"))),
       h("div", { class: "graph-help-group" }, h("h5", null, t("graph.help.mouse")),
         row(t("graph.help.left_click"), t(readMode ? "resources.help.click_read" : "graph.help.select_only")),
         row(t("resources.help.mod_click"), t("resources.help.toggle_selection")),
-        row(t("graph.help.left_drag"), t("graph.help.box_select")),
-        row(t("resources.help.drag_card"), t("resources.help.move_card")),
-        row(t("resources.help.dblclick"), t("resources.help.focus_card")),
-        row(t("graph.help.right_drag"), t("graph.help.pan")),
-        row(t("graph.help.wheel"), t("graph.help.zoom")),
-        row(t("graph.help.ctrl_wheel"), t("graph.help.pan_vertical")),
-        row(t("graph.help.shift_wheel"), t("graph.help.pan_horizontal")),
-        row(t("graph.help.right_click"), t("graph.help.context_menu"))),
+        row(t("graph.help.left_drag"), t("graph.help.box_select")), row(t("resources.help.drag_card"), t("resources.help.move_card")),
+        row(t("resources.help.dblclick"), t("resources.help.focus_card")), row(t("graph.help.right_drag"), t("graph.help.pan")),
+        row(t("graph.help.wheel"), t("graph.help.zoom")), row(t("graph.help.ctrl_wheel"), t("graph.help.pan_vertical")),
+        row(t("graph.help.shift_wheel"), t("graph.help.pan_horizontal")), row(t("graph.help.right_click"), t("graph.help.context_menu"))),
       h("div", { class: "graph-help-group" }, h("h5", null, t("resources.help.fold")),
-        row("+ / =", t("resources.help.expand_one")),
-        row("-", t("resources.help.collapse_one")),
-        row("* / /", t("resources.help.fold_all")),
-        row(t("resources.help.toggle_key"), t("resources.help.fold_toggle")),
+        row("+ / =", t("resources.help.expand_one")), row("-", t("resources.help.collapse_one")),
+        row("* / /", t("resources.help.fold_all")), row(t("resources.help.toggle_key"), t("resources.help.fold_toggle")),
         row("Ctrl+A", t("graph.help.select_visible"))),
       h("div", { class: "graph-help-note" }, t(readMode ? "resources.help.read_note" : "resources.help.edit_note")),
       h("div", { class: "graph-help-note" }, t("graph.help.note_gesture")));
@@ -411,6 +417,7 @@ export function resourcesGraphPanel(ctx) {
   }
 
   function camera(zoom, pan, animate) {
+    cancelFoldAnim();
     cancelAnimationFrame(state.anim);
     if (!animate || matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
       state.zoom = zoom; state.pan = pan; draw(); return;
@@ -479,11 +486,23 @@ export function resourcesGraphPanel(ctx) {
     renderDetails();
   }
 
-  // Every fold/expand changes card heights: lay the cards out again (hand-
-  // placed cards keep their place) so nothing overlaps; the view is not
-  // re-fitted.
+  const foldAnim = createFoldAnimator({
+    draw: () => draw(),
+    onDone: () => { if (state.layout?.size && state.model) reroute(); },
+    raf: (fn) => requestAnimationFrame(fn),
+    cancelRaf: (id) => cancelAnimationFrame(id),
+    now: () => performance.now(),
+    isReducedMotion: () => Boolean(matchMedia?.("(prefers-reduced-motion: reduce)").matches),
+    duration: FOLD_ANIM_MS,
+  });
+  const cancelFoldAnim = () => { foldAnim.cancel(true); state.foldAnim = null; };
+  function startFoldAnim(from) { foldAnim.start(from); state.foldAnim = foldAnim.active; }
   function applyFold(next) {
+    state.pendingFoldFrom = state.layout?.size ? captureVisualMap(state.layout.values(), foldAnim.active) : null;
+    state.pendingKeepCols = state.pendingAllFold || state.layoutMode !== "grid" ? null : (state.gridMeta?.cols || null);
+    state.pendingAllFold = false;
     state.collapsed = next;
+    state.hasSavedCollapsed = true;
     saveJSON(COLLAPSED_KEY, [...next]);
     rebuild({ relayout: true });
   }
@@ -515,6 +534,7 @@ export function resourcesGraphPanel(ctx) {
   }
 
   function foldAll(collapse) {
+    state.pendingAllFold = true;
     applyFold(setCollapsed(state.collapsed, collapsibleIds(state.model?.cards), collapse));
   }
 
@@ -527,6 +547,7 @@ export function resourcesGraphPanel(ctx) {
   }
 
   function resetLayout() {
+    cancelFoldAnim();
     state.positions = new Map();
     saveJSON(POSITIONS_KEY, {});
     state.fitted = false;
@@ -578,8 +599,16 @@ export function resourcesGraphPanel(ctx) {
     ctx2.save();
     ctx2.translate(state.pan.x, state.pan.y);
     ctx2.scale(state.zoom, state.zoom);
-    drawLinks(ctx2, pal);
-    for (const card of state.layout.values()) drawCard(ctx2, pal, card);
+    const activeAnim = foldAnim.active;
+    state.foldAnim = activeAnim;
+    const visualCards = activeAnim
+      ? [...state.layout.values()].map((c) => interpolateCard(activeAnim.from.get(c.id), c, activeAnim.progress))
+      : [...state.layout.values()];
+    const activeRoutes = activeAnim && state.layoutMode === "grid" && state.gridMeta
+      ? routeGridEdges(visualCards, state.model.links.map((l) => ({ id: l.id, source: l.source, target: l.target })), state.gridMeta)
+      : state.routes;
+    drawLinks(ctx2, pal, activeRoutes);
+    for (const card of visualCards) drawCard(ctx2, pal, card);
     ctx2.restore();
     if (state.selectBox?.moved) {
       const b = state.selectBox;
@@ -593,48 +622,34 @@ export function resourcesGraphPanel(ctx) {
     }
   }
 
-  function drawLinks(ctx, pal) {
+  function drawLinks(ctx, pal, routes = state.routes) {
     const hoverDevice = state.hover?.device;
+    let busCount = 0;
+    if (routes) for (const r of routes.values()) if (r.bus) busCount += 1;
+    const denseBus = busCount > 6;
     for (const link of state.model.links) {
-      const route = state.routes.get(link.id);
+      const route = routes?.get(link.id);
       if (!route) continue;
-      const touched = hoverDevice && (link.source === hoverDevice || link.target === hoverDevice);
-      ctx.save();
-      ctx.beginPath();
-      route.segments.forEach((seg, i) => {
-        if (!i) ctx.moveTo(seg[0], seg[1]);
-        ctx.bezierCurveTo(seg[2], seg[3], seg[4], seg[5], seg[6], seg[7]);
-      });
+      const st = linkDrawStyle(link, route, { hoverDevice, denseBus });
+      ctx.save(); ctx.beginPath();
+      route.segments.forEach((seg, i) => { if (!i) ctx.moveTo(seg[0], seg[1]); ctx.bezierCurveTo(seg[2], seg[3], seg[4], seg[5], seg[6], seg[7]); });
       ctx.strokeStyle = link.failed ? pal.danger : LINK_COLOR(pal, link.kind);
-      ctx.globalAlpha = hoverDevice && !touched ? 0.25 : link.dashed ? 0.7 : 0.9;
-      ctx.lineWidth = touched ? 2.6 : 1.8;
+      ctx.globalAlpha = st.alpha; ctx.lineWidth = st.width;
       if (link.dashed) ctx.setLineDash([6, 5]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      // Arrow into the target's input port.
+      ctx.stroke(); ctx.setLineDash([]);
       const end = route.end;
-      ctx.beginPath();
-      ctx.moveTo(end.x - 1, end.y);
-      ctx.lineTo(end.x - 10, end.y - 5);
-      ctx.lineTo(end.x - 10, end.y + 5);
-      ctx.closePath();
-      ctx.fillStyle = ctx.strokeStyle;
-      ctx.fill();
-      // Label pill.
-      const text = t(`resources.link.${link.kind}`);
-      ctx.font = "600 10px system-ui, 'Segoe UI'";
-      const tw = ctx.measureText(text).width + 10;
-      roundRect(ctx, route.mid.x - tw / 2, route.mid.y - 8, tw, 16, 8);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = pal.bg;
-      ctx.fill();
-      ctx.strokeStyle = link.failed ? pal.danger : LINK_COLOR(pal, link.kind);
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = pal.ink;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(text, route.mid.x, route.mid.y + 0.5);
+      ctx.beginPath(); ctx.moveTo(end.x - 1, end.y); ctx.lineTo(end.x - 9, end.y - 4.5); ctx.lineTo(end.x - 9, end.y + 4.5); ctx.closePath();
+      ctx.fillStyle = ctx.strokeStyle; ctx.fill();
+      if (!st.quietBus) {
+        const text = t(`resources.link.${link.kind}`);
+        ctx.font = "600 10px system-ui, 'Segoe UI'";
+        const tw = ctx.measureText(text).width + 10;
+        roundRect(ctx, route.mid.x - tw / 2, route.mid.y - 8, tw, 16, 8);
+        ctx.globalAlpha = 1; ctx.fillStyle = pal.bg; ctx.fill();
+        ctx.strokeStyle = link.failed ? pal.danger : LINK_COLOR(pal, link.kind); ctx.lineWidth = 1; ctx.stroke();
+        ctx.fillStyle = pal.ink; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(text, route.mid.x, route.mid.y + 0.5);
+      }
       ctx.restore();
     }
   }
@@ -644,66 +659,36 @@ export function resourcesGraphPanel(ctx) {
     const x = card.x - card.w / 2, y = card.y - card.h / 2;
     const primary = state.selected?.device === card.id;
     const selected = primary || state.selectedIds.has(card.id);
-    ctx.save();
-    ctx.globalAlpha = card.dim ? 0.6 : 1;
-    const interacting = Boolean(drag?.moved || pinch);
-    if (!interacting) {
-      ctx.shadowColor = "rgba(0,0,0,.14)";
-      ctx.shadowBlur = 10;
-      ctx.shadowOffsetY = 2;
-    }
-    roundRect(ctx, x, y, card.w, card.h, 10);
-    ctx.fillStyle = pal.card;
-    ctx.fill();
-    ctx.shadowColor = "transparent";
-    // Personal devices: dashed outline in the accent colour.
+    ctx.save(); ctx.globalAlpha = card.dim ? 0.6 : 1;
+    const interacting = Boolean(drag?.moved || pinch || foldAnim.active);
+    if (!interacting) { ctx.shadowColor = "rgba(0,0,0,.14)"; ctx.shadowBlur = 10; ctx.shadowOffsetY = 2; }
+    roundRect(ctx, x, y, card.w, card.h, 10); ctx.fillStyle = pal.card; ctx.fill(); ctx.shadowColor = "transparent";
     if (card.personal && !selected) ctx.setLineDash([5, 4]);
     ctx.strokeStyle = selected ? pal.accent : card.personal ? pal.accent : pal.line;
     ctx.lineWidth = primary ? 2.4 : selected ? 1.8 : card.personal ? 1.4 : 1.1;
-    ctx.stroke();
-    ctx.setLineDash([]);
-    // Ports.
+    ctx.stroke(); ctx.setLineDash([]);
     for (const px of [x, x + card.w]) {
-      ctx.beginPath();
-      ctx.arc(px, card.y, 4, 0, Math.PI * 2);
-      ctx.fillStyle = pal.bg;
-      ctx.fill();
-      ctx.strokeStyle = pal.sub;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
+      ctx.beginPath(); ctx.arc(px, card.y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = pal.bg; ctx.fill(); ctx.strokeStyle = pal.sub; ctx.lineWidth = 1.2; ctx.stroke();
     }
-    // Header: status dot, title, fold toggle, owner, kind / scope / state.
     const stateName = device.status?.state || "unknown";
-    ctx.beginPath();
-    ctx.arc(x + 16, y + 18, 5, 0, Math.PI * 2);
-    ctx.fillStyle = STATE_COLOR(pal, stateName);
-    ctx.fill();
-    ctx.fillStyle = pal.ink;
-    ctx.font = "650 13px system-ui, 'Segoe UI', 'Microsoft YaHei'";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
+    ctx.beginPath(); ctx.arc(x + 16, y + 18, 5, 0, Math.PI * 2); ctx.fillStyle = STATE_COLOR(pal, stateName); ctx.fill();
+    ctx.fillStyle = pal.ink; ctx.font = "650 13px system-ui, 'Segoe UI', 'Microsoft YaHei'";
+    ctx.textAlign = "left"; ctx.textBaseline = "middle";
     const owner = device.owner ? (device.owner.display_name || device.owner.username) : "";
     const reserve = (owner ? 30 : 0) + (card.collapsible ? 30 : 0);
     ctx.fillText(ellipsis(ctx, device.label, card.w - 46 - reserve), x + 28, y + 18);
     if (owner) {
-      ctx.beginPath();
-      ctx.arc(x + card.w - 20, y + 18, 10, 0, Math.PI * 2);
-      ctx.fillStyle = pal.accent;
-      ctx.fill();
-      ctx.fillStyle = "#fff";
-      ctx.font = "700 10px system-ui";
-      ctx.textAlign = "center";
+      ctx.beginPath(); ctx.arc(x + card.w - 20, y + 18, 10, 0, Math.PI * 2); ctx.fillStyle = pal.accent; ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.font = "700 10px system-ui"; ctx.textAlign = "center";
       ctx.fillText(owner.slice(0, 1).toUpperCase(), x + card.w - 20, y + 18.5);
     }
     if (card.collapsible) drawFoldToggle(ctx, pal, card, x, y);
-    ctx.textAlign = "left";
-    ctx.font = "10.5px system-ui, 'Segoe UI', 'Microsoft YaHei'";
-    ctx.fillStyle = pal.sub;
+    ctx.textAlign = "left"; ctx.font = "10.5px system-ui, 'Segoe UI', 'Microsoft YaHei'"; ctx.fillStyle = pal.sub;
     const kind = t(`resources.kind.${device.kind}`);
     const scope = card.personal ? t("resources.personal_of", { name: owner || "?" }) : t("resources.shared");
     const stateText = stateName === "online" ? t("resources.state.online")
-      : device.status?.last_seen ? t("resources.last_seen", { when: ago(device.status.last_seen) })
-        : t(`resources.state.${stateName}`);
+      : device.status?.last_seen ? t("resources.last_seen", { when: ago(device.status.last_seen) }) : t(`resources.state.${stateName}`);
     const folded = card.collapsed ? ` · ${t("resources.folded", { n: card.hiddenCount })}` : "";
     ctx.fillText(ellipsis(ctx, `${kind} · ${scope} · ${stateText}${folded}`, card.w - 24), x + 12, y + 37);
     // Summary bar: GPU occupancy (ours / others / free) or disk / CPU.
@@ -739,9 +724,14 @@ export function resourcesGraphPanel(ctx) {
         ctx.fillText(ellipsis(ctx, label, bw), x + 12, by + 15);
       }
     }
-    // Resource rows (the foldable details).
-    card.rows.forEach((res, index) => {
-      const box = rowBox(card, index);
+    const drawRows = card.drawRows ?? card.rows;
+    const rowAlpha = card.rowAlpha ?? 1;
+    if (card.animating) { ctx.save(); roundRect(ctx, x, y, card.w, card.h, 10); ctx.clip(); }
+    if (rowAlpha > 0.02) {
+      if (card.animating) { ctx.save(); ctx.globalAlpha *= rowAlpha; }
+      const boxCard = card.animating ? { ...card, rowTops: card.drawRowTops ?? card.rowTops, rowHeights: card.drawRowHeights ?? card.rowHeights } : card;
+      drawRows.forEach((res, index) => {
+        const box = rowBox(boxCard, index);
       const rx = x + box.x, ry = y + box.y;
       const hovered = state.hover?.resource?.id === res.id;
       const picked = primary && state.selected?.resource?.id === res.id;
@@ -779,7 +769,10 @@ export function resourcesGraphPanel(ctx) {
         ctx.textAlign = "left";
       }
       if (meterW) drawMeter(ctx, pal, res, u, rx + box.w - meterW - 4, ry + 4, meterW - 4, box.h - 8);
-    });
+      });
+      if (card.animating) ctx.restore();
+    }
+    if (card.animating) ctx.restore();
     ctx.restore();
   }
 
@@ -790,20 +783,13 @@ export function resourcesGraphPanel(ctx) {
     const bx = x + box.x, by = y + box.y;
     const hovered = state.hover?.device === card.id && state.hover?.toggle;
     roundRect(ctx, bx, by, box.w, box.h, 5);
-    ctx.fillStyle = card.collapsed ? pal.accent : hovered ? pal.lane : "transparent";
-    ctx.fill();
-    ctx.strokeStyle = card.collapsed || hovered ? pal.accent : pal.line;
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    ctx.fillStyle = card.collapsed ? pal.accent : hovered ? pal.lane : "transparent"; ctx.fill();
+    ctx.strokeStyle = card.collapsed || hovered ? pal.accent : pal.line; ctx.lineWidth = 1; ctx.stroke();
     const cx = bx + box.w / 2, cy = by + box.h / 2;
-    ctx.beginPath();
-    ctx.moveTo(cx - 4.5, cy); ctx.lineTo(cx + 4.5, cy);
+    ctx.beginPath(); ctx.moveTo(cx - 4.5, cy); ctx.lineTo(cx + 4.5, cy);
     if (card.collapsed) { ctx.moveTo(cx, cy - 4.5); ctx.lineTo(cx, cy + 4.5); }
     ctx.strokeStyle = card.collapsed ? pal.bg : hovered ? pal.ink : pal.sub;
-    ctx.lineWidth = 1.8;
-    ctx.lineCap = "round";
-    ctx.stroke();
-    ctx.lineCap = "butt";
+    ctx.lineWidth = 1.8; ctx.lineCap = "round"; ctx.stroke(); ctx.lineCap = "butt";
   }
 
   // A usage bar: track, fill in the usage tone (60% / 85%), and our share
@@ -1209,18 +1195,13 @@ export function resourcesGraphPanel(ctx) {
       items.push({ separator: true }, { label: t("graph.help.select_visible"), icon: "layers", shortcut: "Ctrl+A", onClick: () => selectAll() });
     }
     items.push({ label: t("graph.menu.fit_graph"), icon: "fit", shortcut: "F", onClick: () => fit({ animate: true }) });
-    if (!target) {
-      items.push(
-        { label: t("resources.expand_all"), icon: "chevron", onClick: () => foldAll(false) },
-        { label: t("resources.collapse_all"), icon: "chevronRight", onClick: () => foldAll(true) },
-        { label: t("resources.reset_layout"), icon: "refresh", onClick: () => resetLayout() },
-        { separator: true },
-        { label: t("graph.menu.shortcuts"), icon: "info", shortcut: "?", onClick: () => toggleHelp(true) },
-        { label: t(state.mode === "read" ? "graph.menu.switch_to_edit" : "graph.menu.switch_to_read"), icon: "settings", shortcut: state.mode === "read" ? "E" : "R", onClick: () => setMode(state.mode === "read" ? "edit" : "read") },
-      );
-    }
-    renderDetails();
-    draw();
+    if (!target) items.push(
+      { label: t("resources.expand_all"), icon: "chevron", onClick: () => foldAll(false) },
+      { label: t("resources.collapse_all"), icon: "chevronRight", onClick: () => foldAll(true) },
+      { label: t("resources.reset_layout"), icon: "refresh", onClick: () => resetLayout() }, { separator: true },
+      { label: t("graph.menu.shortcuts"), icon: "info", shortcut: "?", onClick: () => toggleHelp(true) },
+      { label: t(state.mode === "read" ? "graph.menu.switch_to_edit" : "graph.menu.switch_to_read"), icon: "settings", shortcut: state.mode === "read" ? "E" : "R", onClick: () => setMode(state.mode === "read" ? "edit" : "read") });
+    renderDetails(); draw();
     openContextMenu({ x: event.clientX, y: event.clientY, items });
   }
 
@@ -1241,9 +1222,11 @@ export function resourcesGraphPanel(ctx) {
 
   canvas.addEventListener("pointerdown", (event) => {
     cancelAnimationFrame(state.anim);
+    const { px, py } = local(event);
+    const earlyTarget = event.button === 0 ? hit(px, py) : null;
+    if (!earlyTarget?.toggle) cancelFoldAnim();
     try { canvas.setPointerCapture(event.pointerId); } catch { /* the pointer is already gone */ }
     stage.focus({ preventScroll: true });
-    const { px, py } = local(event);
     pointers.set(event.pointerId, { x: px, y: py });
     if (pointers.size >= 2) {
       // Two fingers: pinch to zoom, move the midpoint to pan.
@@ -1408,6 +1391,7 @@ export function resourcesGraphPanel(ctx) {
 
   canvas.addEventListener("wheel", (event) => {
     event.preventDefault();
+    cancelFoldAnim();
     cancelAnimationFrame(state.anim);
     const { px, py } = local(event);
     const unit = event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? size().h : 1;
@@ -1471,7 +1455,7 @@ export function resourcesGraphPanel(ctx) {
   // last probe.
   const tick = () => {
     if (!panel.isConnected) {
-      clearInterval(state.timer); resize.disconnect();
+      cancelFoldAnim(); clearInterval(state.timer); resize.disconnect();
       window.removeEventListener?.("ark:theme-applied", redraw);
       document.removeEventListener("fullscreenchange", onFullscreen);
       return;

@@ -68,6 +68,8 @@ const (
 	MsgFSReadResp      = "fs.read.resp"
 	MsgFSWrite         = "fs.write"
 	MsgFSWriteResp     = "fs.write.resp"
+	MsgWorkerUpdate    = "worker.update"
+	MsgWorkerUpdated   = "worker.updated"
 )
 
 // MaxMessageBytes is the WebSocket frame cap for remote worker messages.
@@ -85,20 +87,62 @@ type Envelope struct {
 
 // HelloPayload is sent by the local worker right after WebSocket upgrade.
 type HelloPayload struct {
-	WorkerID     string               `json:"worker_id"`
-	Name         string               `json:"name"`
-	OS           string               `json:"os"`
-	Arch         string               `json:"arch"`
-	RootName     string               `json:"root_name"`
-	AllowExec    bool                 `json:"allow_exec"`
-	ReadOnly     bool                 `json:"read_only"`
-	Version      string               `json:"version,omitempty"`
-	Mode         string               `json:"mode,omitempty"`
-	Scope        string               `json:"scope,omitempty"`
-	ProjectID    string               `json:"project_id,omitempty"`
-	Hostname     string               `json:"hostname,omitempty"`
-	HomeDir      string               `json:"home_dir,omitempty"`
-	Capabilities *ComputeCapabilities `json:"capabilities,omitempty"`
+	WorkerID            string               `json:"worker_id"`
+	Name                string               `json:"name"`
+	OS                  string               `json:"os"`
+	Arch                string               `json:"arch"`
+	RootName            string               `json:"root_name"`
+	AllowExec           bool                 `json:"allow_exec"`
+	AllowUnrestrictedFS bool                 `json:"allow_unrestricted_fs,omitempty"`
+	ReadOnly            bool                 `json:"read_only"`
+	LegacyIDs           []string             `json:"legacy_ids,omitempty"`
+	Version             string               `json:"version,omitempty"`
+	Mode                string               `json:"mode,omitempty"`
+	Scope               string               `json:"scope,omitempty"`
+	ProjectID           string               `json:"project_id,omitempty"`
+	Hostname            string               `json:"hostname,omitempty"`
+	HomeDir             string               `json:"home_dir,omitempty"`
+	Capabilities        *ComputeCapabilities `json:"capabilities,omitempty"`
+}
+
+// WorkerUpdatePayload hot-updates the connected worker's own configuration over
+// the existing WebSocket without disconnecting. The server never reads any
+// target worker_id from this payload and only mutates the sender connection.
+type WorkerUpdatePayload struct {
+	WorkRoots           []string             `json:"work_roots"`
+	RootName            string               `json:"root_name,omitempty"`
+	MirrorEnabled       bool                 `json:"mirror_enabled"`
+	Mode                string               `json:"mode,omitempty"`
+	AllowUnrestrictedFS bool                 `json:"allow_unrestricted_fs"`
+	AllowExec           bool                 `json:"allow_exec"`
+	ReadOnly            bool                 `json:"read_only"`
+	LegacyIDs           []string             `json:"legacy_ids,omitempty"`
+	Capabilities        *ComputeCapabilities `json:"capabilities,omitempty"`
+}
+
+// WorkerUpdatedPayload acknowledges a live worker.update frame.
+type WorkerUpdatedPayload struct {
+	OK                  bool     `json:"ok"`
+	WorkerID            string   `json:"worker_id"`
+	MirrorDir           string   `json:"mirror_dir,omitempty"`
+	Mode                string   `json:"mode,omitempty"`
+	WorkRoots           []string `json:"work_roots,omitempty"`
+	AllowUnrestrictedFS bool     `json:"allow_unrestricted_fs"`
+	AllowExec           bool     `json:"allow_exec"`
+	ReadOnly            bool     `json:"read_only"`
+	Error               string   `json:"error,omitempty"`
+}
+
+// ControlConfigUpdate is one JSON line accepted on --control-stdin to
+// hot-update a running worker process without killing or reconnecting it.
+type ControlConfigUpdate struct {
+	Type                string   `json:"type"`
+	WorkRoots           []string `json:"work_roots"`
+	MirrorDir           *string  `json:"mirror_dir,omitempty"`
+	AllowUnrestrictedFS *bool    `json:"allow_unrestricted_fs,omitempty"`
+	AllowExec           *bool    `json:"allow_exec,omitempty"`
+	ReadOnly            *bool    `json:"read_only,omitempty"`
+	LegacyIDs           []string `json:"legacy_ids,omitempty"`
 }
 
 // ComputeCapabilities advertises the node's compute, storage, and tooling features.

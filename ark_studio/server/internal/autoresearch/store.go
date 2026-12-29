@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS auto_research_runs (
 	last_verdict TEXT NOT NULL DEFAULT '',
 	stop_reason TEXT NOT NULL DEFAULT '',
 	redline_hits_json TEXT NOT NULL DEFAULT '[]',
+	accounted_gpu_jobs_json TEXT NOT NULL DEFAULT '[]',
 	auto_approved_rounds INTEGER NOT NULL DEFAULT 0,
 	config_json TEXT NOT NULL DEFAULT '{}',
 	created_by TEXT NOT NULL DEFAULT '',
@@ -61,6 +62,7 @@ CREATE TABLE IF NOT EXISTS auto_research_rounds (
 	session_id TEXT NOT NULL DEFAULT '',
 	judge_session_id TEXT NOT NULL DEFAULT '',
 	gpu_job_id TEXT NOT NULL DEFAULT '',
+	idempotency_key TEXT NOT NULL DEFAULT '',
 	worktree_branch TEXT NOT NULL DEFAULT '',
 	commit_sha TEXT NOT NULL DEFAULT '',
 	prev_score REAL NOT NULL DEFAULT 0,
@@ -69,6 +71,8 @@ CREATE TABLE IF NOT EXISTS auto_research_rounds (
 	cost REAL,
 	delta_score REAL,
 	delta_cost REAL,
+	gpu_hours REAL NOT NULL DEFAULT 0,
+	tokens_spent INTEGER NOT NULL DEFAULT 0,
 	verdict TEXT NOT NULL DEFAULT 'pending',
 	auto_approved INTEGER NOT NULL DEFAULT 0,
 	escalate_human INTEGER NOT NULL DEFAULT 0,
@@ -76,6 +80,8 @@ CREATE TABLE IF NOT EXISTS auto_research_rounds (
 	redline_hits_json TEXT NOT NULL DEFAULT '[]',
 	changed_files_json TEXT NOT NULL DEFAULT '[]',
 	diff_summary TEXT NOT NULL DEFAULT '',
+	summary TEXT NOT NULL DEFAULT '',
+	stderr_tail TEXT NOT NULL DEFAULT '',
 	artifact_path TEXT NOT NULL DEFAULT '',
 	log_path TEXT NOT NULL DEFAULT '',
 	decision_uid TEXT NOT NULL DEFAULT '',
@@ -92,8 +98,30 @@ CREATE INDEX IF NOT EXISTS idx_ar_rounds_gpujob ON auto_research_rounds(gpu_job_
 // When a project never activates Auto-Research, no DB file is opened until a
 // write occurs (read checks return nil cleanly with zero background overhead).
 type Manager struct {
-	mu  sync.Mutex
-	dbs map[string]*sqlitedb.DB
+	mu     sync.Mutex
+	dbs    map[string]*sqlitedb.DB
+	critic CriticHook
+}
+
+// SetCriticHook installs (or clears when nil) an optional clean-context
+// CriticHook invoked on /screen and /advance.
+func (m *Manager) SetCriticHook(h CriticHook) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.critic = h
+	m.mu.Unlock()
+}
+
+// CriticHook returns the currently registered clean-context CriticHook.
+func (m *Manager) CriticHook() CriticHook {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.critic
 }
 
 // NewManager creates an Auto-Research persistence manager.
@@ -141,8 +169,10 @@ func (m *Manager) open(ctx context.Context, projectDir string) (*sqlitedb.DB, er
 		return nil, err
 	}
 	if err := db.Write(ctx, func(q sqlitedb.Querier) error {
-		_, err := q.ExecContext(ctx, schemaSQL)
-		return err
+		if _, err := q.ExecContext(ctx, schemaSQL); err != nil {
+			return err
+		}
+		return migrateSchema(ctx, q)
 	}, nil); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -192,6 +222,9 @@ func (m *Manager) UpsertRun(ctx context.Context, projectDir string, r *Run) erro
 	if r.RedlineHits == nil {
 		r.RedlineHits = []RedlineHit{}
 	}
+	if r.AccountedGPUJobs == nil {
+		r.AccountedGPUJobs = []string{}
+	}
 	return db.Write(ctx, func(q sqlitedb.Querier) error {
 		_, err := q.ExecContext(ctx, `
 INSERT INTO auto_research_runs (
@@ -199,9 +232,9 @@ INSERT INTO auto_research_runs (
 	incumbent_score, incumbent_cost, best_score, consecutive_no_accept,
 	elapsed_gpu_hours, spent_tokens, worktree_branch, worktree_path,
 	active_session_id, active_gpu_job_id, decision_uid, last_verdict,
-	stop_reason, redline_hits_json, auto_approved_rounds, config_json,
+	stop_reason, redline_hits_json, accounted_gpu_jobs_json, auto_approved_rounds, config_json,
 	created_by, created_at, updated_at
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(run_id) DO UPDATE SET
 	experiment_uid=excluded.experiment_uid,
 	status=excluded.status,
@@ -220,6 +253,7 @@ ON CONFLICT(run_id) DO UPDATE SET
 	last_verdict=excluded.last_verdict,
 	stop_reason=excluded.stop_reason,
 	redline_hits_json=excluded.redline_hits_json,
+	accounted_gpu_jobs_json=excluded.accounted_gpu_jobs_json,
 	auto_approved_rounds=excluded.auto_approved_rounds,
 	config_json=excluded.config_json,
 	updated_at=excluded.updated_at`,
@@ -227,7 +261,7 @@ ON CONFLICT(run_id) DO UPDATE SET
 			r.IncumbentScore, r.IncumbentCost, r.BestScore, r.ConsecutiveNoAccept,
 			r.ElapsedGPUHours, r.SpentTokens, r.WorktreeBranch, r.WorktreePath,
 			r.ActiveSessionID, r.ActiveGPUJobID, r.DecisionUID, r.LastVerdict,
-			r.StopReason, marshalJSON(r.RedlineHits, "[]"), r.AutoApprovedRounds,
+			r.StopReason, marshalJSON(r.RedlineHits, "[]"), marshalJSON(r.AccountedGPUJobs, "[]"), r.AutoApprovedRounds,
 			marshalJSON(r.Config, "{}"), r.CreatedBy, r.CreatedAt, r.UpdatedAt)
 		return err
 	}, nil)
@@ -257,12 +291,13 @@ func (m *Manager) UpsertRound(ctx context.Context, projectDir string, rd *Round)
 		_, err := q.ExecContext(ctx, `
 INSERT INTO auto_research_rounds (
 	id, run_id, round_index, phase, variant, hypothesis, component,
-	session_id, judge_session_id, gpu_job_id, worktree_branch, commit_sha,
+	session_id, judge_session_id, gpu_job_id, idempotency_key, worktree_branch, commit_sha,
 	prev_score, prev_cost, score, cost, delta_score, delta_cost,
+	gpu_hours, tokens_spent,
 	verdict, auto_approved, escalate_human, stop_reason,
-	redline_hits_json, changed_files_json, diff_summary,
+	redline_hits_json, changed_files_json, diff_summary, summary, stderr_tail,
 	artifact_path, log_path, decision_uid, created_at, updated_at
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(run_id, round_index) DO UPDATE SET
 	phase=excluded.phase,
 	variant=excluded.variant,
@@ -271,6 +306,7 @@ ON CONFLICT(run_id, round_index) DO UPDATE SET
 	session_id=excluded.session_id,
 	judge_session_id=excluded.judge_session_id,
 	gpu_job_id=excluded.gpu_job_id,
+	idempotency_key=excluded.idempotency_key,
 	worktree_branch=excluded.worktree_branch,
 	commit_sha=excluded.commit_sha,
 	prev_score=excluded.prev_score,
@@ -279,6 +315,8 @@ ON CONFLICT(run_id, round_index) DO UPDATE SET
 	cost=excluded.cost,
 	delta_score=excluded.delta_score,
 	delta_cost=excluded.delta_cost,
+	gpu_hours=excluded.gpu_hours,
+	tokens_spent=excluded.tokens_spent,
 	verdict=excluded.verdict,
 	auto_approved=excluded.auto_approved,
 	escalate_human=excluded.escalate_human,
@@ -286,15 +324,18 @@ ON CONFLICT(run_id, round_index) DO UPDATE SET
 	redline_hits_json=excluded.redline_hits_json,
 	changed_files_json=excluded.changed_files_json,
 	diff_summary=excluded.diff_summary,
+	summary=excluded.summary,
+	stderr_tail=excluded.stderr_tail,
 	artifact_path=excluded.artifact_path,
 	log_path=excluded.log_path,
 	decision_uid=excluded.decision_uid,
 	updated_at=excluded.updated_at`,
 			rd.ID, rd.RunID, rd.RoundIndex, rd.Phase, rd.Variant, rd.Hypothesis, rd.Component,
-			rd.SessionID, rd.JudgeSessionID, rd.GPUJobID, rd.WorktreeBranch, rd.CommitSHA,
+			rd.SessionID, rd.JudgeSessionID, rd.GPUJobID, rd.IdempotencyKey, rd.WorktreeBranch, rd.CommitSHA,
 			rd.PrevScore, rd.PrevCost, nullFloat(rd.Score), nullFloat(rd.Cost), nullFloat(rd.DeltaScore), nullFloat(rd.DeltaCost),
+			rd.GPUHours, rd.TokensSpent,
 			rd.Verdict, boolToInt(rd.AutoApproved), boolToInt(rd.EscalateHuman), rd.StopReason,
-			marshalJSON(rd.RedlineHits, "[]"), marshalJSON(rd.ChangedFiles, "[]"), rd.DiffSummary,
+			marshalJSON(rd.RedlineHits, "[]"), marshalJSON(rd.ChangedFiles, "[]"), rd.DiffSummary, rd.Summary, rd.StderrTail,
 			rd.ArtifactPath, rd.LogPath, rd.DecisionUID, rd.CreatedAt, rd.UpdatedAt)
 		return err
 	}, nil)
@@ -327,25 +368,27 @@ const runSelectCols = `
 	incumbent_score, incumbent_cost, best_score, consecutive_no_accept,
 	elapsed_gpu_hours, spent_tokens, worktree_branch, worktree_path,
 	active_session_id, active_gpu_job_id, decision_uid, last_verdict,
-	stop_reason, redline_hits_json, auto_approved_rounds, config_json,
+	stop_reason, redline_hits_json, accounted_gpu_jobs_json, auto_approved_rounds, config_json,
 	created_by, created_at, updated_at`
 
 func scanRun(scanner interface{ Scan(...any) error }) (*Run, error) {
 	var r Run
-	var hitsJSON, cfgJSON string
+	var hitsJSON, jobsJSON, cfgJSON string
 	err := scanner.Scan(
 		&r.RunID, &r.ProjectID, &r.UnitUID, &r.ExperimentUID, &r.Status, &r.CurrentRound,
 		&r.IncumbentScore, &r.IncumbentCost, &r.BestScore, &r.ConsecutiveNoAccept,
 		&r.ElapsedGPUHours, &r.SpentTokens, &r.WorktreeBranch, &r.WorktreePath,
 		&r.ActiveSessionID, &r.ActiveGPUJobID, &r.DecisionUID, &r.LastVerdict,
-		&r.StopReason, &hitsJSON, &r.AutoApprovedRounds, &cfgJSON,
+		&r.StopReason, &hitsJSON, &jobsJSON, &r.AutoApprovedRounds, &cfgJSON,
 		&r.CreatedBy, &r.CreatedAt, &r.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
 	r.RedlineHits = []RedlineHit{}
+	r.AccountedGPUJobs = []string{}
 	_ = json.Unmarshal([]byte(hitsJSON), &r.RedlineHits)
+	_ = json.Unmarshal([]byte(jobsJSON), &r.AccountedGPUJobs)
 	_ = json.Unmarshal([]byte(cfgJSON), &r.Config)
 	r.Config = r.Config.Normalize()
 	return &r, nil
@@ -353,10 +396,11 @@ func scanRun(scanner interface{ Scan(...any) error }) (*Run, error) {
 
 const roundSelectCols = `
 	id, run_id, round_index, phase, variant, hypothesis, component,
-	session_id, judge_session_id, gpu_job_id, worktree_branch, commit_sha,
+	session_id, judge_session_id, gpu_job_id, idempotency_key, worktree_branch, commit_sha,
 	prev_score, prev_cost, score, cost, delta_score, delta_cost,
+	gpu_hours, tokens_spent,
 	verdict, auto_approved, escalate_human, stop_reason,
-	redline_hits_json, changed_files_json, diff_summary,
+	redline_hits_json, changed_files_json, diff_summary, summary, stderr_tail,
 	artifact_path, log_path, decision_uid, created_at, updated_at`
 
 func scanRound(scanner interface{ Scan(...any) error }) (Round, error) {
@@ -366,10 +410,11 @@ func scanRound(scanner interface{ Scan(...any) error }) (Round, error) {
 	var hitsJSON, filesJSON string
 	err := scanner.Scan(
 		&rd.ID, &rd.RunID, &rd.RoundIndex, &rd.Phase, &rd.Variant, &rd.Hypothesis, &rd.Component,
-		&rd.SessionID, &rd.JudgeSessionID, &rd.GPUJobID, &rd.WorktreeBranch, &rd.CommitSHA,
+		&rd.SessionID, &rd.JudgeSessionID, &rd.GPUJobID, &rd.IdempotencyKey, &rd.WorktreeBranch, &rd.CommitSHA,
 		&rd.PrevScore, &rd.PrevCost, &sc, &co, &ds, &dc,
+		&rd.GPUHours, &rd.TokensSpent,
 		&rd.Verdict, &autoApp, &esc, &rd.StopReason,
-		&hitsJSON, &filesJSON, &rd.DiffSummary,
+		&hitsJSON, &filesJSON, &rd.DiffSummary, &rd.Summary, &rd.StderrTail,
 		&rd.ArtifactPath, &rd.LogPath, &rd.DecisionUID, &rd.CreatedAt, &rd.UpdatedAt,
 	)
 	if err != nil {

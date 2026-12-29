@@ -446,6 +446,10 @@ servers:
 			orgCreateUser:  deny(403, ""),
 		},
 		{
+			// T-1107 / D-0949: bindPersonalToken authenticates arka_ tokens on A-class
+			// session-manage routes (PATCH /api/project, POST /api/blackbox) so only
+			// verified write:manage session tokens pass; all regular PATs are cleared
+			// and explicitly rejected with 403 AGENT_TOKEN_SCOPE (no cookie fallback).
 			name:           "agent_token_read",
 			hdr:            tokRead,
 			readBoot:       deny(401, "AUTH_REQUIRED"),
@@ -455,9 +459,9 @@ servers:
 			taskHandoff:    deny(401, "AUTH_REQUIRED"),
 			gpuSharedA:     deny(401, "AUTH_REQUIRED"),
 			gpuSharedB:     deny(401, "AUTH_REQUIRED"),
-			patchProject:   deny(401, "AUTH_REQUIRED"),
+			patchProject:   deny(403, "AGENT_TOKEN_SCOPE"),
 			postSchedule:   deny(401, "AUTH_REQUIRED"),
-			postBlackbox:   deny(401, "AUTH_REQUIRED"),
+			postBlackbox:   deny(403, "AGENT_TOKEN_SCOPE"),
 			postModelAccts: deny(401, "AUTH_REQUIRED"),
 			postAgentRules: deny(401, "AUTH_REQUIRED"),
 			manageMembers:  deny(401, "AUTH_REQUIRED"),
@@ -475,9 +479,9 @@ servers:
 			taskHandoff:    deny(401, "AUTH_REQUIRED"),
 			gpuSharedA:     deny(401, "AUTH_REQUIRED"),
 			gpuSharedB:     deny(401, "AUTH_REQUIRED"),
-			patchProject:   deny(401, "AUTH_REQUIRED"),
+			patchProject:   deny(403, "AGENT_TOKEN_SCOPE"),
 			postSchedule:   deny(401, "AUTH_REQUIRED"),
-			postBlackbox:   deny(401, "AUTH_REQUIRED"),
+			postBlackbox:   deny(403, "AGENT_TOKEN_SCOPE"),
 			postModelAccts: deny(401, "AUTH_REQUIRED"),
 			postAgentRules: deny(401, "AUTH_REQUIRED"),
 			manageMembers:  deny(401, "AUTH_REQUIRED"),
@@ -497,9 +501,9 @@ servers:
 			taskHandoff:    deny(401, "AUTH_REQUIRED"),
 			gpuSharedA:     deny(401, "AUTH_REQUIRED"),
 			gpuSharedB:     deny(401, "AUTH_REQUIRED"),
-			patchProject:   deny(401, "AUTH_REQUIRED"),
+			patchProject:   deny(403, "AGENT_TOKEN_SCOPE"),
 			postSchedule:   deny(401, "AUTH_REQUIRED"),
-			postBlackbox:   deny(401, "AUTH_REQUIRED"),
+			postBlackbox:   deny(403, "AGENT_TOKEN_SCOPE"),
 			postModelAccts: deny(401, "AUTH_REQUIRED"),
 			postAgentRules: deny(401, "AUTH_REQUIRED"),
 			manageMembers:  deny(401, "AUTH_REQUIRED"),
@@ -517,9 +521,9 @@ servers:
 			taskHandoff:    deny(401, "AUTH_REQUIRED"),
 			gpuSharedA:     deny(401, "AUTH_REQUIRED"),
 			gpuSharedB:     deny(401, "AUTH_REQUIRED"),
-			patchProject:   deny(401, "AUTH_REQUIRED"),
+			patchProject:   deny(403, "AGENT_TOKEN_SCOPE"),
 			postSchedule:   deny(401, "AUTH_REQUIRED"),
-			postBlackbox:   deny(401, "AUTH_REQUIRED"),
+			postBlackbox:   deny(403, "AGENT_TOKEN_SCOPE"),
 			postModelAccts: deny(401, "AUTH_REQUIRED"),
 			postAgentRules: deny(401, "AUTH_REQUIRED"),
 			manageMembers:  deny(401, "AUTH_REQUIRED"),
@@ -658,6 +662,37 @@ servers:
 	}
 	if r := gpuCall(t, app, "POST", "/api/agent/v1/project/branches", map[string]any{"prefixes": []string{"x"}}, tokAdmin); r.code == 401 || r.code == 403 {
 		t.Fatalf("admin-scope agent token POST /api/agent/v1/project/branches: expected allowed, got %d %s", r.code, r.raw)
+	}
+}
+
+func TestPermissionMatrixOrdinaryTokenIgnoresOwnerCookie(t *testing.T) {
+	t.Parallel()
+	app, projectID := authDesktopApp(t)
+	ownerCookie := sessionCookie(app, "owner")["Cookie"]
+	ownerHdr := hdrWithProject(sessionCookie(app, "owner"), projectID)
+
+	// Confirm the owner cookie alone is authorized on both A-class routes.
+	if r := gpuCall(t, app, "PATCH", "/api/project", map[string]any{"description": "cookie-ok"}, ownerHdr); r.code != 200 {
+		t.Fatalf("owner cookie PATCH /api/project: want 200, got %d %s", r.code, r.raw)
+	}
+	if r := gpuCall(t, app, "POST", "/api/blackbox", map[string]any{"note": "cookie-ok"}, ownerHdr); r.code != 200 {
+		t.Fatalf("owner cookie POST /api/blackbox: want 200, got %d %s", r.code, r.raw)
+	}
+
+	// Pairing any ordinary PAT with a valid owner cookie must still fail with 403 AGENT_TOKEN_SCOPE (no cookie fallback).
+	for _, scope := range []string{"read", "write", "settings:write", "admin"} {
+		tokHdr := makePersonalTokenHdr(t, app, "owner", scope, projectID)
+		tokHdr["Cookie"] = ownerCookie
+		for _, tc := range []struct {
+			method, path string
+			body         map[string]any
+		}{
+			{"PATCH", "/api/project", map[string]any{"description": "should-fail-" + scope}},
+			{"POST", "/api/blackbox", map[string]any{"note": "should-fail-" + scope}},
+		} {
+			r := gpuCall(t, app, tc.method, tc.path, tc.body, tokHdr)
+			assertMatrix(t, "owner_cookie+pat_"+scope, tc.method+" "+tc.path, r, deny(403, "AGENT_TOKEN_SCOPE"))
+		}
 	}
 }
 

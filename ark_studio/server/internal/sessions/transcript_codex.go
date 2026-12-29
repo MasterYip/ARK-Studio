@@ -516,9 +516,13 @@ func (b *transcriptBuilder) codexCollab(id string, item *pyjson.Object, status s
 					st = "stopped"
 				}
 				if st != "" {
-					task.Set("status", st)
-					if st != "running" && at != nil && !task.Has("ended_at") {
-						task.Set("ended_at", at)
+					if st == "running" {
+						codexAgentRunning(task)
+					} else {
+						task.Set("status", st)
+						if at != nil && !task.Has("ended_at") {
+							task.Set("ended_at", at)
+						}
 					}
 					if msg != "" {
 						task.Set("summary", codexSummary(msg))

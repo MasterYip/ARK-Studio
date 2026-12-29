@@ -62,7 +62,7 @@ test('background work keeps a session running between turns', { skip: !chromium 
   if (process.platform !== 'win32') chmodSync(claude, 0o755);
   const server = spawn(SERVER, ['serve', '--root', path.join(dir, 'projects'), '--host', '127.0.0.1', '--port', String(port),
     '--no-demo', '--sessions-root', path.join(dir, 'sessions'), '--web-root', path.resolve(__dirname, '../../ark_studio/web')],
-  { stdio: 'ignore', env: { ...process.env, ARK_TASK_CLAUDE_COMMAND: `"${claude}" -p "{prompt}"` } });
+  { stdio: 'ignore', env: { ...process.env, ARK_SESSION_RELAY: '0', ARK_TASK_CLAUDE_COMMAND: `"${claude}" -p "{prompt}"` } });
   const ids = [];
   let browser;
   try {

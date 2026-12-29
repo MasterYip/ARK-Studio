@@ -147,6 +147,9 @@ export async function sendSessionMessage(session, text, { mode, context = [], ch
     effort: choices.effort ?? session.effort ?? "",
     access_mode: choices.access_mode ?? session.access_mode ?? "read_only",
   };
+  if (choices.project_manage !== undefined) {
+    opts.project_manage = opts.access_mode === "full_access" && Boolean(choices.project_manage);
+  }
   if (choices.model_account !== undefined) {
     opts.model_account = choices.model_account;
   }

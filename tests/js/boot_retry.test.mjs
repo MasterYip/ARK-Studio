@@ -262,3 +262,13 @@ test("boot finish() clears retry timestamps, counters, and skipPreload flag", ()
   assert.equal(env.sessionStorage.getItem("ark.boot.retryCount"), null);
   assert.equal(env.sessionStorage.getItem("ark.boot.skipPreload"), null);
 });
+
+test("boot caps synchronous #ark-modules preloads to avoid a burst storm", () => {
+  const manyModules = Array.from({ length: 80 }, (_, i) => `js/mod-${i}.js`);
+  const env = runBoot({ modules: manyModules });
+  const preloads = env.appendedHead.filter((e) => e.rel === "modulepreload");
+  assert.equal(preloads.length, 49, "expected 1 i18n preload + 48 capped #ark-modules preloads");
+  assert.ok(preloads.some((e) => e.href.includes("./js/mod-0.js?v=build-v2")));
+  assert.ok(preloads.some((e) => e.href.includes("./js/mod-47.js?v=build-v2")));
+  assert.ok(!preloads.some((e) => e.href.includes("./js/mod-48.js")));
+});

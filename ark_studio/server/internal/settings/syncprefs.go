@@ -3,6 +3,7 @@
 package settings
 
 import (
+	"math"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -332,6 +333,139 @@ func TokenCurvePrefsLenient(value any) *pyjson.Object {
 	}
 	if s, ok := v.Value("default_window").(string); ok && tokenCurveWindows[s] {
 		out.Set("default_window", s)
+	}
+	if out.Len() == 0 {
+		return nil
+	}
+	return out
+}
+
+const (
+	maxPluginConfigs       = 64
+	maxPluginConfigKeys    = 64
+	maxPluginConfigStrLen  = 1000
+	maxFallbackChainStrLen = 4096
+	maxPluginConfigsBytes  = 32 * 1024
+)
+
+var (
+	pluginConfigIDRe  = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}[a-z0-9]$`)
+	pluginConfigKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$`)
+)
+
+func pluginConfigTextOK(pluginID, key, s string) bool {
+	if pluginID == "fallback-chain" && key == "chain" {
+		if !utf8.ValidString(s) || utf8.RuneCountInString(s) > maxFallbackChainStrLen {
+			return false
+		}
+		return !strings.ContainsFunc(s, func(r rune) bool {
+			return (r < 32 && r != '\n' && r != '\r' && r != '\t') || r == 127
+		})
+	}
+	return visibleText(s, maxPluginConfigStrLen)
+}
+
+func normalizePluginConfigScalar(pluginID, key string, value any) (any, bool) {
+	switch x := value.(type) {
+	case bool:
+		return x, true
+	case int64:
+		return x, true
+	case int:
+		return int64(x), true
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return nil, false
+		}
+		return x, true
+	case string:
+		if !pluginConfigTextOK(pluginID, key, x) {
+			return nil, false
+		}
+		return x, true
+	default:
+		return nil, false
+	}
+}
+
+// PluginConfigPrefs validates prefs.plugin_configs (T-1066 / D-0911, VS Code
+// Settings Sync model: non-default overrides keyed by plugin id). An empty
+// object is preserved so resetting all plugins to defaults syncs cleanly.
+func PluginConfigPrefs(value any) (*pyjson.Object, error) {
+	bad := func(msg string) (*pyjson.Object, error) { return nil, SyncPrefsError{"plugin_configs: " + msg} }
+	v, ok := value.(*pyjson.Object)
+	if !ok || v.Len() > maxPluginConfigs {
+		return bad("must be an object with at most 64 plugins")
+	}
+	out := pyjson.NewObject()
+	for _, pluginID := range v.Keys() {
+		if !pluginConfigIDRe.MatchString(pluginID) {
+			return bad("invalid plugin id " + pluginID)
+		}
+		raw := v.Value(pluginID)
+		if raw == nil {
+			continue
+		}
+		entries, ok := raw.(*pyjson.Object)
+		if !ok || entries.Len() > maxPluginConfigKeys {
+			return bad("entries for " + pluginID + " must be an object with at most 64 keys")
+		}
+		clean := pyjson.NewObject()
+		for _, key := range entries.Keys() {
+			if !pluginConfigKeyRe.MatchString(key) {
+				return bad("invalid key " + key + " for " + pluginID)
+			}
+			rv := entries.Value(key)
+			if rv == nil {
+				continue
+			}
+			sv, ok := normalizePluginConfigScalar(pluginID, key, rv)
+			if !ok {
+				return bad("invalid value for " + pluginID + "." + key)
+			}
+			clean.Set(key, sv)
+		}
+		if clean.Len() > 0 {
+			out.Set(pluginID, clean)
+		}
+	}
+	if len(pyjson.Dumps(out)) > maxPluginConfigsBytes {
+		return bad("too large")
+	}
+	return out, nil
+}
+
+// PluginConfigPrefsLenient cleans a stored prefs.plugin_configs (nil when absent
+// or entirely invalid; preserves an explicit empty object).
+func PluginConfigPrefsLenient(value any) *pyjson.Object {
+	v, ok := value.(*pyjson.Object)
+	if !ok {
+		return nil
+	}
+	if v.Len() == 0 {
+		return pyjson.NewObject()
+	}
+	out := pyjson.NewObject()
+	for _, pluginID := range v.Keys() {
+		if out.Len() >= maxPluginConfigs || !pluginConfigIDRe.MatchString(pluginID) {
+			continue
+		}
+		entries, ok := v.Value(pluginID).(*pyjson.Object)
+		if !ok {
+			continue
+		}
+		clean := pyjson.NewObject()
+		for _, key := range entries.Keys() {
+			if clean.Len() >= maxPluginConfigKeys || !pluginConfigKeyRe.MatchString(key) {
+				continue
+			}
+			if sv, ok := normalizePluginConfigScalar(pluginID, key, entries.Value(key)); ok {
+				clean.Set(key, sv)
+			}
+		}
+		if clean.Len() > 0 {
+			out.Set(pluginID, clean)
+		}
 	}
 	if out.Len() == 0 {
 		return nil

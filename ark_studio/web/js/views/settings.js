@@ -92,6 +92,7 @@ import { publicSharesPanel, templatesPanel, mcpOAuthPanel } from "./pm-wave3-pan
 import { appearancePanel } from "../appearance-panel.js";
 import { styleEditorPanel } from "../style-editor-panel.js";
 import { tokenCurveSettingsPanel } from "../token-curve-settings-ui.js";
+import { assistantBudgetPanel } from "../assistant-budget-ui.js";
 import { agentMessagesEnabled, setAgentMessagesEnabled } from "../agent-messages.js";
 import { getLang } from "../i18n.js";
 import { themePref } from "../profile.js";
@@ -634,7 +635,6 @@ export function renderSettings(host, ctx) {
   // (settings-tabs.js visibleSections), so there is no permission note.
   function markSection(section, id, tab, view) {
     const pills = [];
-    if (id === "plugins") pills.push(deviceBadge("settings.on_device.installed"));
     if (SECTION_POLICY[id]) {
       pills.push(h("span", { class: "pill scope-badge policy", "data-section-policy": "", title: t("settings.policy.admin_set_hint") },
         icon("shield", "sm"), t("settings.policy.admin_set")));
@@ -1468,11 +1468,6 @@ export function renderSettings(host, ctx) {
       h("span", null, data.auto
         ? t("settings.mobile.scan_auto")
         : t("settings.mobile.scan"))));
-    if (data.requires_login) {
-      qrHost.appendChild(h("div", { class: "settings-footnote", style: { marginTop: "2px" } }, icon("shield", "sm"),
-        h("span", null, h("b", null, t("settings.mobile.passwordless_label")),
-          t("settings.mobile.passwordless_detail"))));
-    }
     tick();
     mobileState.timer = setInterval(tick, 1000);
 
@@ -1532,21 +1527,12 @@ export function renderSettings(host, ctx) {
   // Server facts, the pairing history and the app downloads are status, not
   // settings: they fold.  The QR controls stay visible.
   const mobilePwaRow = pwaStatusRow();
+  const mobileAppsBox = h("div", { class: "mobile-apps-flat" }, mobilePwaRow, androidAppsBox());
   const mobileFolds = {
     connection: foldSection({ id: "mobile-connection", title: t("settings.fold.mobile_connection"),
       summary: t("settings.mobile.checking"),
       body: [mobileFacts, mobileConnectionNote, mobileTunnelBox] }),
     pairs: foldSection({ id: "mobile-pairs", title: t("settings.mobile.active_pairs"), body: mobilePairsHost }),
-    apps: foldSection({ id: "mobile-apps", title: t("settings.mobile.apps_title"),
-      summary: h("span", null, t("settings.fold.apps")), open: false,
-      body: [mobilePwaRow, h("p", { class: "settings-lead" }, ...tNodes("settings.mobile.apps_lead", {
-        release: h("a", { href: RELEASE_PAGE, target: "_blank", rel: "noopener noreferrer" }, t("settings.mobile.apps_release")),
-      })),
-        androidAppsBox((apps) => {
-          if (!apps?.native?.available) return;
-          mobileFolds.apps.setSummary(h("span", null, t("settings.fold.apps")));
-        }),
-      ] }),
   };
   const mobileStepTunnel = h("div", { class: "mobile-pair-step hidden", "data-mobile-step": "tunnel" },
     h("div", { class: "mobile-step-head" },
@@ -1560,7 +1546,7 @@ export function renderSettings(host, ctx) {
       h("span", { class: "mobile-step-title" }, t("settings.mobile.step_install_title"))),
     h("div", { class: "mobile-step-body" },
       h("p", { class: "physics-hint", style: { margin: 0 } }, t("settings.mobile.step_install_desc")),
-      mobileFolds.apps.el));
+      mobileAppsBox));
   const mobilePairOptsSummary = h("span", { class: "mobile-pair-opts-summary" });
   const syncMobileOptsSummary = () => {
     const pText = permissionSelect.value === "full" ? t("settings.mobile.full_access") : t("settings.mobile.permission_read_only");
@@ -1615,7 +1601,7 @@ export function renderSettings(host, ctx) {
   const mobilePanel = pairedDevice ? h("section", { class: "panel settings-panel mobile-panel" },
     h("div", { class: "panel-head" }, h("h3", null, t("settings.mobile.title"))),
     h("div", { class: "settings-note" }, icon("smartphone", "sm"), h("div", null, t("settings.mobile.paired_device"))),
-    h("div", { class: "settings-fold-stack" }, mobileFolds.apps.el)) : h("section", { class: "panel settings-panel mobile-panel" },
+    mobileAppsBox) : h("section", { class: "panel settings-panel mobile-panel" },
     h("div", { class: "panel-head" },
       h("h3", null, t("settings.mobile.title")),
       h("div", { class: "panel-head-actions" }, mobileMode, refreshMobileBtn)),
@@ -3324,6 +3310,7 @@ export function renderSettings(host, ctx) {
     personalAgents: [personalModelAccountsPanel(ctx), personalAgentsPanel],
     sessionDefaults: [sessionDefaultsPanel()],
     assistant: [assistantPanel],
+    assistantTaskBudget: !simpleMode ? [assistantBudgetPanel(ctx)] : [],
     autoApproval: !simpleMode ? [autoApprovalPanel(ctx)] : [],
     personalAgentRules: [agentRulesPanel(ctx, "personal", {
       onDirtyChange: (dirty) => setInlineDirty("personalAgentRules", "personalAgentRules", dirty),
@@ -3786,6 +3773,14 @@ export function renderSettings(host, ctx) {
   for (const tabId of viewSwitches.keys()) setView(tabId, activeViews.get(tabId));
   shellReady = true;
   selectTab(activeTab, revealId, startView);
+  const onSettingsHash = () => {
+    if (!page.isConnected) { window.removeEventListener("hashchange", onSettingsHash); return; }
+    const next = settingsLink(location.search, location.hash);
+    if (!next.id) return;
+    const prevTab = activeTab;
+    if (pickTab(next.id) && activeTab !== prevTab) selectTab(activeTab, revealId, startView);
+  };
+  window.addEventListener("hashchange", onSettingsHash);
   host.appendChild(page);
   if (activeTab === tabOfSection("mobile")) {
     maybeAutoPair();

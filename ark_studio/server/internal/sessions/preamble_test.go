@@ -82,32 +82,37 @@ func TestProviderProfileGuidanceAutoCompose(t *testing.T) {
 		{
 			platform: PlatformAntigravity,
 			model:    "gemini-4-neon-high",
-			wants:    []string{"Provider workflow (Antigravity)", "invoke_subagent", "run_command", "schedule", "Gemini on Antigravity"},
+			wants:    []string{"Provider workflow (Antigravity)", "invoke_subagent", "run_command", "schedule", "Gemini on Antigravity", "ark_session_spawn", "GET /api/agent/v1/providers", "POST /api/agent/v1/sessions"},
 		},
 		{
 			platform: PlatformAntigravity,
 			model:    "claude-sonnet-4-5",
-			wants:    []string{"Provider workflow (Antigravity)", "invoke_subagent"},
+			wants:    []string{"Provider workflow (Antigravity)", "invoke_subagent", "ark_session_spawn", "POST /api/agent/v1/sessions"},
 		},
 		{
 			platform: "gemini",
 			model:    "gemini-2.5-pro",
-			wants:    []string{"Provider workflow (Gemini CLI)", "codebase_investigator", "is_background: true"},
+			wants:    []string{"Provider workflow (Gemini CLI)", "codebase_investigator", "is_background: true", "ark_session_spawn", "POST /api/agent/v1/sessions"},
 		},
 		{
 			platform: "claude",
 			model:    "claude-opus-4-6",
-			wants:    []string{"Provider workflow (Claude Code)", "Agent/Task", "run_in_background: true"},
+			wants:    []string{"Provider workflow (Claude Code)", "Agent/Task", "run_in_background: true", "ark_session_spawn", "POST /api/agent/v1/sessions"},
 		},
 		{
 			platform: "codex",
 			model:    "gpt-5-codex",
-			wants:    []string{"Provider workflow (Codex)", "spawn_agent"},
+			wants:    []string{"Provider workflow (Codex)", "spawn_agent", "ark_session_spawn", "POST /api/agent/v1/sessions"},
 		},
 		{
 			platform: "dsh",
 			model:    "deepseek-reasoner",
-			wants:    []string{"Provider workflow (DeepSeek Harness)", "subagent", "POST /api/agent-sessions"},
+			wants:    []string{"Provider workflow (DeepSeek Harness)", "subagent", "POST /api/agent-sessions", "ark_session_spawn", "POST /api/agent/v1/sessions"},
+		},
+		{
+			platform: "opencode",
+			model:    "default",
+			wants:    []string{"Provider workflow (OpenCode)", "ark_session_spawn", "GET /api/agent/v1/providers", "POST /api/agent/v1/sessions"},
 		},
 	}
 	for _, tc := range cases {

@@ -49,32 +49,34 @@ func randomID(prefix string) string {
 
 // WorkerInfo is the public snapshot of a remote worker for REST/UI/agent APIs.
 type WorkerInfo struct {
-	ID               string                  `json:"id"`
-	Name             string                  `json:"name"`
-	Owner            string                  `json:"owner"`
-	OS               string                  `json:"os"`
-	Arch             string                  `json:"arch"`
-	Hostname         string                  `json:"hostname,omitempty"`
-	HomeDir          string                  `json:"home_dir,omitempty"`
-	RootName         string                  `json:"root_name"`
-	MirrorDir        string                  `json:"mirror_dir"`
-	Mode             string                  `json:"mode,omitempty"`
-	Scope            string                  `json:"scope,omitempty"`
-	ProjectID        string                  `json:"project_id,omitempty"`
-	AllowExec        bool                    `json:"allow_exec"`
-	ReadOnly         bool                    `json:"read_only"`
-	Online           bool                    `json:"online"`
-	ConnectedAt      string                  `json:"connected_at,omitempty"`
-	LastSeenAt       string                  `json:"last_seen_at,omitempty"`
-	LastSyncAt       string                  `json:"last_sync_at,omitempty"`
-	TelemetryAt      string                  `json:"telemetry_at,omitempty"`
-	SyncedFiles      int                     `json:"synced_files"`
-	ActiveJobs       int                     `json:"active_jobs"`
-	TotalJobs        int                     `json:"total_jobs"`
-	ClientVersion    string                  `json:"client_version,omitempty"`
-	CapabilitiesList []string                `json:"capabilities_list,omitempty"`
-	Capabilities     *ComputeCapabilities    `json:"capabilities,omitempty"`
-	Telemetry        *TelemetryReportPayload `json:"telemetry,omitempty"`
+	ID                  string                  `json:"id"`
+	Name                string                  `json:"name"`
+	Owner               string                  `json:"owner"`
+	OS                  string                  `json:"os"`
+	Arch                string                  `json:"arch"`
+	Hostname            string                  `json:"hostname,omitempty"`
+	HomeDir             string                  `json:"home_dir,omitempty"`
+	RootName            string                  `json:"root_name"`
+	MirrorDir           string                  `json:"mirror_dir"`
+	Mode                string                  `json:"mode,omitempty"`
+	Scope               string                  `json:"scope,omitempty"`
+	ProjectID           string                  `json:"project_id,omitempty"`
+	AllowExec           bool                    `json:"allow_exec"`
+	AllowUnrestrictedFS bool                    `json:"allow_unrestricted_fs"`
+	ReadOnly            bool                    `json:"read_only"`
+	LegacyIDs           []string                `json:"legacy_ids,omitempty"`
+	Online              bool                    `json:"online"`
+	ConnectedAt         string                  `json:"connected_at,omitempty"`
+	LastSeenAt          string                  `json:"last_seen_at,omitempty"`
+	LastSyncAt          string                  `json:"last_sync_at,omitempty"`
+	TelemetryAt         string                  `json:"telemetry_at,omitempty"`
+	SyncedFiles         int                     `json:"synced_files"`
+	ActiveJobs          int                     `json:"active_jobs"`
+	TotalJobs           int                     `json:"total_jobs"`
+	ClientVersion       string                  `json:"client_version,omitempty"`
+	CapabilitiesList    []string                `json:"capabilities_list,omitempty"`
+	Capabilities        *ComputeCapabilities    `json:"capabilities,omitempty"`
+	Telemetry           *TelemetryReportPayload `json:"telemetry,omitempty"`
 }
 
 // ComputeWorkerSnapshot captures a compute/hybrid worker's identity, capabilities, and latest telemetry.
@@ -189,29 +191,31 @@ func (j *jobRecord) snapshot(offset int, includeOutput bool) JobSnapshot {
 }
 
 type workerState struct {
-	mu            sync.Mutex
-	id            string
-	name          string
-	owner         string
-	osName        string
-	arch          string
-	hostname      string
-	homeDir       string
-	rootName      string
-	mirrorDir     string
-	mode          string
-	scope         string
-	projectID     string
-	allowExec     bool
-	readOnly      bool
-	clientVersion string
-	online        bool
-	connectedAt   time.Time
-	lastSeenAt    time.Time
-	lastSyncAt    time.Time
-	capabilities  *ComputeCapabilities
-	telemetry     *TelemetryReportPayload
-	telemetryAt   time.Time
+	mu                  sync.Mutex
+	id                  string
+	name                string
+	owner               string
+	osName              string
+	arch                string
+	hostname            string
+	homeDir             string
+	rootName            string
+	mirrorDir           string
+	mode                string
+	scope               string
+	projectID           string
+	allowExec           bool
+	allowUnrestrictedFS bool
+	readOnly            bool
+	legacyIDs           []string
+	clientVersion       string
+	online              bool
+	connectedAt         time.Time
+	lastSeenAt          time.Time
+	lastSyncAt          time.Time
+	capabilities        *ComputeCapabilities
+	telemetry           *TelemetryReportPayload
+	telemetryAt         time.Time
 
 	mirror     *MirrorEngine
 	conn       *wsock.Conn
@@ -242,28 +246,30 @@ func (w *workerState) infoLocked() WorkerInfo {
 		synced = w.mirror.FileCount()
 	}
 	info := WorkerInfo{
-		ID:               w.id,
-		Name:             w.name,
-		Owner:            w.owner,
-		OS:               w.osName,
-		Arch:             w.arch,
-		Hostname:         w.hostname,
-		HomeDir:          w.homeDir,
-		RootName:         w.rootName,
-		MirrorDir:        w.mirrorDir,
-		Mode:             w.mode,
-		Scope:            w.scope,
-		ProjectID:        w.projectID,
-		AllowExec:        w.allowExec,
-		ReadOnly:         w.readOnly,
-		Online:           w.online,
-		SyncedFiles:      synced,
-		ActiveJobs:       active,
-		TotalJobs:        len(w.jobs),
-		ClientVersion:    w.clientVersion,
-		CapabilitiesList: w.capabilitiesListLocked(),
-		Capabilities:     cloneCapabilities(w.capabilities),
-		Telemetry:        cloneTelemetry(w.telemetry),
+		ID:                  w.id,
+		Name:                w.name,
+		Owner:               w.owner,
+		OS:                  w.osName,
+		Arch:                w.arch,
+		Hostname:            w.hostname,
+		HomeDir:             w.homeDir,
+		RootName:            w.rootName,
+		MirrorDir:           w.mirrorDir,
+		Mode:                w.mode,
+		Scope:               w.scope,
+		ProjectID:           w.projectID,
+		AllowExec:           w.allowExec,
+		AllowUnrestrictedFS: w.allowUnrestrictedFS,
+		ReadOnly:            w.readOnly,
+		LegacyIDs:           append([]string(nil), w.legacyIDs...),
+		Online:              w.online,
+		SyncedFiles:         synced,
+		ActiveJobs:          active,
+		TotalJobs:           len(w.jobs),
+		ClientVersion:       w.clientVersion,
+		CapabilitiesList:    w.capabilitiesListLocked(),
+		Capabilities:        cloneCapabilities(w.capabilities),
+		Telemetry:           cloneTelemetry(w.telemetry),
 	}
 	if !w.connectedAt.IsZero() {
 		info.ConnectedAt = w.connectedAt.UTC().Format(time.RFC3339)
@@ -310,16 +316,18 @@ type Hub struct {
 	ReadTimeout  time.Duration // WebSocket read watchdog timeout (default 65s)
 	OnTelemetry  func(workerID, owner string, report TelemetryReportPayload)
 
-	mu      sync.RWMutex
-	workers map[string]*workerState // keyed by workerID
+	mu             sync.RWMutex
+	workers        map[string]*workerState // keyed by workerID
+	legacyRedirect map[string]string       // legacyID -> primaryID
 }
 
 // NewHub creates a Hub storing server-side workspace mirrors under mirrorRoot.
 func NewHub(mirrorRoot string) *Hub {
 	h := &Hub{
-		mirrorRoot:   mirrorRoot,
-		syncInterval: defaultSyncInterval,
-		workers:      map[string]*workerState{},
+		mirrorRoot:     mirrorRoot,
+		syncInterval:   defaultSyncInterval,
+		workers:        map[string]*workerState{},
+		legacyRedirect: map[string]string{},
 	}
 	h.loadRegistry()
 	return h
@@ -430,53 +438,12 @@ func (h *Hub) ServeConn(ctx context.Context, conn *wsock.Conn, owner string) err
 		}
 	}()
 
-	// Server-side mirror watcher: pushes server-side edits made by agents to PC.
-	// Skipped completely in pure compute mode (zero file mirroring overhead).
+	// Server-side mirror watcher stays active so device<->hybrid hot-updates sync without reconnect.
 	watchDone := make(chan struct{})
-	if w.mirror != nil {
-		go func() {
-			defer close(watchDone)
-			interval := h.syncInterval
-			timer := time.NewTimer(interval)
-			defer timer.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-stopCh:
-					return
-				case <-timer.C:
-					w.mu.Lock()
-					ready, ro, m := w.reconciled, w.readOnly, w.mirror
-					w.mu.Unlock()
-					pushed := false
-					if ready && !ro && m != nil {
-						if changed, deleted, err := m.Diff(); err == nil {
-							for _, meta := range changed {
-								if put, err := m.ReadForPut(meta.Path); err == nil && w.enqueue(MsgSyncPut, "", put) == nil {
-									pushed = true
-								}
-							}
-							for _, rel := range deleted {
-								if w.enqueue(MsgSyncDelete, "", SyncDeletePayload{Path: rel}) == nil {
-									pushed = true
-								}
-							}
-							if pushed {
-								w.mu.Lock()
-								w.lastSyncAt = time.Now()
-								w.mu.Unlock()
-							}
-						}
-					}
-					interval = nextWatchInterval(h.syncInterval, interval, pushed)
-					timer.Reset(interval)
-				}
-			}
-		}()
-	} else {
-		close(watchDone)
-	}
+	go func() {
+		defer close(watchDone)
+		h.runMirrorWatchLoop(ctx, w, stopCh)
+	}()
 
 	// Read loop (inbound sync deltas and async job streams).
 	go func() {
@@ -514,6 +481,10 @@ func (h *Hub) ServeConn(ctx context.Context, conn *wsock.Conn, owner string) err
 func (h *Hub) attachWorker(id, owner, mirrorDir string, hello HelloPayload, conn *wsock.Conn) (*workerState, chan struct{}, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if !h.canAttachLegacyIDLocked(id, owner) {
+		return nil, nil, fmt.Errorf("worker id %q belongs to another user", id)
+	}
+	delete(h.legacyRedirect, id)
 	if existing, ok := h.workers[id]; ok {
 		existing.mu.Lock()
 		if existing.owner != owner {
@@ -540,6 +511,7 @@ func (h *Hub) attachWorker(id, owner, mirrorDir string, hello HelloPayload, conn
 		existing.projectID = hello.ProjectID
 		existing.capabilities = cloneCapabilities(hello.Capabilities)
 		existing.allowExec = hello.AllowExec
+		existing.allowUnrestrictedFS = hello.AllowUnrestrictedFS
 		existing.readOnly = hello.ReadOnly
 		existing.clientVersion = hello.Version
 		if mirrorDir != "" {
@@ -561,6 +533,11 @@ func (h *Hub) attachWorker(id, owner, mirrorDir string, hello HelloPayload, conn
 		existing.lastSeenAt = existing.connectedAt
 		existing.reconciled = false
 		existing.mu.Unlock()
+		if accepted := h.registerLegacyIDsLocked(id, owner, hello.LegacyIDs); len(accepted) > 0 {
+			existing.mu.Lock()
+			existing.legacyIDs = dedupStrings(append(append([]string(nil), existing.legacyIDs...), accepted...))
+			existing.mu.Unlock()
+		}
 		return existing, prevStop, nil
 	}
 
@@ -573,33 +550,37 @@ func (h *Hub) attachWorker(id, owner, mirrorDir string, hello HelloPayload, conn
 	}
 	now := time.Now()
 	w := &workerState{
-		id:            id,
-		name:          firstNonEmpty(hello.Name, hello.Hostname, hello.RootName, id),
-		owner:         owner,
-		osName:        hello.OS,
-		arch:          hello.Arch,
-		hostname:      hello.Hostname,
-		homeDir:       hello.HomeDir,
-		rootName:      hello.RootName,
-		mirrorDir:     mirrorDir,
-		mode:          hello.Mode,
-		scope:         hello.Scope,
-		projectID:     hello.ProjectID,
-		capabilities:  cloneCapabilities(hello.Capabilities),
-		allowExec:     hello.AllowExec,
-		readOnly:      hello.ReadOnly,
-		clientVersion: hello.Version,
-		online:        true,
-		connectedAt:   now,
-		lastSeenAt:    now,
-		mirror:        mirror,
-		conn:          conn,
-		sendCh:        make(chan []byte, 256),
-		stopCh:        make(chan struct{}),
-		jobs:          map[string]*jobRecord{},
-		pendingRPC:    map[string]chan Envelope{},
+		id:                  id,
+		name:                firstNonEmpty(hello.Name, hello.Hostname, hello.RootName, id),
+		owner:               owner,
+		osName:              hello.OS,
+		arch:                hello.Arch,
+		hostname:            hello.Hostname,
+		homeDir:             hello.HomeDir,
+		rootName:            hello.RootName,
+		mirrorDir:           mirrorDir,
+		mode:                hello.Mode,
+		scope:               hello.Scope,
+		projectID:           hello.ProjectID,
+		capabilities:        cloneCapabilities(hello.Capabilities),
+		allowExec:           hello.AllowExec,
+		allowUnrestrictedFS: hello.AllowUnrestrictedFS,
+		readOnly:            hello.ReadOnly,
+		clientVersion:       hello.Version,
+		online:              true,
+		connectedAt:         now,
+		lastSeenAt:          now,
+		mirror:              mirror,
+		conn:                conn,
+		sendCh:              make(chan []byte, 256),
+		stopCh:              make(chan struct{}),
+		jobs:                map[string]*jobRecord{},
+		pendingRPC:          map[string]chan Envelope{},
 	}
 	h.workers[id] = w
+	if accepted := h.registerLegacyIDsLocked(id, owner, hello.LegacyIDs); len(accepted) > 0 {
+		w.legacyIDs = accepted
+	}
 	return w, nil, nil
 }
 
@@ -740,6 +721,8 @@ func (h *Hub) handleInbound(w *workerState, in Envelope) {
 		if cb := h.OnTelemetry; cb != nil {
 			cb(workerID, owner, rep)
 		}
+	case MsgWorkerUpdate:
+		h.handleWorkerUpdate(w, in)
 	case MsgJobLaunched, MsgJobStatus, MsgJobCanceled, MsgJobLogsResp, MsgEnvResult,
 		MsgExecRunResp, MsgFSStatResp, MsgFSListResp, MsgFSReadResp, MsgFSWriteResp:
 		h.deliverRPC(w, in)
@@ -876,6 +859,7 @@ func (h *Hub) GetWorker(owner, workerID string) (WorkerInfo, bool) {
 func (h *Hub) lookupOwned(owner, workerID string) (*workerState, bool) {
 	safeOwner := sanitizeID(owner, "local")
 	h.mu.RLock()
+	workerID = h.resolveWorkerIDLocked(workerID)
 	w, ok := h.workers[workerID]
 	h.mu.RUnlock()
 	if !ok {
@@ -1055,6 +1039,7 @@ func (h *Hub) KillJob(owner, workerID, jobID string) error {
 
 func (h *Hub) lookupByID(workerID string) (*workerState, bool) {
 	h.mu.RLock()
+	workerID = h.resolveWorkerIDLocked(workerID)
 	w, ok := h.workers[workerID]
 	h.mu.RUnlock()
 	return w, ok

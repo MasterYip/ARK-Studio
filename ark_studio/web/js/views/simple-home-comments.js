@@ -15,8 +15,17 @@ export function updateCardCommentButtonInCard(cardEl, cnt) {
   if (!btn) return false;
   const nextTitle = cnt > 0 ? t("simple_feed.comments_n", { n: cnt }) : t("simple_feed.modal.tab_comments");
   if (btn.classList.contains("sf-meta-link-btn")) {
-    const lbl = btn.querySelector(".sf-meta-link-lbl, .sf-btn-lbl");
-    if (lbl) lbl.textContent = nextTitle;
+    btn.classList.toggle("is-empty", cnt <= 0);
+    let lbl = btn.querySelector(".sf-meta-link-lbl, .sf-btn-lbl");
+    if (cnt > 0) {
+      if (!lbl) {
+        lbl = h("span", { class: "sf-meta-link-lbl" });
+        btn.appendChild(lbl);
+      }
+      lbl.textContent = nextTitle;
+    } else {
+      lbl?.remove();
+    }
     btn.title = nextTitle;
     btn.setAttribute("aria-label", nextTitle);
     return true;
@@ -35,6 +44,23 @@ export function updateCardCommentButtonInCard(cardEl, cnt) {
     cntEl?.remove();
   }
   return true;
+}
+
+/** Resolves a bookmarkable unit UID (`members[0].uid` fallback for `review_group` cards per T-0997/T-1077). */
+export function resolveCardStarTarget(item) {
+  if (item?.unitUid && !/^RG-\d+$/.test(item.unitUid)) {
+    return { uid: item.unitUid, initialTags: item.tags || [], isPrimary: true };
+  }
+  if (item?.targetKind === "review_group") {
+    const m0 = (Array.isArray(item?.members) && item.members[0])
+      || (Array.isArray(item?.rawItem?.members) && item.rawItem.members[0])
+      || null;
+    const mUid = String(m0?.uid || "").trim();
+    if (mUid && !/^RG-\d+$/.test(mUid)) {
+      return { uid: mUid, initialTags: Array.isArray(m0?.tags) ? m0.tags : [], isPrimary: false };
+    }
+  }
+  return null;
 }
 
 /** Deterministic signature for comment list changes (new replies, edits, resolved flips). */

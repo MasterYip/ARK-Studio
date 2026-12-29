@@ -767,6 +767,7 @@ test("[P1 #5, #6, #7] & [P2 #1, #2, #3] plugin-host, inspector, overview, app, v
       export const closeAllSplitWorkspacesForPlugin = () => {};
     `,
     "./plugin-sticky-notes.js": "export const syncStickyNotesPlugin = () => {};",
+    "./plugin-auto-research.js": "export const syncAutoResearchPlugin = () => {};",
   };
   hostCtx.__unregistered = unregistered;
   hostCtx.__splitClosed = splitClosed;

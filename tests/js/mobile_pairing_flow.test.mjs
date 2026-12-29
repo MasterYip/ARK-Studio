@@ -104,7 +104,7 @@ test("(c) mobilePanel implements read-only tunnel summary, install/QR/confirm st
   const qrStepIdx = mobileBlock.indexOf('const mobileStepQr =');
   const confirmStepIdx = mobileBlock.indexOf('const mobileStepConfirm =');
   assert.ok(installStepIdx > 0 && qrStepIdx > installStepIdx && confirmStepIdx > qrStepIdx, "step order is tunnel -> install -> qr -> confirm");
-  assert.match(mobileBlock, /mobileStepInstall[\s\S]*?mobileFolds\.apps\.el/, "Step 2 hosts collapsible mobileFolds.apps");
+  assert.match(mobileBlock, /mobileStepInstall[\s\S]*?mobileAppsBox/, "Step 2 hosts flat mobileAppsBox without extra fold frame");
   assert.match(mobileBlock, /androidAppsBox\(/, "Android APK box present in install flow");
   assert.match(mobileBlock, /pwaStatusRow\(/, "PWA status row present in install flow");
   const stepsRenderIdx = mobileBlock.indexOf('class: "mobile-pair-steps"');

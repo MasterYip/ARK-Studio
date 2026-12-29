@@ -77,27 +77,22 @@ final class HomeCommandStrip extends LinearLayout {
         int labelRes;
         int fg;
         int bg;
-        switch (health == null ? HomePulseModel.Health.IDLE : health) {
-            case ALERT:
-                labelRes = R.string.pulse_health_alert;
-                fg = Ui.danger(c);
-                bg = Ui.dangerSoft(c);
-                break;
-            case ATTENTION:
-                labelRes = R.string.pulse_health_attention;
-                fg = Ui.warn(c);
-                bg = Ui.warnSoft(c);
-                break;
-            case HEALTHY:
-                labelRes = R.string.pulse_health_healthy;
-                fg = Ui.ok(c);
-                bg = Ui.okSoft(c);
-                break;
-            default:
-                labelRes = R.string.run_idle;
-                fg = Ui.muted(c);
-                bg = Ui.codeBg(c);
-                break;
+        if (health == HomePulseModel.Health.ALERT) {
+            labelRes = R.string.pulse_health_alert;
+            fg = Ui.danger(c);
+            bg = Ui.dangerSoft(c);
+        } else if (health == HomePulseModel.Health.ATTENTION) {
+            labelRes = R.string.pulse_health_attention;
+            fg = Ui.warn(c);
+            bg = Ui.warnSoft(c);
+        } else if (health == HomePulseModel.Health.HEALTHY) {
+            labelRes = R.string.pulse_health_healthy;
+            fg = Ui.ok(c);
+            bg = Ui.okSoft(c);
+        } else {
+            labelRes = R.string.run_idle;
+            fg = Ui.muted(c);
+            bg = Ui.codeBg(c);
         }
         return Ui.chip(c, "● " + c.getString(labelRes), fg, bg);
     }

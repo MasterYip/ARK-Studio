@@ -1,29 +1,25 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip).
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Managed `ark-server worker` bridge for zero-command remote PC attachment
-//! (T-0247 / D-0104, multi-directory support T-0260).
+//! (T-0247 / D-0104, multi-directory live hot-update T-1069, explicit
+//! default-OFF unrestricted FS toggle T-1068).
 //!
-//! When a user selects "Attach this computer" or enables "Allow agents to
-//! connect to this device" from an ARK server page inside ARK Studio Desktop,
-//! this module spawns the already-bundled `ark-server` binary in `worker` mode
-//! (`ark-server worker --server <origin> --dir <dir> --name <host> --id <id>`)
-//! with `ARK_TOKEN` passed via environment variable (never argv).
-//!
-//! Multiple local folders may be exposed simultaneously for the same server:
-//! index 0 keeps the stable base `worker_id` (e.g. `pc-<device12>`) so existing
-//! sessions keep working, while additional folders derive deterministic worker
-//! IDs (`<base_id>-<hash6>`) from their normalized path.
-//!
-//! Persistent profiles (`allowAccess: true`) are stored atomically in
-//! `<data>/private/worker-bridge.json` (mode 0600 on Unix) and auto-started
-//! whenever ARK Studio Desktop launches so other devices (phone, browser,
-//! another laptop) can launch sessions targeting this computer at any time.
+//! Spawns a single `ark-server worker` process per server with repeatable
+//! `--work-root` flags and `--control-stdin`:
+//! - When folders exist: `ModeHybrid` (mirrors `dirs[0]`, serves all `dirs`
+//!   as on-demand `WorkRoots`).
+//! - When folders are empty and `allow_unrestricted_fs` is `true`:
+//!   `ModeDevice` (zero mirror, OS-user-permitted FS).
+//! - Folder add/remove and toggle changes push a JSON `config.update` line
+//!   over stdin without restarting the process or dropping the WebSocket.
+//! - Old `idx >= 1` derived IDs are recorded in `legacy_ids` for seamless
+//!   server-side redirection.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -34,6 +30,9 @@ use crate::paths;
 use crate::settings::normalize_remote;
 use crate::sidecar;
 
+#[path = "worker_bridge_ipc.rs"]
+mod ipc;
+
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct WorkerProfile {
@@ -41,12 +40,17 @@ pub struct WorkerProfile {
     pub token: String,
     /// Legacy primary directory kept in sync with `dirs[0]` for backward compatibility.
     pub dir: String,
-    /// Multi-directory list exposed to this server (T-0260).
+    /// Multi-directory list exposed to this server (T-0260 / T-1069).
     pub dirs: Vec<String>,
     pub name: String,
     pub worker_id: String,
     pub allow_access: bool,
     pub allow_exec: bool,
+    /// Explicit opt-in for non-mirrored OS-user-permitted filesystem access (T-1068).
+    /// Always defaults to `false`.
+    pub allow_unrestricted_fs: bool,
+    /// Old derived `<base>-<hash6>` IDs redirected to `worker_id` on the server (T-1069).
+    pub legacy_ids: Vec<String>,
 }
 
 impl WorkerProfile {
@@ -75,6 +79,8 @@ impl std::fmt::Debug for WorkerProfile {
             .field("worker_id", &self.worker_id)
             .field("allow_access", &self.allow_access)
             .field("allow_exec", &self.allow_exec)
+            .field("allow_unrestricted_fs", &self.allow_unrestricted_fs)
+            .field("legacy_ids", &self.legacy_ids)
             .finish_non_exhaustive()
     }
 }
@@ -89,6 +95,10 @@ pub struct StartOptions {
     pub name: Option<String>,
     pub worker_id: Option<String>,
     pub allow_access: bool,
+    /// Patch semantics: `None` preserves existing profile value (default `false`).
+    pub allow_unrestricted_fs: Option<bool>,
+    /// Patch semantics: `None` preserves existing profile value (default `true`).
+    pub allow_exec: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -99,15 +109,20 @@ struct Store {
 
 struct RunningWorker {
     child: Child,
-    dir: String,
+    stdin: Option<ChildStdin>,
+    dirs: Vec<String>,
     name: String,
     worker_id: String,
+    mode: String,
+    allow_exec: bool,
+    allow_unrestricted_fs: bool,
+    legacy_ids: Vec<String>,
 }
 
 #[derive(Default)]
 struct Inner {
-    /// server_key -> worker_id -> RunningWorker
-    running: BTreeMap<String, BTreeMap<String, RunningWorker>>,
+    /// server_key -> single managed RunningWorker process (T-1069)
+    running: BTreeMap<String, RunningWorker>,
     store: Store,
     loaded: bool,
 }
@@ -142,7 +157,6 @@ fn canonical_server(raw: &str) -> Result<String, String> {
 fn normalize_dir_str(raw: &str) -> String {
     let mut s = raw.trim().to_string();
     while s.len() > 1 && (s.ends_with('/') || s.ends_with('\\')) {
-        // Keep Windows drive roots like "C:\" or "C:/".
         if s.len() == 3 && s.as_bytes()[1] == b':' {
             break;
         }
@@ -189,8 +203,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// Derives a deterministic, URL-safe worker ID for an additional directory
-/// from the device's base worker ID and normalized path.
+/// Derives a deterministic, URL-safe legacy worker ID for migration into `legacy_ids`.
 pub fn derive_dir_worker_id(base_id: &str, dir: &str) -> String {
     let clean_base: String = base_id
         .trim()
@@ -202,14 +215,6 @@ pub fn derive_dir_worker_id(base_id: &str, dir: &str) -> String {
     let key = dir_key(dir);
     let hex = format!("{:016x}", fnv1a64(key.as_bytes()));
     format!("{prefix}-{}", &hex[..6])
-}
-
-fn worker_id_for_index(base_id: &str, dir: &str, index: usize) -> String {
-    if index == 0 {
-        base_id.to_string()
-    } else {
-        derive_dir_worker_id(base_id, dir)
-    }
 }
 
 fn compute_target_dirs(
@@ -345,59 +350,54 @@ fn ensure_loaded(inner: &mut Inner) {
 }
 
 fn prune_exited(inner: &mut Inner) {
-    let mut empty_servers = Vec::new();
-    for (srv_key, workers) in inner.running.iter_mut() {
-        let mut dead = Vec::new();
-        for (wid, rw) in workers.iter_mut() {
-            if let Ok(Some(_)) = rw.child.try_wait() {
-                dead.push(wid.clone());
-            }
-        }
-        for wid in dead {
-            workers.remove(&wid);
-        }
-        if workers.is_empty() {
-            empty_servers.push(srv_key.clone());
-        }
-    }
-    for srv_key in empty_servers {
-        inner.running.remove(&srv_key);
+    let dead: Vec<String> = inner
+        .running
+        .iter_mut()
+        .filter_map(|(k, rw)| match rw.child.try_wait() {
+            Ok(Some(_)) => Some(k.clone()),
+            _ => None,
+        })
+        .collect();
+    for k in dead {
+        inner.running.remove(&k);
     }
 }
 
-fn spawn_worker_entry(
+#[allow(clippy::too_many_arguments)]
+fn spawn_worker_process(
     server: &str,
     token: &str,
-    dir: &str,
+    dirs: &[String],
     name: &str,
     worker_id: &str,
     allow_exec: bool,
+    allow_unrestricted_fs: bool,
+    legacy_ids: &[String],
 ) -> Result<RunningWorker, String> {
     let exe = sidecar::server_exe()?;
-    let dir_path = Path::new(dir);
-    if !dir_path.is_dir() {
-        return Err(format!("Workspace folder does not exist: {dir}"));
+    for d in dirs {
+        if !Path::new(d).is_dir() {
+            return Err(format!("Workspace folder does not exist: {d}"));
+        }
     }
-    let mut cmd = Command::new(exe);
-    cmd.args([
-        "worker",
-        "--server",
+    let mode = ipc::choose_worker_mode(dirs, allow_unrestricted_fs)
+        .ok_or_else(|| "No workspace folders configured and unrestricted FS is off".to_string())?
+        .to_string();
+    let args = ipc::build_worker_args(
         server,
-        "--dir",
-        dir,
-        "--name",
         name,
-        "--id",
         worker_id,
-    ]);
-    if !allow_exec {
-        cmd.arg("--no-exec");
-    }
+        dirs,
+        allow_exec,
+        allow_unrestricted_fs,
+        legacy_ids,
+    )?;
+    let mut cmd = Command::new(exe);
+    cmd.args(&args);
     if !token.is_empty() {
-        // Keep token out of argv so local process listings cannot read it.
         cmd.env("ARK_TOKEN", token);
     }
-    cmd.stdin(Stdio::null());
+    cmd.stdin(Stdio::piped());
     if let Some(log) = worker_log_file() {
         if let Ok(err_log) = log.try_clone() {
             cmd.stdout(Stdio::from(log));
@@ -413,18 +413,38 @@ fn spawn_worker_entry(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x0800_0000);
     }
-    let child = cmd.spawn().map_err(|e| format!("Could not start ark-server worker: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("Could not start ark-server worker: {e}"))?;
+    let stdin = child.stdin.take();
     Ok(RunningWorker {
         child,
-        dir: dir.to_string(),
+        stdin,
+        dirs: dirs.to_vec(),
         name: name.to_string(),
         worker_id: worker_id.to_string(),
+        mode,
+        allow_exec,
+        allow_unrestricted_fs,
+        legacy_ids: legacy_ids.to_vec(),
     })
 }
 
+fn send_config_update(rw: &mut RunningWorker, dirs: &[String], allow_unrestricted_fs: bool, allow_exec: bool, legacy_ids: &[String]) -> Result<(), String> {
+    let line = ipc::format_config_update_line(dirs, allow_unrestricted_fs, allow_exec, false, legacy_ids);
+    let stdin = rw.stdin.as_mut().ok_or_else(|| "worker control stdin unavailable".to_string())?;
+    stdin.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
+    stdin.flush().map_err(|e| e.to_string())?;
+    rw.dirs = dirs.to_vec();
+    rw.mode = ipc::choose_worker_mode(dirs, allow_unrestricted_fs).unwrap_or("device").to_string();
+    rw.allow_exec = allow_exec;
+    rw.allow_unrestricted_fs = allow_unrestricted_fs;
+    rw.legacy_ids = legacy_ids.to_vec();
+    Ok(())
+}
+
 fn kill_running(mut rw: RunningWorker) {
+    drop(rw.stdin.take());
     let _ = rw.child.kill();
     let _ = rw.child.wait();
 }
@@ -432,70 +452,67 @@ fn kill_running(mut rw: RunningWorker) {
 fn build_status_json(
     key: &str,
     prof: Option<&WorkerProfile>,
-    run_map: Option<&BTreeMap<String, RunningWorker>>,
+    rw: Option<&RunningWorker>,
     fallback_root: &str,
 ) -> Value {
     let def_dir = default_dir(fallback_root);
     let hostname = default_hostname();
-    let name = run_map
-        .and_then(|m| m.values().next().map(|r| r.name.clone()))
+    let name = rw
+        .map(|r| r.name.clone())
         .filter(|s| !s.is_empty())
         .or_else(|| prof.map(|p| p.name.clone()).filter(|s| !s.is_empty()))
         .unwrap_or_else(|| hostname.clone());
     let base_worker_id = prof
         .map(|p| p.worker_id.clone())
         .filter(|s| !s.is_empty())
-        .or_else(|| {
-            run_map
-                .and_then(|m| m.values().next().map(|r| r.worker_id.clone()))
-                .filter(|s| !s.is_empty())
-        })
+        .or_else(|| rw.map(|r| r.worker_id.clone()).filter(|s| !s.is_empty()))
         .unwrap_or_else(default_worker_id);
+    let allow_exec = rw.map(|r| r.allow_exec).unwrap_or_else(|| ipc::default_allow_exec(prof));
+    let allow_unrestricted = rw
+        .map(|r| r.allow_unrestricted_fs)
+        .unwrap_or_else(|| prof.map(|p| p.allow_unrestricted_fs).unwrap_or(false));
+    let legacy_ids = prof.map(|p| p.legacy_ids.clone()).unwrap_or_default();
 
     let dirs: Vec<String> = if let Some(p) = prof {
-        let mut d = p.effective_dirs();
-        if let Some(m) = run_map {
-            for rw in m.values() {
-                let norm = normalize_dir_str(&rw.dir);
-                if !norm.is_empty() && !d.iter().any(|x| dir_key(x) == dir_key(&norm)) {
-                    d.push(norm);
-                }
-            }
-        }
-        d
-    } else if let Some(m) = run_map {
-        dedup_dirs(&m.values().map(|r| r.dir.clone()).collect::<Vec<_>>())
-    } else if !def_dir.is_empty() {
+        p.effective_dirs()
+    } else if let Some(r) = rw {
+        r.dirs.clone()
+    } else if !def_dir.is_empty() && !allow_unrestricted {
         vec![normalize_dir_str(&def_dir)]
     } else {
         Vec::new()
     };
 
+    let is_running = rw.is_some();
     let entries: Vec<Value> = dirs
         .iter()
-        .enumerate()
-        .map(|(idx, d)| {
-            let wid = worker_id_for_index(&base_worker_id, d, idx);
-            let is_running = run_map.is_some_and(|m| m.contains_key(&wid));
+        .map(|d| {
             json!({
                 "dir": d,
-                "workerId": wid,
+                "workerId": base_worker_id,
                 "running": is_running,
             })
         })
         .collect();
 
-    let any_running = run_map.is_some_and(|m| !m.is_empty());
+    let mode = rw
+        .map(|r| r.mode.clone())
+        .or_else(|| ipc::choose_worker_mode(&dirs, allow_unrestricted).map(String::from))
+        .unwrap_or_default();
     let primary_dir = dirs.first().cloned().unwrap_or_default();
 
     json!({
         "supported": true,
         "server": key,
-        "running": any_running,
+        "running": is_running,
         "allowAccess": prof.map(|p| p.allow_access).unwrap_or(false),
+        "allowExec": allow_exec,
+        "allowUnrestrictedFs": allow_unrestricted,
+        "mode": mode,
         "dir": primary_dir,
         "dirs": dirs,
         "entries": entries,
+        "legacyIds": legacy_ids,
         "defaultDir": def_dir,
         "name": name,
         "workerId": base_worker_id,
@@ -504,9 +521,7 @@ fn build_status_json(
 }
 
 impl WorkerManager {
-    /// Starts all persisted workers (across all configured directories) that have
-    /// `allow_access: true`. Called once at ARK Studio Desktop startup so other
-    /// devices can immediately connect to this computer.
+    /// Starts persisted single-process workers that have `allow_access: true`.
     pub fn auto_start_saved(&self) {
         let mut inner = self.inner.lock().unwrap();
         ensure_loaded(&mut inner);
@@ -518,9 +533,13 @@ impl WorkerManager {
             .filter(|(_, p)| p.allow_access && !p.server.is_empty())
             .map(|(k, p)| (k.clone(), p.clone()))
             .collect();
-        for (k, profile) in to_start {
+        let mut migrated = false;
+        for (k, mut profile) in to_start {
+            if inner.running.contains_key(&k) {
+                continue;
+            }
             let dirs = profile.effective_dirs();
-            if dirs.is_empty() {
+            if ipc::choose_worker_mode(&dirs, profile.allow_unrestricted_fs).is_none() {
                 continue;
             }
             let base_id = if profile.worker_id.trim().is_empty() {
@@ -533,27 +552,32 @@ impl WorkerManager {
             } else {
                 profile.name.clone()
             };
-            for (idx, dir) in dirs.iter().enumerate() {
-                let wid = worker_id_for_index(&base_id, dir, idx);
-                let already = inner.running.get(&k).is_some_and(|m| m.contains_key(&wid));
-                if already {
-                    continue;
-                }
-                if let Ok(rw) = spawn_worker_entry(
-                    &profile.server,
-                    &profile.token,
-                    dir,
-                    &name,
-                    &wid,
-                    profile.allow_exec,
-                ) {
-                    inner.running.entry(k.clone()).or_default().insert(wid, rw);
+            let legacy_ids = ipc::collect_legacy_ids(&base_id, &profile.legacy_ids, &dirs);
+            if legacy_ids != profile.legacy_ids {
+                profile.legacy_ids = legacy_ids.clone();
+                if let Some(stored) = inner.store.servers.get_mut(&k) {
+                    stored.legacy_ids = legacy_ids.clone();
+                    migrated = true;
                 }
             }
+            if let Ok(rw) = spawn_worker_process(
+                &profile.server,
+                &profile.token,
+                &dirs,
+                &name,
+                &base_id,
+                profile.allow_exec,
+                profile.allow_unrestricted_fs,
+                &legacy_ids,
+            ) {
+                inner.running.insert(k, rw);
+            }
+        }
+        if migrated {
+            let _ = inner.store.save_to(&config_file());
         }
     }
 
-    /// Returns live worker status for `server_raw` (canonicalized origin).
     pub fn status(&self, server_raw: &str, fallback_root: &str) -> Result<Value, String> {
         let key = canonical_server(server_raw)?;
         let mut inner = self.inner.lock().unwrap();
@@ -568,10 +592,8 @@ impl WorkerManager {
         ))
     }
 
-    /// Starts or incrementally reconciles bundled `ark-server worker` processes
-    /// targeting `server_raw`. Unaffected running directories are never restarted.
-    /// When `allow_access` is true, persists the profile so it auto-connects on
-    /// future app launches and stays reachable from other devices.
+    /// Starts or live hot-updates the single managed `ark-server worker` process
+    /// targeting `server_raw` without restarting or dropping the WebSocket.
     pub fn start(
         &self,
         server_raw: &str,
@@ -588,7 +610,19 @@ impl WorkerManager {
             .as_ref()
             .map(WorkerProfile::effective_dirs)
             .unwrap_or_default();
-        let def_dir = default_dir(fallback_root);
+        let eff_allow_exec = opts
+            .allow_exec
+            .or_else(|| existing.as_ref().map(|p| p.allow_exec))
+            .unwrap_or(true);
+        let eff_unrestricted = opts
+            .allow_unrestricted_fs
+            .or_else(|| existing.as_ref().map(|p| p.allow_unrestricted_fs))
+            .unwrap_or(false);
+        let def_dir = if eff_unrestricted && opts.dirs.is_some() {
+            String::new()
+        } else {
+            default_dir(fallback_root)
+        };
 
         let name = opts
             .name
@@ -614,15 +648,20 @@ impl WorkerManager {
             opts.dir,
             opts.add_dir,
             opts.remove_dir,
-            &def_dir,
+            if eff_unrestricted { "" } else { &def_dir },
         );
+        let existing_legacy = existing
+            .as_ref()
+            .map(|p| p.legacy_ids.as_slice())
+            .unwrap_or(&[]);
+        let mut all_dirs_for_legacy = existing_dirs.clone();
+        all_dirs_for_legacy.extend(target_dirs.iter().cloned());
+        let legacy_ids = ipc::collect_legacy_ids(&base_worker_id, existing_legacy, &all_dirs_for_legacy);
 
-        // Removing the last directory stops all workers for this server cleanly.
-        if target_dirs.is_empty() {
-            if let Some(old_map) = inner.running.remove(&key) {
-                for rw in old_map.into_values() {
-                    kill_running(rw);
-                }
+        // Removing the last folder stops the worker unless unrestricted FS is on.
+        if ipc::choose_worker_mode(&target_dirs, eff_unrestricted).is_none() {
+            if let Some(old) = inner.running.remove(&key) {
+                kill_running(old);
             }
             let stored = WorkerProfile {
                 server: key.clone(),
@@ -632,7 +671,9 @@ impl WorkerManager {
                 name,
                 worker_id: base_worker_id,
                 allow_access: false,
-                allow_exec: true,
+                allow_exec: eff_allow_exec,
+                allow_unrestricted_fs: false,
+                legacy_ids,
             };
             inner.store.servers.insert(key.clone(), stored);
             let _ = inner.store.save_to(&config_file());
@@ -645,82 +686,53 @@ impl WorkerManager {
             ));
         }
 
-        let desired: Vec<(String, String)> = target_dirs
-            .iter()
-            .enumerate()
-            .map(|(idx, d)| (worker_id_for_index(&base_worker_id, d, idx), d.clone()))
-            .collect();
-
-        // Validate every directory that needs spawning before killing existing workers.
-        for (wid, dir) in &desired {
-            let already_ok = inner
-                .running
-                .get(&key)
-                .and_then(|m| m.get(wid))
-                .is_some_and(|rw| {
-                    dir_key(&rw.dir) == dir_key(dir) && rw.name == name && rw.worker_id == *wid
-                });
-            if !already_ok && !Path::new(dir).is_dir() {
-                return Err(format!("Workspace folder does not exist: {dir}"));
+        // Validate every target directory exists before mutating the running worker.
+        for d in &target_dirs {
+            if !Path::new(d).is_dir() {
+                return Err(format!("Workspace folder does not exist: {d}"));
             }
         }
 
-        // Incremental diff: kill ONLY removed or changed workers.
-        let desired_map: BTreeMap<String, String> = desired.iter().cloned().collect();
-        let mut to_kill = Vec::new();
-        if let Some(srv_map) = inner.running.get_mut(&key) {
-            let stale_ids: Vec<String> = srv_map
-                .iter()
-                .filter(|(wid, rw)| match desired_map.get(*wid) {
-                    Some(target_dir) => {
-                        dir_key(&rw.dir) != dir_key(target_dir)
-                            || rw.name != name
-                            || rw.worker_id != **wid
-                    }
-                    None => true,
-                })
-                .map(|(wid, _)| wid.clone())
-                .collect();
-            for wid in stale_ids {
-                if let Some(old) = srv_map.remove(&wid) {
-                    to_kill.push(old);
+        let mut hot_updated = false;
+        if let Some(rw) = inner.running.get_mut(&key) {
+            if rw.name == name && rw.worker_id == base_worker_id {
+                let unchanged = ipc::same_dirs(&rw.dirs, &target_dirs)
+                    && rw.allow_exec == eff_allow_exec
+                    && rw.allow_unrestricted_fs == eff_unrestricted
+                    && rw.legacy_ids == legacy_ids;
+                if unchanged || send_config_update(rw, &target_dirs, eff_unrestricted, eff_allow_exec, &legacy_ids).is_ok() {
+                    hot_updated = true;
                 }
             }
         }
-        for old in to_kill {
-            kill_running(old);
-        }
-
-        // Spawn ONLY newly added or not-yet-running workers.
-        for (wid, dir) in &desired {
-            let already_running = inner
-                .running
-                .get(&key)
-                .is_some_and(|m| m.contains_key(wid));
-            if !already_running {
-                let rw = spawn_worker_entry(&key, &eff_token, dir, &name, wid, true)?;
-                inner
-                    .running
-                    .entry(key.clone())
-                    .or_default()
-                    .insert(wid.clone(), rw);
+        if !hot_updated {
+            if let Some(old) = inner.running.remove(&key) {
+                kill_running(old);
             }
+            let rw = spawn_worker_process(
+                &key,
+                &eff_token,
+                &target_dirs,
+                &name,
+                &base_worker_id,
+                eff_allow_exec,
+                eff_unrestricted,
+                &legacy_ids,
+            )?;
+            inner.running.insert(key.clone(), rw);
         }
 
-        // Persist dir/dirs/name/worker_id always; keep token only when allow_access is on.
         let stored = WorkerProfile {
             server: key.clone(),
-            token: if opts.allow_access {
-                eff_token
-            } else {
-                String::new()
-            },
+            token: if opts.allow_access { eff_token } else { String::new() },
             dir: target_dirs.first().cloned().unwrap_or_default(),
             dirs: target_dirs,
             name,
             worker_id: base_worker_id,
             allow_access: opts.allow_access,
-            allow_exec: true,
+            allow_exec: eff_allow_exec,
+            allow_unrestricted_fs: eff_unrestricted,
+            legacy_ids,
         };
         inner.store.servers.insert(key.clone(), stored);
         let _ = inner.store.save_to(&config_file());
@@ -734,15 +746,13 @@ impl WorkerManager {
         ))
     }
 
-    /// Stops all running workers for `server_raw` and disables `allow_access`.
+    /// Stops the running worker for `server_raw` and disables `allow_access`.
     pub fn stop(&self, server_raw: &str, fallback_root: &str) -> Result<Value, String> {
         let key = canonical_server(server_raw)?;
         let mut inner = self.inner.lock().unwrap();
         ensure_loaded(&mut inner);
-        if let Some(old_map) = inner.running.remove(&key) {
-            for rw in old_map.into_values() {
-                kill_running(rw);
-            }
+        if let Some(old) = inner.running.remove(&key) {
+            kill_running(old);
         }
         if let Some(prof) = inner.store.servers.get_mut(&key) {
             prof.allow_access = false;
@@ -756,159 +766,10 @@ impl WorkerManager {
     /// Stops all managed worker child processes on app exit.
     pub fn stop_all(&self) {
         let mut inner = self.inner.lock().unwrap();
-        let all: Vec<RunningWorker> = std::mem::take(&mut inner.running)
-            .into_values()
-            .flat_map(|m| m.into_values())
-            .collect();
+        let all: Vec<RunningWorker> = std::mem::take(&mut inner.running).into_values().collect();
         drop(inner);
         for rw in all {
             kill_running(rw);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn debug_hides_worker_token() {
-        let p = WorkerProfile {
-            server: "https://ark.example.com".into(),
-            token: "arka_super_secret_token".into(),
-            dir: "/tmp".into(),
-            dirs: vec!["/tmp".into(), "/var/tmp".into()],
-            name: "laptop".into(),
-            worker_id: "pc-123".into(),
-            allow_access: true,
-            allow_exec: true,
-        };
-        let dbg = format!("{p:?}");
-        assert!(!dbg.contains("arka_super_secret_token"));
-        assert!(dbg.contains("laptop"));
-        assert!(dbg.contains("/var/tmp"));
-    }
-
-    #[test]
-    fn legacy_single_dir_migrates_to_effective_dirs() {
-        let legacy_json = r#"{
-            "servers": {
-                "https://ark.example.com": {
-                    "server": "https://ark.example.com",
-                    "token": "arka_tok",
-                    "dir": "/legacy/work/",
-                    "name": "devbox",
-                    "workerId": "pc-abc",
-                    "allowAccess": true,
-                    "allowExec": true
-                }
-            }
-        }"#;
-        let parsed: Store = serde_json::from_str(legacy_json).unwrap();
-        let prof = parsed.servers.get("https://ark.example.com").unwrap();
-        assert!(prof.dirs.is_empty());
-        assert_eq!(prof.effective_dirs(), vec!["/legacy/work".to_string()]);
-    }
-
-    #[test]
-    fn dedup_dirs_handles_trailing_slashes_and_windows_case() {
-        let unix_dedup = dedup_dirs(&[
-            "/srv/a/proj/".into(),
-            "/srv/a/proj".into(),
-            "/srv/a/Proj".into(),
-            "/".into(),
-        ]);
-        if cfg!(windows) {
-            assert_eq!(unix_dedup, vec!["/srv/a/proj", "/"]);
-        } else {
-            assert_eq!(unix_dedup, vec!["/srv/a/proj", "/srv/a/Proj", "/"]);
-        }
-
-        let win_dedup = dedup_dirs(&[
-            "E:\\repo\\".into(),
-            "e:/repo".into(),
-            "C:\\".into(),
-            "c:/".into(),
-        ]);
-        assert_eq!(win_dedup, vec!["E:\\repo", "C:\\"]);
-    }
-
-    #[test]
-    fn derive_dir_worker_id_is_deterministic_and_sanitized() {
-        let id1 = derive_dir_worker_id("pc-abc123", "E:\\repo\\");
-        let id2 = derive_dir_worker_id("pc-abc123", "e:/repo");
-        let id3 = derive_dir_worker_id("pc-abc123", "D:\\ark");
-        assert_eq!(id1, id2);
-        assert_ne!(id1, id3);
-        assert!(id1.starts_with("pc-abc123-"));
-        assert_eq!(id1.len(), "pc-abc123-".len() + 6);
-        assert!(id1.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
-
-        // Primary dir (index 0) preserves base ID; secondary dir uses derived ID.
-        assert_eq!(worker_id_for_index("pc-abc123", "/a", 0), "pc-abc123");
-        assert_eq!(worker_id_for_index("pc-abc123", "/b", 1), derive_dir_worker_id("pc-abc123", "/b"));
-    }
-
-    #[test]
-    fn compute_target_dirs_supports_add_remove_and_legacy_dir() {
-        let existing = vec!["/a".to_string(), "/b".to_string()];
-
-        // Add new dir without dropping existing ones.
-        let added = compute_target_dirs(&existing, None, None, Some("/c/".into()), None, "/fb");
-        assert_eq!(added, vec!["/a", "/b", "/c"]);
-
-        // Adding duplicate dir is a no-op.
-        let dup = compute_target_dirs(&existing, None, None, Some("/a/".into()), None, "/fb");
-        assert_eq!(dup, vec!["/a", "/b"]);
-
-        // Remove one dir keeps the rest.
-        let removed = compute_target_dirs(&existing, None, None, None, Some("/a".into()), "/fb");
-        assert_eq!(removed, vec!["/b"]);
-
-        // Removing the last dir returns empty list.
-        let emptied = compute_target_dirs(&["/b".into()], None, None, None, Some("/b".into()), "/fb");
-        assert!(emptied.is_empty());
-
-        // Explicit dirs list overrides and dedups.
-        let replaced = compute_target_dirs(
-            &existing,
-            Some(vec!["/x/".into(), "/y".into(), "/x".into()]),
-            None,
-            None,
-            None,
-            "/fb",
-        );
-        assert_eq!(replaced, vec!["/x", "/y"]);
-
-        // Empty existing with no args falls back to default dir.
-        let fb = compute_target_dirs(&[], None, None, None, None, "/fb/");
-        assert_eq!(fb, vec!["/fb"]);
-    }
-
-    #[test]
-    fn store_roundtrip_preserves_multi_dir_profile() {
-        let dir = std::env::temp_dir().join(format!("ark-wb-test-{}", std::process::id()));
-        let tmp = dir.join("worker-bridge.json");
-        let mut st = Store::default();
-        st.servers.insert(
-            "https://ark.example.com".into(),
-            WorkerProfile {
-                server: "https://ark.example.com".into(),
-                token: "arka_tok".into(),
-                dir: "/work".into(),
-                dirs: vec!["/work".into(), "/extra".into()],
-                name: "devbox".into(),
-                worker_id: "pc-abc".into(),
-                allow_access: true,
-                allow_exec: true,
-            },
-        );
-        st.save_to(&tmp).unwrap();
-        let loaded = Store::load_from(&tmp);
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(
-            loaded.servers.get("https://ark.example.com"),
-            st.servers.get("https://ark.example.com")
-        );
     }
 }

@@ -341,6 +341,28 @@ test("model efforts follow the selected model, configured efforts win", () => {
   assert.deepEqual(model.modelEfforts({}, caps, ""), ["low", "xhigh"]);
   assert.deepEqual(model.modelEfforts({}, caps, "c"), ["low", "medium"]);
   assert.deepEqual(model.modelEfforts({ efforts: ["x"] }, caps, "b"), ["x"]);
+
+  // Suffixed antigravity and relay models encode their own effort level.
+  const agyPreset = { id: "antigravity", efforts: ["low", "medium", "high", "xhigh", "max"] };
+  const agyCaps = { efforts: ["low", "medium", "high", "xhigh", "max"], model_options: [
+    { id: "gemini-4-neon-high", source: "detected", default: true, efforts: [] },
+    { id: "gemini-3.8-flash", source: "available", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  ] };
+  assert.equal(model.isEffortFixedByModel(agyPreset, "gemini-3.8-flash-high", agyCaps), true);
+  assert.equal(model.isEffortFixedByModel(agyPreset, "Gemini-4-Neon-LOW", agyCaps), true);
+  assert.equal(model.isEffortFixedByModel(agyPreset, "", agyCaps), true);
+  assert.equal(model.isEffortFixedByModel(agyPreset, "gemini-3.8-flash", agyCaps), false);
+  assert.deepEqual(model.modelEfforts(agyPreset, agyCaps, "gemini-3.8-flash-high"), []);
+  assert.deepEqual(model.modelEfforts(agyPreset, agyCaps, ""), []);
+  assert.deepEqual(model.modelEfforts(agyPreset, agyCaps, "gemini-3.8-flash"), ["low", "medium", "high", "xhigh", "max"]);
+
+  // Relay-listed models on non-antigravity providers with effort suffixes also lock effort.
+  const relayPreset = { id: "claude", efforts: ["low", "medium", "high", "xhigh", "max"] };
+  const relayCaps = { efforts: ["low", "medium", "high"], model_options: [{ id: "claude-opus-4-6", source: "detected" }] };
+  assert.equal(model.isEffortFixedByModel(relayPreset, "claude-opus-4-6-high", relayCaps), true);
+  assert.deepEqual(model.modelEfforts(relayPreset, relayCaps, "claude-opus-4-6-high"), []);
+  assert.deepEqual(model.modelEfforts({ id: "codex", efforts: ["low", "medium", "high"] }, {}, "gpt-5-xhigh"), []);
+  assert.deepEqual(model.modelEfforts(relayPreset, relayCaps, "claude-opus-4-6"), ["low", "medium", "high", "xhigh", "max"]);
 });
 
 test("legacy catalogs with only model ids still populate the picker", () => {

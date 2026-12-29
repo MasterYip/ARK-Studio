@@ -44,6 +44,7 @@ import (
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
+	"arkstudio/go/internal/platform/procx"
 )
 
 const antigravityACPProtocol = "antigravity-acp"
@@ -73,7 +74,9 @@ var AntigravityVersion = func(bin string) [3]int {
 	agyVersionMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "--version").CombinedOutput()
+	cmd := exec.CommandContext(ctx, bin, "--version")
+	procx.HideWindow(cmd)
+	out, err := cmd.CombinedOutput()
 	var v [3]int
 	if err == nil {
 		v = parseAgyVersion(string(out))

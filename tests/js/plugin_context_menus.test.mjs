@@ -153,6 +153,12 @@ async function loadGitGraphPluginHarness({ shellOn = true, viewDisplayed = true 
   const i18nMod = new vm.SyntheticModule(["t"], function () {
     this.setExport("t", (k) => k);
   }, { context });
+  const cfgMod = new vm.SyntheticModule(["OFFICIAL_PLUGINS_CHANGED", "PLUGIN_CONFIG_CHANGED", "getOfficialPluginSchema", "resolvePluginConfig"], function () {
+    this.setExport("OFFICIAL_PLUGINS_CHANGED", "ark:official-plugins-changed");
+    this.setExport("PLUGIN_CONFIG_CHANGED", "ark:plugin-config-changed");
+    this.setExport("getOfficialPluginSchema", () => null);
+    this.setExport("resolvePluginConfig", () => ({ defaultCommitLimit: 120, showRemoteBranches: true }));
+  }, { context });
   const hostMod = new vm.SyntheticModule(["registerBuiltinView", "unregisterViewPlugin", "registry"], function () {
     this.setExport("registerBuiltinView", (id) => { calls.registeredViews.add(id); });
     this.setExport("unregisterViewPlugin", (id) => { calls.registeredViews.delete(id); });
@@ -178,6 +184,7 @@ async function loadGitGraphPluginHarness({ shellOn = true, viewDisplayed = true 
     if (specifier === "./i18n.js") return i18nMod;
     if (specifier === "./plugin-host.js") return hostMod;
     if (specifier === "./plugin-core.js") return coreMod;
+    if (specifier === "./plugin-configs.js") return cfgMod;
     if (specifier === "./workbench.js") return wbMod;
     if (specifier === "./git-graph-view.js") return viewMod;
     if (specifier === "./git-graph-model.js") return modelMod;

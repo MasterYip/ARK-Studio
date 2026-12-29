@@ -26,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"arkstudio/go/internal/platform/procx"
 )
 
 // codexProfileSince is the first Codex version checked to support
@@ -48,7 +50,9 @@ var CodexVersion = func(bin string) [3]int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, _ := exec.CommandContext(ctx, bin, "--version").Output()
+	cmd := exec.CommandContext(ctx, bin, "--version")
+	procx.HideWindow(cmd)
+	out, _ := cmd.Output()
 	v := parseCodexVersion(string(out))
 	codexVersionCache[bin] = v
 	return v

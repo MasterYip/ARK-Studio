@@ -11,7 +11,7 @@ options:
   bundleIdPrefix: com.masteryip
   deploymentTarget:
     iOS: "16.0"
-  xcodeVersion: "15.4"
+  xcodeVersion: "16.0"
   defaultConfig: Release
 
 packages:
@@ -21,8 +21,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "2.3.7"
-    CURRENT_PROJECT_VERSION: "80"
+    MARKETING_VERSION: "2.5.3"
+    CURRENT_PROJECT_VERSION: "165"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     ARK_PRIVACY_POLICY_URL: "https://masteryip.github.io/ark-studio-site/privacy/"
     ARK_TERMS_OF_SERVICE_URL: "https://masteryip.github.io/ark-studio-site/terms/"
@@ -40,14 +40,31 @@ targets:
     info:
       path: App/Resources/Info.plist
       properties:
+        CFBundleDevelopmentRegion: en
         CFBundleDisplayName: ARK Studio
+        CFBundleLocalizations:
+          - en
+          - zh-Hans
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSCameraUsageDescription: "ARK Studio uses the camera only when you scan a pairing or re-link QR code from your self-hosted ARK server."
         NSLocalNetworkUsageDescription: "ARK Studio connects to self-hosted ARK servers running on your local network."
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         ARKPrivacyPolicyURL: $(ARK_PRIVACY_POLICY_URL)
         ARKTermsOfServiceURL: $(ARK_TERMS_OF_SERVICE_URL)
         ARKIcpFilingNumber: $(ARK_ICP_FILING_NUMBER)

@@ -78,7 +78,7 @@ var (
 	rePolicyUnitReview       = regexp.MustCompile(`\A/api/units/[^/]+/review\z`)
 	rePolicyUnitClaimChecks  = regexp.MustCompile(`\A/api/units/[^/]+/claim-checks\z`)
 	rePolicyUnitAutoResRead  = regexp.MustCompile(`\A/api/(?:agent/v1/)?units/[^/]+/auto-research(?:/rounds)?\z`)
-	rePolicyUnitAutoResSafe  = regexp.MustCompile(`\A/api/(?:agent/v1/)?units/[^/]+/auto-research/(?:pause|stop)\z`)
+	rePolicyUnitAutoResSafe  = regexp.MustCompile(`\A/api/(?:agent/v1/)?units/[^/]+/auto-research/(?:pause|stop|eval-job|config)\z`)
 	rePolicyUnitAutoResCtrl  = regexp.MustCompile(`\A/api/(?:agent/v1/)?units/[^/]+/auto-research(?:/(?:resume|advance|rollback))?\z`)
 	rePolicyUnitHistory      = regexp.MustCompile(`\A/api/units/[^/]+/history(?:/[^/]+)?\z`)
 	rePolicyUnitHistRollback = regexp.MustCompile(`\A/api/units/[^/]+/history/[^/]+/rollback\z`)
@@ -713,6 +713,8 @@ func AssistantAPICatalog() []AssistantAPIEndpoint {
 		{Method: "GET", Path: "/api/units/{id}/auto-research", Tier: Tier0Read, Domain: "skills", Description: "Inspect Auto-Research loop status, rounds, and parsed ark-metrics on a task or experiment", ProjectScope: true},
 		{Method: "POST", Path: "/api/units/{id}/auto-research/pause", Tier: Tier1Write, Domain: "skills", Description: "Pause an active Auto-Research loop", Capability: org.CapRunAgents, ProjectScope: true},
 		{Method: "POST", Path: "/api/units/{id}/auto-research/stop", Tier: Tier1Write, Domain: "skills", Description: "Stop an active Auto-Research loop", Capability: org.CapRunAgents, ProjectScope: true},
+		{Method: "POST", Path: "/api/units/{id}/auto-research/eval-job", Tier: Tier1Write, Domain: "skills", Description: "Bind an async GPU evaluation job to an active Auto-Research loop", Capability: org.CapRunAgents, ProjectScope: true},
+		{Method: "POST", Path: "/api/units/{id}/auto-research/config", Tier: Tier1Write, Domain: "skills", Description: "Update operational settings on an Auto-Research loop (tuning/budget/target fields require per-run agent_permissions; safety rules/permissions are human-only)", Capability: org.CapRunAgents, ProjectScope: true},
 		{Method: "POST", Path: "/api/units/{id}/auto-research", Tier: Tier2Confirm, Domain: "skills", Description: "Enable/configure an Auto-Research loop on a task (requires user confirmation)", Capability: org.CapRunAgents, ProjectScope: true},
 		{Method: "GET", Path: "/api/providers", Tier: Tier0Read, Domain: "system", Description: "List available agent CLI providers and models", ProjectScope: true},
 		{Method: "GET", Path: "/api/providers/acp-engines", Tier: Tier0Read, Domain: "system", Description: "List configured declarative ACP engines (read-only)", ProjectScope: true},

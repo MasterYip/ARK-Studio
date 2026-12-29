@@ -19,21 +19,15 @@ public final class AdaptiveLayout {
     private AdaptiveLayout() {
     }
 
-    /** Current width of {@code v} in dp, falling back to the window width before the first layout. */
-    public static int widthDp(View v) {
-        int dp = AdaptiveWidth.toDp(v.getWidth(), density(v));
-        return dp > 0 ? dp : v.getResources().getConfiguration().screenWidthDp;
-    }
-
     /**
      * Centers the single child of a scroll container in a capped column by giving it side margins.
      * Margins rather than padding keep the scroll view's own padding free for page code (sticky
      * header offsets reset it), and touches in the side gutters still scroll the page.
      */
     public static void centerScrollContent(ViewGroup scroll, AdaptiveWidth.Column kind) {
-        int initial = scroll.getWidth() > 0 ? scroll.getWidth()
-                : Math.round(scroll.getResources().getConfiguration().screenWidthDp * density(scroll));
-        applyScrollInsets(scroll, kind, initial);
+        // The first frame of an embedded detail view can have a different width from the window.
+        // Wait for the measured scroll width instead of applying a configuration-width guess.
+        applyScrollInsets(scroll, kind, scroll.getWidth());
         scroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l != or - ol) {
                 int width = r - l;

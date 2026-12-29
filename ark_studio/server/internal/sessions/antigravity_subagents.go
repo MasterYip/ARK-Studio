@@ -162,6 +162,7 @@ type agyPendingTool struct {
 type agyChildState struct {
 	Status, Reason, Model      string
 	StartedAt, EndedAt, LastAt string
+	LastActiveAt               string
 	Last, LastMessage          string
 	InputTokens                int64
 	OutputTokens               int64
@@ -177,6 +178,7 @@ type agyChild struct {
 
 	status, reason, model      string // running | completed | failed | stopped ("" before first step)
 	startedAt, endedAt, lastAt string
+	lastActiveAt               string
 	last, lastMessage          string
 	inputTokens                int64
 	outputTokens               int64
@@ -193,6 +195,10 @@ type agyChild struct {
 	prompt  string
 	lastObj *pyjson.Object
 	lastKey string
+
+	hasSynced   bool
+	lastSize    int64
+	lastModTime int64
 }
 
 var agyChildren rolloutCache[agyChild]
@@ -218,6 +224,7 @@ func (c *agyChild) state() agyChildState {
 		StartedAt:       c.startedAt,
 		EndedAt:         endedAt,
 		LastAt:          c.lastAt,
+		LastActiveAt:    c.lastActiveAt,
 		Last:            c.last,
 		LastMessage:     c.lastMessage,
 		InputTokens:     c.inputTokens,
@@ -229,7 +236,7 @@ func (c *agyChild) state() agyChildState {
 
 func (c *agyChild) reset(prompt string) {
 	c.status, c.reason, c.model = "", "", ""
-	c.startedAt, c.endedAt, c.lastAt = "", "", ""
+	c.startedAt, c.endedAt, c.lastAt, c.lastActiveAt = "", "", "", ""
 	c.last, c.lastMessage = "", ""
 	c.inputTokens, c.outputTokens, c.cacheReadTokens, c.totalTokens = 0, 0, 0, 0
 	c.seenPlanner = false
@@ -304,7 +311,16 @@ func (c *agyChild) sync(prompt string) {
 	} else if prompt != "" && c.prompt == "" {
 		// Rebuild once with the parent's initial_prompt at the top.
 		c.tail.off = 0
+		c.hasSynced = false
 		c.reset(prompt)
+	}
+	fi, err := os.Stat(c.tail.path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return
+	}
+	size, modTime := fi.Size(), fi.ModTime().UnixNano()
+	if c.hasSynced && c.lastSize == size && c.lastModTime == modTime {
+		return
 	}
 	lines, reset := c.tail.read()
 	if reset {
@@ -313,6 +329,9 @@ func (c *agyChild) sync(prompt string) {
 	for _, raw := range lines {
 		c.consume(raw)
 	}
+	c.hasSynced = true
+	c.lastSize = size
+	c.lastModTime = modTime
 	if len(lines) > 0 || reset {
 		c.lastObj = nil
 	}
@@ -466,13 +485,22 @@ func (c *agyChild) consume(raw []byte) {
 		}
 		c.status, c.endedAt, c.reason = "running", "", ""
 		c.sentFinalMsg = false
+		if at != "" {
+			c.lastActiveAt = at
+		}
 	case "USER_INPUT":
 		c.status, c.endedAt, c.reason = "running", "", ""
 		c.sentFinalMsg = false
+		if at != "" {
+			c.lastActiveAt = at
+		}
 		c.addUserText(rec.Content, at)
 	case "PLANNER_RESPONSE":
 		c.seenPlanner = true
 		c.sentFinalMsg = false
+		if at != "" {
+			c.lastActiveAt = at
+		}
 		c.pending = nil
 		stepTotal := rec.TotalTokens
 		if stepTotal <= 0 {

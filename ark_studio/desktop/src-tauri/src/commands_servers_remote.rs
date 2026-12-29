@@ -400,6 +400,8 @@ pub(crate) fn worker_start(
     name: Option<String>,
     worker_id: Option<String>,
     allow_access: Option<bool>,
+    allow_unrestricted_fs: Option<bool>,
+    allow_exec: Option<bool>,
 ) -> Result<Value, String> {
     let server = worker_caller_server(&app, &webview)?;
     let root = settings_snapshot(&app).local_root;
@@ -415,6 +417,8 @@ pub(crate) fn worker_start(
             name,
             worker_id,
             allow_access: allow_access.unwrap_or(false),
+            allow_unrestricted_fs,
+            allow_exec,
         },
     )
 }

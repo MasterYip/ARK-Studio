@@ -49,6 +49,29 @@ func AgentOverrides(h *Hooks, actor string) *pyjson.Object {
 
 func presetStrings(p *pyjson.Object, key string) []string { return stringsOf(p.Value(key)) }
 
+// nextProjectManageFlag resolves project_manage across a turn transition,
+// automatically clearing it whenever access_mode is not full_access.
+func nextProjectManageFlag(meta *pyjson.Object, newAccess string, override *bool) bool {
+	if newAccess != "full_access" {
+		return false
+	}
+	if override != nil {
+		return *override
+	}
+	return pyjson.Truthy(meta.Value("project_manage"))
+}
+
+// ProjectManage reports whether session s has opt-in A-class project management
+// enabled alongside full_access (T-1107 / D-0949).
+func (m *Manager) ProjectManage(s *Session) bool {
+	if s == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return pyjson.Str(or(s.Meta.Value("access_mode"), "read_only")) == "full_access" && pyjson.Truthy(s.Meta.Value("project_manage"))
+}
+
 // PresetsPublic is SessionManager.presets_public.
 func (m *Manager) PresetsPublic(h *Hooks, actor string) []*pyjson.Object {
 	overrides := AgentOverrides(h, actor)
@@ -279,6 +302,7 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 		"platform_label", meta.Value("platform_label"), "model", or(meta.Value("model"), ""),
 		"effort", or(meta.Value("effort"), ""), "access_mode", access, "access_label", permissionLabels[access],
 		"permission_mode", access, "permission_label", permissionLabels[access],
+		"project_manage", access == "full_access" && pyjson.Truthy(meta.Value("project_manage")),
 		"permission_description", permissionDescriptions[access], "permission_modes", strList(allowed),
 		"permission_history", history, "turn", intOr(meta.Value("turn"), 1),
 		"approvals", pyjson.NewObject("items", items, "pending", pending, "rules", rules, "supported", supports,
@@ -298,6 +322,9 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 		"exit_code", meta.Value("exit_code"), "pid", meta.Value("pid"), "error", or(meta.Value("error"), ""),
 		"notice", or(meta.Value("notice"), ""), "project", objOr(meta.Value("project")), "steer_queue", steer,
 		"turn_end", meta.Value("turn_end"), // Go only (finish.go)
+		"compliance_auto_correct", meta.Value("compliance_auto_correct") == nil || pyjson.Truthy(meta.Value("compliance_auto_correct")),
+		"fallback_chain_mode", or(meta.Value("fallback_chain_mode"), ""),
+		"fallback_switches", anyList(meta.Value("fallback_switches")),
 		"pending_notes_count", pendingNotesCountLocked(meta),
 		"side_ask_count", m.SideAskCount(s),
 		"mcp_attached", pyjson.Truthy(meta.Value("mcp_attached")),

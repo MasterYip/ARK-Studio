@@ -75,6 +75,37 @@
   color: var(--mute);
   overflow-wrap: anywhere;
 }
+.tunnel-device-paths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 3px;
+}
+.tunnel-path-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-soft);
+  background: var(--bg2);
+  font-size: var(--fs-xs);
+  color: var(--sub);
+  line-height: 1.4;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.tunnel-path-chip.is-offline {
+  opacity: 0.68;
+}
+.tunnel-path-chip .device-dot {
+  width: 6px;
+  height: 6px;
+}
+.tunnel-path-count {
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
 .tunnel-device-row .device-dot {
   width: 8px;
   height: 8px;
@@ -84,6 +115,12 @@
 }
 .tunnel-device-row .device-dot.is-online {
   background: var(--green);
+}
+.device-badge-unrestricted {
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+  color: var(--red);
+  border: 1px solid color-mix(in srgb, var(--red) 35%, transparent);
+  font-weight: 600;
 }
 
 /* Flatten Phone / Mobile pairing steps so nested boxes don't feel cluttered. */
@@ -107,9 +144,50 @@
   background: var(--accent-soft);
   color: var(--accent-2);
 }
+.mobile-panel .mobile-step-title {
+  font-size: var(--fs-ui);
+  font-weight: var(--fw-semibold);
+  color: var(--ink);
+  line-height: var(--lh-snug);
+}
 .mobile-panel .mobile-step-body {
   padding-left: 26px;
+  gap: 10px;
+}
+.mobile-panel .mobile-step-body > :is([data-mobile-relink], .settings-lead, .mobile-pair-grid):empty {
+  display: none;
+}
+.mobile-panel .mobile-step-body > .settings-lead {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--sub);
+}
+.mobile-panel .mobile-apps-flat {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+}
+.mobile-panel .pwa-status,
+.mobile-panel .pwa-status.ok,
+.mobile-panel .pwa-status.warn,
+.mobile-panel .pwa-status.bad {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  align-items: center;
+  color: var(--mute);
+  font-size: var(--fs-xs);
+}
+.mobile-panel .pwa-status > .icon {
+  margin-top: 0;
+}
+.mobile-panel .android-apps {
+  margin: 0;
+}
+.mobile-panel .android-app-card {
+  border-color: var(--line-soft);
+  background: transparent;
 }
 .mobile-panel .mobile-pair-opts-row {
   display: flex;
@@ -121,14 +199,155 @@
   font-size: var(--fs-xs);
   color: var(--mute);
 }
+.mobile-panel .mobile-pair-adv {
+  margin-top: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+.mobile-panel .mobile-pair-adv > summary {
+  padding: 1px 0;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  color: var(--sub);
+}
+.mobile-panel .mobile-pair-adv > summary:hover {
+  color: var(--ink);
+}
+.mobile-panel .mobile-pair-adv[open] > summary {
+  margin-bottom: 8px;
+  color: var(--ink);
+}
 .mobile-panel .mobile-pair-adv .settings-grid-3 {
-  margin-top: 4px;
+  margin-top: 0;
+  gap: 10px;
+}
+.mobile-panel .mobile-pair-adv[open] > .settings-grid-3 {
+  padding: 2px 0 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.mobile-panel .mobile-pair-grid {
+  margin-top: 2px;
+  gap: 0;
+}
+.mobile-panel .mobile-qr-card {
+  margin-top: 0;
+  padding: 14px;
+  gap: 18px;
+  grid-template-columns: minmax(210px, 232px) minmax(0, 1fr);
+  align-items: stretch;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--bg2);
+}
+.mobile-panel .mobile-pair-qr-host {
+  border: 0;
+  border-radius: 8px;
+  padding: 12px;
+  gap: 8px;
+  justify-content: center;
+  align-items: center;
+  background: #fff;
+}
+.mobile-panel .mobile-pair-qr {
+  max-width: 192px;
+  margin: 0 auto;
+}
+.mobile-panel .mobile-pair-qr-host .mobile-pair-meta {
+  gap: 5px;
+  justify-content: center;
+  text-align: center;
+  font-size: var(--fs-xs);
+  line-height: var(--lh-snug);
+  color: var(--sub);
+}
+.mobile-panel .mobile-pair-qr-host .pill {
+  white-space: nowrap;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-medium);
+}
+/* Keep labels/pills legible on the always-white scannable QR surface in dark mode. */
+[data-theme="dark"] .mobile-panel .mobile-pair-qr-host .mobile-pair-meta {
+  color: #5b6474;
+}
+[data-theme="dark"] .mobile-panel .mobile-pair-qr-host .pill:not(.warn):not(.bad):not(.ok) {
+  background: #f5f7fa;
+  border-color: #e1e5eb;
+  color: #5b6474;
+}
+.mobile-panel .mobile-qr-details {
+  gap: 8px;
+  justify-content: center;
+}
+.mobile-panel .mobile-qr-details > .physics-name {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--ink);
+  line-height: var(--lh-snug);
+  margin: 0;
+}
+.mobile-panel .mobile-qr-details > .physics-hint {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  color: var(--mute);
+  line-height: var(--lh-normal);
+  margin: 0;
+}
+.mobile-panel .mobile-pair-code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  font-weight: var(--fw-medium);
+  color: var(--ink);
+  padding: 8px 11px;
+  border-color: var(--line-soft);
+  background: var(--card);
+}
+.mobile-panel .mobile-pair-url {
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono-sm);
+  font-weight: var(--fw-regular);
+  color: var(--sub);
+  padding: 8px 11px;
+  border-color: var(--line-soft);
+  background: var(--card);
+}
+.mobile-panel .mobile-qr-details > .mobile-actions {
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.mobile-panel .mobile-actions .btn.danger {
+  color: var(--red);
+}
+.mobile-panel .mobile-qr-details > .settings-footnote {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  line-height: var(--lh-normal);
+  color: var(--mute);
+}
+.mobile-panel .mobile-qr-details > .settings-footnote b {
+  color: var(--sub);
+  font-weight: var(--fw-semibold);
 }
 .mobile-panel .settings-fold-stack {
   margin-top: 8px;
 }
 .mobile-panel .settings-footnote {
   margin-top: 10px;
+}
+
+@media (max-width: 760px) {
+  .mobile-panel .mobile-qr-card {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    padding: 12px;
+  }
+  .mobile-panel .mobile-pair-qr-host {
+    padding: 10px;
+  }
+  .mobile-panel .mobile-pair-qr {
+    max-width: 220px;
+  }
 }
 
 @media (max-width: 640px) {

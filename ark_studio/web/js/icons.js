@@ -52,6 +52,7 @@ const PATHS = {
   globe: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M2 12h20", "M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20Z"],
   alert: ["M12 3 2 21h20L12 3Z", "M12 9v5", "M12 18h.01"],
   activity: ["M3 12h4l3-8 4 16 3-8h4"],
+  // Canonical time-clock icon for change history (changes) so it stays distinct from git/gitgraph.
   clock: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M12 6v6l4 2"],
   calendar: ["M8 2v4", "M16 2v4", "M3 10h18", "M5 4h14a2 2 0 0 1 2 2v14H3V6a2 2 0 0 1 2-2Z"],
   user: ["M20 21a8 8 0 0 0-16 0", "M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"],

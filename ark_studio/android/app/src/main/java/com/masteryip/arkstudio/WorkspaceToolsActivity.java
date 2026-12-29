@@ -416,7 +416,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
         String id = project.optString("id");
         Intent destination;
         if ("session".equals(kind))
-            destination = RunActivity.intent(this, item.optString("id"), item.optString("title"));
+            destination = RunActivity.intent(this, item.optString("id"), item.optString("title"), id);
         else if ("review".equals(kind) && item.optString("kind").contains("group"))
             destination = ResearchActivity.intent(this, "#/research/review");
         else if (!item.optString("uid").isEmpty())

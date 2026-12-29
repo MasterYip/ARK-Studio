@@ -11,13 +11,108 @@ import { icon } from "./icons.js";
 import { api } from "./api.js";
 import { openModal, toast } from "./components.js";
 import {
-  AUTO_RESEARCH_PRESETS,
+  AUTO_RESEARCH_POLL_MS,
   buildConvergenceSeries,
+  buildRoundCardDetails,
   fmtScore,
+  isAutoResearchNonTerminal,
   parseArkMetricsBlocks,
+  sessionOwnsAutoResearch,
   statusTone,
-  validateAutoResearchForm,
 } from "./auto-research-model.js";
+import { openAutoResearchSetupModal } from "./auto-research-setup-modal.js";
+
+export { openAutoResearchSetupModal };
+
+const SESSION_UID_STORE_KEY = "ark.ar.sessionUid.v1";
+const memSessionUids = new Map();
+const sessionOwnershipCache = new Map();
+const activeHosts = new Set();
+let globalListenerBound = false;
+
+function readSessionUidMap() {
+  try {
+    const raw = typeof sessionStorage !== "undefined" ? sessionStorage.getItem(SESSION_UID_STORE_KEY) : null;
+    const p = raw ? JSON.parse(raw) : {};
+    return p && typeof p === "object" && !Array.isArray(p) ? p : {};
+  } catch { return {}; }
+}
+
+function writeSessionUidMap(map) {
+  try { if (typeof sessionStorage !== "undefined") sessionStorage.setItem(SESSION_UID_STORE_KEY, JSON.stringify(map)); } catch { /* ignore */ }
+}
+
+export function rememberSessionAutoResearchUid(sessionId, uid) {
+  const sid = String(sessionId || "").trim(), clean = String(uid || "").trim();
+  if (!sid || !clean) return;
+  memSessionUids.set(sid, clean);
+  const map = readSessionUidMap();
+  map[sid] = clean;
+  writeSessionUidMap(map);
+}
+
+export function recallSessionAutoResearchUid(sessionId) {
+  const sid = String(sessionId || "").trim();
+  if (!sid) return "";
+  if (memSessionUids.has(sid)) return memSessionUids.get(sid);
+  const val = String(readSessionUidMap()[sid] || "").trim();
+  if (val) memSessionUids.set(sid, val);
+  return val;
+}
+
+export function forgetSessionAutoResearchUid(sessionId) {
+  const sid = String(sessionId || "").trim();
+  if (!sid) return;
+  memSessionUids.delete(sid);
+  const map = readSessionUidMap();
+  if (sid in map) { delete map[sid]; writeSessionUidMap(map); }
+}
+
+function resolveSessionAutoResearchUid(session) {
+  const direct = String(session?.task_ref || "").trim();
+  if (direct) return { uid: direct, fromHint: false };
+  const hint = recallSessionAutoResearchUid(session?.id);
+  return hint ? { uid: hint, fromHint: true } : { uid: "", fromHint: false };
+}
+
+function emitAutoResearchChanged(detail = {}) {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+    window.dispatchEvent(new CustomEvent("ark:auto-research-changed", { detail }));
+  }
+}
+
+function sweepHosts(now = Date.now()) {
+  for (const entry of [...activeHosts]) {
+    if (!entry.host.isConnected && (entry.seenConnected || now - entry.createdAt > 5000)) {
+      entry.dispose();
+      activeHosts.delete(entry);
+    } else if (entry.host.isConnected) entry.seenConnected = true;
+  }
+}
+
+function registerHost(entry) {
+  sweepHosts();
+  activeHosts.add(entry);
+  if (!globalListenerBound && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    globalListenerBound = true;
+    window.addEventListener("ark:auto-research-changed", (ev) => {
+      sweepHosts();
+      for (const item of [...activeHosts]) item.onChanged(ev);
+    });
+  }
+}
+
+function isCrossProjectSessionRef(ctx, session) {
+  const projId = String(ctx?.S?.project?.id || "").trim();
+  const sessProjId = String(session?.project_id || session?.project?.id || "").trim();
+  return Boolean(projId && sessProjId && projId !== sessProjId);
+}
+
+function isModeRrsiActive(entry) {
+  if (!entry?.owned) return false;
+  const st = String(entry.status || "").trim().toLowerCase();
+  return st !== "paused" && isAutoResearchNonTerminal({ status: st });
+}
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -50,75 +145,66 @@ function verdictBadge(verdict) {
  * markers, the best-so-far envelope S*, and optional target threshold line.
  */
 export function renderConvergenceChart(entries, opts = {}) {
-  const series = buildConvergenceSeries(entries, opts);
-  if (!series) return null;
-
-  const W = 440;
-  const H = 148;
-  const padL = 44;
-  const padR = 16;
-  const padT = 14;
-  const padB = 24;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
-  const n = series.points.length;
-  const xAt = (i) => (n <= 1 ? padL + plotW / 2 : padL + (i / (n - 1)) * plotW);
-  const yAt = (v) => padT + ((series.maxY - v) / (series.maxY - series.minY || 1)) * plotH;
-
-  const svg = svgEl("svg", {
-    class: "ar-chart-svg",
-    viewBox: `0 0 ${W} ${H}`,
-    role: "img",
-    "aria-label": t("auto_research.chart.aria", { metric: series.metric }),
-  });
-
-  // Grid & Y labels
-  for (let i = 0; i <= 2; i++) {
-    const val = series.minY + ((series.maxY - series.minY) * (2 - i)) / 2;
-    const y = padT + (plotH * i) / 2;
-    svg.appendChild(svgEl("line", { class: "ar-chart-grid", x1: padL, y1: y, x2: W - padR, y2: y }));
-    svg.appendChild(svgEl("text", { class: "ar-chart-axis", x: padL - 6, y: y + 3, "text-anchor": "end" }, fmtScore(val)));
-  }
-
-  // Optional target threshold dashed line
-  if (series.targetScore != null) {
-    const ty = yAt(series.targetScore);
-    svg.appendChild(svgEl("line", { class: "ar-chart-target", x1: padL, y1: ty, x2: W - padR, y2: ty }));
-    svg.appendChild(svgEl("text", { class: "ar-chart-target-lbl", x: W - padR, y: Math.max(padT + 9, ty - 4), "text-anchor": "end" },
-      `${t("auto_research.chart.target")} ${fmtScore(series.targetScore)}`));
-  }
-
-  // Raw score trajectory (faint) & Best envelope S* polyline (accent)
-  if (n > 1) {
-    const rawPts = series.points.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.score).toFixed(1)}`).join(" ");
-    const envPts = series.points.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.best).toFixed(1)}`).join(" ");
-    svg.appendChild(svgEl("polyline", { class: "ar-chart-raw", fill: "none", points: rawPts }));
-    svg.appendChild(svgEl("polyline", { class: "ar-chart-env", fill: "none", points: envPts }));
-  }
-
-  // Round markers
-  series.points.forEach((p, i) => {
-    const cx = xAt(i);
-    const cy = yAt(p.score);
-    const cls = p.verdict === "keep" || p.verdict === "accepted"
-      ? "ar-dot-keep"
-      : p.verdict === "escalate" || p.verdict === "escalate_human"
-        ? "ar-dot-escalate"
-        : "ar-dot-discard";
-    const dot = svgEl("circle", { class: `ar-chart-dot ${cls}`, cx: cx.toFixed(1), cy: cy.toFixed(1), r: 4 });
-    dot.appendChild(svgEl("title", {}, `R${p.round}: ${fmtScore(p.score)} (${p.verdict})`));
-    svg.appendChild(dot);
-    if (n <= 12 || i === 0 || i === n - 1 || i % Math.ceil(n / 6) === 0) {
-      svg.appendChild(svgEl("text", { class: "ar-chart-axis", x: cx.toFixed(1), y: H - 6, "text-anchor": "middle" }, `R${p.round}`));
-    }
-  });
-
-  const dirLabel = t(series.direction === "lower_is_better" ? "auto_research.dir.lower" : "auto_research.dir.higher");
-  return h("div", { class: "ar-chart-card", "data-ar-chart": "1" },
-    h("div", { class: "ar-chart-head" },
+  const initial = buildConvergenceSeries(entries, opts);
+  if (!initial) return null;
+  let showDiscarded = Boolean(opts.includeDiscarded);
+  const card = h("div", { class: "ar-chart-card", "data-ar-chart": "1" });
+  const W = 440, H = 148, padL = 44, padR = 16, padT = 14, padB = 24;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const draw = (series = buildConvergenceSeries(entries, { ...opts, includeDiscarded: showDiscarded })) => {
+    if (!series) return;
+    const dirLabel = t(series.direction === "lower_is_better" ? "auto_research.dir.lower" : "auto_research.dir.higher");
+    const toggleBtn = series.discardedCount > 0 ? h("button", {
+      class: "ar-chart-toggle", type: "button", "data-ar-chart-toggle": "1",
+      "aria-pressed": String(showDiscarded),
+      onclick: () => { showDiscarded = !showDiscarded; draw(); },
+    }, t(showDiscarded ? "auto_research.chart.hide_discarded" : "auto_research.chart.hidden_discarded", { n: series.discardedCount })) : null;
+    const legacyHint = opts.metricsSource === "markdown" && Number(opts.legacyMetricsCount) > 0
+      ? h("span", { class: "ar-chart-legacy", "data-ar-legacy-hint": "1" }, t("auto_research.chart.legacy_filtered", { n: Number(opts.legacyMetricsCount) }))
+      : null;
+    const head = h("div", { class: "ar-chart-head" },
       h("span", { class: "ar-chart-title" }, `${t("auto_research.chart.title")} · ${series.metric}`),
-      h("span", { class: "ar-chart-meta" }, `${dirLabel} · S* ${fmtScore(series.bestScore)}`)),
-    svg);
+      h("div", { class: "ar-chart-head-right" },
+        legacyHint,
+        h("span", { class: "ar-chart-meta" }, `${dirLabel} · S* ${fmtScore(series.bestScore)}`),
+        toggleBtn));
+    if (!series.points.length) {
+      card.replaceChildren(head, h("div", { class: "ar-chart-empty" }, t("auto_research.chart.all_discarded", { n: series.discardedCount })));
+      return;
+    }
+    const n = series.points.length;
+    const xAt = (i) => (n <= 1 ? padL + plotW / 2 : padL + (i / (n - 1)) * plotW);
+    const yAt = (v) => padT + ((series.maxY - v) / (series.maxY - series.minY || 1)) * plotH;
+    const svg = svgEl("svg", { class: "ar-chart-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": t("auto_research.chart.aria", { metric: series.metric }) });
+    for (let i = 0; i <= 2; i++) {
+      const val = series.minY + ((series.maxY - series.minY) * (2 - i)) / 2;
+      const y = padT + (plotH * i) / 2;
+      svg.appendChild(svgEl("line", { class: "ar-chart-grid", x1: padL, y1: y, x2: W - padR, y2: y }));
+      svg.appendChild(svgEl("text", { class: "ar-chart-axis", x: padL - 6, y: y + 3, "text-anchor": "end" }, fmtScore(val)));
+    }
+    if (series.targetScore != null) {
+      const ty = yAt(series.targetScore);
+      svg.appendChild(svgEl("line", { class: "ar-chart-target", x1: padL, y1: ty, x2: W - padR, y2: ty }));
+      svg.appendChild(svgEl("text", { class: "ar-chart-target-lbl", x: W - padR, y: Math.max(padT + 9, ty - 4), "text-anchor": "end" }, `${t("auto_research.chart.target")} ${fmtScore(series.targetScore)}`));
+    }
+    if (n > 1) {
+      svg.appendChild(svgEl("polyline", { class: "ar-chart-raw", fill: "none", points: series.points.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.score).toFixed(1)}`).join(" ") }));
+      svg.appendChild(svgEl("polyline", { class: "ar-chart-env", fill: "none", points: series.points.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.best).toFixed(1)}`).join(" ") }));
+    }
+    series.points.forEach((p, i) => {
+      const cx = xAt(i), cy = yAt(p.score);
+      const cls = p.verdict === "keep" || p.verdict === "accepted" ? "ar-dot-keep" : p.verdict === "escalate" || p.verdict === "escalate_human" ? "ar-dot-escalate" : "ar-dot-discard";
+      const dot = svgEl("circle", { class: `ar-chart-dot ${cls}`, cx: cx.toFixed(1), cy: cy.toFixed(1), r: 4 });
+      dot.appendChild(svgEl("title", {}, `R${p.round}: ${fmtScore(p.score)} (${p.verdict})`));
+      svg.appendChild(dot);
+      if (n <= 12 || i === 0 || i === n - 1 || i % Math.ceil(n / 6) === 0) {
+        svg.appendChild(svgEl("text", { class: "ar-chart-axis", x: cx.toFixed(1), y: H - 6, "text-anchor": "middle" }, `R${p.round}`));
+      }
+    });
+    card.replaceChildren(head, svg);
+  };
+  draw(initial);
+  return card;
 }
 
 /**
@@ -130,135 +216,6 @@ export function buildBodyMetricsChart(unit) {
   const entries = parseArkMetricsBlocks(unit.body);
   if (!entries.length) return null;
   return renderConvergenceChart(entries);
-}
-
-/**
- * Open the 4-element Auto-Research setup modal on a task or experiment unit.
- */
-export function openAutoResearchSetupModal(ctx, unit, existingRun = null, onSaved = null) {
-  const uid = String(unit?.uid || unit?.id || "");
-  if (!uid) return;
-  const initCfg = existingRun?.config || AUTO_RESEARCH_PRESETS[0].config;
-
-  const field = (label, input, hintText = "") => h("div", { class: "ar-field" },
-    h("label", null, label),
-    input,
-    hintText ? h("div", { class: "ar-hint" }, hintText) : null);
-
-  const metricIn = h("input", { class: "input", value: initCfg.metric || "val_bpb", placeholder: "val_bpb" }); // i18n-ignore: technical metric name example
-  const dirSel = h("select", { class: "select" },
-    h("option", { value: "lower_is_better", selected: initCfg.direction === "lower_is_better" }, t("auto_research.dir.lower")),
-    h("option", { value: "higher_is_better", selected: initCfg.direction !== "lower_is_better" }, t("auto_research.dir.higher")));
-  const evalIn = h("input", { class: "input mono", value: initCfg.eval_command || "", placeholder: "bash autoresearch/eval.sh" }); // i18n-ignore: shell command example
-  const baseIn = h("input", { class: "input", type: "number", step: "any", value: String(initCfg.baseline_score ?? 0) });
-  const targetIn = h("input", { class: "input", type: "number", step: "any", value: initCfg.target_score != null ? String(initCfg.target_score) : "", placeholder: t("auto_research.setup.optional") });
-
-  const editableIn = h("input", { class: "input mono", value: (initCfg.editable_paths || []).join(", "), placeholder: "train.py, model/" }); // i18n-ignore: repo path example
-  const readonlyIn = h("input", { class: "input mono", value: (initCfg.readonly_paths || []).join(", "), placeholder: "autoresearch/eval.sh, data/heldout/" }); // i18n-ignore: repo path example
-
-  const b = initCfg.budget || {};
-  const maxRoundsIn = h("input", { class: "input", type: "number", min: "1", value: String(b.max_rounds ?? 10) });
-  const maxGPUIn = h("input", { class: "input", type: "number", step: "0.5", min: "0.5", value: String(b.max_gpu_hours ?? 8) });
-  const maxTokIn = h("input", { class: "input", type: "number", min: "10000", step: "100000", value: String(b.max_tokens ?? 2000000) });
-  const deltaIn = h("input", { class: "input", type: "number", step: "any", min: "0", value: String(b.delta ?? 0.005) });
-
-  const autoApproveChk = h("input", { type: "checkbox", checked: initCfg.auto_approve_rounds !== false });
-  const launchChk = h("input", { type: "checkbox", checked: false });
-  const worktreeChk = h("input", { type: "checkbox", checked: true });
-  const errBox = h("div", { class: "ar-form-error", hidden: true });
-
-  const applyPreset = (preset) => {
-    const c = preset.config;
-    metricIn.value = c.metric;
-    dirSel.value = c.direction;
-    evalIn.value = c.eval_command;
-    baseIn.value = String(c.baseline_score ?? 0);
-    targetIn.value = c.target_score != null ? String(c.target_score) : "";
-    editableIn.value = (c.editable_paths || []).join(", ");
-    readonlyIn.value = (c.readonly_paths || []).join(", ");
-    maxRoundsIn.value = String(c.budget?.max_rounds ?? 10);
-    maxGPUIn.value = String(c.budget?.max_gpu_hours ?? 8);
-    maxTokIn.value = String(c.budget?.max_tokens ?? 2000000);
-    deltaIn.value = String(c.budget?.delta ?? 0.005);
-  };
-
-  const presetRow = h("div", { class: "ar-preset-row" },
-    h("span", { class: "ar-preset-lbl" }, t("auto_research.setup.presets")),
-    ...AUTO_RESEARCH_PRESETS.map((p) => h("button", {
-      class: "btn sm ghost", type: "button", onclick: () => applyPreset(p),
-    }, t(p.labelKey))));
-
-  const body = h("div", { class: "ar-modal-body" },
-    h("p", { class: "ar-lead" }, t("auto_research.setup.lead", { uid })),
-    presetRow,
-    h("div", { class: "ar-group-title" }, t("auto_research.setup.group_metric")),
-    h("div", { class: "ar-grid-2" },
-      field(t("auto_research.setup.metric"), metricIn),
-      field(t("auto_research.setup.direction"), dirSel),
-      field(t("auto_research.setup.baseline"), baseIn),
-      field(t("auto_research.setup.target"), targetIn)),
-    field(t("auto_research.setup.eval_command"), evalIn),
-    h("div", { class: "ar-group-title" }, t("auto_research.setup.group_redlines")),
-    field(t("auto_research.setup.editable_paths"), editableIn, t("auto_research.setup.paths_hint")),
-    field(t("auto_research.setup.readonly_paths"), readonlyIn, t("auto_research.setup.readonly_hint")),
-    h("div", { class: "ar-group-title" }, t("auto_research.setup.group_budget")),
-    h("div", { class: "ar-grid-2" },
-      field(t("auto_research.setup.max_rounds"), maxRoundsIn),
-      field(t("auto_research.setup.max_gpu_hours"), maxGPUIn),
-      field(t("auto_research.setup.max_tokens"), maxTokIn),
-      field(t("auto_research.setup.delta"), deltaIn)),
-    h("div", { class: "ar-checks" },
-      h("label", { class: "ar-check" }, autoApproveChk, h("span", null, t("auto_research.setup.auto_approve_rounds"))),
-      h("label", { class: "ar-check" }, worktreeChk, h("span", null, t("auto_research.setup.create_worktree"))),
-      h("label", { class: "ar-check" }, launchChk, h("span", null, t("auto_research.setup.launch_session")))),
-    errBox);
-
-  const modal = openModal({
-    title: t("auto_research.setup.title"),
-    wide: true,
-    body,
-    actions: [
-      { label: t("action.cancel"), onClick: () => modal.close() },
-      {
-        label: existingRun ? t("auto_research.setup.save") : t("auto_research.setup.enable"),
-        primary: true,
-        onClick: async () => {
-          const check = validateAutoResearchForm({
-            metric: metricIn.value,
-            direction: dirSel.value,
-            eval_command: evalIn.value,
-            baseline_score: baseIn.value,
-            target_score: targetIn.value,
-            editable_paths: editableIn.value,
-            readonly_paths: readonlyIn.value,
-            max_rounds: maxRoundsIn.value,
-            max_gpu_hours: maxGPUIn.value,
-            max_tokens: maxTokIn.value,
-            delta: deltaIn.value,
-            auto_approve_rounds: autoApproveChk.checked,
-            create_worktree: worktreeChk.checked,
-            launch_session: launchChk.checked,
-          });
-          if (!check.ok) {
-            errBox.textContent = t("auto_research.setup.invalid", { fields: check.errors.join(", ") });
-            errBox.hidden = false;
-            return;
-          }
-          errBox.hidden = true;
-          try {
-            const res = await api.autoResearchStart(uid, check.payload);
-            toast(t("auto_research.toast.started"), "ok");
-            modal.close();
-            if (typeof onSaved === "function") onSaved(res);
-            if (res?.session?.id) ctx?.openSessionInSidebar?.(res.session.id, { unit: uid });
-          } catch (err) {
-            errBox.textContent = err?.message || t("auto_research.toast.error");
-            errBox.hidden = false;
-          }
-        },
-      },
-    ],
-  });
 }
 
 /**
@@ -284,39 +241,248 @@ export function autoResearchMenuItem(ctx, unit) {
     id: "auto-research-setup",
     label: t("auto_research.menu.enable"),
     icon: "activity",
-    onClick: () => openAutoResearchSetupModal(ctx, unit, null, () => {
-      window.dispatchEvent(new CustomEvent("ark:auto-research-changed", { detail: { uid: unit.uid } }));
-    }),
+    onClick: () => openAutoResearchSetupModal(ctx, unit),
   };
 }
 
+function findUnitByUid(ctx, uid) {
+  const list = Array.isArray(ctx?.S?.units) ? ctx.S.units : [];
+  return list.find((u) => String(u?.uid || u?.id || "") === uid) || { uid, id: uid, type: "task" };
+}
+
+async function openSetupForBoundUid(ctx, uid, session, onChanged) {
+  const unit = findUnitByUid(ctx, uid);
+  let existingRun = null;
+  try {
+    const data = await api.autoResearchGet(uid);
+    existingRun = data?.run || null;
+  } catch {
+    // Allow opening setup modal cleanly even if no run exists yet.
+  }
+  openAutoResearchSetupModal(ctx, unit, existingRun, (res) => {
+    if (session?.id && res?.run) {
+      rememberSessionAutoResearchUid(session.id, uid);
+      sessionOwnershipCache.set(session.id, { uid, owned: true, status: res.run.status || "proposing" });
+    }
+    if (typeof onChanged === "function") onChanged(res);
+  }, { sessionId: String(session?.id || "").trim() });
+}
+
+function openBindUnitGuideModal(ctx, session, onChanged) {
+  let selectedUid = "";
+  const filterBindable = (rows) => rows.filter((u) => u && !u.archived && (u.type === "task" || u.type === "experiment"));
+  let units = filterBindable(Array.isArray(ctx?.S?.units) ? ctx.S.units : []);
+  const searchIn = h("input", { class: "input", type: "search", placeholder: t("auto_research.bind.search_placeholder"), "aria-label": t("auto_research.bind.search_label") });
+  const listEl = h("div", { class: "ar-bind-list" });
+  const titleIn = h("input", { class: "input", type: "text", placeholder: t("auto_research.bind.create_placeholder"), "aria-label": t("auto_research.bind.create_label") });
+  const errBox = h("div", { class: "ar-form-error", hidden: true });
+  const renderList = () => {
+    const q = String(searchIn.value || "").trim().toLowerCase();
+    const filtered = units.filter((u) => !q || `${u.uid || ""} ${u.title || ""}`.toLowerCase().includes(q)).slice(0, 30);
+    if (!filtered.length) { listEl.replaceChildren(h("div", { class: "ar-bind-empty" }, t("auto_research.bind.empty"))); return; }
+    listEl.replaceChildren(...filtered.map((u) => {
+      const uid = String(u.uid || u.id || "");
+      return h("button", {
+        class: `ar-bind-item${uid === selectedUid ? " is-selected" : ""}`, type: "button", "data-ar-bind-uid": uid,
+        onclick: () => { selectedUid = uid; errBox.hidden = true; renderList(); },
+      }, h("span", { class: "mono ar-bind-uid" }, uid), h("span", { class: "ar-bind-title" }, u.title || uid), h("span", { class: "ar-bind-type" }, t(u.type === "experiment" ? "type.experiment" : "type.task")));
+    }));
+  };
+  searchIn.addEventListener("input", renderList);
+  renderList();
+  if (!units.length && typeof api.units === "function") {
+    api.units({ archived: 0 }).then((res) => {
+      units = filterBindable(Array.isArray(res?.units) ? res.units : (Array.isArray(res) ? res : []));
+      renderList();
+    }).catch(() => {});
+  }
+  const createAndProceed = async (modal) => {
+    const title = String(titleIn.value || "").trim();
+    if (!title) return false;
+    try {
+      const res = await api.createUnit({ type: "task", title, status: "active" });
+      const created = res?.unit || res;
+      const uid = String(created?.uid || created?.id || "").trim();
+      if (!uid) throw new Error(t("auto_research.bind.create_failed"));
+      if (Array.isArray(ctx?.S?.units) && !ctx.S.units.some((u) => u.uid === uid)) ctx.S.units.unshift(created);
+      modal.close();
+      openAutoResearchSetupModal(ctx, created, null, (startRes) => {
+        if (session?.id && startRes?.run) {
+          rememberSessionAutoResearchUid(session.id, uid);
+          sessionOwnershipCache.set(session.id, { uid, owned: true, status: startRes.run.status || "proposing" });
+        }
+        if (typeof onChanged === "function") onChanged(startRes);
+      }, { sessionId: String(session?.id || "").trim() });
+      return true;
+    } catch (err) {
+      errBox.textContent = err?.message || t("auto_research.bind.create_failed");
+      errBox.hidden = false;
+      return false;
+    }
+  };
+  const body = h("div", { class: "ar-modal-body" },
+    h("p", { class: "ar-lead" }, t("auto_research.bind.lead")),
+    h("div", { class: "ar-group-title" }, t("auto_research.bind.existing_group")),
+    searchIn, listEl,
+    h("div", { class: "ar-group-title" }, t("auto_research.bind.create_group")),
+    h("div", { class: "ar-bind-create" }, titleIn,
+      h("button", { class: "btn sm ghost", type: "button", onclick: () => { createAndProceed(modal); } }, t("auto_research.bind.create_btn"))),
+    errBox);
+  const modal = openModal({
+    title: t("auto_research.bind.title"),
+    body,
+    actions: [
+      { label: t("action.cancel"), onClick: () => modal.close() },
+      {
+        label: t("auto_research.bind.continue"), primary: true,
+        onClick: async () => {
+          if (selectedUid) { errBox.hidden = true; modal.close(); await openSetupForBoundUid(ctx, selectedUid, session, onChanged); return true; }
+          if (String(titleIn.value || "").trim()) return createAndProceed(modal);
+          errBox.textContent = t("auto_research.bind.required");
+          errBox.hidden = false;
+          return false;
+        },
+      },
+    ],
+  });
+}
+
 /**
- * Zero-intrusion live Auto-Research status strip + round cards + convergence
- * SVG chart mounted inside inspector.js. Stays hidden (0px) whenever the unit
- * has neither an active/persisted Auto-Research run nor ark-metrics entries.
+ * Shared flow invoked when switching a session's Mode control to RRSI:
+ *   - bound task_ref (or remembered session-bound uid): query current run and open setup modal directly
+ *   - unbound session: open guide modal to pick an existing task/experiment or create a task first
  */
-export function buildAutoResearchStrip(ctx, unit) {
-  const uid = String(unit?.uid || unit?.id || "");
-  const host = h("div", { class: "ar-strip-host", "data-ar-host": uid, hidden: true });
-  if (!uid || (unit?.type !== "task" && unit?.type !== "experiment")) return host;
+export async function openSessionAutoResearchFlow(ctx, session, { onChanged = null } = {}) {
+  if (!session?.id || isCrossProjectSessionRef(ctx, session)) return;
+  const { uid } = resolveSessionAutoResearchUid(session);
+  if (uid) { await openSetupForBoundUid(ctx, uid, session, onChanged); return; }
+  openBindUnitGuideModal(ctx, session, onChanged);
+}
+
+/**
+ * Compact Mode <select> (`Normal` / `RRSI`) shared by session-sidebar.js and session-workspace.js.
+ */
+export function buildSessionModeSelect(ctx, session, { className = "sw-select sw-mode-select", crossProject = false, onChanged = null } = {}) {
+  const sid = String(session?.id || "").trim();
+  const isCross = Boolean(crossProject || isCrossProjectSessionRef(ctx, session));
+  const currentMode = isModeRrsiActive(sid ? sessionOwnershipCache.get(sid) : null) ? "rrsi" : "normal";
+  const rrsiOpt = h("option", {
+    value: "rrsi", selected: currentMode === "rrsi", disabled: isCross,
+    title: isCross ? t("auto_research.mode.cross_project_hint") : undefined,
+  }, t("auto_research.mode.rrsi"));
+  const sel = h("select", {
+    class: className, "aria-label": t("auto_research.mode.label"),
+    title: isCross ? t("auto_research.mode.cross_project_hint") : t("auto_research.mode.title"),
+    "data-session-mode-select": sid,
+    onchange: async (event) => {
+      if (event.target.value === "rrsi") {
+        sel.value = currentMode;
+        if (!isCross) await openSessionAutoResearchFlow(ctx, session, { onChanged });
+        return;
+      }
+      const live = sid ? sessionOwnershipCache.get(sid) : null;
+      if (live?.uid && isModeRrsiActive(live)) {
+        try {
+          await api.autoResearchAction(live.uid, "pause", {});
+          sessionOwnershipCache.set(sid, { ...live, status: "paused" });
+          toast(t("auto_research.mode.paused_normal"), "ok");
+          emitAutoResearchChanged({ uid: live.uid, sessionId: sid });
+          if (typeof onChanged === "function") onChanged();
+        } catch (err) {
+          sel.value = "rrsi";
+          toast(err?.message || t("auto_research.toast.error"), "err");
+        }
+      }
+    },
+  }, h("option", { value: "normal", selected: currentMode === "normal" }, t("auto_research.mode.normal")), rrsiOpt);
+  return sel;
+}
+
+function mountAutoResearchHost(ctx, { uid, unit = null, session = null, sessionMode = false, fromHint = false } = {}) {
+  const sid = String(session?.id || "").trim();
+  const host = h("div", {
+    class: `ar-strip-host${sessionMode ? " is-session" : ""}`,
+    "data-ar-host": uid,
+    ...(sessionMode ? { "data-ar-session-host": sid } : {}),
+    hidden: true,
+  });
+  if (!uid) return host;
 
   let expanded = false;
+  let pollTimer = null;
+  let disposed = false;
+
+  const stopPoll = () => {
+    if (pollTimer != null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  const entry = {
+    host,
+    createdAt: Date.now(),
+    seenConnected: Boolean(host.isConnected),
+    onChanged: (ev) => {
+      if (disposed) return;
+      if (!ev?.detail?.uid || ev.detail.uid === uid || (sessionMode && ev.detail.sessionId === sid)) load();
+    },
+    dispose: () => {
+      disposed = true;
+      stopPoll();
+    },
+  };
+
+  const syncPoll = (run) => {
+    if (disposed) return;
+    if (host.isConnected && isAutoResearchNonTerminal(run)) {
+      entry.seenConnected = true;
+      if (pollTimer == null) {
+        pollTimer = setInterval(() => {
+          if (disposed || !host.isConnected) {
+            entry.dispose();
+            activeHosts.delete(entry);
+            return;
+          }
+          load();
+        }, AUTO_RESEARCH_POLL_MS);
+      }
+    } else {
+      stopPoll();
+    }
+  };
 
   const paint = (data) => {
     const run = data?.run || null;
     const rounds = Array.isArray(data?.rounds) ? data.rounds : [];
     const metrics = Array.isArray(data?.metrics) ? data.metrics : [];
-    if (!run && !metrics.length) {
+
+    if (sessionMode) {
+      const owned = sessionOwnsAutoResearch(session, run, rounds);
+      if (sid) sessionOwnershipCache.set(sid, { uid, owned, status: run?.status || "" });
+      if (!owned) {
+        if (fromHint && sid) forgetSessionAutoResearchUid(sid);
+        host.hidden = true;
+        host.replaceChildren();
+        stopPoll();
+        return;
+      }
+    } else if (!run && !metrics.length) {
       host.hidden = true;
       host.replaceChildren();
+      stopPoll();
       return;
     }
+
     host.hidden = false;
     const nodes = [];
+    const targetUnit = unit || findUnitByUid(ctx, uid);
 
     if (run) {
       const cfg = run.config || {};
       const maxR = cfg.budget?.max_rounds || 10;
+      const curR = run.current_round || 0;
+      const pct = Math.max(0, Math.min(100, Math.round((curR / maxR) * 100)));
       const tone = statusTone(run.status);
       const isPaused = run.status === "paused" || run.status === "waiting_human";
       const isTerminal = run.status === "stopped" || run.status === "completed";
@@ -325,6 +491,7 @@ export function buildAutoResearchStrip(ctx, unit) {
         try {
           await api.autoResearchAction(uid, action, {});
           toast(t(msgKey), "ok");
+          emitAutoResearchChanged({ uid, sessionId: sid });
           load();
         } catch (err) {
           toast(err?.message || t("auto_research.toast.error"), "err");
@@ -344,18 +511,30 @@ export function buildAutoResearchStrip(ctx, unit) {
           : null,
         h("button", {
           class: "btn sm ghost", type: "button",
-          onclick: () => openAutoResearchSetupModal(ctx, unit, run, () => load()),
+          onclick: () => openAutoResearchSetupModal(ctx, targetUnit, run, () => load(), sessionMode ? { sessionId: sid } : {}),
         }, t("auto_research.action.config")));
 
       const strip = h("div", { class: `ar-strip is-${tone}`, "data-ar-strip": run.run_id },
         h("div", { class: "ar-strip-main" },
           h("span", { class: `ar-status-dot is-${tone}` }),
-          h("strong", null, t("auto_research.strip.round", { cur: run.current_round || 0, max: maxR })),
+          h("strong", null, t("auto_research.strip.round", { cur: curR, max: maxR })),
           h("span", { class: "ar-sep" }, "·"),
           h("span", { class: "mono ar-score" }, `${cfg.metric || t("auto_research.setup.metric")} ${scoreSummary}`),
           h("span", { class: "ar-sep" }, "·"),
           h("span", { class: `ar-phase is-${tone}` }, statusText(run.status)),
+          sessionMode ? h("button", {
+            class: "ar-branch mono ar-unit-link", type: "button",
+            onclick: () => ctx?.openUnit?.(uid),
+          }, t("auto_research.bind.linked_badge", { uid })) : null,
           run.worktree_branch ? h("span", { class: "ar-branch mono" }, run.worktree_branch) : null),
+        h("div", {
+          class: "ar-progress",
+          role: "progressbar",
+          "aria-label": t("auto_research.strip.progress_aria", { cur: curR, max: maxR }),
+          "aria-valuemin": "0",
+          "aria-valuemax": String(maxR),
+          "aria-valuenow": String(curR),
+        }, h("span", { class: `ar-progress-fill is-${tone}`, style: { width: `${pct}%` } })),
         controls);
       nodes.push(strip);
 
@@ -376,56 +555,89 @@ export function buildAutoResearchStrip(ctx, unit) {
 
         if (expanded) {
           const list = h("div", { class: "ar-rounds-list" },
-            ...rounds.slice().reverse().map((rd) => h("div", { class: "ar-round-card" },
-              h("div", { class: "ar-round-head" },
-                h("strong", null, `R${rd.round_index}`),
-                h("span", { class: "mono" }, rd.variant || ""),
-                verdictBadge(rd.verdict),
-                rd.score != null ? h("span", { class: "mono ar-round-score" }, `${fmtScore(rd.prev_score)} → ${fmtScore(rd.score)}`) : null,
-                rd.auto_approved ? h("span", { class: "ar-auto-chip" }, t("auto_research.rounds.auto_approved")) : null,
-                rd.session_id ? h("button", {
-                  class: "link ar-session-link", type: "button",
-                  onclick: () => ctx?.openSessionInSidebar?.(rd.session_id, { unit: uid }),
-                }, t("auto_research.rounds.open_session")) : null),
-              rd.hypothesis || rd.diff_summary
-                ? h("div", { class: "ar-round-desc" }, rd.hypothesis || rd.diff_summary)
-                : null)));
+            ...rounds.slice().reverse().map((rd) => {
+              const info = buildRoundCardDetails(rd);
+              const meta = [
+                info.gpuJobId ? h("span", { class: "mono ar-round-chip", "data-ar-gpu-job": info.gpuJobId }, info.gpuJobId) : null,
+                info.changedFilesCount > 0 ? h("span", { class: "ar-round-chip" }, t("auto_research.rounds.files_changed", { n: info.changedFilesCount })) : null,
+                info.gpuHours ? h("span", { class: "mono ar-round-chip" }, info.gpuHours) : null,
+                info.tokensSpent ? h("span", { class: "mono ar-round-chip" }, info.tokensSpent) : null,
+              ].filter(Boolean);
+              return h("div", { class: "ar-round-card" },
+                h("div", { class: "ar-round-head" },
+                  h("strong", null, `R${rd.round_index}`),
+                  h("span", { class: "mono" }, rd.variant || ""),
+                  verdictBadge(rd.verdict),
+                  rd.score != null ? h("span", { class: "mono ar-round-score" }, `${fmtScore(rd.prev_score)} → ${fmtScore(rd.score)}`) : null,
+                  rd.auto_approved ? h("span", { class: "ar-auto-chip" }, t("auto_research.rounds.auto_approved")) : null,
+                  rd.session_id ? h("button", { class: "link ar-session-link", type: "button", onclick: () => ctx?.openSessionInSidebar?.(rd.session_id, { unit: uid }) }, t("auto_research.rounds.open_session")) : null),
+                meta.length ? h("div", { class: "ar-round-meta" }, ...meta) : null,
+                info.hypothesis ? h("div", { class: "ar-round-desc" }, info.hypothesis) : null,
+                info.diffSummary ? h("div", { class: "ar-round-desc ar-round-diff" }, info.diffSummary) : null,
+                info.stopReason ? h("div", { class: "ar-round-stop" }, info.stopReason) : null,
+                info.stderrTail ? h("details", { class: "ar-round-stderr" }, h("summary", null, t("auto_research.rounds.stderr_tail")), h("pre", { class: "mono" }, info.stderrTail)) : null);
+            }));
           nodes.push(list);
         }
       }
     }
 
-    // Convergence chart from structured metrics or rounds
     const chartEntries = metrics.length ? metrics : rounds.filter((r) => r.score != null);
     if (chartEntries.length) {
       const chart = renderConvergenceChart(chartEntries, {
         direction: run?.config?.direction || "",
         baselineScore: run?.config?.baseline_score,
         targetScore: run?.config?.target_score,
+        metricsSource: data?.metrics_source || "",
+        legacyMetricsCount: data?.legacy_metrics_count || 0,
       });
       if (chart) nodes.push(chart);
     }
 
     host.replaceChildren(...nodes);
+    syncPoll(run);
   };
 
   const load = async () => {
+    if (disposed) return;
     try {
       const data = await api.autoResearchGet(uid);
+      if (disposed) return;
       if (host.isConnected || data?.enabled || (data?.metrics || []).length) paint(data);
     } catch {
+      stopPoll();
       // Older server or network hiccup: keep zero-intrusion hidden state.
     }
   };
 
-  const onChanged = (ev) => {
-    if (!host.isConnected) {
-      window.removeEventListener("ark:auto-research-changed", onChanged);
-      return;
-    }
-    if (!ev?.detail?.uid || ev.detail.uid === uid) load();
-  };
-  window.addEventListener("ark:auto-research-changed", onChanged);
+  registerHost(entry);
   load();
   return host;
+}
+
+/**
+ * Zero-intrusion live Auto-Research status strip + round cards + convergence
+ * SVG chart mounted inside inspector.js. Stays hidden (0px) whenever the unit
+ * has neither an active/persisted Auto-Research run nor ark-metrics entries.
+ */
+export function buildAutoResearchStrip(ctx, unit) {
+  const uid = String(unit?.uid || unit?.id || "");
+  if (!uid || (unit?.type !== "task" && unit?.type !== "experiment")) {
+    return h("div", { class: "ar-strip-host", "data-ar-host": uid, hidden: true });
+  }
+  return mountAutoResearchHost(ctx, { uid, unit, sessionMode: false });
+}
+
+/**
+ * Zero-intrusion RRSI status strip mounted inside the session details pane.
+ * Stays hidden (0px) unless the session owns the linked task/experiment's RRSI
+ * loop (active_session_id or any round session_id / judge_session_id match).
+ */
+export function buildSessionAutoResearchStrip(ctx, session) {
+  const sid = String(session?.id || "").trim();
+  const { uid, fromHint } = resolveSessionAutoResearchUid(session);
+  if (!sid || !uid || isCrossProjectSessionRef(ctx, session)) {
+    return h("div", { class: "ar-strip-host is-session", "data-ar-session-host": sid, hidden: true });
+  }
+  return mountAutoResearchHost(ctx, { uid, session, sessionMode: true, fromHint });
 }

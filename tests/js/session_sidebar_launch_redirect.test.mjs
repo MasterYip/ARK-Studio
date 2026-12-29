@@ -24,7 +24,7 @@ test("T-0429: session-sidebar gear & more launch buttons pass reveal:'sidebar' a
     assert.match(snippet, /onLaunched:\s*onModalLaunched/, "openSessionLaunch from sidebar must pass onLaunched callback");
   }
   assert.match(src, /selected\(enriched\.id\)/, "onModalLaunched must switch selection to the newly created session");
-  assert.match(src, /drafts\.delete\(NEW_SESSION\)/, "onModalLaunched must clear the New Session draft");
+  assert.match(src, /if \(selectedId === NEW_SESSION\) \{\s*dropDraft\(input\);[\s\S]*?setDraft\(draftKeyFor\(NEW_SESSION\), ""/, "onModalLaunched must clear the New Session draft");
 });
 
 test("T-0429: views/tasks.js openLaunchSession invokes onLaunched, supports cross-project prefill.project, and passes projectId to revealSession", () => {

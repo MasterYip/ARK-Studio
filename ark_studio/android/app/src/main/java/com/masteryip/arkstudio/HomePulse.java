@@ -97,18 +97,18 @@ final class HomePulse {
     static int count(Metric metric, JSONObject kpi, JSONObject stats) {
         if (kpi != null && !kpi.isNull("now")) return kpi.optInt("now", -1);
         if (stats == null) return -1;
-        switch (metric) {
-            case NODES: return stats.optInt("total", -1);
-            case LINKS: case MEDIA: return stats.optInt(metric.key, -1);
-            case LATE_TASKS: return stats.optInt("overdue", -1);
-            case IDEAS:
-                JSONObject types = stats.optJSONObject("by_type");
-                return types == null ? -1 : types.optInt("idea");
-            case TASKS:
-                JSONObject tasks = stats.optJSONObject("tasks");
-                return tasks == null ? -1 : tasks.optInt("open", -1);
-            default: return -1;
+        if (metric == Metric.NODES) return stats.optInt("total", -1);
+        if (metric == Metric.LINKS || metric == Metric.MEDIA) return stats.optInt(metric.key, -1);
+        if (metric == Metric.LATE_TASKS) return stats.optInt("overdue", -1);
+        if (metric == Metric.IDEAS) {
+            JSONObject types = stats.optJSONObject("by_type");
+            return types == null ? -1 : types.optInt("idea");
         }
+        if (metric == Metric.TASKS) {
+            JSONObject tasks = stats.optJSONObject("tasks");
+            return tasks == null ? -1 : tasks.optInt("open", -1);
+        }
+        return -1;
     }
 
     private static LinearLayout tile(ShellActivity a, Metric metric, int value, JSONObject data, JSONObject stats) {
@@ -142,17 +142,12 @@ final class HomePulse {
             sub = styled;
         }
         if (sub.length() > 0) card.addView(Ui.label(a, sub, 12, Ui.muted(a), false));
-        switch (metric) {
-            case NODES: case IDEAS:
-                Ui.clickable(card, WorkspaceMenu.openClick(a, metric == Metric.NODES ? WebRoutes.MAP : WebRoutes.IDEAS));
-                break;
-            case TASKS:
-                Ui.clickable(card, v -> a.select(ShellActivity.TAB_TASKS));
-                break;
-            case LINKS: case MEDIA:
-                break; // Bootstrap totals have no corresponding list.
-            default:
-                Ui.clickable(card, com.masteryip.arkstudio.ui.Async.startClick(a, NodeBrowserActivity.filteredMap(a, metric.key, a.getString(metric.label))));
+        if (metric == Metric.NODES || metric == Metric.IDEAS) {
+            Ui.clickable(card, WorkspaceMenu.openClick(a, metric == Metric.NODES ? WebRoutes.MAP : WebRoutes.IDEAS));
+        } else if (metric == Metric.TASKS) {
+            Ui.clickable(card, v -> a.select(ShellActivity.TAB_TASKS));
+        } else if (metric != Metric.LINKS && metric != Metric.MEDIA) {
+            Ui.clickable(card, com.masteryip.arkstudio.ui.Async.startClick(a, NodeBrowserActivity.filteredMap(a, metric.key, a.getString(metric.label))));
         }
         return card;
     }

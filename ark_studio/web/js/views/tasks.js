@@ -26,8 +26,8 @@ import { libraryEntries, effectivePins, entryTitle } from "../prompt-library-mod
 import { sessionStartText, promptLang } from "../starter-prompts.js";
 import { assigneeChip } from "../assignee.js";
 import { supportDeck } from "../support-panel.js";
-import { messageBoard } from "../board-ui.js"; import { appendFolded } from "../show-more.js"; import { autoResearchLaunchAction } from "../auto-research-ui.js"; import { checkoutBadge, syncAncestryPreview } from "../pm-wave1-ui.js"; import { unitCostBadge, externalLinkBadges } from "../pm-wave2-ui.js";
-import { homeIsBoard } from "../home-flags.js"; import { renderPreferredDevicesPicker, tunnelConnectCommand, visibleWorkerOptions } from "../tunnel-devices-panel.js";
+import { messageBoard } from "../board-ui.js"; import { appendFolded } from "../show-more.js"; import { pluginTaskLaunchActions } from "../plugin-host.js"; import { checkoutBadge, syncAncestryPreview } from "../pm-wave1-ui.js"; import { unitCostBadge, externalLinkBadges } from "../pm-wave2-ui.js";
+import { homeIsBoard } from "../home-flags.js"; import { groupTunnelDevices, renderPreferredDevicesPicker, tunnelConnectCommand, visibleWorkerOptions } from "../tunnel-devices-panel.js";
 import { newRequestId } from "../single-flight.js";
 import { lineLabel } from "../needs-model.js";
 import { TASK_COLUMNS, DONE_RECENT_DAYS, childrenIndex, latestNote, taskBoard, taskLanes, taskProgress, unitLine } from "../board-model.js";
@@ -36,7 +36,7 @@ import { handoffEntries, skipMenu, handoffToast, isDispatchableUnit } from "../t
 import { OPEN_AGENT_CONVERSATION } from "../agent-messages.js";
 import { loadSessionPresets } from "../session-presets.js";
 import {
-  dirMatchKey, isLocalWorker, mergeAddedDir, normalizeWorkerDirs, patchBridgeDirs, removeDirAt, renderLocalWorkerCard,
+  isLocalWorker, mergeAddedDir, normalizeWorkerDirs, patchBridgeDirs, removeDirAt, renderLocalWorkerCard, waitForWorkerRoots,
 } from "../remote-worker-card.js";
 import { defaultSessionAccess } from "../profile.js";
 import { buildSessionTypeHelpIcon } from "../concept-help.js"; import { launchDialogPlan, simpleModeActive } from "../simple-mode-ui.js";
@@ -763,6 +763,8 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
     dirs = null,
     addDir = null,
     removeDir = null,
+    allowUnrestrictedFs = null,
+    allowExec = null,
     toastKey = "",
   } = {}) {
     if (!desktopWorker?.start) {
@@ -776,19 +778,15 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
     try {
       const cur = localBridgeInfo || (await desktopWorker.status().catch(() => null)) || {};
       const nextAllow = allowAccess != null ? Boolean(allowAccess) : Boolean(cur.allowAccess);
+      const effUnrestricted = typeof allowUnrestrictedFs === "boolean" ? allowUnrestrictedFs : Boolean(cur.allowUnrestrictedFs);
+      const flags = { ...(typeof allowUnrestrictedFs === "boolean" ? { allowUnrestrictedFs } : {}), ...(typeof allowExec === "boolean" ? { allowExec } : {}) };
       const curDirs = normalizeWorkerDirs(cur).dirs;
       const targetDirs = Array.isArray(dirs) ? dirs : (dir ? [dir] : (curDirs.length ? curDirs : null));
-      if (Array.isArray(targetDirs) && targetDirs.length === 0) {
-        localBridgeInfo = await desktopWorker.start({
-          dirs: [],
-          ...(removeDir ? { removeDir } : {}),
-          allowAccess: false,
-        });
-        await new Promise((r) => setTimeout(r, 250));
+      if (Array.isArray(targetDirs) && targetDirs.length === 0 && !effUnrestricted) {
+        localBridgeInfo = await desktopWorker.start({ dirs: [], ...(removeDir ? { removeDir } : {}), allowAccess: false, ...flags });
         const res = await api.workers().catch(() => null);
         if (res && Array.isArray(res.workers)) workersList = res.workers;
-        fillWorkers("");
-        renderLocalDeviceCard();
+        fillWorkers(""); renderLocalDeviceCard();
         ctx.toast(t(toastKey || "session.sidebar.worker_dir_removed_toast"), "ok");
         return;
       }
@@ -796,39 +794,19 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
       const workerId = cur.workerId || "";
       const tokRes = await api.workerToken({ name, worker_id: workerId, persistent: nextAllow });
       const startOpts = {
-        dir: addDir || (Array.isArray(targetDirs) ? targetDirs[0] : "") || cur.dir || cur.defaultDir || "",
-        token: tokRes?.token || "",
-        name: tokRes?.name || name,
-        workerId: tokRes?.worker_id || workerId,
-        allowAccess: nextAllow,
+        dir: addDir || (Array.isArray(targetDirs) ? targetDirs[0] : "") || (effUnrestricted ? "" : (cur.dir || cur.defaultDir || "")),
+        token: tokRes?.token || "", name: tokRes?.name || name, workerId: tokRes?.worker_id || workerId, allowAccess: nextAllow, ...flags,
+        ...(Array.isArray(targetDirs) ? { dirs: targetDirs } : {}), ...(addDir ? { addDir } : {}), ...(removeDir ? { removeDir } : {}),
       };
-      if (Array.isArray(targetDirs)) startOpts.dirs = targetDirs;
-      if (addDir) startOpts.addDir = addDir;
-      if (removeDir) startOpts.removeDir = removeDir;
       localBridgeInfo = await desktopWorker.start(startOpts);
-      if (removeDir) {
-        await new Promise((r) => setTimeout(r, 250));
-        const res = await api.workers().catch(() => null);
-        if (res && Array.isArray(res.workers)) workersList = res.workers;
-        fillWorkers(workerSelect.value);
-        renderLocalDeviceCard();
-        ctx.toast(t(toastKey || "session.sidebar.worker_dir_removed_toast"), "ok");
-        return;
-      }
-      const addedEntry = addDir
-        ? normalizeWorkerDirs(localBridgeInfo).entries.find((e) => dirMatchKey(e.dir) === dirMatchKey(addDir))
-        : null;
-      const expectedId = addedEntry?.workerId || localBridgeInfo?.workerId || workerId;
-      for (let i = 0; i < 14; i += 1) {
-        await new Promise((r) => setTimeout(r, 300));
-        const res = await api.workers().catch(() => null);
-        if (res && Array.isArray(res.workers)) {
-          workersList = res.workers;
-          if (workersList.some((w) => w && w.online && w.id === expectedId)) break;
-        }
-      }
-      fillWorkers(expectedId);
-      renderLocalDeviceCard();
+      const expectedId = localBridgeInfo?.workerId || workerId;
+      const polled = await waitForWorkerRoots(api, expectedId, {
+        expectedDir: addDir || "", removedDir: removeDir || "",
+        expectedUnrestricted: typeof allowUnrestrictedFs === "boolean" ? allowUnrestrictedFs : null,
+        expectedExec: typeof allowExec === "boolean" ? allowExec : null,
+      });
+      if (polled.workers.length) workersList = polled.workers;
+      fillWorkers(removeDir ? workerSelect.value : expectedId); renderLocalDeviceCard();
       ctx.toast(t(toastKey || (nextAllow ? "session.sidebar.worker_allow_on_toast" : "session.sidebar.worker_attached_toast")), "ok");
     } catch (err) {
       ctx.toast(err?.message || String(err), "err");
@@ -910,7 +888,7 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
             await launchStartLocalDevice({
               dirs: nextDirs,
               removeDir: target,
-              allowAccess: nextDirs.length > 0 ? allowOn : false,
+              allowAccess: nextDirs.length > 0 || Boolean(cur.allowUnrestrictedFs) ? allowOn : false,
               toastKey: "session.sidebar.worker_dir_removed_toast",
             });
           } else {
@@ -921,17 +899,29 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
           ctx.toast(err?.message || String(err), "err");
         }
       },
+      onToggleUnrestrictedFs: (checked) => launchStartLocalDevice({
+        allowAccess: allowOn || checked, allowUnrestrictedFs: checked,
+        toastKey: checked ? "session.sidebar.worker_unrestricted_on_toast" : "session.sidebar.worker_unrestricted_off_toast",
+      }),
+      onToggleExec: (checked) => {
+        if (localRunning || allowOn) {
+          launchStartLocalDevice({ allowAccess: allowOn, allowExec: checked, toastKey: checked ? "session.sidebar.worker_exec_on_toast" : "session.sidebar.worker_exec_off_toast" });
+        } else {
+          localBridgeInfo = { ...(localBridgeInfo || {}), allowExec: checked }; renderLocalDeviceCard();
+        }
+      },
     }));
   }
 
   function fillWorkers(keepId = workerSelect.value || prefill.worker_id || "") {
     renderPreferredBox();
     const online = onlineWorkers();
+    const onlinePcCount = groupTunnelDevices(online).length;
     const localOnline = online.some((w) => isLocalWorker(w, localBridgeInfo));
-    workerOnlineCount.textContent = online.length
-      ? t("tasks.launcher.worker_online_n", { n: online.length })
+    workerOnlineCount.textContent = onlinePcCount
+      ? t("tasks.launcher.worker_online_n", { n: onlinePcCount })
       : t("tasks.launcher.worker_none_short");
-    workerOnlineCount.classList.toggle("is-online", online.length > 0);
+    workerOnlineCount.classList.toggle("is-online", onlinePcCount > 0);
     const opts = [];
     if (desktopWorker && !localOnline) {
       opts.push(h("option", { value: "__this_device__" },
@@ -1152,7 +1142,7 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
     wide: true, raised: Boolean(history),
     actions: [
       ...(history ? [{ label: t("ctx.copy_context"), ghost: true, close: false, onClick: history.copy }, { spacer: true }]
-        : launchPlan.showAutoResearch ? [autoResearchLaunchAction(ctx, () => chosenTaskUnit() || (chosenTask() ? { uid: chosenTask(), type: "task" } : null)), { spacer: true }] : []),
+        : launchPlan.showAutoResearch ? ((acts) => (acts.length ? [...acts, { spacer: true }] : []))(pluginTaskLaunchActions(() => chosenTaskUnit() || (chosenTask() ? { uid: chosenTask(), type: "task" } : null), ctx)) : []),
       { label: t("action.cancel"), ghost: true }, launchAction,
     ],
   });

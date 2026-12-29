@@ -42,7 +42,7 @@ var bilingualDocAliases = []docAliasRule{
 		expands:  []string{"agent", "agents", "session", "token", "tokens", "provider", "providers", "model", "interface", "external"},
 	},
 	{
-		triggers: []string{"图谱", "地图", "拓扑", "关系图", "思维导图", "脑图", "力导向", "布局", "箭头"},
+		triggers: []string{"图谱", "地图", "拓扑", "关系图", "关系图谱", "思维导图", "脑图", "力导向", "布局", "箭头"},
 		expands:  []string{"graph", "map", "mind", "layout", "force", "arrow"},
 	},
 	{

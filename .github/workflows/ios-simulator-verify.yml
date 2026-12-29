@@ -1,0 +1,343 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# macOS-15 iOS Simulator build, launch, and screenshot verification (T-1073).
+# Runs only on the private development repository (MasterYip/ARK-Studio-Dev).
+name: iOS Simulator Verify
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/T-1073-ios-verify
+    paths:
+      - ark_studio/ios/**
+      - .github/workflows/ios-simulator-verify.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-simulator-verify-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  OUT_DIR: ios-verify-out
+  BUNDLE_ID: com.masteryip.arkstudio.dev
+
+jobs:
+  ios-simulator-verify:
+    name: iOS Simulator build & launch verification
+    if: github.repository == 'MasterYip/ARK-Studio-Dev'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Inspect Xcode, Swift, SDK, and simulators
+        run: |
+          set -euo pipefail
+          OUT="${GITHUB_WORKSPACE}/${OUT_DIR}"
+          mkdir -p "$OUT"
+          {
+            echo "=== Date ==="
+            date -u
+            echo "=== xcodebuild -version ==="
+            xcodebuild -version
+            echo "=== xcode-select -p ==="
+            xcode-select -p
+            echo "=== swift --version ==="
+            swift --version
+            echo "=== iOS Simulator SDK ==="
+            xcrun --show-sdk-version --sdk iphonesimulator || true
+          } 2>&1 | tee "$OUT/env.txt"
+          xcrun simctl list devices available > "$OUT/simulators.txt" 2>&1
+          xcrun simctl list devices available -j > "$OUT/simulators.json"
+          cat "$OUT/simulators.txt"
+
+      - name: Run ArkCore Swift unit tests
+        id: swift_test
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          OUT="${GITHUB_WORKSPACE}/${OUT_DIR}"
+          mkdir -p "$OUT"
+          cd ark_studio/ios
+          swift test 2>&1 | tee "$OUT/swift-test.log"
+
+      - name: Install XcodeGen and generate Xcode project
+        id: xcodegen
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          OUT="${GITHUB_WORKSPACE}/${OUT_DIR}"
+          mkdir -p "$OUT"
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen 2>&1 | tee "$OUT/xcodegen-install.log"
+          fi
+          {
+            echo "=== xcodegen --version ==="
+            xcodegen --version
+            cd ark_studio/ios
+            echo "=== xcodegen generate ==="
+            xcodegen generate
+          } 2>&1 | tee "$OUT/xcodegen.log"
+
+      - name: Select available iPhone simulator
+        id: select_sim
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          OUT="${GITHUB_WORKSPACE}/${OUT_DIR}"
+          mkdir -p "$OUT"
+          python3 - "$OUT/simulators.json" "$OUT/selected-sim.txt" <<'PY'
+          import json
+          import os
+          import re
+          import sys
+
+          sim_json_path, selected_path = sys.argv[1], sys.argv[2]
+          with open(sim_json_path, "r", encoding="utf-8") as fh:
+              data = json.load(fh)
+
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              m = re.search(r"iOS-(\d+)-(\d+)(?:-(\d+))?$", runtime)
+              if not m:
+                  continue
+              version = tuple(int(x) if x is not None else 0 for x in m.groups())
+              for dev in devices:
+                  if not dev.get("isAvailable"):
+                      continue
+                  name = dev.get("name", "")
+                  if not name.startswith("iPhone"):
+                      continue
+                  if name == "iPhone 16":
+                      name_rank = 0
+                  elif name.startswith("iPhone 16"):
+                      name_rank = 1
+                  elif name == "iPhone 15":
+                      name_rank = 2
+                  elif name.startswith("iPhone 15"):
+                      name_rank = 3
+                  else:
+                      name_rank = 4
+                  candidates.append((
+                      tuple(-v for v in version),
+                      name_rank,
+                      len(name),
+                      name,
+                      dev["udid"],
+                      runtime,
+                  ))
+
+          if not candidates:
+              raise SystemExit("ERROR: No available iPhone simulator runtime found.")
+
+          candidates.sort()
+          _, _, _, sim_name, sim_udid, sim_runtime = candidates[0]
+
+          summary = (
+              f"SIM_UDID={sim_udid}\n"
+              f"SIM_NAME={sim_name}\n"
+              f"SIM_RUNTIME={sim_runtime}\n"
+          )
+          with open(selected_path, "w", encoding="utf-8") as fh:
+              fh.write(summary)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              fh.write(summary)
+          print(summary, end="")
+          PY
+
+      - name: Build ARKStudio scheme for iOS Simulator
+        id: xcodebuild
+        if: steps.xcodegen.outcome == 'success' && steps.select_sim.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          OUT="${GITHUB_WORKSPACE}/${OUT_DIR}"
+          DD="${RUNNER_TEMP}/ios-dd"
+          mkdir -p "$OUT"
+          cd ark_studio/ios
+          xcodebuild \
+            -project ARKStudio.xcodeproj \
+            -scheme ARKStudio \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=${SIM_UDID}" \
+            -derivedDataPath "$DD" \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee "$OUT/xcodebuild.log"
+          APP_PATH="${DD}/Build/Products/Debug-iphonesimulator/ARKStudio.app"
+          test -d "$APP_PATH"
+          echo "APP_PATH=${APP_PATH}" >> "$GITHUB_ENV"
+          echo "Built app: ${APP_PATH}" | tee -a "$OUT/selected-sim.txt"
+          find "$APP_PATH" -maxdepth 2 -ls | tee "$OUT/app-bundle-ls.txt"
+
+      - name: Boot simulator and install ARKStudio.app
+        id: install
+        if: steps.xcodebuild.outcome == 'success' && steps.select_sim.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          OUT="${GITHUB_WORKSPACE}/${OUT_DIR}"
+          mkdir -p "$OUT"
+          echo "Booting ${SIM_NAME} (${SIM_UDID})..."
+          if ! xcrun simctl boot "$SIM_UDID" 2>&1 | tee "$OUT/boot.log"; then
+            if ! grep -qi "current state: Booted" "$OUT/boot.log"; then
+              exit 1
+            fi
+          fi
+          xcrun simctl bootstatus "$SIM_UDID" -b 2>&1 | tee -a "$OUT/boot.log"
+          xcrun simctl install "$SIM_UDID" "$APP_PATH" 2>&1 | tee "$OUT/install.log"
+          echo "Installed ${APP_PATH} successfully." | tee -a "$OUT/install.log"
+
+      - name: Launch app, check PID alive after 5s, and capture screenshots
+        id: launch
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          OUT="${GITHUB_WORKSPACE}/${OUT_DIR}"
+          mkdir -p "$OUT"
+          LAUNCH_RC=0
+          ALIVE_RC=0
+          SHOT1_RC=0
+          SHOT2_RC=0
+
+          if ! xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" > "$OUT/launch.log" 2>&1; then
+            LAUNCH_RC=$?
+          fi
+          cat "$OUT/launch.log"
+
+          APP_PID="$(python3 - "$OUT/launch.log" "$BUNDLE_ID" <<'PY'
+          import re
+          import sys
+          text = open(sys.argv[1], "r", encoding="utf-8", errors="replace").read()
+          bundle = re.escape(sys.argv[2])
+          m = re.search(rf"{bundle}:\s*(\d+)", text)
+          if m:
+              print(m.group(1))
+          PY
+          )"
+          echo "APP_PID=${APP_PID}" | tee "$OUT/alive-check.txt"
+
+          if [ "$LAUNCH_RC" -ne 0 ] || [ -z "$APP_PID" ]; then
+            echo "ERROR: Launch failed (rc=${LAUNCH_RC}, pid='${APP_PID}')" | tee -a "$OUT/alive-check.txt"
+            LAUNCH_RC=1
+            ALIVE_RC=1
+          else
+            sleep 5
+            if ps -p "$APP_PID" -o pid,ppid,stat,etime,comm >> "$OUT/alive-check.txt" 2>&1; then
+              echo "ALIVE_AFTER_5S=PASS" | tee -a "$OUT/alive-check.txt"
+            else
+              echo "ALIVE_AFTER_5S=FAIL" | tee -a "$OUT/alive-check.txt"
+              ALIVE_RC=1
+            fi
+            {
+              echo "=== launchctl list (filtered) ==="
+              xcrun simctl spawn "$SIM_UDID" launchctl list | grep -iE 'arkstudio|PID' || true
+            } >> "$OUT/alive-check.txt" 2>&1
+            cat "$OUT/alive-check.txt"
+          fi
+
+          if ! xcrun simctl io "$SIM_UDID" screenshot "$OUT/ios-launch.png" > "$OUT/screenshot-1.log" 2>&1; then
+            SHOT1_RC=$?
+            cat "$OUT/screenshot-1.log"
+          fi
+          sleep 2
+          if ! xcrun simctl io "$SIM_UDID" screenshot "$OUT/ios-launch-after-2s.png" > "$OUT/screenshot-2.log" 2>&1; then
+            SHOT2_RC=$?
+            cat "$OUT/screenshot-2.log"
+          fi
+
+          {
+            echo "LAUNCH_RC=${LAUNCH_RC}"
+            echo "ALIVE_RC=${ALIVE_RC}"
+            echo "SHOT1_RC=${SHOT1_RC}"
+            echo "SHOT2_RC=${SHOT2_RC}"
+          } | tee -a "$OUT/alive-check.txt"
+
+          if [ "$LAUNCH_RC" -ne 0 ] || [ "$ALIVE_RC" -ne 0 ] || [ "$SHOT1_RC" -ne 0 ] || [ "$SHOT2_RC" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Collect simulator logs and crash reports
+        if: always()
+        run: |
+          set -euo pipefail
+          OUT="${GITHUB_WORKSPACE}/${OUT_DIR}"
+          mkdir -p "$OUT/crash-reports"
+          if [ -n "${SIM_UDID:-}" ]; then
+            if xcrun simctl list devices booted | grep -q "$SIM_UDID"; then
+              xcrun simctl spawn "$SIM_UDID" log show --last 2m --predicate 'process == "ARKStudio"' > "$OUT/process-log.txt" 2>&1 || true
+              xcrun simctl shutdown "$SIM_UDID" || true
+            fi
+          fi
+          if [ -d "${HOME}/Library/Logs/DiagnosticReports" ]; then
+            find "${HOME}/Library/Logs/DiagnosticReports" -maxdepth 2 -type f \( -iname "*ARKStudio*" -o -name "*.ips" -o -name "*.crash" \) -print > "$OUT/crash-reports/index.txt" 2>&1 || true
+            find "${HOME}/Library/Logs/DiagnosticReports" -maxdepth 2 -type f -iname "*ARKStudio*" -exec cp {} "$OUT/crash-reports/" \; 2>/dev/null || true
+          fi
+
+      - name: Write verification summary
+        if: always()
+        env:
+          OUTCOME_SWIFT_TEST: ${{ steps.swift_test.outcome }}
+          OUTCOME_XCODEGEN: ${{ steps.xcodegen.outcome }}
+          OUTCOME_SELECT_SIM: ${{ steps.select_sim.outcome }}
+          OUTCOME_XCODEBUILD: ${{ steps.xcodebuild.outcome }}
+          OUTCOME_INSTALL: ${{ steps.install.outcome }}
+          OUTCOME_LAUNCH: ${{ steps.launch.outcome }}
+        run: |
+          set -euo pipefail
+          OUT="${GITHUB_WORKSPACE}/${OUT_DIR}"
+          mkdir -p "$OUT"
+          {
+            echo "## iOS Simulator Verification (T-1073)"
+            echo ""
+            echo "| Step | Outcome |"
+            echo "| --- | --- |"
+            echo "| swift test | ${OUTCOME_SWIFT_TEST} |"
+            echo "| xcodegen generate | ${OUTCOME_XCODEGEN} |"
+            echo "| select simulator | ${OUTCOME_SELECT_SIM} |"
+            echo "| xcodebuild (Debug, simulator) | ${OUTCOME_XCODEBUILD} |"
+            echo "| simctl boot & install | ${OUTCOME_INSTALL} |"
+            echo "| launch, PID alive 5s & screenshots | ${OUTCOME_LAUNCH} |"
+          } | tee "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload verification artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-simulator-verify-results
+          path: ${{ env.OUT_DIR }}/
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Enforce verification outcomes
+        if: always()
+        env:
+          OUTCOME_SWIFT_TEST: ${{ steps.swift_test.outcome }}
+          OUTCOME_XCODEGEN: ${{ steps.xcodegen.outcome }}
+          OUTCOME_SELECT_SIM: ${{ steps.select_sim.outcome }}
+          OUTCOME_XCODEBUILD: ${{ steps.xcodebuild.outcome }}
+          OUTCOME_INSTALL: ${{ steps.install.outcome }}
+          OUTCOME_LAUNCH: ${{ steps.launch.outcome }}
+        run: |
+          set -euo pipefail
+          FAILED=0
+          for pair in \
+            "swift_test:${OUTCOME_SWIFT_TEST}" \
+            "xcodegen:${OUTCOME_XCODEGEN}" \
+            "select_sim:${OUTCOME_SELECT_SIM}" \
+            "xcodebuild:${OUTCOME_XCODEBUILD}" \
+            "install:${OUTCOME_INSTALL}" \
+            "launch:${OUTCOME_LAUNCH}"; do
+            name="${pair%%:*}"
+            outcome="${pair#*:}"
+            if [ "$outcome" != "success" ]; then
+              echo "FAILED: ${name} outcome is '${outcome}'" >&2
+              FAILED=1
+            fi
+          done
+          exit "$FAILED"

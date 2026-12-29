@@ -135,3 +135,27 @@ func TestStreamTurnEnds(t *testing.T) {
 		t.Fatalf("after a crash: %+v", f)
 	}
 }
+
+func TestSendInputTooLongPreservesStopRequested(t *testing.T) {
+	m, s := mutedClaude(t)
+	m.mu.Lock()
+	s.stopGen = 3
+	s.stopRequested = true
+	m.mu.Unlock()
+	// Oversized input (> maxInput) and oversized combined payload (> maxPrompt) must keep stopRequested intact.
+	if _, err := m.SendInput(nil, s.ID, strings.Repeat("a", maxInput+1), nil); err == nil {
+		t.Fatal("expected oversized input error")
+	}
+	m.mu.Lock()
+	s.Meta.Set("pending_notes", []any{pyjson.NewObject("body", strings.Repeat("b", maxPrompt+10))})
+	m.mu.Unlock()
+	if _, err := m.SendInput(nil, s.ID, "ok", nil); err == nil {
+		t.Fatal("expected oversized combined payload error")
+	}
+	m.mu.Lock()
+	stopReq, stopGen := s.stopRequested, s.stopGen
+	m.mu.Unlock()
+	if !stopReq || stopGen != 3 {
+		t.Fatalf("rejected SendInput mutated stop state: stopRequested=%v stopGen=%d", stopReq, stopGen)
+	}
+}

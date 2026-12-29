@@ -312,6 +312,7 @@ const queueDDL = `CREATE TABLE IF NOT EXISTS gpu_jobs (
                 retry_of TEXT NOT NULL DEFAULT '',
                 max_retries INTEGER NOT NULL DEFAULT 0,
                 poll_failures INTEGER NOT NULL DEFAULT 0,
+                poll_error TEXT NOT NULL DEFAULT '',
                 last_heartbeat_at TEXT,
                 provider TEXT NOT NULL DEFAULT '',
                 external_ref_json TEXT NOT NULL DEFAULT '{}',
@@ -400,6 +401,7 @@ func (q *Queue) ensureDB() error {
 			{"retry_of", "TEXT NOT NULL DEFAULT ''"},
 			{"max_retries", "INTEGER NOT NULL DEFAULT 0"},
 			{"poll_failures", "INTEGER NOT NULL DEFAULT 0"},
+			{"poll_error", "TEXT NOT NULL DEFAULT ''"},
 			{"last_heartbeat_at", "TEXT"},
 			// T-0936: unified queue third-party external_watch metadata, scoped callback token hash, and phase wake dedupe.
 			{"provider", "TEXT NOT NULL DEFAULT ''"},
@@ -494,7 +496,11 @@ func public(row sqlitedb.Row) *pyjson.Object {
 	data.Delete("payload_hash")
 	data.Delete("dispatch_token")
 	data.Delete("max_retries")
+	if warning := pollWarning(row); warning != "" {
+		data.Set("status_detail", warning)
+	}
 	data.Delete("poll_failures")
+	data.Delete("poll_error")
 	data.Delete("last_heartbeat_at")
 	for _, k := range []string{"idempotency_key", "retry_of", "cancel_requested_at", "callback_expires_at", "last_poll_at"} {
 		if !pyjson.Truthy(data.Value(k)) {
@@ -512,6 +518,21 @@ func public(row sqlitedb.Row) *pyjson.Object {
 		data.Set("error", "remote process exited with code "+pyjson.Str(code))
 	}
 	return data
+}
+
+// pollWarning explains why an active job's status may be stale. It is derived on
+// read and never stored in status_detail, so it disappears once polling recovers.
+func pollWarning(row sqlitedb.Row) string {
+	failures := row.Int("poll_failures")
+	status := row.Str("status")
+	if failures < unknownPollFailureLimit || (status != "queued" && status != "running") {
+		return ""
+	}
+	reason := row.Str("poll_error")
+	if reason == "" {
+		reason = "unknown error"
+	}
+	return pytext.Prefix("Status may be out of date: "+strconv.FormatInt(int64(failures), 10)+" status checks in a row failed ("+reason+")", 500)
 }
 
 func (q *Queue) enrichWaitingOn(jobs []*pyjson.Object) {

@@ -3,90 +3,406 @@
 // Package secretredact ports arkstudio/secret_redact.py: credential shapes
 // and caller-supplied literals in text become "[REDACTED:<kind>]".
 //
-// The patterns run on internal/compat/pyre so \b, \w, \s, \d and (?i) keep
-// Python's Unicode semantics (Go's regexp is ASCII for \b and \w).
+// All patterns execute on Go's linear-time RE2 regexp engine while preserving
+// Python's Unicode \b, \w, \s, \d and (?i) semantics via explicit Unicode
+// character classes and rune-level boundary checks.
 package secretredact
 
 import (
+	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"arkstudio/go/internal/compat/pyjson"
-	"arkstudio/go/internal/compat/pyre"
 )
 
 func mark(kind string) string { return "[REDACTED:" + kind + "]" }
 
+const pyWordClass = `\p{L}\p{N}_`
+
 type pattern struct {
-	kind string
-	re   *pyre.Regexp
+	kind       string
+	needles    []string // at least one literal substring must appear in text
+	re         *regexp.Regexp
+	leadGroup  bool // group 1 is the secret (preceded by ^ or [^\p{L}\p{N}_])
+	checkBound bool // verify Unicode \b at both match start and match end
+	hasDash    bool // body may contain '-', affecting retry advance on failed boundary
 }
-
-var patterns = []pattern{
-	{"private_key", pyre.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----`+
-		`[\s\S]*?(?:-----END (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----|$)`, 0)},
-	{"bearer", pyre.MustCompile(`(?i)(?<=\bbearer )[A-Za-z0-9._~+/=-]{12,}`, 0)},
-	{"ark_token", pyre.MustCompile(`\barka_[A-Za-z0-9_-]{16,}`, 0)},
-	{"anthropic_key", pyre.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{12,}`, 0)},
-	{"openai_key", pyre.MustCompile(`\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}`, 0)},
-	{"github_token", pyre.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,})`, 0)},
-	{"aws_key", pyre.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`, 0)},
-	{"slack_token", pyre.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]{10,}`, 0)},
-	{"google_key", pyre.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`, 0)},
-	{"jwt", pyre.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, 0)},
-}
-
-var assignment = pyre.MustCompile(`(?ix)
-    (?P<key>\b[\w.-]*(?:password|passwd|api[_-]?key|secret|access[_-]?token|refresh[_-]?token|auth[_-]?token)[\w-]*["']?)
-    (?P<sep>\s*[:=]\s*)
-    (?P<quote>["']?)
-    (?P<value>[^\s"'`+"`"+`,;}{]{8,})
-    `, 0)
 
 var (
-	placeholder = pyre.MustCompile(`^(?:\[REDACTED|<|\$\{?|env:|\*{3,}|x{6,}|\.\.\.)`, pyre.FlagIgnoreCase)
-	digitRe     = pyre.MustCompile(`\d`, 0)
-	letterRe    = pyre.MustCompile(`[A-Za-z]`, 0)
+	privateKeyRe = regexp.MustCompile(`(?s)-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----.*?` +
+		`(?:-----END (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----|$)`)
+
+	patterns = []pattern{
+		{kind: "ark_token", needles: []string{"arka_"}, re: regexp.MustCompile(`(?:^|[^` + pyWordClass + `])(arka_[A-Za-z0-9_-]{16,})`), leadGroup: true},
+		{kind: "anthropic_key", needles: []string{"sk-ant-"}, re: regexp.MustCompile(`(?:^|[^` + pyWordClass + `])(sk-ant-[A-Za-z0-9_-]{12,})`), leadGroup: true},
+		{kind: "openai_key", needles: []string{"sk-"}, re: regexp.MustCompile(`(?:^|[^` + pyWordClass + `])(sk-(?:proj-)?[A-Za-z0-9_-]{20,})`), leadGroup: true},
+		{kind: "github_token", needles: []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"}, re: regexp.MustCompile(`(?:^|[^` + pyWordClass + `])((?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}))`), leadGroup: true},
+		{kind: "aws_key", needles: []string{"AKIA", "ASIA"}, re: regexp.MustCompile(`(?:AKIA|ASIA)[A-Z0-9]{16}`), checkBound: true},
+		{kind: "slack_token", needles: []string{"xox"}, re: regexp.MustCompile(`(?:^|[^` + pyWordClass + `])(xox[abposr]-[A-Za-z0-9-]{10,})`), leadGroup: true},
+		{kind: "google_key", needles: []string{"AIza"}, re: regexp.MustCompile(`AIza[0-9A-Za-z_-]{35}`), checkBound: true, hasDash: true},
+		{kind: "jwt", needles: []string{"eyJ"}, re: regexp.MustCompile(`(?:^|[^` + pyWordClass + `])(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})`), leadGroup: true},
+	}
+
+	placeholder = regexp.MustCompile(`(?i)^(?:\[REDACTED|<|\$\{?|env:|\*{3,}|x{6,}|\.\.\.)`)
 )
 
-// budget is effectively unbounded: Python never gives up on a pattern.
-const budget = 1 << 62
-
-func search(re *pyre.Regexp, s []rune, pos int) (pyre.Match, bool) {
-	b := budget
-	m, ok, _ := re.SearchFrom(s, pos, -1, &b)
-	return m, ok
+// matchFoldedASCII matches lowercase ASCII letters pat against s[pos:]
+// using Python's exact Unicode re.IGNORECASE fold set (i/İ/ı, k/K, s/ſ).
+func matchFoldedASCII(s string, pos int, pat string) (int, bool) {
+	for i := 0; i < len(pat); i++ {
+		if pos >= len(s) {
+			return 0, false
+		}
+		want := pat[i]
+		b := s[pos]
+		if b < 0x80 {
+			if (b | 0x20) != want {
+				return 0, false
+			}
+			pos++
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(s[pos:])
+		if !((want == 's' && r == '\u017f') ||
+			(want == 'k' && r == '\u212a') ||
+			(want == 'i' && (r == '\u0130' || r == '\u0131'))) {
+			return 0, false
+		}
+		pos += sz
+	}
+	return pos, true
 }
 
-// subFunc is pattern.sub(fn, text) for patterns that never match empty.
-func subFunc(re *pyre.Regexp, text string, fn func(s []rune, m pyre.Match) string) (string, int) {
-	s := []rune(text)
+func matchAssignmentKeywordAt(s string, pos int) (int, bool) {
+	b := s[pos]
+	if b >= 0x80 {
+		// Only 'ſ' (U+017F) starts a keyword outside ASCII.
+		if b == 0xc5 && pos+1 < len(s) && s[pos+1] == 0xbf {
+			return matchFoldedASCII(s, pos+2, "ecret")
+		}
+		return 0, false
+	}
+	switch b | 0x20 {
+	case 'p':
+		if end, ok := matchFoldedASCII(s, pos+1, "ass"); ok {
+			if end2, ok2 := matchFoldedASCII(s, end, "word"); ok2 {
+				return end2, true
+			}
+			return matchFoldedASCII(s, end, "wd")
+		}
+	case 'a':
+		if end, ok := matchFoldedASCII(s, pos+1, "pi"); ok {
+			if end < len(s) && (s[end] == '_' || s[end] == '-') {
+				end++
+			}
+			return matchFoldedASCII(s, end, "key")
+		}
+		if end, ok := matchFoldedASCII(s, pos+1, "ccess"); ok {
+			if end < len(s) && (s[end] == '_' || s[end] == '-') {
+				end++
+			}
+			return matchFoldedASCII(s, end, "token")
+		}
+		if end, ok := matchFoldedASCII(s, pos+1, "uth"); ok {
+			if end < len(s) && (s[end] == '_' || s[end] == '-') {
+				end++
+			}
+			return matchFoldedASCII(s, end, "token")
+		}
+	case 's':
+		return matchFoldedASCII(s, pos+1, "ecret")
+	case 'r':
+		if end, ok := matchFoldedASCII(s, pos+1, "efresh"); ok {
+			if end < len(s) && (s[end] == '_' || s[end] == '-') {
+				end++
+			}
+			return matchFoldedASCII(s, end, "token")
+		}
+	}
+	return 0, false
+}
+
+func hasAnyNeedle(text string, needles []string) bool {
+	for _, n := range needles {
+		if strings.Contains(text, n) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPySpace(r rune) bool {
+	return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f
+}
+
+func isAssignmentValueStop(r rune) bool {
+	if isPySpace(r) {
+		return true
+	}
+	switch r {
+	case '"', '\'', '`', ',', ';', '}', '{':
+		return true
+	}
+	return false
+}
+
+func isPyWord(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r)
+}
+
+func isPyWordBefore(s string, pos int) bool {
+	if pos <= 0 {
+		return false
+	}
+	r, _ := utf8.DecodeLastRuneInString(s[:pos])
+	return isPyWord(r)
+}
+
+func isPyWordBoundary(s string, pos int) bool {
+	prev := isPyWordBefore(s, pos)
+	next := false
+	if pos < len(s) {
+		r, _ := utf8.DecodeRuneInString(s[pos:])
+		next = isPyWord(r)
+	}
+	return prev != next
+}
+
+func isBearerTokenChar(b byte) bool {
+	return (b >= 'A' && b <= 'Z') ||
+		(b >= 'a' && b <= 'z') ||
+		(b >= '0' && b <= '9') ||
+		b == '.' || b == '_' || b == '~' || b == '+' || b == '/' || b == '=' || b == '-'
+}
+
+func hasDigitAndASCIILetter(s string) bool {
+	hasDigit, hasLetter := false, false
+	for _, r := range s {
+		if !hasDigit && unicode.Is(unicode.Nd, r) {
+			hasDigit = true
+		}
+		if !hasLetter && r < 128 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			hasLetter = true
+		}
+		if hasDigit && hasLetter {
+			return true
+		}
+	}
+	return false
+}
+
+func redactPrivateKeys(text string) (string, int) {
+	if !strings.Contains(text, "PRIVATE KEY-----") {
+		return text, 0
+	}
+	// Python's $ matches either end-of-string or just before a single trailing '\n'.
+	body, tail := text, ""
+	if strings.HasSuffix(text, "\n") {
+		body, tail = text[:len(text)-1], "\n"
+	}
+	matches := privateKeyRe.FindAllStringIndex(body, -1)
+	if len(matches) == 0 {
+		return text, 0
+	}
+	repl := mark("private_key")
+	var out strings.Builder
+	last := 0
+	for _, m := range matches {
+		out.WriteString(body[last:m[0]])
+		out.WriteString(repl)
+		last = m[1]
+	}
+	out.WriteString(body[last:])
+	out.WriteString(tail)
+	return out.String(), len(matches)
+}
+
+func redactBearer(text string) (string, int) {
+	if len(text) < len("bearer ")+12 {
+		return text, 0
+	}
+	repl := mark("bearer")
 	var out strings.Builder
 	last, n := 0, 0
-	for pos := 0; pos <= len(s); {
-		m, ok := search(re, s, pos)
-		if !ok {
-			break
+	limit := len(text) - len("bearer ") - 12
+	for i := 0; i <= limit; i++ {
+		if (text[i] | 0x20) != 'b' {
+			continue
 		}
-		out.WriteString(string(s[last:m.Start]))
-		out.WriteString(fn(s, m))
+		tokStart, ok := matchFoldedASCII(text, i+1, "earer")
+		if !ok || tokStart >= len(text) || text[tokStart] != ' ' {
+			continue
+		}
+		tokStart++
+		if i < last || isPyWordBefore(text, i) {
+			continue
+		}
+		end := tokStart
+		for end < len(text) && isBearerTokenChar(text[end]) {
+			end++
+		}
+		if end-tokStart < 12 {
+			continue
+		}
+		if n == 0 {
+			out.Grow(len(text))
+		}
+		out.WriteString(text[last:tokStart])
+		out.WriteString(repl)
+		last = end
 		n++
-		last = m.End
-		if m.End == m.Start {
-			if m.End < len(s) {
-				out.WriteRune(s[m.End])
-			}
-			last = m.End + 1
-			pos = m.End + 1
-		} else {
-			pos = m.End
-		}
+		i = end - 1
 	}
 	if n == 0 {
 		return text, 0
 	}
-	if last < len(s) {
-		out.WriteString(string(s[last:]))
+	out.WriteString(text[last:])
+	return out.String(), n
+}
+
+func redactPattern(text string, p pattern) (string, int) {
+	if !hasAnyNeedle(text, p.needles) {
+		return text, 0
 	}
+	repl := mark(p.kind)
+	if p.leadGroup {
+		matches := p.re.FindAllStringSubmatchIndex(text, -1)
+		if len(matches) == 0 {
+			return text, 0
+		}
+		var out strings.Builder
+		last := 0
+		for _, m := range matches {
+			out.WriteString(text[last:m[2]])
+			out.WriteString(repl)
+			last = m[3]
+		}
+		out.WriteString(text[last:])
+		return out.String(), len(matches)
+	}
+	// checkBound patterns (aws_key, google_key): verify Unicode \b at both ends.
+	var out strings.Builder
+	last, n := 0, 0
+	for pos := 0; pos <= len(text); {
+		m := p.re.FindStringIndex(text[pos:])
+		if m == nil {
+			break
+		}
+		start, end := pos+m[0], pos+m[1]
+		if !isPyWordBoundary(text, start) || !isPyWordBoundary(text, end) {
+			if p.hasDash {
+				if idx := strings.IndexByte(text[start+1:end], '-'); idx >= 0 {
+					pos = start + 1 + idx + 1
+					continue
+				}
+			}
+			pos = end
+			continue
+		}
+		if n == 0 {
+			out.Grow(len(text))
+		}
+		out.WriteString(text[last:start])
+		out.WriteString(repl)
+		last = end
+		pos = end
+		n++
+	}
+	if n == 0 {
+		return text, 0
+	}
+	out.WriteString(text[last:])
+	return out.String(), n
+}
+
+func redactAssignments(text string) (string, int) {
+	if !strings.ContainsAny(text, ":=") {
+		return text, 0
+	}
+	repl := mark("credential")
+	var out strings.Builder
+	last, consumed, failedKeyEnd, n := 0, 0, 0, 0
+	for k0 := 0; k0 < len(text); k0++ {
+		if k0 < consumed || k0 < failedKeyEnd {
+			continue
+		}
+		k1, ok := matchAssignmentKeywordAt(text, k0)
+		if !ok {
+			continue
+		}
+		// Expand key forward across [\w-]* plus optional ["'].
+		keyEnd := k1
+		for keyEnd < len(text) {
+			r, sz := utf8.DecodeRuneInString(text[keyEnd:])
+			if !isPyWord(r) && r != '-' {
+				break
+			}
+			keyEnd += sz
+		}
+		if keyEnd < len(text) && (text[keyEnd] == '"' || text[keyEnd] == '\'') {
+			keyEnd++
+		}
+		// Parse sep: \s*[:=]\s*.
+		pos := keyEnd
+		for pos < len(text) {
+			r, sz := utf8.DecodeRuneInString(text[pos:])
+			if !isPySpace(r) {
+				break
+			}
+			pos += sz
+		}
+		if pos >= len(text) || (text[pos] != ':' && text[pos] != '=') {
+			failedKeyEnd = keyEnd
+			continue
+		}
+		pos++
+		for pos < len(text) {
+			r, sz := utf8.DecodeRuneInString(text[pos:])
+			if !isPySpace(r) {
+				break
+			}
+			pos += sz
+		}
+		// Optional quote: ["']?.
+		if pos < len(text) && (text[pos] == '"' || text[pos] == '\'') {
+			pos++
+		}
+		valStart := pos
+		valEnd := pos
+		valRunes := 0
+		for valEnd < len(text) {
+			r, sz := utf8.DecodeRuneInString(text[valEnd:])
+			if isAssignmentValueStop(r) {
+				break
+			}
+			valEnd += sz
+			valRunes++
+		}
+		if valRunes < 8 {
+			failedKeyEnd = keyEnd
+			continue
+		}
+		consumed = valEnd
+		sv := text[valStart:valEnd]
+		if placeholder.MatchString(sv) || strings.Contains(sv, "(") ||
+			strings.HasPrefix(sv, "process.") || strings.HasPrefix(sv, "os.") ||
+			!hasDigitAndASCIILetter(sv) {
+			continue
+		}
+		if n == 0 {
+			out.Grow(len(text))
+		}
+		out.WriteString(text[last:valStart])
+		out.WriteString(repl)
+		last = valEnd
+		n++
+	}
+	if n == 0 {
+		return text, 0
+	}
+	out.WriteString(text[last:])
 	return out.String(), n
 }
 
@@ -97,41 +413,22 @@ func Text(text string, extra []string) (string, int) {
 	}
 	count := 0
 	for _, literal := range extra {
-		if len([]rune(literal)) >= 8 && strings.Contains(text, literal) {
+		if len(literal) >= 8 && utf8.RuneCountInString(literal) >= 8 && strings.Contains(text, literal) {
 			count += strings.Count(text, literal)
 			text = strings.ReplaceAll(text, literal, mark("server_token"))
 		}
 	}
+	var n int
+	text, n = redactPrivateKeys(text)
+	count += n
+	text, n = redactBearer(text)
+	count += n
 	for _, p := range patterns {
-		repl := mark(p.kind)
-		var n int
-		text, n = subFunc(p.re, text, func([]rune, pyre.Match) string { return repl })
+		text, n = redactPattern(text, p)
 		count += n
 	}
-	gk, _ := assignment.GroupIndex("key")
-	gs, _ := assignment.GroupIndex("sep")
-	gq, _ := assignment.GroupIndex("quote")
-	gv, _ := assignment.GroupIndex("value")
-	group := func(s []rune, m pyre.Match, g int) string {
-		a, b, ok := m.Group(g)
-		if !ok {
-			return ""
-		}
-		return string(s[a:b])
-	}
-	text, _ = subFunc(assignment, text, func(s []rune, m pyre.Match) string {
-		value := []rune(group(s, m, gv))
-		_, isPlaceholder := search(placeholder, value, 0)
-		sv := string(value)
-		_, hasDigit := search(digitRe, value, 0)
-		_, hasLetter := search(letterRe, value, 0)
-		if isPlaceholder || strings.Contains(sv, "(") || strings.HasPrefix(sv, "process.") ||
-			strings.HasPrefix(sv, "os.") || !(hasDigit && hasLetter) {
-			return string(s[m.Start:m.End])
-		}
-		count++
-		return group(s, m, gk) + group(s, m, gs) + group(s, m, gq) + mark("credential")
-	})
+	text, n = redactAssignments(text)
+	count += n
 	return text, count
 }
 

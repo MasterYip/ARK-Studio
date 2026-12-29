@@ -45,12 +45,20 @@ public struct PendingClaim: Equatable, Sendable {
     public let claimSecret: String
     public let confirmCode: String
     public let expiresIn: Int
+    public let pollAfter: Int
 
-    public init(claimId: String, claimSecret: String, confirmCode: String, expiresIn: Int = 0) {
+    public init(
+        claimId: String,
+        claimSecret: String,
+        confirmCode: String,
+        expiresIn: Int = 0,
+        pollAfter: Int = 2
+    ) {
         self.claimId = claimId
         self.claimSecret = claimSecret
         self.confirmCode = confirmCode
         self.expiresIn = expiresIn
+        self.pollAfter = pollAfter
     }
 }
 
@@ -120,7 +128,22 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unche
 public final class ArkApiClient: @unchecked Sendable {
     public static let tokenHeader = "X-ARK-Mobile-Token"
     public static let deviceHeader = "X-ARK-Device"
-    public static let userAgent = "ARKStudioiOS/2.3.7"
+    public static let userAgent = "ARKStudioiOS/2.5.3"
+    /// Fallback Mobile Safari UA used only if `navigator.userAgent` evaluation returns empty.
+    public static let fallbackMobileUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1 \(userAgent)"
+
+    /// Appends the ARK iOS token to `WKWebView`'s default Mobile Safari UA so
+    /// `iPhone`/`iPad`/`Mobile` markers stay intact for server detection and device naming.
+    public static func appendUserAgent(_ defaultUA: String) -> String {
+        let base = defaultUA.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !base.isEmpty else {
+            return fallbackMobileUserAgent
+        }
+        if base.contains(userAgent) {
+            return base
+        }
+        return "\(base) \(userAgent)"
+    }
 
     public let baseUrl: String
     public let token: String
@@ -128,8 +151,20 @@ public final class ArkApiClient: @unchecked Sendable {
     public let expectedProject: String
     public let targetProject: String
 
-    private let session: URLSession
+    internal let session: URLSession
     private let redirectDelegate = NoRedirectDelegate()
+
+    /// Returns a sibling client pinned to `projectId` (`X-ARK-Project`), reusing the same `URLSession`.
+    public func forProject(_ projectId: String) -> ArkApiClient {
+        ArkApiClient(
+            baseUrl: baseUrl,
+            token: token,
+            deviceId: deviceId,
+            expectedProject: expectedProject,
+            targetProject: projectId,
+            session: session
+        )
+    }
 
     public init(
         baseUrl: String,
@@ -310,12 +345,15 @@ public final class ArkApiClient: @unchecked Sendable {
         return path.hasSuffix("/") ? path : "\(path)/"
     }
 
-    /// Builds `HTTPCookie` objects for `WKHTTPCookieStore`:
+    /// Builds host-only `HTTPCookie` objects for `WKHTTPCookieStore`:
     /// - `ark_mobile` (HttpOnly, SameSite=Lax, Secure on HTTPS, 1 year)
     /// - `ark_device` (readable by web JS, SameSite=Lax, Secure on HTTPS, 10 years) when `deviceId` is non-empty.
+    /// Uses `.originURL` (without `.domain`) so cookies stay host-only and handle bracketed IPv6 origins cleanly.
     public static func webCookies(for session: AccountSession, deviceId: String = "") -> [HTTPCookie] {
-        guard let url = URL(string: session.serverUrl),
-              let host = url.host,
+        let originString = PairingLink.origin(session.serverUrl)
+        guard !originString.isEmpty,
+              let originUrl = URL(string: originString),
+              let host = originUrl.host,
               !host.isEmpty else {
             return []
         }
@@ -324,7 +362,7 @@ public final class ArkApiClient: @unchecked Sendable {
         var cookies: [HTTPCookie] = []
 
         var authProps: [HTTPCookiePropertyKey: Any] = [
-            .domain: host,
+            .originURL: originUrl,
             .path: path,
             .name: "ark_mobile",
             .value: session.token,
@@ -341,7 +379,7 @@ public final class ArkApiClient: @unchecked Sendable {
 
         if !deviceId.isEmpty {
             var devProps: [HTTPCookiePropertyKey: Any] = [
-                .domain: host,
+                .originURL: originUrl,
                 .path: "/",
                 .name: "ark_device",
                 .value: deviceId,
@@ -431,7 +469,8 @@ public final class ArkApiClient: @unchecked Sendable {
                     claimId: (json["claim_id"] as? String) ?? "",
                     claimSecret: (json["claim_secret"] as? String) ?? "",
                     confirmCode: (json["confirm_code"] as? String) ?? "",
-                    expiresIn: (json["expires_in"] as? Int) ?? 0
+                    expiresIn: intValue(json["expires_in"]) ?? 0,
+                    pollAfter: intValue(json["poll_after"]) ?? 2
                 )
             )
         }
@@ -445,9 +484,17 @@ public final class ArkApiClient: @unchecked Sendable {
         )
     }
 
+    private static func intValue(_ raw: Any?) -> Int? {
+        if raw is Bool { return nil }
+        if let n = raw as? Int { return n }
+        if let n = raw as? NSNumber { return n.intValue }
+        if let d = raw as? Double { return Int(d) }
+        return nil
+    }
+
     // MARK: - Transport
 
-    private func requestJSON(
+    internal func requestJSON(
         method: String,
         path: String,
         body: [String: Any]?,
@@ -464,7 +511,7 @@ public final class ArkApiClient: @unchecked Sendable {
         return (status, parsed ?? [:])
     }
 
-    private func requestData(
+    internal func requestData(
         method: String,
         path: String,
         body: [String: Any]?,

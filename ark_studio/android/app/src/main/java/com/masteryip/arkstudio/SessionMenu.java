@@ -5,6 +5,7 @@
 
 package com.masteryip.arkstudio;
 
+import android.content.DialogInterface;
 import android.view.View;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
@@ -12,12 +13,14 @@ import android.widget.LinearLayout;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.Transcript;
 import com.masteryip.arkstudio.ui.ActionSheet;
+import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 
 import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Modern {@link ActionSheet} context menu for agent sessions (replacing old {@code PopupMenu} in
@@ -206,125 +209,58 @@ public final class SessionMenu {
                             spec.withIcon(R.drawable.ic_web_external)
                                     .withLabel(a.getString(R.string.cm_open_session))
                                     .withAction(
-                                            () -> {
-                                                if (onOpenOverride != null) onOpenOverride.run();
-                                                else dialogs.open(run);
-                                            }));
+                                            onOpenOverride != null
+                                                    ? onOpenOverride
+                                                    : new MenuOp(MenuOp.OPEN_RUN, a, dialogs, run, id, title, path, null, null, null, reload, null)));
                     break;
                 case ID_OPEN_TASK:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_pulse_tasks)
                                     .withLabel(a.getString(R.string.run_show_task))
                                     .withSubtitle(taskRef)
-                                    .withAction(
-                                            com.masteryip.arkstudio.ui.Async.start(a, TaskActivity.intent(a, taskRef))));
+                                    .withAction(Async.start(a, TaskActivity.intent(a, taskRef))));
                     break;
                 case ID_HISTORY:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_history)
                                     .withLabel(a.getString(R.string.cm_view_transcript))
-                                    .withAction(() -> dialogs.historyActions(context)));
+                                    .withAction(new MenuOp(MenuOp.HISTORY, a, dialogs, context, id, title, path, null, null, null, reload, null)));
                     break;
                 case ID_RENAME:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_edit)
                                     .withLabel(a.getString(R.string.session_rename))
-                                    .withAction(
-                                            () ->
-                                                    dialogs.prompt(
-                                                            R.string.session_rename,
-                                                            title,
-                                                            name ->
-                                                                    a.call(
-                                                                            com.masteryip.arkstudio.ui.Async.patchKv(a.api, path, "title", name),
-                                                                            ok -> {
-                                                                                SimpleFeedCache.invalidate();
-                                                                                reload.run();
-                                                                            }))));
+                                    .withAction(new MenuOp(MenuOp.RENAME_PROMPT, a, dialogs, run, id, title, path, null, null, null, reload, null)));
                     break;
                 case ID_STOP:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_pause)
                                     .withLabel(a.getString(R.string.cm_stop_session))
-                                    .withAction(
-                                            () ->
-                                                    new ArkDialogs.Platform(a)
-                                                            .setTitle(R.string.stop_run)
-                                                            .setMessage(R.string.stop_run_message)
-                                                            .setNegativeButton(
-                                                                    R.string.cancel, null)
-                                                            .setPositiveButton(
-                                                                    R.string.stop,
-                                                                    (d, w) ->
-                                                                            a.call(
-                                                                                    com.masteryip.arkstudio.ui.Async.post(a.api, path
-                                                                                                            + "/stop", null),
-                                                                                    ok -> {
-                                                                                        a.toast(
-                                                                                                a.getString(
-                                                                                                        R.string
-                                                                                                                .stopping));
-                                                                                        reload.run();
-                                                                                    }))
-                                                            .show()));
+                                    .withAction(new MenuOp(MenuOp.STOP_CONFIRM, a, dialogs, run, id, title, path, null, null, null, reload, null)));
                     break;
                 case ID_RELAUNCH:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_play)
                                     .withLabel(a.getString(R.string.session_relaunch))
-                                    .withAction(
-                                            () ->
-                                                    dialogs.confirm(
-                                                            R.string.session_relaunch,
-                                                            title,
-                                                            () ->
-                                                                    a.call(
-                                                                            com.masteryip.arkstudio.ui.Async.post(a.api, path
-                                                                                                    + "/relaunch", null),
-                                                                            ok -> {
-                                                                                JSONObject next =
-                                                                                        ok.optJSONObject(
-                                                                                                "session");
-                                                                                if (next != null
-                                                                                        && !id.equals(
-                                                                                                next.optString(
-                                                                                                        "id"))) {
-                                                                                    dialogs.open(
-                                                                                            next);
-                                                                                } else {
-                                                                                    reload.run();
-                                                                                }
-                                                                            }))));
+                                    .withAction(new MenuOp(MenuOp.RELAUNCH_CONFIRM, a, dialogs, run, id, title, path, null, null, null, reload, null)));
                     break;
                 case ID_COPY_ID:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_copy)
                                     .withLabel(a.getString(R.string.sw_copy_id))
-                                    .withAction(
-                                            ActionSheet.copyAction(a, "Session ID", id, a.getString(R.string.media_copied_ref, id))));
+                                    .withAction(ActionSheet.copyAction(a, "Session ID", id, a.getString(R.string.media_copied_ref, id))));
                     break;
                 case ID_CLOSE:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_fold)
                                     .withLabel(a.getString(R.string.run_close))
-                                    .withAction(
-                                            () ->
-                                                    dialogs.confirm(
-                                                            R.string.run_close,
-                                                            title,
-                                                            () ->
-                                                                    a.call(
-                                                                            com.masteryip.arkstudio.ui.Async.patchKv(a.api, path, "closed", true),
-                                                                            com.masteryip.arkstudio.ui.Async.then(reload)))));
+                                    .withAction(new MenuOp(MenuOp.CLOSE_CONFIRM, a, dialogs, run, id, title, path, null, null, null, reload, null)));
                     break;
                 case ID_DELETE:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_trash)
                                     .withLabel(a.getString(R.string.run_delete))
-                                    .withAction(
-                                            () ->
-                                                    confirmDelete(
-                                                            a, title, path, afterDelete)));
+                                    .withAction(new MenuOp(MenuOp.DELETE_CONFIRM, a, dialogs, run, id, title, path, null, null, null, afterDelete, null)));
                     break;
                 default:
                     hydrated.add(spec);
@@ -369,55 +305,32 @@ public final class SessionMenu {
                                     .withAction(
                                             onOpenActions != null
                                                     ? onOpenActions
-                                                    : () -> dialogs.historyActions(record)));
+                                                    : new MenuOp(MenuOp.HISTORY, a, dialogs, record, id, title, ctxPath, null, null, null, onReload, null)));
                     break;
                 case ID_OPEN_TASK:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_pulse_tasks)
                                     .withLabel(a.getString(R.string.run_show_task))
                                     .withSubtitle(taskRef)
-                                    .withAction(
-                                            com.masteryip.arkstudio.ui.Async.start(a, TaskActivity.intent(a, taskRef))));
+                                    .withAction(Async.start(a, TaskActivity.intent(a, taskRef))));
                     break;
                 case ID_RENAME:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_edit)
                                     .withLabel(a.getString(R.string.session_rename))
-                                    .withAction(
-                                            () ->
-                                                    dialogs.prompt(
-                                                            R.string.session_rename,
-                                                            title,
-                                                            name ->
-                                                                    a.call(
-                                                                            com.masteryip.arkstudio.ui.Async.patchKv(a.api, ctxPath, "title", name),
-                                                                            ok -> {
-                                                                                SimpleFeedCache.invalidate();
-                                                                                if (onReload != null) onReload.run();
-                                                                            }))));
+                                    .withAction(new MenuOp(MenuOp.RENAME_PROMPT, a, dialogs, record, id, title, ctxPath, null, null, null, onReload, null)));
                     break;
                 case ID_COPY_ID:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_copy)
                                     .withLabel(a.getString(R.string.sw_copy_id))
-                                    .withAction(
-                                            ActionSheet.copyAction(a, "Session ID", id, a.getString(R.string.media_copied_ref, id))));
+                                    .withAction(ActionSheet.copyAction(a, "Session ID", id, a.getString(R.string.media_copied_ref, id))));
                     break;
                 case ID_DELETE:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_trash)
                                     .withLabel(a.getString(R.string.session_delete_history))
-                                    .withAction(
-                                            () ->
-                                                    dialogs.confirm(
-                                                            R.string.session_delete_history,
-                                                            title,
-                                                            () ->
-                                                                    a.call(
-                                                                            com.masteryip.arkstudio.ui.Async.delete(a.api, ctxPath),
-                                                                            ok -> {
-                                                                                if (onReload != null) onReload.run();
-                                                                            }))));
+                                    .withAction(new MenuOp(MenuOp.DELETE_HISTORY_CONFIRM, a, dialogs, record, id, title, ctxPath, null, null, null, onReload, null)));
                     break;
                 default:
                     hydrated.add(spec);
@@ -473,53 +386,25 @@ public final class SessionMenu {
                             spec.withIcon(R.drawable.ic_pulse_tasks)
                                     .withLabel(a.getString(R.string.run_show_task))
                                     .withSubtitle(taskRef)
-                                    .withAction(
-                                            () ->
-                                                    a.openProjectDestination(
-                                                            projectId,
-                                                            projectName,
-                                                            TaskActivity.intent(a, taskRef))));
+                                    .withAction(new MenuOp(MenuOp.OPEN_CROSS_TASK, a, dialogs, run, id, title, path, projectId, projectName, taskRef, reload, null)));
                     break;
                 case ID_MARK_READ:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_pulse_check)
                                     .withLabel(a.getString(R.string.badge_mark_read))
-                                    .withAction(
-                                            () -> {
-                                                BadgeStore.get().markSessionSeen(a.session, a.api, id);
-                                                a.toast(a.getString(R.string.badge_marked_read));
-                                                reload.run();
-                                            }));
+                                    .withAction(new MenuOp(MenuOp.MARK_READ, a, dialogs, run, id, title, path, projectId, projectName, taskRef, reload, null)));
                     break;
                 case ID_RENAME:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_edit)
                                     .withLabel(a.getString(R.string.session_rename))
-                                    .withAction(
-                                            () ->
-                                                    dialogs.prompt(
-                                                            R.string.session_rename,
-                                                            title,
-                                                            name -> {
-                                                                ArkClient targetApi =
-                                                                        projectId.isEmpty()
-                                                                                ? a.api
-                                                                                : a.api.forProject(projectId);
-                                                                a.call(
-                                                                        com.masteryip.arkstudio.ui.Async.patchKv(
-                                                                                targetApi, path, "title", name),
-                                                                        ok -> {
-                                                                            SimpleFeedCache.invalidate();
-                                                                            reload.run();
-                                                                        });
-                                                            })));
+                                    .withAction(new MenuOp(MenuOp.RENAME_PROMPT, a, dialogs, run, id, title, path, projectId, projectName, taskRef, reload, null)));
                     break;
                 case ID_COPY_ID:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_copy)
                                     .withLabel(a.getString(R.string.sw_copy_id))
-                                    .withAction(
-                                            ActionSheet.copyAction(a, "Session ID", id, a.getString(R.string.media_copied_ref, id))));
+                                    .withAction(ActionSheet.copyAction(a, "Session ID", id, a.getString(R.string.media_copied_ref, id))));
                     break;
                 default:
                     hydrated.add(spec);
@@ -556,17 +441,156 @@ public final class SessionMenu {
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(
                         R.string.delete,
-                        (dialog, which) -> {
-                            boolean withFiles = files.isChecked();
-                            a.call(
-                                    () ->
-                                            withFiles
-                                                    ? a.api.delete(path + "?end=1")
-                                                    : a.api.post(
-                                                            path + "/archive",
-                                                            new JSONObject().put("end", true)),
-                                    com.masteryip.arkstudio.ui.Async.then(afterDelete));
-                        })
+                        new MenuOp(MenuOp.DELETE_EXEC, a, null, null, null, title, path, null, null, null, afterDelete, files))
                 .show();
+    }
+
+    private static final class MenuOp
+            implements Runnable, DialogInterface.OnClickListener, Consumer<String>, Async.Done<JSONObject> {
+        static final int OPEN_RUN = 1;
+        static final int HISTORY = 2;
+        static final int RENAME_PROMPT = 3;
+        static final int STOP_CONFIRM = 4;
+        static final int RELAUNCH_CONFIRM = 5;
+        static final int RELAUNCH_EXEC = 6;
+        static final int CLOSE_CONFIRM = 7;
+        static final int CLOSE_EXEC = 8;
+        static final int DELETE_CONFIRM = 9;
+        static final int DELETE_EXEC = 10;
+        static final int DELETE_HISTORY_CONFIRM = 11;
+        static final int DELETE_HISTORY_EXEC = 12;
+        static final int OPEN_CROSS_TASK = 13;
+        static final int MARK_READ = 14;
+        static final int DONE_INVALIDATE = 15;
+        static final int DONE_STOP = 16;
+        static final int DONE_RELAUNCH = 17;
+
+        final int kind;
+        final BaseActivity a;
+        final SessionDialogs dialogs;
+        final JSONObject obj;
+        final String id, title, path, projectId, projectName, taskRef;
+        final Runnable done;
+        final CheckBox files;
+
+        MenuOp(int kind, BaseActivity a, SessionDialogs dialogs, JSONObject obj, String id,
+               String title, String path, String projectId, String projectName, String taskRef,
+               Runnable done, CheckBox files) {
+            this.kind = kind;
+            this.a = a;
+            this.dialogs = dialogs;
+            this.obj = obj;
+            this.id = id;
+            this.title = title;
+            this.path = path;
+            this.projectId = projectId;
+            this.projectName = projectName;
+            this.taskRef = taskRef;
+            this.done = done;
+            this.files = files;
+        }
+
+        private MenuOp next(int nextKind) {
+            return new MenuOp(nextKind, a, dialogs, obj, id, title, path, projectId, projectName, taskRef, done, files);
+        }
+
+        @Override
+        public void run() {
+            switch (kind) {
+                case OPEN_RUN:
+                    dialogs.open(obj);
+                    break;
+                case HISTORY:
+                    dialogs.historyActions(obj);
+                    break;
+                case RENAME_PROMPT:
+                    dialogs.prompt(R.string.session_rename, title, this);
+                    break;
+                case STOP_CONFIRM:
+                    new ArkDialogs.Platform(a)
+                            .setTitle(R.string.stop_run)
+                            .setMessage(R.string.stop_run_message)
+                            .setNegativeButton(R.string.cancel, null)
+                            .setPositiveButton(R.string.stop, this)
+                            .show();
+                    break;
+                case RELAUNCH_CONFIRM:
+                    dialogs.confirm(R.string.session_relaunch, title, next(RELAUNCH_EXEC));
+                    break;
+                case RELAUNCH_EXEC:
+                    a.call(Async.post(a.api, path + "/relaunch", null), next(DONE_RELAUNCH));
+                    break;
+                case CLOSE_CONFIRM:
+                    dialogs.confirm(R.string.run_close, title, next(CLOSE_EXEC));
+                    break;
+                case CLOSE_EXEC:
+                    a.call(Async.patchKv(a.api, path, "closed", true), Async.then(done));
+                    break;
+                case DELETE_CONFIRM:
+                    confirmDelete(a, title, path, done);
+                    break;
+                case DELETE_HISTORY_CONFIRM:
+                    dialogs.confirm(R.string.session_delete_history, title, next(DELETE_HISTORY_EXEC));
+                    break;
+                case DELETE_HISTORY_EXEC:
+                    a.call(Async.delete(a.api, path), Async.then(done));
+                    break;
+                case OPEN_CROSS_TASK:
+                    a.openProjectDestination(projectId, projectName, TaskActivity.intent(a, taskRef));
+                    break;
+                case MARK_READ:
+                    BadgeStore.get().markSessionSeen(a.session, a.api, id);
+                    a.toast(a.getString(R.string.badge_marked_read));
+                    if (done != null) done.run();
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        @Override
+        public void onClick(DialogInterface dialog, int which) {
+            if (kind == STOP_CONFIRM) {
+                a.call(Async.post(a.api, path + "/stop", null), next(DONE_STOP));
+            } else if (kind == DELETE_EXEC) {
+                boolean withFiles = files != null && files.isChecked();
+                a.call(
+                        withFiles
+                                ? Async.delete(a.api, path + "?end=1")
+                                : Async.post(a.api, path + "/archive", archiveBody()),
+                        Async.then(done));
+            }
+        }
+
+        @Override
+        public void accept(String name) {
+            ArkClient targetApi = (projectId == null || projectId.isEmpty())
+                    ? a.api : a.api.forProject(projectId);
+            a.call(Async.patchKv(targetApi, path, "title", name), next(DONE_INVALIDATE));
+        }
+
+        @Override
+        public void ok(JSONObject ok) {
+            if (kind == DONE_INVALIDATE) {
+                SimpleFeedCache.invalidate();
+                if (done != null) done.run();
+            } else if (kind == DONE_STOP) {
+                a.toast(a.getString(R.string.stopping));
+                if (done != null) done.run();
+            } else if (kind == DONE_RELAUNCH) {
+                JSONObject nextSession = ok == null ? null : ok.optJSONObject("session");
+                if (nextSession != null && !id.equals(nextSession.optString("id"))) {
+                    dialogs.open(nextSession);
+                } else if (done != null) {
+                    done.run();
+                }
+            }
+        }
+
+        private static JSONObject archiveBody() {
+            JSONObject body = new JSONObject();
+            try { body.put("end", true); } catch (Exception ignored) {}
+            return body;
+        }
     }
 }

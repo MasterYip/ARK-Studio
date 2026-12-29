@@ -24,6 +24,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
 import com.masteryip.arkstudio.ui.TabletSplit;
+import com.masteryip.arkstudio.ui.AdaptiveWidth;
 import com.masteryip.arkstudio.ui.Ui;
 
 /**
@@ -137,10 +138,7 @@ final class TabletSplitController {
     }
 
     private int windowDp() {
-        float d = shell.getResources().getDisplayMetrics().density;
-        int rowW = row != null ? row.getWidth() : 0;
-        if (rowW > 0 && d > 0f) return Math.round(rowW / d);
-        return shell.getResources().getConfiguration().screenWidthDp;
+        return AdaptiveWidth.windowDp(row != null ? row : shell.root);
     }
 
     private void applyGripStyle(boolean active) {
@@ -274,7 +272,7 @@ final class TabletSplitController {
     }
 
     static TabletSplitController attach(ShellActivity shell, FrameLayout stage, Bundle state) {
-        int dp = shell.getResources().getConfiguration().screenWidthDp;
+        int dp = AdaptiveWidth.windowDp(shell.root);
         if (!TabletSplit.isSplit(dp)) return null;
         try {
             return new TabletSplitController(shell, stage, state);

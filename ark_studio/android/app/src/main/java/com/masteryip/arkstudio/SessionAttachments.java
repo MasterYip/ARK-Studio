@@ -167,11 +167,22 @@ final class SessionAttachments {
                 || result != Activity.RESULT_OK
                 || intent == null
                 || intent.getData() == null) return;
-        Uri uri = intent.getData();
-        if (!"content".equals(uri.getScheme())) return;
+        addExternalImageUri(intent.getData());
+    }
+
+    void addExternalImageUri(Uri uri) {
+        if (a.session.isReadOnly() || uri == null || !"content".equals(uri.getScheme())) return;
+        int images = 0;
+        for (JSONObject entry : entries) if (entry.has("uri")) images++;
+        if (images >= 6) {
+            a.toast(a.getString(R.string.session_image_limit));
+            return;
+        }
         a.call(
                 () -> {
-                    String mime = a.getContentResolver().getType(uri);
+                    String rawMime = a.getContentResolver().getType(uri);
+                    String mime = rawMime == null ? "" : rawMime.trim().toLowerCase(java.util.Locale.ROOT);
+                    if ("image/jpg".equals(mime)) mime = "image/jpeg";
                     if (!FORMATS.contains(mime))
                         throw new IllegalArgumentException(
                                 a.getString(R.string.session_image_limit));

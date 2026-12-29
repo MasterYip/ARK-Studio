@@ -62,8 +62,12 @@ func routeCapabilities(path string) []string {
 // current write route accepts on projectID.
 func (c *reqCtx) holdsRouteCapability(projectID string) bool {
 	caps := c.projectCapsFor(projectID)
-	if c.path == autoApprovalProjectPolicyPath || c.path == schedulesPath {
+	if c.path == autoApprovalProjectPolicyPath {
 		caps = c.mobileProjectManageCapsFor(projectID)
+	} else if c.path == schedulesPath || c.path == agentSchedulesPath {
+		caps = c.sessionScheduleManageCapsFor(projectID)
+	} else if isSessionManageAllowedPath(c.r.Method, c.path) {
+		caps = c.sessionProjectManageCapsFor(projectID)
 	}
 	for _, name := range routeCapabilities(c.path) {
 		if caps.Has(name) {
@@ -83,9 +87,21 @@ func (c *reqCtx) requireRouteCapability() error {
 		return nil
 	}
 	caps := c.projectCaps()
-	if c.path == autoApprovalProjectPolicyPath || c.path == schedulesPath {
+	if c.path == autoApprovalProjectPolicyPath {
 		if p, err := c.currentProject(); err == nil && p != nil {
 			caps = c.mobileProjectManageCapsFor(p.ID())
+		} else {
+			caps = org.NoneCapabilities()
+		}
+	} else if c.path == schedulesPath || c.path == agentSchedulesPath {
+		if p, err := c.currentProject(); err == nil && p != nil {
+			caps = c.sessionScheduleManageCapsFor(p.ID())
+		} else {
+			caps = org.NoneCapabilities()
+		}
+	} else if isSessionManageAllowedPath(c.r.Method, c.path) {
+		if p, err := c.currentProject(); err == nil && p != nil {
+			caps = c.sessionProjectManageCapsFor(p.ID())
 		} else {
 			caps = org.NoneCapabilities()
 		}

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/t0981_v250_audit_fixes.test.mjs
 // Regression tests for T-0981 (v2.5.0 pre-release cross-stack audit Web fixes):
-// #1 Simple Mode session workspace keeps accessSelect inside configPanel (does not steal into discarded accessChip)
+// #1 Session workspace keeps accessSelect inside configPanel in both Simple and Full Mode (T-1153: inlineAccessChip is always false)
 // #2 Mobile Web (<=760px) Simple Mode preserves Assistant & Settings in mobileMenuSheet
 // #3 .concept-info-popover z-index sits above .modal-backdrop.raised (1950) and below .iv-overlay (2020)
 // #6 Map › Roadmap reuses runCtrl on re-entry AND refreshes schedules so Settings changes show immediately
@@ -104,7 +104,7 @@ test("T-0981 #1: Simple Mode composer keeps accessSelect inside configPanel inst
       "composerConfigOpen", "active", "nextTurnPending", "presetsLoading",
       "providerSelect", "accountSelect", "modelPicker", "efforts", "effortSelect",
       "accessSelect", "compactNote", "composerUi", "choices", "renderWorkerConfigSection",
-      "resetChoices", "loadPresets", "refreshWorkers", "session",
+      "resetChoices", "loadPresets", "refreshWorkers", "session", "pluginSessionComposerModeControl", "ctx",
       `${snippet}\nreturn { configPanel, accessChip, composerUi };`,
     );
     return {
@@ -114,7 +114,7 @@ test("T-0981 #1: Simple Mode composer keeps accessSelect inside configPanel inst
         true, false, false, false,
         providerSelect, null, { control: h("select"), status: null }, [], effortSelect,
         accessSelect, null, composerUi, { access_mode: "full_access" }, () => null,
-        () => {}, () => {}, () => {}, { id: "s1" },
+        () => {}, () => {}, () => {}, { id: "s1" }, () => h("select"), {},
       ),
     };
   };
@@ -128,10 +128,12 @@ test("T-0981 #1: Simple Mode composer keeps accessSelect inside configPanel inst
   );
 
   const full = evalComposerAccess(false);
-  assert.equal(full.composerUi.inlineAccessChip, true);
-  assert.ok(full.accessChip, "Full Mode must allocate inline accessChip");
-  assert.ok(full.accessChip.contains(full.accessSelect), "Full Mode accessChip must host accessSelect");
-  assert.equal(full.configPanel.contains(full.accessSelect), false, "Full Mode configPanel should not duplicate accessSelect");
+  assert.equal(full.composerUi.inlineAccessChip, false);
+  assert.equal(full.accessChip, null, "Full Mode must also keep accessSelect inside configPanel without floating accessChip (T-1153)");
+  assert.ok(
+    full.configPanel.contains(full.accessSelect),
+    "Full Mode configPanel must retain accessSelect as a live DOM descendant",
+  );
 });
 
 test("T-0981 #2: Mobile Web Simple Mode filterMobileMenuItems retains assistant & settings from real mobile tabs", () => {
@@ -275,23 +277,15 @@ test("T-0981 #6: renderMap refreshes reused runCtrl when returning to Map › Ro
   assert.ok(setHostCalls.includes(host2), "reused runCtrl must update host before refreshing");
 });
 
-test("T-0981 #7: Simple Mode unstarred .sf-star-btn opacity:0 rule is guarded by @media (hover: hover) and respects line ceiling", () => {
+test("T-0981 #7 (superseded by T-1086): Simple Mode unstarred .sf-star-btn stays visible and respects line ceiling", () => {
   const css = read("ark_studio/web/css/app.css");
   const lines = css.split("\n").length - (css.endsWith("\n") ? 1 : 0);
   assert.ok(lines <= 9776, `app.css line count (${lines}) must stay within arch ratchet ceiling (9776)`);
 
-  const hoverWrapped = /@media\s*\(\s*hover\s*:\s*hover\s*\)\s*\{\s*\[data-ui-mode="simple"\]\s+\.sf-card\s+\.sf-star-btn:not\(\.is-starred\)\s*\{\s*opacity\s*:\s*0/;
-  assert.match(
-    css,
-    hoverWrapped,
-    "Simple Mode unstarred .sf-star-btn opacity:0 hover-reveal must be wrapped inside @media (hover: hover)",
-  );
-
-  // Ensure no bare top-level (non-media-wrapped) opacity:0 rule hides .sf-star-btn on touch devices.
-  const withoutMedia = css.replace(/@media\s*\(\s*hover\s*:\s*hover\s*\)\s*\{[^}]*\}[^}]*\}\s*\}/g, "");
+  // T-1086 removed hover-only opacity:0 hiding so the star button is always visible in Simple Mode.
   assert.doesNotMatch(
-    withoutMedia,
+    css,
     /\[data-ui-mode="simple"\]\s+\.sf-card\s+\.sf-star-btn:not\(\.is-starred\)\s*\{\s*opacity\s*:\s*0/,
-    "no bare unguarded opacity:0 rule may remain for Simple Mode .sf-star-btn",
+    "Simple Mode .sf-star-btn must remain visible even when unstarred",
   );
 });

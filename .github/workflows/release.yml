@@ -91,7 +91,7 @@ jobs:
           "$bin" version | grep -F "$v"
           "$bin" docs-check
           "$bin" serve --root "$RUNNER_TEMP/ark" --port 18990 > "$RUNNER_TEMP/serve.log" 2>&1 &
-          for i in $(seq 1 50); do curl -fsS http://127.0.0.1:18990/api/health && break; sleep 0.2; done
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:18990/api/health && break; sleep 0.2; done
           token="$(cat "$RUNNER_TEMP/ark/.agent-token")"
           curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:18990/api/agent/v1/docs | grep -F '"source": "embedded"'
           curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:18990/api/agent/v1/docs/agents/agent-interface.md | head -1 | grep -F '# ARK Agent Interface'

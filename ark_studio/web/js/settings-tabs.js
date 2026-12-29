@@ -27,7 +27,7 @@ export const SETTINGS_TABS = [
   { id: "common", scope: "home", sections: ["common"] },
   // Personal
   { id: "profile", scope: "personal", sections: ["profile", "account", "environment"] },
-  { id: "personalAgents", scope: "personal", sections: ["personalAgents", "sessionDefaults", "assistant", "autoApproval", "personalAgentRules"] },
+  { id: "personalAgents", scope: "personal", sections: ["personalAgents", "sessionDefaults", "assistant", "assistantTaskBudget", "autoApproval", "personalAgentRules"] },
   // Appearance and graphs are yours (N-0004 second round): a project's old
   // palette and graph values only fill in what you have not set.
   { id: "display", scope: "personal", sections: ["display", "homeLayout", "uiTheme", "homeFilter"] },
@@ -37,6 +37,7 @@ export const SETTINGS_TABS = [
   { id: "projects", scope: "personal", sections: ["myProjects"] },
   { id: "tokens", scope: "personal", sections: ["agentAccess"] },
   { id: "mobile", scope: "personal", sections: ["mobile"] },
+  { id: "plugins", scope: "personal", sections: ["plugins"] },
   // Project
   { id: "projectInfo", scope: "project", sections: ["projectInfo", "archiveProject", "deleteProject"] },
   { id: "lines", scope: "project", sections: ["lines", "markers"] },
@@ -62,7 +63,6 @@ export const SETTINGS_TABS = [
   // This device
   { id: "app", scope: "device", sections: ["app"] },
   { id: "browser", scope: "device", sections: ["notifyPermission", "cache", "localWorker", "remote"] },
-  { id: "plugins", scope: "device", sections: ["plugins"] },
   // Below the scopes
   { id: "about", scope: "about", sections: ["about"] },
 ];
@@ -91,6 +91,7 @@ export const SIMPLE_SETTINGS_TAB_IDS = new Set([
 ]);
 
 export const SIMPLE_HIDDEN_SECTION_IDS = new Set([
+  "assistantTaskBudget",
   "autoApproval",
   "projectAutoApprovalPolicy",
   "agentRules",

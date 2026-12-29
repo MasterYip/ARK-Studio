@@ -1,12 +1,14 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip).
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 import {
-  AGGREGATE_FRESH_MS, OWN_WRITE_WAIT_MS, cacheRoute, entryKey, identityScope, mergeBodiesDelta,
-  mergeSnapshotDelta, normalizeRoute, planEviction, prefetchPlan, servePolicy, slowConnection,
-  staleAfterDelta,
+  AGGREGATE_FRESH_MS, OWN_WRITE_WAIT_MS, cacheRoute, entryKey, identityScope, isValidCachedPayload,
+  mergeBodiesDelta, mergeSnapshotDelta, normalizeRoute, planEviction, prefetchPlan, servePolicy,
+  slowConnection, staleAfterDelta,
 } from "../../ark_studio/web/js/client-cache-model.js";
+import { withTimeout } from "../../ark_studio/web/js/client-cache.js";
 
 const origin = "https://ark.example";
 
@@ -81,6 +83,35 @@ test("eviction drops least recently used projects first and keeps the current on
   assert.deepEqual(planEviction(entries, 100, { protect: "c" }).sort(), ["a1", "a2", "b1"]);
   // Still too big: trim the current project, details before its snapshot.
   assert.deepEqual(planEviction(entries, 45, { protect: "c" }), ["a1", "a2", "b1", "c2", "c3"]);
+});
+
+test("T-1090: isValidCachedPayload rejects non-JSON, truncated and wrong-shape payloads", () => {
+  const snap = cacheRoute("/api/graph/snapshot?bodies=0");
+  const bodies = cacheRoute("/api/graph/bodies");
+  const unit = cacheRoute("/api/units/1");
+  assert.equal(isValidCachedPayload(snap, null), false);
+  assert.equal(isValidCachedPayload(snap, { raw: "<html>proxy error</html>", _parseError: true }), false);
+  assert.equal(isValidCachedPayload(snap, { raw: "truncated" }), false);
+  assert.equal(isValidCachedPayload(snap, { nodes: [] }), false);
+  assert.equal(isValidCachedPayload(snap, { nodes: [], edges: [] }), true);
+  assert.equal(isValidCachedPayload(bodies, { bodies: {} }), false);
+  assert.equal(isValidCachedPayload(bodies, { bodies: [[1, "ok"]] }), true);
+  assert.equal(isValidCachedPayload(unit, { _parseError: true }), false);
+  assert.equal(isValidCachedPayload(unit, { unit: { id: 1 } }), true);
+});
+
+test("T-1090: withTimeout rejects hung promises and cache hardening guards are wired", async () => {
+  await assert.rejects(() => withTimeout(new Promise(() => {}), 25, "gunzip"), /gunzip timed out/);
+  assert.equal(await withTimeout(Promise.resolve("ok"), 100, "fast"), "ok");
+  const cacheSrc = fs.readFileSync("ark_studio/web/js/client-cache.js", "utf8");
+  const apiSrc = fs.readFileSync("ark_studio/web/js/api.js", "utf8");
+  const appSrc = fs.readFileSync("ark_studio/web/js/app.js", "utf8");
+  assert.match(cacheSrc, /await deleteKeys\(\[key\]\);\s*return null;/, "gunzip error/timeout drops poisoned entry");
+  assert.match(cacheSrc, /new Uint8Array\(buf\)\.slice\(\)\.buffer/, "gzip copies ArrayBuffer before IDB put");
+  assert.match(cacheSrc, /isValidCachedPayload\(rule, data\)/, "put validates payload shape");
+  assert.match(apiSrc, /_parseError: true/, "exchange flags JSON parse errors");
+  assert.match(apiSrc, /!isValidCachedPayload\(rule, data\)/, "revalidateOnce refuses invalid payloads");
+  assert.match(appSrc, /project !== S\.project\.id\) return;/, "ark:cache-updated ignores other projects");
 });
 
 const node = (id, updated, extra = {}) => ({ id, updated_at: updated, title: `N${id}`, search_body: `body ${id}`, ...extra });

@@ -16,6 +16,6 @@ test("sync sits before the inbox and Simple Mode hides topbar & project switcher
 
 test("myboard highlights the board button, not Home", () => {
   assert.match(app, /function topTabWorkspace\(\) \{\n  return S\.tab === "myboard" \? "" : workspaceForTab\(S\.tab\);/);
-  assert.match(app, /class: `tab \$\{topTabWorkspace\(\) === id \? "active" : ""\}`/);
+  assert.match(app, /class: `tab \$\{isTopTabActive\(id, topTabWorkspace\(\), S\.taskView, uiMode\) \? "active" : ""\}`/);
   assert.match(app, /const activeWorkspace = topTabWorkspace\(\);/);
 });

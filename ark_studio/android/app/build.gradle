@@ -40,8 +40,8 @@ android {
         applicationId 'com.masteryip.arkstudio'
         minSdk 26
         targetSdk arkTargetSdk
-        versionCode 149
-        versionName '2.5.2'
+        versionCode 165
+        versionName '2.5.3'
         // The app ships English and Chinese; keep library strings to the same languages.
         resourceConfigurations += ['en', 'zh']
         buildConfigField 'String', 'PRIVACY_POLICY_URL', escapeBuildConfig(arkPrivacyUrl)

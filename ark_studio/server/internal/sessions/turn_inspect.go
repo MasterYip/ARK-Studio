@@ -16,37 +16,43 @@ import (
 )
 
 const (
-	turnInspectAnswerRunes = 3000
+	turnInspectAnswerRunes = 10000
 	turnInspectUserRunes   = 600
-	turnInspectTimeout     = 18 * time.Second
+	turnInspectTimeout     = 70 * time.Second
 	turnInspectMaxConc     = 2
 	turnInspectCooldown    = 10 * time.Minute
 )
 
-// PendingHomeItem summarizes an open Needs-you card (review unit, review group,
-// or open decision) already pushed to ARK Home for the session's project.
+// PendingHomeItem summarizes an open or recently-handled Needs-you card
+// (review unit, review group, or decision) for the session's project.
 type PendingHomeItem struct {
 	Ref        string // e.g. "T-0475", "RG-84", "D-0268"
 	Kind       string // "review" | "review_group" | "auto_group" | "decision"
 	ReviewKind string // "approval" | "acceptance" | ""
 	Title      string
 	Since      string
-	BySession  bool // true when submitted/opened by this session
+	BySession  bool   // true when submitted/opened by this session
+	Outcome    string // optional for RecentHandledItems: e.g. "accepted", "sent-back", "done", "closed"
+	By         string // optional actor who accepted/decided/closed
 }
 
 // TurnInspectInput is the compact context passed to Manager.TurnInspector after
 // a main conversation turn ends cleanly.
 type TurnInspectInput struct {
-	SessionID        string
-	ProjectID        string
-	Owner            string
-	Title            string
-	TurnAt           string
-	LastUserText     string
-	LastAnswerText   string
-	TextHash         string
-	RegexFallback    *Waiting
-	PendingHomeItems []PendingHomeItem
+	SessionID          string
+	ProjectID          string
+	Owner              string
+	Title              string
+	TaskRef            string
+	AccessMode         string
+	TurnAt             string
+	LastUserText       string
+	LastAnswerText     string
+	TextHash           string
+	RegexFallback      *Waiting
+	PendingHomeItems   []PendingHomeItem
+	RecentHandledItems []PendingHomeItem
+	EditedCodeFiles    []string
 }
 
 // TurnInspectResult is the semantic verdict returned by Manager.TurnInspector.
@@ -55,6 +61,7 @@ type TurnInspectResult struct {
 	Outcome       string   // "done" | "waiting" | "error"
 	Detail        string   // optional semantic detail, e.g. "blocked"
 	ViolationKind string   // optional: "unpushed_question" | "unpushed_review" | "announcement_only" | "legitimate_blocker"
+	RuleWarning   string   // optional Wave 2 warning badge, e.g. "edit_without_approval"
 	Reason        string   // short one-line explanation
 	Questions     []string // up to waitMaxItems concise questions for the person
 	Decisions     []string // any D-xxxx decision uids named
@@ -142,6 +149,8 @@ func (m *Manager) scheduleTurnInspectLocked(s *Session, lastText, turnAt string,
 		ProjectID:      strOr(objOr(s.Meta.Value("project")).Value("id")),
 		Owner:          strOr(s.Meta.Value("actor")),
 		Title:          strOr(s.Meta.Value("title")),
+		TaskRef:        strOr(s.Meta.Value("task_ref")),
+		AccessMode:     strOr(s.Meta.Value("access_mode")),
 		TurnAt:         turnAt,
 		LastUserText:   headRunes(strOr(s.Meta.Value("prompt")), turnInspectUserRunes),
 		LastAnswerText: answer,
@@ -165,9 +174,12 @@ func (m *Manager) runTurnInspect(s *Session, in TurnInspectInput, turnAt string,
 		m.mu.Unlock()
 	}()
 
-	// Enrich with the newest user message from the transcript when available.
+	// Enrich with the newest user message and edited source files from the transcript.
 	if latestUser := m.lastUserText(in.SessionID); latestUser != "" {
 		in.LastUserText = headRunes(latestUser, turnInspectUserRunes)
+	}
+	if in.AccessMode == "full_access" && len(in.EditedCodeFiles) == 0 {
+		in.EditedCodeFiles = DetectTurnCodeEdits(s)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), turnInspectTimeout)
@@ -223,8 +235,9 @@ func (m *Manager) runTurnInspect(s *Session, in TurnInspectInput, turnAt string,
 			(strOr(te.Value("text_hash")) == "" || strOr(te.Value("text_hash")) == in.TextHash) {
 			prevOutcome := strOr(te.Value("outcome"))
 			prevReason := strOr(te.Value("reason"))
+			prevWarn := strOr(te.Value("rule_warning"))
 			applyTurnInspectLocked(te, outcome, res, in.LastAnswerText, by, in.TextHash)
-			changed = prevOutcome != outcome || prevReason != strOr(te.Value("reason"))
+			changed = prevOutcome != outcome || prevReason != strOr(te.Value("reason")) || prevWarn != strOr(te.Value("rule_warning"))
 			m.saveLocked(cur)
 		}
 	}
@@ -253,6 +266,11 @@ func applyTurnInspectLocked(te *pyjson.Object, outcome string, res *TurnInspectR
 		te.Set("violation_kind", vk)
 	} else {
 		te.Delete("violation_kind")
+	}
+	if rw := strings.TrimSpace(res.RuleWarning); rw != "" {
+		te.Set("rule_warning", limit(rw, 40))
+	} else {
+		te.Delete("rule_warning")
 	}
 	switch outcome {
 	case "waiting":
@@ -363,10 +381,16 @@ func (m *Manager) PatrolTurnEnds(within time.Duration, now time.Time) int {
 		}
 		m.mu.Unlock()
 
-		if !ok || (outcome != "done" && outcome != "waiting") || inspectedBy == "assistant" {
+		if !ok || (outcome != "done" && outcome != "waiting") {
 			continue
 		}
 		if t, err := time.Parse(time.RFC3339Nano, at); err == nil && within > 0 && now.Sub(t) > within {
+			continue
+		}
+		if inspectedBy == "assistant" {
+			if m.consumeComplianceRecheck(s) {
+				scheduled++
+			}
 			continue
 		}
 		text := m.lastAssistantText(s.ID)

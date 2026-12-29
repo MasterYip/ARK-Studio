@@ -13,10 +13,15 @@
 import { h, clear, relativeTime } from "./dom.js";
 import { t, statusLabel, typeLabel } from "./i18n.js";
 import { icon } from "./icons.js";
-import { api } from "./api.js";
+import { api, projectApi } from "./api.js";
 import { toast } from "./components.js";
 import { openContextMenu } from "./context-menu.js";
 import { pluginRegistry } from "./plugin-core.js";
+import {
+  PLUGIN_CONFIG_CHANGED,
+  getOfficialPluginSchema,
+  resolvePluginConfig,
+} from "./plugin-configs.js";
 import { registerHomeWidget } from "./home-widget-registry.js";
 import {
   STICKY_COLORS,
@@ -45,11 +50,14 @@ export {
 } from "./sticky-notes-model.js";
 
 export const STICKY_NOTES_CHANGED = "ark:sticky-notes-changed";
-const LIVING_REFRESH_MS = 60_000;
 const CLICK_DELAY_MS = 220;
 
 let activeScope = null;
 let boardHostCtx = null;
+
+function stickyConfig() {
+  return resolvePluginConfig(STICKY_PLUGIN_ID, getOfficialPluginSchema(STICKY_PLUGIN_ID));
+}
 
 function projectIdOf(ctx) {
   return String(ctx?.S?.project?.id || boardHostCtx?.S?.project?.id || "default").trim() || "default";
@@ -61,11 +69,17 @@ function emitStickyChanged(projectId) {
   } catch { /* non-DOM test runtimes */ }
 }
 
-async function fetchFullUnit(uid, fallback = null) {
+async function fetchFullUnit(uid, pid, fallback = null) {
   if (!uid) return fallback;
   try {
-    const data = await api.unit(uid);
-    return data?.unit || data || fallback;
+    const client = pid && pid !== "default" ? projectApi(pid) : api;
+    const data = await client.unit(uid);
+    const unit = data?.unit || data || null;
+    if (!unit) return fallback;
+    const unitUid = String(unit.uid || unit.id || "").trim();
+    if (unitUid && unitUid !== String(uid).trim()) return fallback;
+    if (unit.project_id && pid && pid !== "default" && String(unit.project_id).trim() !== String(pid).trim()) return fallback;
+    return unit;
   } catch {
     return fallback;
   }
@@ -92,13 +106,15 @@ export async function toggleStickyPinForUnit(ctx, unitArg = null) {
   const existing = state.items.find((it) => it.uid === uid) || null;
   const seed = stickyItemFromUnit(raw?.title ? raw : { uid }, existing);
   if (seed) {
+    const defColor = stickyConfig().defaultColor;
+    if (!existing && defColor && defColor !== "neutral") seed.color = defColor;
     writeStickyNotes(pid, pinStickyItem(state, seed));
     emitStickyChanged(pid);
   }
   toast(t("plugins.sticky_notes.pinned_toast", { id: uid }), "ok");
   if (!raw?.body) {
-    const full = await fetchFullUnit(uid, raw);
-    if (full) {
+    const full = await fetchFullUnit(uid, pid, raw);
+    if (full && full !== raw) {
       const latest = readStickyNotes(pid);
       if (isStickyPinned(latest, uid)) {
         writeStickyNotes(pid, pinStickyItem(latest, stickyItemFromUnit(full, latest.items.find((it) => it.uid === uid))));
@@ -124,6 +140,8 @@ export function toggleStickyPinForResource(ctx, payload = null) {
     toast(t("plugins.sticky_notes.unpinned_toast", { id: item.title }), "ok");
     return false;
   }
+  const defColor = stickyConfig().defaultColor;
+  if (defColor && defColor !== "neutral") item.color = defColor;
   writeStickyNotes(pid, pinStickyItem(state, item));
   emitStickyChanged(pid);
   toast(t("plugins.sticky_notes.pinned_toast", { id: item.title }), "ok");
@@ -140,9 +158,13 @@ async function refreshStickyUnits(pid, { onlyLiving = false, targetUid = "" } = 
   if (!targets.length) return false;
   let changed = false;
   await Promise.all(targets.map(async (it) => {
-    const full = await fetchFullUnit(it.uid, null);
+    const full = await fetchFullUnit(it.uid, pid, null);
     if (!full) return;
+    const fullUid = String(full.uid || full.id || "").trim();
+    if (fullUid && fullUid !== it.uid) return;
+    if (full.project_id && pid && pid !== "default" && String(full.project_id).trim() !== String(pid).trim()) return;
     const latest = readStickyNotes(pid);
+    if (!isStickyPinned(latest, it.uid)) return;
     const cur = latest.items.find((x) => x.uid === it.uid);
     if (!cur) return;
     const nextItem = stickyItemFromUnit(full, cur);
@@ -151,18 +173,20 @@ async function refreshStickyUnits(pid, { onlyLiving = false, targetUid = "" } = 
       writeStickyNotes(pid, pinStickyItem(latest, nextItem));
       changed = true;
     } else {
-      writeStickyNotes(pid, updateStickyItem(latest, cur.uid, { updatedAt: Date.now() }));
+      writeStickyNotes(pid, updateStickyItem(latest, cur.uid, { updatedAt: Date.now() }), null, { notify: false });
     }
   }));
   if (changed) emitStickyChanged(pid);
   return changed;
 }
 
-function colsForWidth(width) {
-  if (width > 0 && width < 440) return 1;
-  if (width > 0 && width < 760) return 2;
-  if (width > 0 && width < 1020) return 3;
-  return 4;
+function colsForWidth(width, maxDesktopCols = 4) {
+  const cap = Math.max(2, Math.min(4, Number(maxDesktopCols) || 4));
+  let cols = 4;
+  if (width > 0 && width < 440) cols = 1;
+  else if (width > 0 && width < 760) cols = 2;
+  else if (width > 0 && width < 1020) cols = 3;
+  return Math.min(cap, cols);
 }
 
 function linesForSpan(w, h) {
@@ -262,9 +286,20 @@ export function renderStickyNotesWidget(ctx) {
   const grid = h("div", { class: "sn-grid" });
   const countEl = h("span", { class: "sn-count" }, "0");
   let dragUid = "";
-  let currentCols = 4;
+  let cfg = stickyConfig();
+  let currentCols = cfg.maxDesktopCols;
   let pendingClickTimer = 0;
+  let refreshTimer = 0;
   let disposed = false;
+  let everConnected = false;
+
+  const isDetached = () => {
+    if (root.isConnected === true) {
+      everConnected = true;
+      return false;
+    }
+    return everConnected && root.isConnected === false;
+  };
 
   const cancelClick = () => {
     if (pendingClickTimer) {
@@ -406,6 +441,7 @@ export function renderStickyNotesWidget(ctx) {
   root.appendChild(grid);
 
   const onChanged = (e) => {
+    if (disposed || isDetached()) { destroy(); return; }
     if (!e?.detail?.projectId || e.detail.projectId === pid) paint();
   };
   window.addEventListener(STICKY_NOTES_CHANGED, onChanged);
@@ -414,7 +450,7 @@ export function renderStickyNotesWidget(ctx) {
   if (typeof ResizeObserver === "function") {
     ro = new ResizeObserver((entries) => {
       const w = entries?.[0]?.contentRect?.width || 0;
-      const nextCols = colsForWidth(w);
+      const nextCols = colsForWidth(w, cfg.maxDesktopCols);
       if (nextCols !== currentCols) {
         currentCols = nextCols;
         paint();
@@ -422,25 +458,50 @@ export function renderStickyNotesWidget(ctx) {
     });
     ro.observe(root);
   } else {
-    currentCols = colsForWidth(typeof window !== "undefined" ? window.innerWidth : 1024);
+    currentCols = colsForWidth(typeof window !== "undefined" ? window.innerWidth : 1024, cfg.maxDesktopCols);
   }
+
+  const scheduleRefreshTimer = () => {
+    if (refreshTimer) {
+      clearInterval(refreshTimer);
+      refreshTimer = 0;
+    }
+    const sec = Number(cfg.refreshIntervalSec);
+    if (!Number.isFinite(sec) || sec <= 0) return;
+    refreshTimer = setInterval(() => {
+      if (disposed || isDetached() || projectIdOf(boardHostCtx) !== pid) {
+        destroy();
+        return;
+      }
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        refreshStickyUnits(pid, { onlyLiving: true }).catch(() => {});
+      }
+    }, sec * 1000);
+  };
+
+  const onConfigChanged = (e) => {
+    if (disposed || isDetached()) { destroy(); return; }
+    if (e?.detail?.pluginId && e.detail.pluginId !== STICKY_PLUGIN_ID) return;
+    cfg = stickyConfig();
+    const width = root.getBoundingClientRect?.().width || (typeof window !== "undefined" ? window.innerWidth : 1024);
+    currentCols = colsForWidth(width, cfg.maxDesktopCols);
+    scheduleRefreshTimer();
+    paint();
+  };
+  window.addEventListener(PLUGIN_CONFIG_CHANGED, onConfigChanged);
 
   paint();
   refreshStickyUnits(pid, { onlyLiving: true }).catch(() => {});
-
-  const timer = setInterval(() => {
-    if (!disposed && typeof document !== "undefined" && document.visibilityState === "visible") {
-      refreshStickyUnits(pid, { onlyLiving: true }).catch(() => {});
-    }
-  }, LIVING_REFRESH_MS);
+  scheduleRefreshTimer();
 
   const destroy = () => {
     if (disposed) return;
     disposed = true;
     cancelClick();
-    clearInterval(timer);
+    if (refreshTimer) clearInterval(refreshTimer);
     ro?.disconnect?.();
     window.removeEventListener(STICKY_NOTES_CHANGED, onChanged);
+    window.removeEventListener(PLUGIN_CONFIG_CHANGED, onConfigChanged);
   };
   return { element: root, destroy };
 }
@@ -479,7 +540,12 @@ export function syncStickyNotesPlugin(ctx, { registry = pluginRegistry } = {}) {
   scope.registerMenu("node/context", {
     command: "sticky-notes.toggle-pin",
     icon: "pin",
-    title: t("plugins.sticky_notes.menu_pin"),
+    title: (payload) => {
+      const uid = String(payload?.uid || payload?.id || (typeof payload === "string" ? payload : "") || "").trim();
+      return t(uid && isStickyPinned(readStickyNotes(projectIdOf(ctx)), uid)
+        ? "plugins.sticky_notes.menu_unpin_action"
+        : "plugins.sticky_notes.menu_pin_action");
+    },
     group: "notes@10",
     handler: runToggleUnit,
   });
@@ -487,7 +553,12 @@ export function syncStickyNotesPlugin(ctx, { registry = pluginRegistry } = {}) {
   scope.registerMenu("resource/context", {
     command: "sticky-notes.toggle-pin",
     icon: "pin",
-    title: t("plugins.sticky_notes.menu_pin"),
+    title: (payload) => {
+      const item = stickyItemFromResource(payload);
+      return t(item && isStickyPinned(readStickyNotes(projectIdOf(ctx)), item.uid)
+        ? "plugins.sticky_notes.menu_unpin_action"
+        : "plugins.sticky_notes.menu_pin_action");
+    },
     group: "notes@10",
     handler: runToggleResource,
   });

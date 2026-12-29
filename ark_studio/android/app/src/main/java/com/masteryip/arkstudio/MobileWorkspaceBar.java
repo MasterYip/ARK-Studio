@@ -369,18 +369,17 @@ final class MobileWorkspaceBar extends LinearLayout {
 
     private static void open(BaseActivity a, Workspace item) {
         Intent intent;
-        switch (item) {
-            case RESEARCH: intent = ResearchActivity.intent(a, "#/research/ideas"); break;
-            case MAP: intent = WorkspaceMapActivity.open(a); break;
-            case SETTINGS: intent = WorkspaceSettingsActivity.intent(a, WebRoutes.SETTINGS); break;
-            case ASSISTANT: intent = new Intent(a, AssistantActivity.class); break;
-            default:
-                int tab = item == Workspace.HOME ? ShellActivity.TAB_HOME : ShellActivity.TAB_RUNS;
-                if (a instanceof ShellActivity) {
-                    ((ShellActivity) a).select(tab);
-                    return;
-                }
-                intent = ShellActivity.workspaceTab(a, tab);
+        if (item == Workspace.RESEARCH) intent = ResearchActivity.intent(a, "#/research/ideas");
+        else if (item == Workspace.MAP) intent = WorkspaceMapActivity.open(a);
+        else if (item == Workspace.SETTINGS) intent = WorkspaceSettingsActivity.intent(a, WebRoutes.SETTINGS);
+        else if (item == Workspace.ASSISTANT) intent = new Intent(a, AssistantActivity.class);
+        else {
+            int tab = item == Workspace.HOME ? ShellActivity.TAB_HOME : ShellActivity.TAB_RUNS;
+            if (a instanceof ShellActivity) {
+                ((ShellActivity) a).select(tab);
+                return;
+            }
+            intent = ShellActivity.workspaceTab(a, tab);
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
         a.startActivity(intent);

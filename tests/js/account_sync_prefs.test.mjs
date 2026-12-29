@@ -214,6 +214,11 @@ async function loadProfile({ profile, storage = new Map(), saved = [], S = {}, f
       };
       return new vm.SyntheticModule(names, stub(names, { api }), { context: parent.context });
     }
+    if (specifier === "./plugin-configs.js") {
+      const real = new vm.SourceTextModule(source, { context: parent.context });
+      await real.link(() => { throw new Error("no imports"); });
+      return real;
+    }
     if (specifier === "./state.js") return new vm.SyntheticModule(names, stub(names, { S }), { context: parent.context });
     return new vm.SyntheticModule(names, stub(names), { context: parent.context });
   });

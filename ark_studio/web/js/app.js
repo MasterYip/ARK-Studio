@@ -9,6 +9,7 @@ import { homeIsBoard } from "./home-flags.js";
 import { rememberRouteSubtab, savedWorkspaceSubtab, rememberMapView, recallMapView } from "./workspace-subtab-cache.js";
 import { WORKSPACES, WORKSPACE_TABS, workspaceForTab, EXECUTE_VIEWS, EXECUTE_VIEW_ALIASES } from "./workspace-routes.js";
 import "./mention-picker.js"; // @ member picker in comment, reply and note boxes
+import "./prompt-picker.js"; // / prompt picker in session composers (sidebar + main)
 import { liveSync } from "./live-sync.js";
 import { loadPresence, setPresenceEnabled } from "./presence.js";
 import { installSyncStatus, markFirstRender } from "./sync-status.js";
@@ -123,7 +124,7 @@ import { installDesktopShell } from "./desktop-shell.js";
 import { installTextZoom } from "./text-zoom.js";
 import { withDesktopGroups, applyDesktopQuery, confirmLinkDesktop } from "./desktop-hub.js";
 import { advancedEnabled, ADVANCED_CHANGED } from "./advanced.js";
-import { UI_MODE_CHANGED, applyUiModeAttr, getUiMode, isSimpleMode, setUiMode, visibleWorkspaces, workspaceLabelKey } from "./ui-mode.js"; import { filterMobileMenuItems, filterPaletteCommands } from "./simple-mode-ui.js";
+import { UI_MODE_CHANGED, applyUiModeAttr, desktopTopTabs, getUiMode, isSimpleMode, isTopTabActive, setUiMode, visibleWorkspaces, workspaceLabelKey } from "./ui-mode.js"; import { filterMobileMenuItems, filterPaletteCommands } from "./simple-mode-ui.js";
 import { initUsageTelemetry } from "./usage-telemetry.js";
 import { liveProjectPicker, initProjectPrefs, withKnownActivity, PROJECTS_LISTED, projectPrefs, PROJECT_PREFS_CHANGED } from "./project-picker.js";
 import { contextMenuOpen, openContextMenu } from "./context-menu.js";
@@ -334,7 +335,6 @@ const ctx = {
   },
   settingsKeep,
   changeLanguage: (lang) => changeLanguage(lang),
-  renderTopbar: () => renderTopbar(),
   get graphs() { return graphs; },
   get gantts() { return gantts; },
   reloadDetail: async () => { if (S.selectedId) await openInspector(ctx, S.selectedId); },
@@ -371,7 +371,6 @@ const ctx = {
   openAssistantSidebar: () => openAssistantSidebar(), // also registered for universal Ask AI buttons
   isWorkbenchContainerVisible: (name) => Boolean(containerState(name).visible),
   setWorkbenchContainerVisible: (name, visible) => toggleWorkbenchContainer(name, Boolean(visible)),
-  navigateWorkspace: (workspace, detail = null, opts = null) => navigateWorkspace(workspace, detail, opts),
   openInEditor: (source, options = {}) => openInEditor(ctx, source, options),
   openUnitInEditor: (unit, options = {}) => openUnitInEditor(ctx, unit, options),
   openUnit: async (ref, anchor = null, options = {}) => {
@@ -1007,7 +1006,8 @@ async function refreshData() {
 
 // A cached response was revalidated and the server had newer data.
 window.addEventListener("ark:cache-updated", (event) => {
-  const { kind, data } = event.detail || {};
+  const { kind, data, project } = event.detail || {};
+  if (project && S.project?.id && project !== S.project.id) return;
   if (kind === "unit" && data?.unit) {
     // Clean inspector/Editor tabs take it; tabs with edits flag a conflict.
     window.dispatchEvent(new CustomEvent(UNIT_SAVED_EVENT, { detail: { unit: data.unit, origin: "remote" } }));
@@ -3636,14 +3636,14 @@ function renderTopbar() {
   tabs.appendChild(mainTabs);
   const demoPreview = isDemoPreviewActive(ctx);
   setDemoPreviewAttr(demoPreview);
-  for (const [id, label, iconName] of visibleWorkspaces(WORKSPACES, uiMode)) {
-    if (demoPreview && !isAllowedInDemoPreview({ workspace: id })) continue;
+  for (const [id, label, iconName] of desktopTopTabs(WORKSPACES, uiMode)) {
+    if (demoPreview && !isAllowedInDemoPreview({ workspace: id === "resources" ? "execute" : id })) continue;
     const labelKey = workspaceLabelKey(id, uiMode, label);
     mainTabs.appendChild(h("button", {
-      class: `tab ${topTabWorkspace() === id ? "active" : ""}`.trim(),
+      class: `tab ${isTopTabActive(id, topTabWorkspace(), S.taskView, uiMode) ? "active" : ""}`.trim(),
       "data-workspace": id,
-      onclick: () => navigateWorkspace(id),
-      "aria-current": topTabWorkspace() === id ? "page" : undefined,
+      onclick: () => id === "resources" ? navigateWorkspace("execute", "resources") : navigateWorkspace(id, uiMode === "simple" && id === "execute" ? "sessions" : null),
+      "aria-current": isTopTabActive(id, topTabWorkspace(), S.taskView, uiMode) ? "page" : undefined,
       title: t(labelKey),
     },
       h("span", { class: "tab-label" }, t(labelKey)),
@@ -4276,7 +4276,7 @@ function syncTopbar() {
   const board = topbar.querySelector(".board-top-btn");
   if (board) syncBoardButton(board);
   for (const button of topbar.querySelectorAll(".tab[data-workspace]")) {
-    const active = button.dataset.workspace === activeWorkspace;
+    const active = isTopTabActive(button.dataset.workspace, activeWorkspace, S.taskView, getUiMode(S.session?.user));
     button.classList.toggle("active", active);
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");

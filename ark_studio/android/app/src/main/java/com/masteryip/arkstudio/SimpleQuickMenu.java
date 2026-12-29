@@ -114,7 +114,7 @@ final class SimpleQuickMenu {
                         syncScopeHeader.run();
                         if (renderAssigneesRef[0] != null) renderAssigneesRef[0].run();
                     },
-                    () -> renderProjectListRef[0].run());
+                    renderProjectListRef[0]);
             syncScopeHeader.run();
         };
         Ui.clickable(toggleAllChip, v -> {
@@ -181,7 +181,7 @@ final class SimpleQuickMenu {
                             scopeDirty[0] = true;
                             syncAssigneeReset.run();
                         },
-                        () -> renderAssigneesRef[0].run());
+                        renderAssigneesRef[0]);
                 syncAssigneeReset.run();
             };
             Ui.clickable(resetAssigneeChip, v -> {
@@ -358,10 +358,8 @@ final class SimpleQuickMenu {
             String summaryText = checkedCount == totalCount
                     ? a.getString(R.string.simple_scope_projects_all_summary, totalCount)
                     : a.getString(R.string.simple_scope_projects_selected_summary, checkedCount, totalCount);
-            card.addView(buildCollapsibleSummaryRow(a, summaryText, expanded, () -> {
-                expandedRef[0] = !expandedRef[0];
-                if (onToggleExpand != null) onToggleExpand.run();
-            }), Ui.lp(Ui.MATCH, Ui.WRAP));
+            card.addView(buildCollapsibleSummaryRow(a, summaryText, expanded,
+                    toggleExpandAction(expandedRef, onToggleExpand)), Ui.lp(Ui.MATCH, Ui.WRAP));
             if (!expanded) return;
         }
 
@@ -397,7 +395,7 @@ final class SimpleQuickMenu {
 
             row.addView(textCol, Ui.lp(0, Ui.WRAP, 1f));
 
-            Runnable applyChange = () -> {
+            bindCheckRow(row, cb, () -> {
                 boolean nextChecked = cb.isChecked();
                 nameTv.setTextColor(nextChecked
                         ? ZhihuReviewCardView.zhihuTitle(a)
@@ -405,12 +403,6 @@ final class SimpleQuickMenu {
                 UiModeStore.setProjectVisibleInFeed(a, a.session, opt.id, nextChecked);
                 if (onSelectionChanged != null) onSelectionChanged.run();
                 if (hasSummary && onToggleExpand != null) onToggleExpand.run();
-            };
-
-            cb.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(applyChange));
-            Ui.clickable(row, v -> {
-                cb.setChecked(!cb.isChecked());
-                applyChange.run();
             });
             card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
         }
@@ -430,10 +422,8 @@ final class SimpleQuickMenu {
             String summaryText = selected.isEmpty()
                     ? a.getString(R.string.simple_scope_all_assignees)
                     : a.getString(R.string.simple_scope_selected_assignees, selected.size());
-            card.addView(buildCollapsibleSummaryRow(a, summaryText, expanded, () -> {
-                expandedRef[0] = !expandedRef[0];
-                if (onToggleExpand != null) onToggleExpand.run();
-            }), Ui.lp(Ui.MATCH, Ui.WRAP));
+            card.addView(buildCollapsibleSummaryRow(a, summaryText, expanded,
+                    toggleExpandAction(expandedRef, onToggleExpand)), Ui.lp(Ui.MATCH, Ui.WRAP));
             if (!expanded) return;
         }
 
@@ -467,19 +457,28 @@ final class SimpleQuickMenu {
                     11.5f, ZhihuReviewCardView.zhihuMuted(a), false));
             row.addView(countTv, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
 
-            Runnable applyChange = () -> {
+            bindCheckRow(row, cb, () -> {
                 UiModeStore.toggleFeedAssignee(a, a.session, opt.key, cb.isChecked());
                 if (onSelectionChanged != null) onSelectionChanged.run();
                 if (onToggleExpand != null) onToggleExpand.run();
-            };
-
-            cb.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(applyChange));
-            Ui.clickable(row, v -> {
-                cb.setChecked(!cb.isChecked());
-                applyChange.run();
             });
             card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
         }
+    }
+
+    private static Runnable toggleExpandAction(boolean[] expandedRef, Runnable onToggleExpand) {
+        return () -> {
+            expandedRef[0] = !expandedRef[0];
+            if (onToggleExpand != null) onToggleExpand.run();
+        };
+    }
+
+    private static void bindCheckRow(View row, CheckBox cb, Runnable applyChange) {
+        cb.setOnClickListener(com.masteryip.arkstudio.ui.Async.click(applyChange));
+        Ui.clickable(row, v -> {
+            cb.setChecked(!cb.isChecked());
+            applyChange.run();
+        });
     }
 
     private static View buildCollapsibleSummaryRow(
@@ -525,30 +524,10 @@ final class SimpleQuickMenu {
         styleTogglePill(a, pendingPill, UiModeStore.FEED_SCOPE_PENDING.equals(initialScope));
         styleTogglePill(a, unreadPill, UiModeStore.FEED_SCOPE_UNREAD.equals(initialScope));
         styleTogglePill(a, allNodesPill, UiModeStore.FEED_SCOPE_ALL.equals(initialScope));
-        Ui.clickable(pendingPill, v -> {
-            if (UiModeStore.FEED_SCOPE_PENDING.equals(UiModeStore.getFeedScope(a, a.session))) return;
-            UiModeStore.setFeedScope(a, a.session, UiModeStore.FEED_SCOPE_PENDING);
-            styleTogglePill(a, pendingPill, true);
-            styleTogglePill(a, unreadPill, false);
-            styleTogglePill(a, allNodesPill, false);
-            a.notifySimpleScopeOrLayoutChanged();
-        });
-        Ui.clickable(unreadPill, v -> {
-            if (UiModeStore.FEED_SCOPE_UNREAD.equals(UiModeStore.getFeedScope(a, a.session))) return;
-            UiModeStore.setFeedScope(a, a.session, UiModeStore.FEED_SCOPE_UNREAD);
-            styleTogglePill(a, pendingPill, false);
-            styleTogglePill(a, unreadPill, true);
-            styleTogglePill(a, allNodesPill, false);
-            a.notifySimpleScopeOrLayoutChanged();
-        });
-        Ui.clickable(allNodesPill, v -> {
-            if (UiModeStore.FEED_SCOPE_ALL.equals(UiModeStore.getFeedScope(a, a.session))) return;
-            UiModeStore.setFeedScope(a, a.session, UiModeStore.FEED_SCOPE_ALL);
-            styleTogglePill(a, pendingPill, false);
-            styleTogglePill(a, unreadPill, false);
-            styleTogglePill(a, allNodesPill, true);
-            a.notifySimpleScopeOrLayoutChanged();
-        });
+        TextView[] scopePills = {pendingPill, unreadPill, allNodesPill};
+        Ui.clickable(pendingPill, new QuickOp(QuickOp.SCOPE, a, sheet, UiModeStore.FEED_SCOPE_PENDING, scopePills, 0));
+        Ui.clickable(unreadPill, new QuickOp(QuickOp.SCOPE, a, sheet, UiModeStore.FEED_SCOPE_UNREAD, scopePills, 1));
+        Ui.clickable(allNodesPill, new QuickOp(QuickOp.SCOPE, a, sheet, UiModeStore.FEED_SCOPE_ALL, scopePills, 2));
         scopeGroup.addView(pendingPill);
         scopeGroup.addView(unreadPill);
         scopeGroup.addView(allNodesPill);
@@ -568,20 +547,9 @@ final class SimpleQuickMenu {
         TextView waterfallPill = createTogglePill(a, a.getString(R.string.simple_me_layout_waterfall_short));
         styleTogglePill(a, zhihuPill, !initialWaterfall);
         styleTogglePill(a, waterfallPill, initialWaterfall);
-        Ui.clickable(zhihuPill, v -> {
-            if (UiModeStore.LAYOUT_ZHIHU.equals(UiModeStore.getFeedLayout(a, a.session))) return;
-            UiModeStore.setFeedLayout(a, a.session, UiModeStore.LAYOUT_ZHIHU);
-            styleTogglePill(a, zhihuPill, true);
-            styleTogglePill(a, waterfallPill, false);
-            a.notifySimpleScopeOrLayoutChanged();
-        });
-        Ui.clickable(waterfallPill, v -> {
-            if (UiModeStore.LAYOUT_WATERFALL.equals(UiModeStore.getFeedLayout(a, a.session))) return;
-            UiModeStore.setFeedLayout(a, a.session, UiModeStore.LAYOUT_WATERFALL);
-            styleTogglePill(a, zhihuPill, false);
-            styleTogglePill(a, waterfallPill, true);
-            a.notifySimpleScopeOrLayoutChanged();
-        });
+        TextView[] layoutPills = {zhihuPill, waterfallPill};
+        Ui.clickable(zhihuPill, new QuickOp(QuickOp.LAYOUT, a, sheet, UiModeStore.LAYOUT_ZHIHU, layoutPills, 0));
+        Ui.clickable(waterfallPill, new QuickOp(QuickOp.LAYOUT, a, sheet, UiModeStore.LAYOUT_WATERFALL, layoutPills, 1));
         layoutGroup.addView(zhihuPill);
         layoutGroup.addView(waterfallPill);
         layoutRow.addView(layoutGroup, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
@@ -602,14 +570,8 @@ final class SimpleQuickMenu {
         styleTogglePill(a, defaultPill, true);
         styleTogglePill(a, advPill, false);
         styleTogglePill(a, webPill, false);
-        Ui.clickable(advPill, v -> {
-            sheet.dismiss();
-            UiModeStore.applyExperienceModeChange(a, UiModeStore.EXPERIENCE_ADVANCED);
-        });
-        Ui.clickable(webPill, v -> {
-            sheet.dismiss();
-            UiModeStore.applyExperienceModeChange(a, UiModeStore.EXPERIENCE_WEB);
-        });
+        Ui.clickable(advPill, new QuickOp(QuickOp.EXP_MODE, a, sheet, null, null, UiModeStore.EXPERIENCE_ADVANCED));
+        Ui.clickable(webPill, new QuickOp(QuickOp.EXP_MODE, a, sheet, null, null, UiModeStore.EXPERIENCE_WEB));
         modeGroup.addView(defaultPill);
         modeGroup.addView(advPill);
         modeGroup.addView(webPill);
@@ -620,28 +582,19 @@ final class SimpleQuickMenu {
         addNavRow(a, card,
                 a.getString(R.string.simple_me_appearance),
                 currentThemeLabel(a),
-                v -> {
-                    sheet.dismiss();
-                    AppSettingsActivity.showLocalThemePicker(a);
-                });
+                new QuickOp(QuickOp.THEME, a, sheet, null, null, 0));
 
         // Row 3b: 字体大小 (device-local Compact / Small / Standard / Large picker)
         addNavRow(a, card,
                 a.getString(R.string.font_size_label),
                 UiModeStore.fontSizeLabel(a, UiModeStore.getFontSize(a)),
-                v -> {
-                    sheet.dismiss();
-                    UiModeStore.showFontSizePicker(a);
-                });
+                new QuickOp(QuickOp.FONT, a, sheet, null, null, 0));
 
         // Row 4: 常用设置 -> jumps to 「我的」 settings tab (only 「我的」 has 全部工作台设置)
         addNavRow(a, card,
                 a.getString(R.string.simple_me_settings_heading),
                 "",
-                v -> {
-                    sheet.dismiss();
-                    a.select(ShellActivity.SIMPLE_TAB_ME);
-                });
+                new QuickOp(QuickOp.ME_TAB, a, sheet, null, null, 0));
 
         return card;
     }
@@ -718,5 +671,50 @@ final class SimpleQuickMenu {
         if (mode == AppCompatDelegate.MODE_NIGHT_NO) return a.getString(R.string.prefs_light);
         if (mode == AppCompatDelegate.MODE_NIGHT_YES) return a.getString(R.string.prefs_dark);
         return a.getString(R.string.language_follow_system);
+    }
+
+    private static final class QuickOp implements View.OnClickListener {
+        static final int SCOPE = 1, LAYOUT = 2, EXP_MODE = 3, THEME = 4, FONT = 5, ME_TAB = 6;
+        final int kind, idx;
+        final ShellActivity a;
+        final WorkspaceSheet sheet;
+        final String val;
+        final TextView[] pills;
+
+        QuickOp(int kind, ShellActivity a, WorkspaceSheet sheet, String val, TextView[] pills, int idx) {
+            this.kind = kind;
+            this.a = a;
+            this.sheet = sheet;
+            this.val = val;
+            this.pills = pills;
+            this.idx = idx;
+        }
+
+        @Override
+        public void onClick(View v) {
+            if (kind == SCOPE) {
+                if (val.equals(UiModeStore.getFeedScope(a, a.session))) return;
+                UiModeStore.setFeedScope(a, a.session, val);
+                for (int i = 0; i < pills.length; i++) styleTogglePill(a, pills[i], i == idx);
+                a.notifySimpleScopeOrLayoutChanged();
+            } else if (kind == LAYOUT) {
+                if (val.equals(UiModeStore.getFeedLayout(a, a.session))) return;
+                UiModeStore.setFeedLayout(a, a.session, val);
+                for (int i = 0; i < pills.length; i++) styleTogglePill(a, pills[i], i == idx);
+                a.notifySimpleScopeOrLayoutChanged();
+            } else if (kind == EXP_MODE) {
+                sheet.dismiss();
+                UiModeStore.applyExperienceModeChange(a, idx);
+            } else if (kind == THEME) {
+                sheet.dismiss();
+                AppSettingsActivity.showLocalThemePicker(a);
+            } else if (kind == FONT) {
+                sheet.dismiss();
+                UiModeStore.showFontSizePicker(a);
+            } else if (kind == ME_TAB) {
+                sheet.dismiss();
+                a.select(ShellActivity.SIMPLE_TAB_ME);
+            }
+        }
     }
 }

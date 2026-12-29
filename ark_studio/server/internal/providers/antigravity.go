@@ -39,6 +39,14 @@ const AntigravityTokenFile = "antigravity-cli/antigravity-oauth-token"
 // AntigravityEfforts are the --effort values of agy.
 var AntigravityEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 
+// AntigravityEffortSuffixRe matches a model slug that already encodes its effort.
+var AntigravityEffortSuffixRe = regexp.MustCompile(`-(?:low|medium|high|xhigh|max)$`)
+
+// AntigravityHasEffortSuffix reports whether modelID already encodes its reasoning effort.
+func AntigravityHasEffortSuffix(modelID string) bool {
+	return AntigravityEffortSuffixRe.MatchString(strings.ToLower(strings.TrimSpace(modelID)))
+}
+
 // AntigravityDir is the server's own gemini dir of agy.
 func AntigravityDir(home string) string { return filepath.Join(home, ".gemini") }
 

@@ -210,7 +210,7 @@ func applyProfilePrefs(merged, prefs *pyjson.Object) error {
 		key   string
 		clean func(any) (*pyjson.Object, error)
 	}{{"shortcuts", settings.ShortcutPrefs}, {"guidance", settings.GuidancePrefs}, {"onboarding", settings.OnboardingPrefs},
-		{"editor", settings.EditorPrefs}, {"experiments", settings.ExperimentPrefs}, {"token_curve", settings.TokenCurvePrefs}} {
+		{"editor", settings.EditorPrefs}, {"experiments", settings.ExperimentPrefs}, {"token_curve", settings.TokenCurvePrefs}, {"plugin_configs", settings.PluginConfigPrefs}, {"assistant_task_budget", settings.AssistantTaskBudgetPrefs}} {
 		if !prefs.Has(sync.key) {
 			continue
 		}
@@ -224,12 +224,31 @@ func applyProfilePrefs(merged, prefs *pyjson.Object) error {
 		}
 		merged.Set(sync.key, value)
 	}
+	// Per-key merged maps (T-1136 / D-0971): unmentioned projects/plugins
+	// stay untouched; explicit null deletes the whole map or a single entry.
+	for _, patchSync := range []struct {
+		key   string
+		merge func(existing, incoming any) (*pyjson.Object, error)
+	}{{"sticky_notes", settings.MergeStickyNotesPrefs}, {"official_plugins", settings.MergeOfficialPluginsPrefs}} {
+		if !prefs.Has(patchSync.key) {
+			continue
+		}
+		if prefs.Value(patchSync.key) == nil {
+			merged.Delete(patchSync.key)
+			continue
+		}
+		value, err := patchSync.merge(merged.Value(patchSync.key), prefs.Value(patchSync.key))
+		if err != nil {
+			return orgErr(400, err.Error(), "PROFILE_INVALID")
+		}
+		merged.Set(patchSync.key, value)
+	}
 	var extra []string
 	for _, k := range prefs.Keys() {
 		if k != "lang" && k != "theme" && k != "display" && k != "appearance" && k != "workbench" && k != "projects" &&
 			k != "mind_layout" && k != "home_filter" && k != "home_layout" && k != "seen_version" && k != "highlight_others_reviews" &&
 			k != "default_session_access" && k != "session_steer_mode" &&
-			k != "shortcuts" && k != "guidance" && k != "onboarding" && k != "editor" && k != "experiments" && k != "token_curve" {
+			k != "shortcuts" && k != "guidance" && k != "onboarding" && k != "editor" && k != "experiments" && k != "token_curve" && k != "plugin_configs" && k != "assistant_task_budget" && k != "sticky_notes" && k != "official_plugins" {
 			extra = append(extra, k)
 		}
 	}

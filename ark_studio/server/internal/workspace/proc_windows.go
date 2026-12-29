@@ -28,6 +28,7 @@ func shellCommand(text string) *exec.Cmd {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CmdLine:       `cmd.exe /d /s /c "` + text + `"`,
 		CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP | createNoWindow,
+		HideWindow:    true,
 	}
 	return cmd
 }

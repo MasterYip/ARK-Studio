@@ -21,20 +21,21 @@ import (
 // ExternalDeviceSummary is the concise device view passed from the server's
 // remoteworker.Hub into session prompts, ARK-TASK.md, and environment hooks.
 type ExternalDeviceSummary struct {
-	ID        string
-	Name      string
-	OS        string
-	Arch      string
-	Mode      string
-	Scope     string
-	Online    bool
-	AllowExec bool
-	ReadOnly  bool
-	HasGPU    bool
-	GPUCount  int
-	Labels    []string
-	WorkRoots []string
-	HomeDir   string
+	ID                  string
+	Name                string
+	OS                  string
+	Arch                string
+	Mode                string
+	Scope               string
+	Online              bool
+	AllowExec           bool
+	AllowUnrestrictedFS bool
+	ReadOnly            bool
+	HasGPU              bool
+	GPUCount            int
+	Labels              []string
+	WorkRoots           []string
+	HomeDir             string
 }
 
 // ParsePreferredDevices extracts a normalized list of preferred device IDs
@@ -183,6 +184,12 @@ func (m *Manager) devicePreambleLines(h *Hooks, s *Session, actor, projectID, ac
 		if d.HasGPU {
 			extra += fmt.Sprintf(",gpu:%d", max(1, d.GPUCount))
 		}
+		if d.AllowUnrestrictedFS {
+			extra += ",fs=unrestricted"
+		}
+		if !d.AllowExec {
+			extra += ",no-exec"
+		}
 		entries = append(entries, fmt.Sprintf("%s (%s, %s, %s%s)", d.ID, d.Name, status, extra, tag))
 		if len(entries) >= 8 {
 			if len(devices) > 8 {
@@ -233,7 +240,13 @@ func (m *Manager) deviceContractLines(h *Hooks, s *Session, actor, projectID, ac
 		if prefSet[d.ID] {
 			mark = " **[preferred]**"
 		}
-		lines = append(lines, fmt.Sprintf("- `%s` (%s) — %s, %s/%s, mode=%s, scope=%s%s", d.ID, d.Name, state, d.OS, d.Arch, d.Mode, d.Scope, mark))
+		fsNote := ""
+		if d.AllowUnrestrictedFS {
+			fsNote = ", fs=unrestricted (non-mirrored)"
+		} else if len(d.WorkRoots) > 0 {
+			fsNote = fmt.Sprintf(", roots=%d", len(d.WorkRoots))
+		}
+		lines = append(lines, fmt.Sprintf("- `%s` (%s) — %s, %s/%s, mode=%s, scope=%s, exec=%v%s%s", d.ID, d.Name, state, d.OS, d.Arch, d.Mode, d.Scope, d.AllowExec, fsNote, mark))
 	}
 	if access == "full_access" {
 		lines = append(lines, "- Run commands: `POST $ARK_URL/api/agent/v1/devices/<id>/exec` (`{\"cmd\":\"...\",\"cwd\":\"\"}`), detached jobs `POST .../jobs`, files `GET/POST .../fs`, MCP `ark_device_*`, or `ark-server device exec <id> -- <cmd>`.\n")

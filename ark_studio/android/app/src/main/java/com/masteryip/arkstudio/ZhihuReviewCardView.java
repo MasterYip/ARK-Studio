@@ -140,7 +140,6 @@ public final class ZhihuReviewCardView {
         final View cardRoot;
         final View unreadDot;
         final TextView unreadPill;
-        final View freshBadge;
         final TextView kindBadge;
         final TextView commentLabel;
         final TextView footerMeta;
@@ -151,7 +150,6 @@ public final class ZhihuReviewCardView {
                 View cardRoot,
                 View unreadDot,
                 TextView unreadPill,
-                View freshBadge,
                 TextView kindBadge,
                 TextView commentLabel,
                 TextView footerMeta,
@@ -160,7 +158,6 @@ public final class ZhihuReviewCardView {
             this.cardRoot = cardRoot;
             this.unreadDot = unreadDot;
             this.unreadPill = unreadPill;
-            this.freshBadge = freshBadge;
             this.kindBadge = kindBadge;
             this.commentLabel = commentLabel;
             this.footerMeta = footerMeta;
@@ -174,9 +171,6 @@ public final class ZhihuReviewCardView {
             if (cardRoot != null) cardRoot.setBackground(cardBackground(c, item.unread));
             if (unreadDot != null) unreadDot.setVisibility(unreadVis);
             if (unreadPill != null) unreadPill.setVisibility(unreadVis);
-            if (freshBadge != null) {
-                freshBadge.setVisibility(item.unread && item.isFresh(nowMs) ? View.VISIBLE : View.GONE);
-            }
             if (kindBadge != null) {
                 kindBadge.setText(kindLabel(c, item));
                 kindBadge.setTextColor(kindColor(c, item.kind));
@@ -210,7 +204,6 @@ public final class ZhihuReviewCardView {
             if (cardRoot != null) cardRoot.setBackground(cardBackground(c, false));
             if (unreadDot != null) unreadDot.setVisibility(View.GONE);
             if (unreadPill != null) unreadPill.setVisibility(View.GONE);
-            if (freshBadge != null) freshBadge.setVisibility(View.GONE);
             if (kindBadge != null) {
                 kindBadge.setText(c.getString(R.string.simple_card_status_handled));
                 kindBadge.setTextColor(zhihuMuted(c));
@@ -277,6 +270,8 @@ public final class ZhihuReviewCardView {
         String sourceName = byAssistant ? AssistantNoticesUi.assistantName(a) : (!item.authorLabel.isEmpty() ? item.authorLabel : item.projectName);
         if (sourceName.isEmpty()) sourceName = "ARK";
 
+        LinearLayout authorLeft = Ui.row(a);
+        authorLeft.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout authorTap = Ui.row(a);
         authorTap.setGravity(Gravity.CENTER_VERTICAL);
         authorTap.setPadding(0, Ui.dp(a, 2), Ui.dp(a, 4), Ui.dp(a, 2));
@@ -285,15 +280,21 @@ public final class ZhihuReviewCardView {
                 Ui.margins(a, Ui.dp(a, 20), Ui.dp(a, 20), 0, 0, 7, 0));
         TextView authorView = Ui.oneLine(Ui.mediumLabel(a, sourceName, 13f,
                 item.authorIsAgent ? zhihuBlue(a) : zhihuTitle(a)));
+        authorView.setMaxWidth(Ui.dp(a, 148));
         authorTap.addView(authorView, Ui.lp(Ui.WRAP, Ui.WRAP));
         if (item.authorIsAgent) {
             authorTap.addView(AvatarViews.aiBadge(a), Ui.margins(a, Ui.WRAP, Ui.WRAP, 5, 0, 0, 0));
         }
         authorTap.setContentDescription(a.getString(R.string.simple_open_author_dialog, sourceName));
         Ui.clickable(authorTap, v -> SimpleFeedPage.openAuthorDialog(a, item));
-        authorRow.addView(authorTap, Ui.lp(Ui.WRAP, Ui.WRAP));
+        authorLeft.addView(authorTap, Ui.lp(Ui.WRAP, Ui.WRAP));
+
+        boolean hasImpPill = showRecommendBadges && (item.isCriticalImportance() || item.isHighImportance());
         TextView linePill = FeedLinePill.card(a, item.branches, onClick); // T-0583: research line before · project
-        if (linePill != null) authorRow.addView(linePill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 2, 0));
+        if (linePill != null) {
+            linePill.setMaxWidth(Ui.dp(a, hasImpPill ? 104 : 132));
+            authorLeft.addView(linePill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 2, 0));
+        }
 
         StringBuilder authorSuffix = new StringBuilder();
         if (!item.projectName.isEmpty() && !item.projectName.equals(sourceName)) {
@@ -306,30 +307,24 @@ public final class ZhihuReviewCardView {
         }
         if (authorSuffix.length() > 0) {
             TextView projView = Ui.oneLine(Ui.label(a, authorSuffix.toString(), 12.5f, zhihuMuted(a), false));
-            authorRow.addView(projView, Ui.lp(0, Ui.WRAP, 1));
-        } else {
-            authorRow.addView(new View(a), Ui.lp(0, 1, 1));
+            authorLeft.addView(projView, Ui.lp(0, Ui.WRAP, 1));
         }
+        authorRow.addView(authorLeft, Ui.lp(0, Ui.WRAP, 1));
 
-        View freshBadgeView = null;
-        if (showRecommendBadges) {
+        if (hasImpPill) {
             if (item.isCriticalImportance()) {
                 String impText = SimpleFeedModel.IMPORTANCE_P0.equals(item.importance)
                         ? SimpleFeedModel.IMPORTANCE_P0
                         : a.getString(R.string.simple_badge_important);
                 authorRow.addView(compactPill(a, impText, Ui.semError(a), Ui.semErrorBg(a)),
                         Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
-            } else if (item.isHighImportance()) {
+            } else {
                 String impText = SimpleFeedModel.IMPORTANCE_P1.equals(item.importance)
                         ? SimpleFeedModel.IMPORTANCE_P1
                         : a.getString(R.string.simple_badge_important);
                 authorRow.addView(compactPill(a, impText, Ui.semWarn(a), Ui.semWarnBg(a)),
                         Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
             }
-            freshBadgeView = compactPill(a, a.getString(R.string.simple_badge_new),
-                    Ui.semUnread(a), Ui.semUnreadBg(a));
-            freshBadgeView.setVisibility(item.unread && item.isFresh(nowMs) ? View.VISIBLE : View.GONE);
-            authorRow.addView(freshBadgeView, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
         }
         card.addView(authorRow, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
 
@@ -462,7 +457,7 @@ public final class ZhihuReviewCardView {
                 primaryActionPill, primaryActionName);
 
         card.setTag(new LiveStateHandle(
-                card, null, null, freshBadgeView, badge, commentCountLabel, footerMeta, null, false).withItem(item));
+                card, null, null, badge, commentCountLabel, footerMeta, null, false).withItem(item));
         Ui.clickable(card, com.masteryip.arkstudio.ui.Async.click(onClick));
         NodeMenu.attachFeedItem(a, card, item, onClick, null);
         return card;
@@ -619,7 +614,7 @@ public final class ZhihuReviewCardView {
             View thumb = buildMediaTile(a, item, 0, 0, false);
             row.addView(thumb, Ui.margins(a, Ui.dp(a, 96), Ui.dp(a, 68), 10, 2, 0, 0));
         }
-        row.setTag(new LiveStateHandle(row, null, null, null, null, hotCommentsPill, null, heatView, true).withItem(item));
+        row.setTag(new LiveStateHandle(row, null, null, null, hotCommentsPill, null, heatView, true).withItem(item));
         Ui.clickable(row, com.masteryip.arkstudio.ui.Async.click(onClick));
         NodeMenu.attachFeedItem(a, row, item, onClick, null);
         return row;

@@ -225,7 +225,14 @@ func (b *transcriptBuilder) taskEvent(sub string, o *pyjson.Object, at any) {
 			task.Set("description", truncate(desc, maxTaskText))
 		}
 		task.Set("status", "running")
+		task.Delete("ended_at")
+		task.Delete("reason")
 	case "task_progress":
+		if !taskRunning(strOr(task.Value("status"))) {
+			task.Set("status", "running")
+			task.Delete("ended_at")
+			task.Delete("reason")
+		}
 		if desc != "" {
 			task.Set("last", truncate(desc, maxTaskText))
 		}
@@ -446,6 +453,11 @@ func (b *transcriptBuilder) childLine(parent string, obj *pyjson.Object, at any)
 	}
 	if role == "user" {
 		return // the sub-agent's prompt and its own tool results
+	}
+	if task, _ := item.Value("task").(*pyjson.Object); task != nil && !taskRunning(strOr(task.Value("status"))) {
+		task.Set("status", "running")
+		task.Delete("ended_at")
+		task.Delete("reason")
 	}
 	for _, e := range eventsFromContent(message.Value("content"), role) {
 		switch strOr(e.Value("event")) {

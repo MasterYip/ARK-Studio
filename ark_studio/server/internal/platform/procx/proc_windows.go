@@ -19,9 +19,12 @@ import (
 )
 
 // isolate starts the child in its own process group without a console
-// window (CREATE_NO_WINDOW, like node_history.py).
+// window (CREATE_NO_WINDOW | HideWindow, like node_history.py).
 func isolate(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x08000000 | syscall.CREATE_NEW_PROCESS_GROUP}
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CreationFlags: createNoWindow | syscall.CREATE_NEW_PROCESS_GROUP,
+		HideWindow:    true,
+	}
 }
 
 // killTree ends the child and every descendant (taskkill /T).
@@ -30,7 +33,7 @@ func killTree(cmd *exec.Cmd) error {
 		return nil
 	}
 	kill := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
-	kill.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x08000000}
+	hideWindow(kill)
 	if err := kill.Run(); err != nil {
 		return cmd.Process.Kill()
 	}
@@ -46,11 +49,19 @@ func setCmdLine(cmd *exec.Cmd, line string) {
 const createNoWindow = 0x08000000
 
 func hideWindow(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CreationFlags: createNoWindow,
+		HideWindow:    true,
+	}
 }
 
 func setArgvCmdline(cmd *exec.Cmd, argv []string) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: pyos.List2Cmdline(argv)}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CreationFlags |= createNoWindow
+	cmd.SysProcAttr.HideWindow = true
+	cmd.SysProcAttr.CmdLine = pyos.List2Cmdline(argv)
 }
 
 func errnoText(errno syscall.Errno) string {

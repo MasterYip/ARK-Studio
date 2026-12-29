@@ -122,8 +122,12 @@ func (m *Manager) maybeAutoCorrectCompliance(s *Session, in TurnInspectInput, tu
 		m.mu.Unlock()
 		return false
 	}
-	// Never race with pending user steers or queued follow-ups.
+	// Never race with pending user steers or queued follow-ups; remember to
+	// re-check once steers drain instead of silently dropping the violation.
 	if hasPendingUserSteerLocked(cur) || hasQueuedSteerLocked(cur) {
+		st := contextStateLocked(cur)
+		st.Set("compliance_recheck_pending", true)
+		m.saveLocked(cur)
 		m.mu.Unlock()
 		return false
 	}
@@ -139,18 +143,30 @@ func (m *Manager) maybeAutoCorrectCompliance(s *Session, in TurnInspectInput, tu
 	}
 	consec := intOr(st.Value("consecutive_compliance_nudges"), 0)
 	if consec >= maxConsecutiveCompliance {
+		te.Set("compliance_escalated", true)
+		m.saveLocked(cur)
 		m.mu.Unlock()
 		return false
 	}
 	activeWaiting := pyjson.Truthy(cur.Meta.Value("stream_input")) && cur.Meta.Value("turn_state") == "waiting"
 	deliverHook := m.ComplianceDeliver
+	coveredCheck := m.ComplianceCoveredCheck
 	turnHooks := m.TurnHooks
+	projectID := in.ProjectID
+	if projectID == "" {
+		projectID = strOr(objOr(cur.Meta.Value("project")).Value("id"))
+	}
+	lastAnswer := in.LastAnswerText
 	m.mu.Unlock()
 
 	if deliverHook == nil && turnHooks == nil {
 		return false
 	}
 	if err := m.checkPreTurnBudget(s, "", "compliance_correct"); err != nil {
+		return false
+	}
+	if coveredCheck != nil && coveredCheck(in.SessionID, projectID, kind, turnAt, lastAnswer, res.Questions) {
+		log.Printf("compliance corrector %s (%s): suppressed (already covered in ARK)", in.SessionID, kind)
 		return false
 	}
 
@@ -166,8 +182,10 @@ func (m *Manager) maybeAutoCorrectCompliance(s *Session, in TurnInspectInput, tu
 	st.Set("last_corrected_turn_at", turnAt)
 	st.Set("consecutive_compliance_nudges", consec+1)
 	st.Set("last_compliance_violation", kind)
+	st.Delete("compliance_recheck_pending")
 	if te2, ok2 := cur.Meta.Value("turn_end").(*pyjson.Object); ok2 && strOr(te2.Value("at")) == turnAt {
 		te2.Set("auto_correcting", true)
+		te2.Delete("compliance_escalated")
 	}
 	m.saveLocked(cur)
 	m.mu.Unlock()
@@ -198,4 +216,70 @@ func (m *Manager) maybeAutoCorrectCompliance(s *Session, in TurnInspectInput, tu
 		return false
 	}
 	return true
+}
+
+// SetComplianceAutoCorrect toggles per-session compliance auto-correction
+// (default enabled when unset).
+func (m *Manager) SetComplianceAutoCorrect(id string, enabled bool) (*pyjson.Object, error) {
+	s, err := m.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	s.Meta.Set("compliance_auto_correct", enabled)
+	s.Meta.Set("last_activity_at", NowISO())
+	m.saveLocked(s)
+	pub := m.publicLocked(s, true)
+	m.mu.Unlock()
+	go m.notify(s, EventSessionRenamed)
+	return pub, nil
+}
+
+// consumeComplianceRecheck runs a deferred compliance check once pending user
+// steers and queued follow-ups have drained. It clears compliance_recheck_pending
+// up front so it can never loop.
+func (m *Manager) consumeComplianceRecheck(s *Session) bool {
+	if m == nil || s == nil {
+		return false
+	}
+	m.mu.Lock()
+	if m.isActiveLocked(s) || hasPendingUserSteerLocked(s) || hasQueuedSteerLocked(s) || isManuallyStoppedMeta(s.Meta) {
+		m.mu.Unlock()
+		return false
+	}
+	st := contextStateLocked(s)
+	if !pyjson.Truthy(st.Value("compliance_recheck_pending")) {
+		m.mu.Unlock()
+		return false
+	}
+	st.Delete("compliance_recheck_pending")
+	te, ok := s.Meta.Value("turn_end").(*pyjson.Object)
+	var turnAt, vk, reason, outcome, by string
+	var qs []string
+	if ok {
+		turnAt = strOr(te.Value("at"))
+		vk = strOr(te.Value("violation_kind"))
+		reason = strOr(te.Value("reason"))
+		outcome = strOr(te.Value("outcome"))
+		by = strOr(te.Value("inspected_by"))
+		qs = stringsOf(te.Value("questions"))
+	}
+	m.saveLocked(s)
+	m.mu.Unlock()
+
+	if !ok || by != "assistant" || outcome != "waiting" || !isCorrectableViolation(vk) {
+		return false
+	}
+	in := TurnInspectInput{
+		SessionID:      s.ID,
+		LastAnswerText: m.lastAssistantText(s.ID),
+	}
+	res := &TurnInspectResult{
+		Outcome:       "waiting",
+		ViolationKind: vk,
+		Reason:        reason,
+		Questions:     qs,
+		InspectedBy:   "assistant",
+	}
+	return m.maybeAutoCorrectCompliance(s, in, turnAt, res)
 }

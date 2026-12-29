@@ -26,6 +26,10 @@ type Template struct {
 // RoadmapTemplate keeps the roadmap (Map page) up to date.
 const RoadmapTemplate = "roadmap"
 
+// AgentPatrolTemplate patrols active/standby Agent sessions visible to the
+// task's saving owner (same visibility policy as the interactive Assistant).
+const AgentPatrolTemplate = "agent-patrol"
+
 // LineRoadmapTemplate is the legacy template id for line-level roadmap tasks
 // (kept as a constant so previously saved tasks remain compatible; it is no
 // longer listed as a separate built-in template alongside RoadmapTemplate).
@@ -115,9 +119,10 @@ var Templates = []Template{
 		Prompt: roadmapPrompt,
 	},
 	{
-		ID: "agent-patrol", Name: "Agent 会话轮巡", NameEN: "Agent session patrol", Mode: "suggest",
+		ID: AgentPatrolTemplate, Name: "Agent 会话轮巡", NameEN: "Agent session patrol", Mode: "suggest",
 		Spec: Spec{Kind: "hours", Every: 2, TZOffset: 480},
-		Prompt: "轮巡本项目中可见的活跃或待命 Agent 会话（含本人会话；若当前任务保存者为项目管理员，也包含同工程已共享 shared=true 的他人会话），检查进度并按需跟进。\n" +
+		Prompt: "轮巡本项目中可见的活跃或待命 Agent 会话（权限与交互式 Assistant 一致：含任务保存者本人私有/共享会话；若当前任务保存者为项目管理员，也包含同工程已共享 shared=true 的他人会话；他人私有会话不可见），检查进度并按需跟进。\n" +
+			"隐私：鉴权模式下，若本次轮巡触及本人私有（shared=false）会话，本次运行摘要、transcript 与建议仅对任务保存者本人可见，不会公开给其他成员。\n" +
 			"规则：只有人为手工停止或关闭的会话才属于「已停止」（manually_stopped=true），已停止/已关闭会话一律跳过，无需巡检也严禁唤醒；正常回合结束且未手工停止的会话处于「已完成/待命」状态（standby=true），无异常时不无故打扰。\n" +
 			"1. 调用 list_agent_sessions 列出当前活跃或待命的 Agent 会话（已手工停止/关闭的会话已自动排除）。\n" +
 			"2. 对正在运行、长时间无更新（stalled）或状态不明的会话，调用 get_agent_session_status 查看近况、待审批项与报错。\n" +

@@ -198,3 +198,71 @@ html[data-desktop-shell="custom"] .iv-overlay .iv-dialog { max-height: calc(100v
 html[data-desktop-shell="custom"] body.ed-fullscreen .ed-tabbar,
 html[data-desktop-shell="custom"] body.ed-fullscreen .ed-toolbar { padding-right: var(--ark-desktop-controls-reserve, calc(var(--ark-desktop-controls-space, 102px) + 8px)); }
 html[data-desktop-shell="custom"] body.ed-fullscreen #ark-desktop-controls { top: 4px; }
+
+/* Read-only XMind preview stage (T-1177 / D-1003). */
+.iv-xmind-stage { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 420px; background: var(--bg); color: var(--ink); }
+.iv-xmind-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--surface); flex-wrap: wrap; }
+.iv-xmind-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
+.iv-xmind-stats { font-size: 12px; color: var(--ink-muted); }
+.iv-xmind-zoom { display: inline-flex; align-items: center; gap: 4px; }
+.iv-xmind-zoom-pct { min-width: 42px; text-align: center; font-size: 12px; color: var(--ink-muted); }
+.iv-xmind-tabs { display: flex; gap: 4px; padding: 6px 12px 0; border-bottom: 1px solid var(--line); background: var(--surface); overflow-x: auto; }
+.iv-xmind-tab { border: 0; background: transparent; color: var(--ink-muted); padding: 6px 12px; font-size: 13px; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
+.iv-xmind-tab.is-active { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.iv-xmind-body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 280px; min-height: 0; overflow: hidden; }
+.iv-xmind-viewport { position: relative; overflow: auto; background: radial-gradient(color-mix(in srgb, var(--line) 70%, transparent) 1px, transparent 1px) 0 0 / 22px 22px, var(--bg); cursor: grab; }
+.iv-xmind-viewport:active { cursor: grabbing; }
+.iv-xmind-canvas-inner { position: relative; transform-origin: 0 0; }
+.iv-xmind-edges { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.iv-xmind-edge { fill: none; stroke: color-mix(in srgb, var(--accent) 55%, var(--line)); stroke-width: 2; }
+.iv-xmind-card { position: absolute; box-sizing: border-box; padding: 8px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 2px 8px rgba(0,0,0,0.06); cursor: pointer; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.iv-xmind-card.is-root { border-color: var(--accent); border-width: 2px; font-weight: 600; background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.iv-xmind-card.is-d1 { border-left: 3px solid var(--accent); }
+.iv-xmind-card.is-floating { border-style: dashed; }
+.iv-xmind-card.is-selected { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent), 0 4px 14px rgba(0,0,0,0.12); }
+.iv-xmind-card-title { font-size: 13px; line-height: 1.3; word-break: break-word; }
+.iv-xmind-card-meta { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+.iv-xmind-mini-tag { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.iv-xmind-mini-dot { font-size: 10px; padding: 1px 4px; border-radius: 4px; background: var(--bg); color: var(--ink-muted); border: 1px solid var(--line); }
+.iv-xmind-fold { position: absolute; right: -12px; top: 50%; transform: translateY(-50%); min-width: 20px; height: 20px; padding: 0 4px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 11px; line-height: 18px; cursor: pointer; }
+.iv-xmind-outline { overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 2px; }
+.iv-xmind-outline-row { display: flex; align-items: center; gap: 8px; text-align: left; border: 0; background: transparent; color: var(--ink); padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.iv-xmind-outline-row:hover { background: var(--surface); }
+.iv-xmind-outline-row.is-selected { background: color-mix(in srgb, var(--accent) 14%, transparent); font-weight: 600; }
+.iv-xmind-outline-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+.iv-xmind-outline-meta { margin-left: auto; font-size: 11px; color: var(--ink-muted); }
+.iv-xmind-detail { border-left: 1px solid var(--line); background: var(--surface); padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.iv-xmind-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.iv-xmind-detail-title { font-size: 14px; line-height: 1.35; word-break: break-word; }
+.iv-xmind-detail-hint { font-size: 12px; color: var(--ink-muted); margin: 0; }
+.iv-xmind-sec-label { font-size: 11px; font-weight: 600; color: var(--ink-muted); text-transform: uppercase; margin-bottom: 4px; }
+.iv-xmind-chips { display: flex; gap: 4px; flex-wrap: wrap; }
+.iv-xmind-chip { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); color: var(--ink); }
+.iv-xmind-chip.is-label { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: transparent; color: var(--accent); }
+.iv-xmind-notes { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 12px; line-height: 1.5; background: var(--bg); padding: 8px; border-radius: 6px; border: 1px solid var(--line); }
+.iv-xmind-link { font-size: 12px; color: var(--accent); word-break: break-all; }
+.iv-xmind-warnings { padding: 6px 12px; border-top: 1px solid var(--line); background: color-mix(in srgb, #d97706 10%, var(--surface)); font-size: 12px; color: var(--ink); }
+.iv-xmind-warn-label { font-weight: 600; }
+.iv-xmind-fallback-hint { max-width: 460px; text-align: center; font-size: 13px; color: var(--ink-muted); margin: 0; }
+.iv-xmind-badge.is-edit { background: color-mix(in srgb, #16a34a 14%, transparent); color: #15803d; }
+.iv-xmind-edit-tools { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.iv-xmind-dirty { font-size: 12px; font-weight: 600; color: #b45309; padding: 2px 6px; border-radius: 6px; background: color-mix(in srgb, #f59e0b 16%, transparent); }
+.iv-xmind-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.iv-xmind-status.is-ok { background: color-mix(in srgb, #16a34a 10%, var(--surface)); color: #166534; }
+.iv-xmind-status.is-error { background: color-mix(in srgb, #dc2626 10%, var(--surface)); color: #991b1b; }
+.iv-xmind-status.is-conflict { background: color-mix(in srgb, #d97706 14%, var(--surface)); color: #92400e; font-weight: 600; }
+.iv-xmind-card.is-drop-target, .iv-xmind-outline-row.is-drop-target { outline: 2px dashed var(--accent); outline-offset: 2px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.iv-xmind-card.is-drop-invalid, .iv-xmind-outline-row.is-drop-invalid { outline: 2px dashed #dc2626; outline-offset: 2px; opacity: 0.72; }
+.iv-xmind-inline-input { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 2px 6px; border-radius: 5px; border: 1px solid var(--accent); background: var(--bg); color: var(--ink); outline: none; }
+.iv-xmind-detail.is-editing { gap: 7px; padding: 10px 12px; }
+.iv-xmind-detail.is-editing label.iv-xmind-detail-sec { display: flex; flex-direction: column; gap: 3px; }
+.iv-xmind-quick-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.iv-xmind-danger { color: #b91c1c; }
+.iv-xmind-input, .iv-xmind-textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.iv-xmind-input:focus, .iv-xmind-textarea:focus { outline: none; border-color: var(--accent); }
+.iv-xmind-textarea { resize: vertical; min-height: 58px; }
+.iv-xmind-detail-footer { display: flex; justify-content: flex-end; }
+@media (max-width: 780px) {
+  .iv-xmind-body { grid-template-columns: 1fr; grid-template-rows: minmax(260px, 1fr) auto; }
+  .iv-xmind-detail { border-left: 0; border-top: 1px solid var(--line); max-height: 180px; }
+}

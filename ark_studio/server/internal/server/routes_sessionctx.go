@@ -632,12 +632,30 @@ func (c *reqCtx) agentSessionsGet(path string) (bool, error) {
 	if err != nil {
 		return true, err
 	}
+	id := g[1]
+	if strings.HasPrefix(id, "s_") {
+		if c.app.Sessions == nil {
+			return true, apiErr(503, "Agent sessions are not available on this server.", "SESSIONS_UNAVAILABLE")
+		}
+		s, err := c.app.Sessions.Get(id)
+		if err != nil {
+			return true, apiErr(404, "Session not found: "+id, "SESSION_NOT_FOUND")
+		}
+		if c.app.Sessions.ProjectID(s) != p.ID() {
+			return true, apiErr(403, "Session belongs to another project.", "CROSS_PROJECT_FORBIDDEN")
+		}
+		if !c.app.sessionBelongsToUser(s, c.actor()) {
+			return true, apiErr(403, "Cannot access a session owned by another account.", "FORBIDDEN")
+		}
+		c.ok(pyjson.NewObject("session", c.app.Sessions.Public(s, false)))
+		return true, nil
+	}
 	st := c.contextStore(p)
 	enabled, err := sessionUploadsEnabled(p)
 	if err != nil {
 		return true, err
 	}
-	state, err := st.Status(g[1], enabled)
+	state, err := st.Status(id, enabled)
 	if err != nil {
 		return true, err
 	}

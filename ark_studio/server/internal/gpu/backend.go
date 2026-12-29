@@ -89,7 +89,7 @@ func (d BackendDeps) runExecWithEnv(ctx context.Context, name string, args []str
 	if d.ExecRunner != nil {
 		return d.ExecRunner(ctx, name, args, stdin, timeout)
 	}
-	return RunExecCommandEnvContext(ctx, name, args, stdin, extraEnv, timeout)
+	return RunAdapterCommandContext(ctx, name, args, stdin, extraEnv, timeout)
 }
 
 // Backend is the narrow execution & telemetry contract for one compute target.

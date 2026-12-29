@@ -370,6 +370,7 @@ func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard,
 		}
 	}
 	groupComments := map[int64]int64{}
+	groupWriters := map[string]Writer{}
 	if len(groupIDs) > 0 {
 		gcounts, err := groupRows(ctx, q, "SELECT group_id, COUNT(*) AS n FROM review_group_comments WHERE group_id IN ({marks}) GROUP BY group_id",
 			sqlitedb.Args(groupIDs))
@@ -394,8 +395,32 @@ func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard,
 				groupComments[gid] += uc.Int("n")
 			}
 		}
+		wrows, werr := groupRows(ctx, q,
+			`SELECT action, detail_json FROM activity
+			 WHERE unit_id IS NULL
+			   AND action IN ('review.group.create', 'review.group.resubmit', 'review.group.update', 'review.group.open', 'review.group.reopen')
+			   AND json_extract(detail_json, '$.review') IN ({marks})
+			 ORDER BY CASE WHEN action IN ('review.group.resubmit', 'review.group.reopen', 'review.group.open', 'review.group.create') THEN 0 ELSE 1 END, id DESC`,
+			refs)
+		if werr != nil {
+			return nil, werr
+		}
+		for _, wr := range wrows {
+			d := parseDetail(wr.Get("detail_json"))
+			ref := pyjson.Str(d.Value("review"))
+			if ref == "" {
+				continue
+			}
+			if _, exists := groupWriters[ref]; exists {
+				continue
+			}
+			if w := WriterOf(d); w.Known() {
+				groupWriters[ref] = w
+			}
+		}
 	}
 	for gid, idx := range groupCardIdx {
+		ref := cards[idx].Ref
 		createdBy := ""
 		if len(cards[idx].Items) > 0 {
 			createdBy = cards[idx].Items[0].By
@@ -404,8 +429,17 @@ func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard,
 		cards[idx].Assignee = assignee
 		if len(cards[idx].Items) > 0 {
 			cards[idx].Items[0].Assignee = assignee
+			w := groupWriters[ref]
+			if !w.Known() && createdBy != "" && len(groupMemberUnitIDs[gid]) > 0 {
+				if nw, err := writerNear(ctx, q, createdBy, groupMemberUnitIDs[gid][0], cards[idx].Items[0].Since); err != nil {
+					return nil, err
+				} else {
+					w = nw
+				}
+			}
+			cards[idx].Items[0].Writer = w
 		}
-		if sum := groupSummaries[cards[idx].Ref]; sum != "" {
+		if sum := groupSummaries[ref]; sum != "" {
 			cards[idx].Excerpt = pytext.Excerpt(pytext.NoteLineRe.ReplaceAllString(sum, ""), 600)
 		}
 		cards[idx].Comments = groupComments[gid]

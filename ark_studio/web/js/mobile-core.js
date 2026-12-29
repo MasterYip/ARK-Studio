@@ -10,6 +10,30 @@ export const MOBILE_TOKEN_STORAGE_KEY = "ark.mobile.token";
 export const MOBILE_PERMISSION_STORAGE_KEY = "ark.mobile.permission";
 export const MOBILE_EXPIRES_STORAGE_KEY = "ark.mobile.expires";
 
+export const STALE_BUILD_RELOAD_KEY = "ark.staleBuildReloaded";
+
+// Once-per-build reload guard when the service worker detects X-ARK-Stale-Build
+// on a lazy module/asset fetch from an already-open tab after a deploy.
+export function handleStaleBuildMessage(data, opts = {}) {
+  if (!data || data.type !== "ark-stale-build") return false;
+  const build = String(data.build || "").trim();
+  const doc = opts.document ?? globalThis.document;
+  const currentBuild = opts.currentBuild ?? (doc?.querySelector?.('meta[name="ark-build"]')?.content || "");
+  if (build && currentBuild && build === currentBuild) return false;
+  const storage = opts.storage ?? globalThis.sessionStorage;
+  if (!storage) return false;
+  const guard = build || "unknown";
+  try {
+    if (storage.getItem(STALE_BUILD_RELOAD_KEY) === guard) return false;
+    storage.setItem(STALE_BUILD_RELOAD_KEY, guard);
+  } catch {
+    return false;
+  }
+  const reload = opts.reload ?? (() => globalThis.location?.reload?.());
+  reload();
+  return true;
+}
+
 // This browser's device id: the server counts every sign-in that sends the
 // same id as one device.  The Android app's WebView gets the app's own id
 // (a hash of the phone's ANDROID_ID) as the ark_device cookie; a browser

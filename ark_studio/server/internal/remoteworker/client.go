@@ -11,12 +11,10 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"arkstudio/go/internal/wsock"
@@ -24,40 +22,49 @@ import (
 
 // ClientConfig configures the local zero-AI-CLI worker daemon.
 type ClientConfig struct {
-	ServerURL         string // e.g. https://ark.example.com
-	Token             string // personal ARK agent token (arka_...)
-	Dir               string // local workspace directory to expose (required for workspace/hybrid)
-	WorkerID          string // optional stable worker ID (auto-derived if empty)
-	Name              string // display name (defaults to hostname)
-	Mode              string // "device" | "workspace" (default) | "compute" | "hybrid"
-	Scope             string // "personal" (default) | "project" | "org"
-	ProjectID         string // optional project ID when Scope == "project"
-	WorkRoots         []string
-	GPUAllow          []int
-	Labels            []string
-	StateDir          string
-	AllowExec         bool // allow non-blocking local command execution
-	AllowEnvSetup     bool // allow declarative environment provisioning (env.ensure)
-	ReadOnly          bool // if true, server edits are never written back to local dir
-	SyncInterval      time.Duration
-	TelemetryInterval time.Duration
-	ReadTimeout       time.Duration
-	GPUProbeFn        func(ctx context.Context) ([]GPUDeviceTelemetry, bool, error)
-	TLSConfig         *tls.Config
-	Version           string
-	Logf              func(format string, args ...any)
+	ServerURL           string // e.g. https://ark.example.com
+	Token               string // personal ARK agent token (arka_...)
+	Dir                 string // local workspace directory to expose (required for workspace/hybrid)
+	WorkerID            string // optional stable worker ID (auto-derived if empty)
+	Name                string // display name (defaults to hostname)
+	Mode                string // "device" | "workspace" (default) | "compute" | "hybrid"
+	Scope               string // "personal" (default) | "project" | "org"
+	ProjectID           string // optional project ID when Scope == "project"
+	WorkRoots           []string
+	LegacyIDs           []string
+	GPUAllow            []int
+	Labels              []string
+	StateDir            string
+	AllowExec           bool // allow non-blocking local command execution
+	AllowUnrestrictedFS bool // allow non-mirrored fs ops with OS user permissions (default false)
+	AllowEnvSetup       bool // allow declarative environment provisioning (env.ensure)
+	ReadOnly            bool // if true, server edits are never written back to local dir
+	ControlReader       io.Reader
+	SyncInterval        time.Duration
+	TelemetryInterval   time.Duration
+	ReadTimeout         time.Duration
+	GPUProbeFn          func(ctx context.Context) ([]GPUDeviceTelemetry, bool, error)
+	TLSConfig           *tls.Config
+	Version             string
+	Logf                func(format string, args ...any)
 }
 
 // Client runs on the user's computer or compute node, maintains a persistent
 // outbound HTTPS/WSS connection to ARK Server, optionally mirrors Dir
 // bidirectionally, and runs local or detached compute jobs.
 type Client struct {
-	cfg        ClientConfig
-	mirror     *MirrorEngine
+	cfgMu       sync.RWMutex
+	cfg         ClientConfig
+	liveEnqueue func(string, string, any)
+
+	mirrorMu sync.RWMutex
+	mirror   *MirrorEngine
+
 	supervisor *ComputeSupervisor
 
-	jobsMu sync.Mutex
-	jobs   map[string]context.CancelFunc
+	controlOnce sync.Once
+	jobsMu      sync.Mutex
+	jobs        map[string]context.CancelFunc
 }
 
 // WorkerID returns the normalized worker identifier.
@@ -161,28 +168,31 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		cfg.Logf = func(string, ...any) {}
 	}
 
+	cfg.LegacyIDs = dedupStrings(cfg.LegacyIDs)
 	var sup *ComputeSupervisor
 	if cfg.Mode == ModeDevice || cfg.Mode == ModeCompute || cfg.Mode == ModeHybrid {
-		roots := append([]string(nil), cfg.WorkRoots...)
+		roots := canonicalizeWorkRoots(cfg.WorkRoots)
 		if len(roots) == 0 && absDir != "" {
-			roots = []string{absDir}
+			roots = canonicalizeWorkRoots([]string{absDir})
 		}
-		if len(roots) == 0 {
+		if len(roots) == 0 && !cfg.AllowUnrestrictedFS {
 			if home, herr := os.UserHomeDir(); herr == nil && home != "" {
 				roots = []string{home}
 			} else if cwd, cerr := os.Getwd(); cerr == nil && cwd != "" {
 				roots = []string{cwd}
 			}
 		}
+		cfg.WorkRoots = roots
 		sup, err = NewComputeSupervisor(ComputeSupervisorConfig{
-			WorkerID:      cfg.WorkerID,
-			StateDir:      cfg.StateDir,
-			WorkRoots:     roots,
-			GPUAllow:      cfg.GPUAllow,
-			Labels:        cfg.Labels,
-			AllowExec:     cfg.AllowExec,
-			AllowEnvSetup: cfg.AllowEnvSetup,
-			GPUProbeFn:    cfg.GPUProbeFn,
+			WorkerID:            cfg.WorkerID,
+			StateDir:            cfg.StateDir,
+			WorkRoots:           roots,
+			GPUAllow:            cfg.GPUAllow,
+			Labels:              cfg.Labels,
+			AllowExec:           cfg.AllowExec,
+			AllowUnrestrictedFS: cfg.AllowUnrestrictedFS,
+			AllowEnvSetup:       cfg.AllowEnvSetup,
+			GPUProbeFn:          cfg.GPUProbeFn,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("compute supervisor: %w", err)
@@ -219,6 +229,11 @@ func WorkerWSURL(serverURL string) (string, error) {
 // Run connects to the server and keeps reconnecting with exponential backoff
 // until ctx is canceled.
 func (c *Client) Run(ctx context.Context) error {
+	if c.cfg.ControlReader != nil {
+		c.controlOnce.Do(func() {
+			go c.runControlLoop(ctx, c.cfg.ControlReader)
+		})
+	}
 	backoff := time.Second
 	for {
 		if err := ctx.Err(); err != nil {
@@ -257,6 +272,47 @@ func (c *Client) RunOnce(ctx context.Context) error {
 	if tok := strings.TrimSpace(c.cfg.Token); tok != "" {
 		hdr["Authorization"] = "Bearer " + tok
 	}
+	// 1. Prepare hello BEFORE dialing so slow GPU probing (nvidia-smi) cannot
+	// trip the server's WS hello read timeout on a freshly opened connection.
+	hostname, _ := os.Hostname()
+	homeDir, _ := os.UserHomeDir()
+	c.cfgMu.RLock()
+	hello := HelloPayload{
+		WorkerID:            c.cfg.WorkerID,
+		Name:                c.cfg.Name,
+		OS:                  runtime.GOOS,
+		Arch:                runtime.GOARCH,
+		AllowExec:           c.cfg.AllowExec,
+		AllowUnrestrictedFS: c.cfg.AllowUnrestrictedFS,
+		ReadOnly:            c.cfg.ReadOnly,
+		LegacyIDs:           append([]string(nil), c.cfg.LegacyIDs...),
+		Version:             c.cfg.Version,
+		Mode:                c.cfg.Mode,
+		Scope:               c.cfg.Scope,
+		ProjectID:           c.cfg.ProjectID,
+		Hostname:            hostname,
+		HomeDir:             homeDir,
+	}
+	curDir := c.cfg.Dir
+	curMode := c.cfg.Mode
+	curScope := c.cfg.Scope
+	curExec := c.cfg.AllowExec
+	curRO := c.cfg.ReadOnly
+	syncInterval := c.cfg.SyncInterval
+	telemetryInterval := c.cfg.TelemetryInterval
+	c.cfgMu.RUnlock()
+	if curDir != "" {
+		hello.RootName = filepath.Base(curDir)
+	}
+	if c.supervisor != nil {
+		caps := c.supervisor.Capabilities(ctx)
+		hello.Capabilities = &caps
+	}
+	helloBytes, err := encodeEnvelope(MsgHello, "hello", hello)
+	if err != nil {
+		return err
+	}
+
 	conn, err := wsock.Dial(ctx, wsURL, &wsock.DialOptions{
 		Headers:   hdr,
 		TLSConfig: c.cfg.TLSConfig,
@@ -272,34 +328,6 @@ func (c *Client) RunOnce(ctx context.Context) error {
 	conn.SetReadTimeout(readTimeout)
 	defer conn.Close(wsock.CloseNormal, "") //nolint:errcheck
 
-	// 1. Send hello.
-	hostname, _ := os.Hostname()
-	homeDir, _ := os.UserHomeDir()
-	hello := HelloPayload{
-		WorkerID:  c.cfg.WorkerID,
-		Name:      c.cfg.Name,
-		OS:        runtime.GOOS,
-		Arch:      runtime.GOARCH,
-		AllowExec: c.cfg.AllowExec,
-		ReadOnly:  c.cfg.ReadOnly,
-		Version:   c.cfg.Version,
-		Mode:      c.cfg.Mode,
-		Scope:     c.cfg.Scope,
-		ProjectID: c.cfg.ProjectID,
-		Hostname:  hostname,
-		HomeDir:   homeDir,
-	}
-	if c.cfg.Dir != "" {
-		hello.RootName = filepath.Base(c.cfg.Dir)
-	}
-	if c.supervisor != nil {
-		caps := c.supervisor.Capabilities(ctx)
-		hello.Capabilities = &caps
-	}
-	helloBytes, err := encodeEnvelope(MsgHello, "hello", hello)
-	if err != nil {
-		return err
-	}
 	if err := conn.WriteMessage(wsock.OpText, helloBytes); err != nil {
 		return err
 	}
@@ -318,10 +346,10 @@ func (c *Client) RunOnce(ctx context.Context) error {
 	}
 	var welcome WelcomePayload
 	_ = json.Unmarshal(env.Payload, &welcome)
-	if c.cfg.Mode == ModeCompute || c.cfg.Mode == ModeDevice {
-		c.cfg.Logf("connected as %s (mode=%s, scope=%s, exec=%v)", welcome.WorkerID, c.cfg.Mode, c.cfg.Scope, c.cfg.AllowExec)
+	if curMode == ModeCompute || curMode == ModeDevice {
+		c.cfg.Logf("connected as %s (mode=%s, scope=%s, exec=%v)", welcome.WorkerID, curMode, curScope, curExec)
 	} else {
-		c.cfg.Logf("connected as %s -> server mirror %s (mode=%s, exec=%v, ro=%v)", welcome.WorkerID, welcome.MirrorDir, c.cfg.Mode, c.cfg.AllowExec, c.cfg.ReadOnly)
+		c.cfg.Logf("connected as %s -> server mirror %s (mode=%s, exec=%v, ro=%v)", welcome.WorkerID, welcome.MirrorDir, curMode, curExec, curRO)
 	}
 
 	sendCh := make(chan []byte, 256)
@@ -340,28 +368,16 @@ func (c *Client) RunOnce(ctx context.Context) error {
 		case <-ctx.Done():
 		}
 	}
+	c.cfgMu.Lock()
+	c.liveEnqueue = enqueue
+	c.cfgMu.Unlock()
+	defer func() {
+		c.cfgMu.Lock()
+		c.liveEnqueue = nil
+		c.cfgMu.Unlock()
+	}()
 
-	// 3. If mirror is enabled (workspace/hybrid), scan local tree and push authoritative manifest.
-	if c.mirror != nil {
-		filesMap, skipped, err := c.mirror.Scan()
-		if err != nil {
-			return err
-		}
-		c.mirror.Seed(filesMap)
-		manifestList := make([]FileMeta, 0, len(filesMap))
-		for _, fm := range filesMap {
-			manifestList = append(manifestList, fm)
-		}
-		if skipped > 0 {
-			c.cfg.Logf("mirror scan: %d files tracked (%d skipped > %d MiB)", len(manifestList), skipped, MaxFileBytes/(1<<20))
-		}
-		enqueue(MsgSyncManifest, "init", ManifestPayload{
-			Authoritative: true,
-			Files:         manifestList,
-		})
-	}
-
-	// Writer goroutine.
+	// Writer goroutine (started immediately so pings/pongs and fs RPCs never wait on initial scan).
 	writeDone := make(chan struct{})
 	go func() {
 		defer close(writeDone)
@@ -380,40 +396,61 @@ func (c *Client) RunOnce(ctx context.Context) error {
 		}
 	}()
 
-	// Local mirror watcher goroutine (pushes local IDE edits to server mirror).
+	// Local mirror watcher goroutine (always active so device<->hybrid hot-updates sync cleanly).
+	// Initial Scan() runs asynchronously here so large roots (e.g. Downloads) cannot starve
+	// WebSocket ping/pong or on-demand fs RPCs against the Hub read watchdog (T-1084).
 	watchDone := make(chan struct{})
-	if c.mirror != nil {
-		go func() {
-			defer close(watchDone)
-			ticker := time.NewTicker(c.cfg.SyncInterval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-stopCh:
-					return
-				case <-ticker.C:
-					changed, deleted, err := c.mirror.Diff()
+	go func() {
+		defer close(watchDone)
+		if m := c.getMirror(); m != nil {
+			filesMap, skipped, err := m.Scan()
+			if err != nil {
+				c.cfg.Logf("initial mirror scan failed: %v", err)
+			} else if connCtx.Err() == nil && c.getMirror() == m {
+				m.Seed(filesMap)
+				manifestList := make([]FileMeta, 0, len(filesMap))
+				for _, fm := range filesMap {
+					manifestList = append(manifestList, fm)
+				}
+				if skipped > 0 {
+					c.cfg.Logf("mirror scan: %d files tracked (%d skipped > %d MiB)", len(manifestList), skipped, MaxFileBytes/(1<<20))
+				}
+				enqueue(MsgSyncManifest, "init", ManifestPayload{
+					Authoritative: true,
+					Files:         manifestList,
+				})
+			}
+		}
+		ticker := time.NewTicker(syncInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				m := c.getMirror()
+				if m == nil {
+					continue
+				}
+				changed, deleted, err := m.Diff()
+				if err != nil {
+					continue
+				}
+				for _, meta := range changed {
+					put, err := m.ReadForPut(meta.Path)
 					if err != nil {
 						continue
 					}
-					for _, meta := range changed {
-						put, err := c.mirror.ReadForPut(meta.Path)
-						if err != nil {
-							continue
-						}
-						enqueue(MsgSyncPut, "", put)
-					}
-					for _, rel := range deleted {
-						enqueue(MsgSyncDelete, "", SyncDeletePayload{Path: rel})
-					}
+					enqueue(MsgSyncPut, "", put)
+				}
+				for _, rel := range deleted {
+					enqueue(MsgSyncDelete, "", SyncDeletePayload{Path: rel})
 				}
 			}
-		}()
-	} else {
-		close(watchDone)
-	}
+		}
+	}()
 
 	// Compute telemetry push loop (immediate on connect + periodic + on job completion).
 	telemetryDone := make(chan struct{})
@@ -437,7 +474,7 @@ func (c *Client) RunOnce(ctx context.Context) error {
 			defer close(telemetryDone)
 			// Immediate initial report (also reconciles surviving detached jobs).
 			enqueue(MsgTelemetryReport, "init", c.supervisor.ProbeTelemetry(connCtx))
-			ticker := time.NewTicker(c.cfg.TelemetryInterval)
+			ticker := time.NewTicker(telemetryInterval)
 			defer ticker.Stop()
 			for {
 				select {
@@ -495,7 +532,8 @@ func (c *Client) handleServerMessage(ctx context.Context, in Envelope, enqueue f
 	case MsgPing:
 		enqueue(MsgPong, in.ID, nil)
 	case MsgSyncRequest:
-		if c.mirror == nil {
+		m := c.getMirror()
+		if m == nil {
 			return
 		}
 		var req SyncRequestPayload
@@ -503,39 +541,46 @@ func (c *Client) handleServerMessage(ctx context.Context, in Envelope, enqueue f
 			return
 		}
 		for _, rel := range req.Paths {
-			put, err := c.mirror.ReadForPut(rel)
+			put, err := m.ReadForPut(rel)
 			if err != nil {
 				continue
 			}
 			enqueue(MsgSyncPut, "", put)
 		}
 	case MsgSyncPut:
-		if c.mirror == nil || c.cfg.ReadOnly {
+		m := c.getMirror()
+		if m == nil || c.readOnly() {
 			return
 		}
 		var p SyncPutPayload
 		if err := json.Unmarshal(in.Payload, &p); err != nil {
 			return
 		}
-		if err := c.mirror.ApplyPut(p); err != nil {
+		if err := m.ApplyPut(p); err != nil {
 			c.cfg.Logf("sync.put %s failed: %v", p.Path, err)
 			enqueue(MsgSyncAck, in.ID, SyncAckPayload{Path: p.Path, Error: err.Error()})
 			return
 		}
 		enqueue(MsgSyncAck, in.ID, SyncAckPayload{Path: p.Path, SHA256: p.SHA256})
 	case MsgSyncDelete:
-		if c.mirror == nil || c.cfg.ReadOnly {
+		m := c.getMirror()
+		if m == nil || c.readOnly() {
 			return
 		}
 		var d SyncDeletePayload
 		if err := json.Unmarshal(in.Payload, &d); err != nil {
 			return
 		}
-		if err := c.mirror.ApplyDelete(d.Path); err != nil {
+		if err := m.ApplyDelete(d.Path); err != nil {
 			enqueue(MsgSyncAck, in.ID, SyncAckPayload{Path: d.Path, Error: err.Error()})
 			return
 		}
 		enqueue(MsgSyncAck, in.ID, SyncAckPayload{Path: d.Path})
+	case MsgWorkerUpdated:
+		var ack WorkerUpdatedPayload
+		if err := json.Unmarshal(in.Payload, &ack); err == nil && !ack.OK && ack.Error != "" {
+			c.cfg.Logf("worker.update rejected: %s", ack.Error)
+		}
 	case MsgExecStart:
 		var req ExecStartPayload
 		if err := json.Unmarshal(in.Payload, &req); err != nil {
@@ -652,137 +697,5 @@ func (c *Client) handleServerMessage(ctx context.Context, in Envelope, enqueue f
 		}(in.ID, req)
 	default:
 		c.handleDeviceMessage(ctx, in, enqueue)
-	}
-}
-
-func (c *Client) runAsyncJob(parent context.Context, req ExecStartPayload, enqueue func(string, string, any)) {
-	started := time.Now()
-	if !c.cfg.AllowExec {
-		enqueue(MsgExecExit, req.JobID, ExecExitPayload{
-			JobID:    req.JobID,
-			ExitCode: -1,
-			Error:    "remote command execution is disabled (--no-exec)",
-		})
-		return
-	}
-	workDir, err := c.resolveDeviceWorkDir(req.CwdRel)
-	if err != nil {
-		enqueue(MsgExecExit, req.JobID, ExecExitPayload{
-			JobID:    req.JobID,
-			ExitCode: -1,
-			Error:    err.Error(),
-		})
-		return
-	}
-
-	var jobCtx context.Context
-	var cancel context.CancelFunc
-	if req.TimeoutSec > 0 {
-		jobCtx, cancel = context.WithTimeout(parent, time.Duration(req.TimeoutSec)*time.Second)
-	} else {
-		jobCtx, cancel = context.WithCancel(parent)
-	}
-	var killedByReq atomic.Bool
-	cancelWrap := func() {
-		killedByReq.Store(true)
-		cancel()
-	}
-
-	c.jobsMu.Lock()
-	c.jobs[req.JobID] = cancelWrap
-	c.jobsMu.Unlock()
-	defer func() {
-		c.jobsMu.Lock()
-		delete(c.jobs, req.JobID)
-		c.jobsMu.Unlock()
-		cancel()
-	}()
-
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(jobCtx, "cmd", "/C", req.Cmd)
-	} else {
-		cmd = exec.CommandContext(jobCtx, "sh", "-c", req.Cmd)
-	}
-	cmd.Dir = workDir
-	if len(req.Env) > 0 {
-		env := os.Environ()
-		for k, v := range req.Env {
-			env = append(env, k+"="+v)
-		}
-		cmd.Env = env
-	}
-
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		enqueue(MsgExecExit, req.JobID, ExecExitPayload{JobID: req.JobID, ExitCode: -1, Error: err.Error()})
-		return
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		enqueue(MsgExecExit, req.JobID, ExecExitPayload{JobID: req.JobID, ExitCode: -1, Error: err.Error()})
-		return
-	}
-	if err := cmd.Start(); err != nil {
-		enqueue(MsgExecExit, req.JobID, ExecExitPayload{JobID: req.JobID, ExitCode: -1, Error: err.Error()})
-		return
-	}
-	enqueue(MsgExecStarted, req.JobID, ExecStartedPayload{JobID: req.JobID, PID: cmd.Process.Pid})
-
-	var wg sync.WaitGroup
-	streamPipe := func(name string, r io.Reader) {
-		defer wg.Done()
-		buf := make([]byte, 8192)
-		for {
-			n, rerr := r.Read(buf)
-			if n > 0 {
-				enqueue(MsgExecOutput, req.JobID, ExecOutputPayload{
-					JobID:  req.JobID,
-					Stream: name,
-					Data:   string(buf[:n]),
-				})
-			}
-			if rerr != nil {
-				return
-			}
-		}
-	}
-	wg.Add(2)
-	go streamPipe("stdout", stdoutPipe)
-	go streamPipe("stderr", stderrPipe)
-	wg.Wait()
-
-	waitErr := cmd.Wait()
-	dur := time.Since(started).Milliseconds()
-	exitPayload := ExecExitPayload{
-		JobID:      req.JobID,
-		DurationMS: dur,
-	}
-	if errors.Is(jobCtx.Err(), context.DeadlineExceeded) {
-		exitPayload.TimedOut = true
-		exitPayload.ExitCode = -1
-		exitPayload.Error = "command timed out"
-	} else if killedByReq.Load() {
-		exitPayload.Killed = true
-		exitPayload.ExitCode = -1
-		exitPayload.Error = "killed by request"
-	} else if waitErr != nil {
-		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) {
-			exitPayload.ExitCode = exitErr.ExitCode()
-		} else {
-			exitPayload.ExitCode = -1
-			exitPayload.Error = waitErr.Error()
-		}
-	}
-	enqueue(MsgExecExit, req.JobID, exitPayload)
-}
-
-func (c *Client) cancelAllJobs() {
-	c.jobsMu.Lock()
-	defer c.jobsMu.Unlock()
-	for id, cancel := range c.jobs {
-		cancel()
-		delete(c.jobs, id)
 	}
 }

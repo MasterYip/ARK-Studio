@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,6 +38,11 @@ var ProbeCommand = []string{
 }
 
 const maxCaptureBytes = 64 * 1024
+
+// maxAdapterStdoutBytes caps an external_script adapter's stdout. Adapters reply
+// with one JSON document, so output past the cap is an error: cutting it like
+// display text would leave JSON that can never be parsed.
+const maxAdapterStdoutBytes = 4 << 20
 
 // environScanCommand scans /proc/$pid/environ for ARK_GPU_JOB_ID under a hard
 // 2s timeout so a process stuck in uninterruptible sleep cannot wedge probing.
@@ -526,6 +532,51 @@ func mergeProcessEnv(base, extra []string) []string {
 // RunExecCommandEnvContext executes an explicit executable directly (no shell)
 // with optional stdin, extra environment overrides and timeout.
 func RunExecCommandEnvContext(parent context.Context, name string, args []string, stdin []byte, extraEnv []string, timeout int) CommandResult {
+	var stdout bytes.Buffer
+	res := runExecInto(parent, &stdout, name, args, stdin, extraEnv, timeout)
+	res.Stdout = truncate(res.Stdout)
+	return res
+}
+
+// RunAdapterCommandContext is RunExecCommandEnvContext for commands whose stdout
+// is one JSON document: it is returned whole, or as ErrorKind output_too_large.
+func RunAdapterCommandContext(parent context.Context, name string, args []string, stdin []byte, extraEnv []string, timeout int) CommandResult {
+	stdout := cappedBuffer{limit: maxAdapterStdoutBytes}
+	res := runExecInto(parent, &stdout, name, args, stdin, extraEnv, timeout)
+	if stdout.overflow && (res.ErrorKind == "" || res.ErrorKind == "command_failed") {
+		res.Stdout = ""
+		res.ReturnCode, res.ErrorKind = -1, "output_too_large"
+		res.Message = "command output exceeded " + strconv.Itoa(maxAdapterStdoutBytes>>20) + " MiB"
+	}
+	return res
+}
+
+type captureBuffer interface {
+	io.Writer
+	Bytes() []byte
+}
+
+// cappedBuffer keeps the first limit bytes and discards the rest, so the child
+// process never blocks or gets SIGPIPE.
+type cappedBuffer struct {
+	buf      bytes.Buffer
+	limit    int
+	overflow bool
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if room := c.limit - c.buf.Len(); len(p) > room {
+		c.overflow = true
+		c.buf.Write(p[:room])
+	} else {
+		c.buf.Write(p)
+	}
+	return len(p), nil
+}
+
+func (c *cappedBuffer) Bytes() []byte { return c.buf.Bytes() }
+
+func runExecInto(parent context.Context, stdout captureBuffer, name string, args []string, stdin []byte, extraEnv []string, timeout int) CommandResult {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -539,14 +590,15 @@ func RunExecCommandEnvContext(parent context.Context, name string, args []string
 	ctx, cancel := context.WithTimeout(parent, time.Duration(timeout)*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	procx.HideWindow(cmd)
 	if len(extraEnv) > 0 {
 		cmd.Env = mergeProcessEnv(os.Environ(), extraEnv)
 	}
 	if len(stdin) > 0 {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = stdout, &stderr
 	cmd.WaitDelay = sshWaitDelay
 	err := cmd.Run()
 	elapsed := time.Since(started).Milliseconds()
@@ -572,7 +624,7 @@ func RunExecCommandEnvContext(parent context.Context, name string, args []string
 		}
 		code = exitErr.ExitCode()
 	}
-	out, errText := truncate(textOut(stdout.Bytes())), truncate(textOut(stderr.Bytes()))
+	out, errText := textOut(stdout.Bytes()), truncate(textOut(stderr.Bytes()))
 	if IsProbeBusy(out) {
 		return CommandResult{ReturnCode: code, Stdout: out, Stderr: errText, ErrorKind: "probe_busy", Message: probeBusyMessage, DurationMS: elapsed}
 	}

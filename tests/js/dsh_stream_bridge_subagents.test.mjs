@@ -138,3 +138,15 @@ test("settled DSH subagent task statuses stop counting as running in activity", 
   assert.equal(stopped.runningSubagents, 0);
   assert.equal(stopped.subagents.find(e => e.label === "Beta task").status, "stopped");
 });
+
+test("DSH subagent tracker seedCatalog silently preserves catalog across cold resume", () => {
+  const { events, tracker } = recorder();
+  tracker.seedCatalog({ childId: "child-cold", name: "alpha", label: "Alpha", mode: "continuable" });
+  assert.deepEqual(events, [], "seedCatalog must not emit synthetic registered/running events");
+  tracker.onStart({ id: "child-cold" });
+  tracker.onEnd({ id: "child-cold", stopReason: "inactive" });
+  assert.deepEqual(events, [
+    { type: "subagent", phase: "started", childId: "child-cold", name: "alpha" },
+    { type: "subagent", phase: "settled", childId: "child-cold", name: "alpha", source: "lifecycle", stopReason: "inactive" },
+  ]);
+});

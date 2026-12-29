@@ -98,6 +98,7 @@ type Session struct {
 	m             *Manager
 	proc          *process
 	stopRequested bool
+	stopGen       uint64 // monotonic manual RequestStop counter (F-0459)
 	// Context entries (pasted images) for the first message of the next spawn.
 	pendingEntries []*pyjson.Object
 	lastSave       time.Time
@@ -199,18 +200,15 @@ type Hooks struct {
 	ModelAccountDefault func(actor, platform string) string
 	ModelAccountOptions func(actor, platform string) ([]any, string)
 	OnModelAccountUse   func(actor, sessionID, accountID, platform string)
-	// ModelAccountServer is the launch of the server's own setup of the platform (its proxy; nil = nothing to
-	// add).  ModelAccountPick picks the account of a new session that names none and has no default (round
-	// robin, least used; "" = the server's own setup).  ModelAccountSwitch is the switching policy of the
-	// platform for actor's session that ran out of usage on account `current`: the mode
-	// (modelaccounts.SwitchAsk|Auto|Never) and, for auto, the next usable account not in tried
-	// (account_switch.go).  ModelAccountFallback decides a start that would use the server's own setup (no
-	// account found, or AccountServer asked for when explicit): "" = the server's own setup, an account id to
-	// use instead, or a refusal (a sign-in harness never falls back, D-0390).
-	ModelAccountServer   func(platform string) *modelaccounts.Launch
-	ModelAccountPick     func(actor, platform string) string
-	ModelAccountSwitch   func(actor, platform, current string, tried []string) (mode, next, label string)
-	ModelAccountFallback func(actor, platform string, explicit bool) (string, error)
+	// ModelAccountServer: server setup launch (nil=none); Pick: default for new session (""=server);
+	// Switch: quota policy (SwitchAsk|Auto|Never) + next account not in tried (account_switch.go);
+	// Fallback: server-setup fallback or refusal (sign-in harnesses never fall back, D-0390).
+	ModelAccountServer    func(platform string) *modelaccounts.Launch
+	ModelAccountPick      func(actor, platform string) string
+	ModelAccountSwitch    func(actor, platform, current string, tried []string) (mode, next, label string)
+	ModelAccountFallback  func(actor, platform string, explicit bool) (string, error)
+	FallbackChainPolicy   func(actor string) *FallbackChainPolicy // T-0937 / D-1000
+	FallbackAccountUsable func(actor, platform, accountID string) (bool, string)
 }
 
 // FolderInput is what the folder of a session is resolved from.
@@ -255,10 +253,11 @@ type Manager struct {
 	// TurnHooks are the hooks of a turn ARK starts on its own (queue_drain.go).
 	TurnHooks func(s *Session) *Hooks
 	// TurnInspector inspects finished main turns via Assistant API (turn_inspect.go).
-	TurnInspector        func(ctx context.Context, in TurnInspectInput) (*TurnInspectResult, error)
-	ComplianceDeliver    func(s *Session, prompt string) error
-	GPUServersForProject func(projectID, actor string) []GPUServerBrief
-	ListExternalDevices  func(projectID, actor string) []ExternalDeviceSummary
+	TurnInspector          func(ctx context.Context, in TurnInspectInput) (*TurnInspectResult, error)
+	ComplianceDeliver      func(s *Session, prompt string) error
+	ComplianceCoveredCheck func(sessionID, projectID, kind, turnAt, lastAnswer string, questions []string) bool
+	GPUServersForProject   func(projectID, actor string) []GPUServerBrief
+	ListExternalDevices    func(projectID, actor string) []ExternalDeviceSummary
 
 	mu              sync.Mutex
 	sessions        map[string]*Session

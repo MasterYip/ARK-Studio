@@ -19,18 +19,32 @@
 "action_scan_qr" = "扫码配对";
 "action_manual_login" = "手动登录";
 "action_sign_in" = "登录";
-"action_sign_out" = "退出并移除";
+"action_sign_out" = "退出登录";
+"action_delete_server" = "删除服务器";
 "action_relink" = "重新关联隧道";
 "action_verify_relink" = "验证并关联";
 "action_open_workspace" = "打开工作区";
 "action_servers" = "服务器";
+"action_refresh" = "刷新";
+"action_retry" = "重试";
+"action_ok" = "确定";
 "action_cancel" = "取消";
 "action_continue" = "继续";
 "action_continue_anyway" = "仍要继续";
 "action_done" = "完成";
 "action_open_settings" = "前往系统设置";
 
+"badge_tunnel" = "隧道";
+"badge_read_only" = "· 只读";
+"badge_signed_out" = "已退出 · 点击重新登录";
+
+"status_online" = "在线";
+"status_signed_out" = "已退出";
+"status_unreachable" = "离线";
+
 "login_server_section" = "服务器地址";
+"login_server_placeholder" = "https://ark.example.com 或 192.168.1.20:8890";
+"login_https_guidance" = "公网服务器须使用 HTTPS（iOS 仅允许局域网地址使用明文 HTTP）。";
 "login_account_section" = "账号信息";
 "login_username" = "用户名";
 "login_password" = "密码";
@@ -38,11 +52,13 @@
 
 "relink_section_title" = "新的 Quick Tunnel 地址或短码";
 "relink_section_footer" = "在迁移设备令牌前，ARK Studio 会使用已固定的 P-256 公钥验证新地址的身份签名。";
+"relink_same_server" = "该服务器已关联至当前地址。";
 
 "tunnel_confirm_nav_title" = "在电脑端确认";
 "tunnel_confirm_title" = "核对配对验证码";
 "tunnel_confirm_body" = "请在您的 ARK Studio 服务器端核对以下 6 位验证码并确认，以完成经由 Cloudflare Tunnel 的配对。";
-"tunnel_confirm_waiting" = "正在等待电脑端确认…";
+"tunnel_confirm_waiting_countdown" = "正在等待电脑端确认（%@）…";
+"tunnel_confirm_retrying_countdown" = "网络波动，正在重试（%@）…";
 
 "qr_scanner_hint" = "请将摄像头对准 ARK 配对或重连二维码";
 "qr_permission_requesting" = "正在请求相机权限…";
@@ -54,7 +70,14 @@
 "qr_paste_section_footer" = "粘贴 ARK 二维码链接（含 #pair=… 或 #relink=…）即可免扫码连接。";
 
 "insecure_http_title" = "未加密的连接";
-"insecure_http_body" = "%@ 在公网环境下使用明文 HTTP，账号凭证与令牌将以明文传输。仅在您信任当前网络时继续。";
+"insecure_http_body" = "%@ 在公网环境下使用明文 HTTP。iOS 应用传输安全策略仅允许局域网使用明文 HTTP，且凭证将明文传输，公网服务器请使用 HTTPS。";
+
+"web_verifying_tunnel" = "正在校验隧道服务器身份…";
+"web_identity_failed_title" = "隧道身份校验失败";
+"web_tunnel_unreachable_title" = "无法连接隧道";
+"web_notice_title" = "提示";
+"web_file_link_message" = "该文件路径位于您的 ARK 服务器上：\n%@";
+"web_download_failed" = "下载失败：%@";
 
 "about_title" = "关于与合规";
 "about_version_label" = "版本";
@@ -75,11 +98,274 @@
 "about_clear_confirm_body" = "此操作将移除本机保存的所有服务器、登录令牌、缓存页面及隐私同意记录，不会影响您自托管 ARK 服务器上的数据。";
 "about_clear_confirm_action" = "清除并退出";
 
+"notice_title" = "提示";
 "error_title" = "连接错误";
 "error_invalid_qr" = "该二维码不包含有效的 ARK 服务器地址。";
 "error_invalid_server_url" = "请输入有效的 http(s) 服务器地址或 Quick Tunnel 短码。";
+"error_invalid_session" = "服务器返回了无效的设备会话，请重新登录。";
 "error_no_pinned_identity" = "该服务器未保存加密身份公钥，请重新扫码配对。";
 "error_relink_wrong_server" = "该重连二维码属于另一台 ARK 服务器。";
 "error_relink_server_not_found" = "未找到与该重连二维码匹配的已保存服务器。";
+"error_relink_https_only" = "公网隧道重连地址必须使用 HTTPS。";
 "error_identity_check_failed" = "服务器身份签名验证失败（%@），出于安全考虑未发送设备令牌。";
 "error_session_expired" = "您的设备会话已过期或被撤销，请重新登录。";
+"error_auth_invalid" = "用户名或密码不正确。";
+"error_auth_rate_limited" = "登录尝试过于频繁，请在 %d 秒后重试。";
+"error_auth_not_configured" = "该服务器未配置账号密码登录，请改用扫码配对。";
+"error_http_404_old_server" = "该服务器不支持移动端登录接口（HTTP 404），请更新服务器端的 ARK Studio。";
+"error_tunnel_down" = "Cloudflare Tunnel 已离线或不再指向您的 ARK 服务器。";
+"error_tunnel_unreachable" = "无法连接 %@，Quick Tunnel 可能已停止或已更换新地址。";
+"error_server_unreachable" = "无法连接服务器，请检查地址与网络连接。";
+"error_pairing_rejected" = "电脑端已拒绝此配对请求。";
+"error_pairing_confirm_expired" = "此配对请求已过期，请重新扫码。";
+"error_tls_failed" = "安全连接（TLS）校验失败，出于安全考虑未发送设备令牌。";
+
+/* MARK: - 工作台对齐与原生默认版（T-1100 / T-1091） */
+
+/* Entry, Servers & Offline Demo */
+"servers_subtitle" = "连接局域网或云端 ARK 服务器";
+"no_servers_title" = "还没有服务器";
+"no_servers_body" = "在电脑上打开 ARK 设置 → 手机，扫描配对二维码；或使用 ARK 账号登录。";
+"server_active" = "当前";
+"server_unreachable" = "无法连接";
+"chip_tunnel" = "Cloudflare 隧道";
+"chip_unencrypted" = "未加密";
+"perm_full" = "完全权限";
+"perm_read_only" = "只读";
+"not_signed_in" = "未登录";
+"via_password" = "账号登录";
+"via_qr" = "二维码配对";
+"open" = "打开";
+"refreshing" = "正在刷新…";
+"relink_prompt" = "地址可能已变化：重新链接";
+"sign_in_scan" = "扫描配对二维码";
+"sign_in_account" = "使用账号登录";
+"pairing_tip" = "电脑端：设置 → 手机 会显示配对二维码。只有账号登录需要密码，且密码不会保存在手机上。";
+"change_server" = "服务器";
+"switch_server" = "切换服务器";
+"offline_demo_entry" = "先逛逛离线示例审阅流";
+"offline_demo_title" = "离线示例审阅流";
+"offline_demo_banner" = "离线示例体验 · 配对电脑后同步真实项目";
+"offline_demo_pair_now" = "去配对";
+"offline_demo_remaining" = "待审阅示例 %d 项";
+"offline_demo_done" = "示例审阅已全部完成 · 点击重置";
+"offline_demo_card1" = "流浪地球 FPS|交付 · 待验收|行星发动机重力场着色器压测报告已交付|RTX 4090 下 12 万暴雪粒子稳定 60 FPS，帧时间 P99 从 21.4ms 降至 13.8ms，附带着色器剖析报告。";
+"offline_demo_card2" = "流浪地球 FPS|计划 · 待审批|重型机甲 HUD 离线资源包分片方案|将驾驶舱 UI 贴图按 3 档 LOD 分片加载，冷启动内存预计降低 38%，待批准后由智能体开始实施。";
+"offline_demo_card3" = "科研工作流|待决策|多智能体评测基线选型：精度优先还是吞吐优先？|方案 A 采用三轮自洽验证（pass@1 提升 6.2%）；方案 B 吞吐高 2.4 倍，适合夜间全量回归。";
+
+/* App Settings, Appearance & Language */
+"app_settings" = "应用设置";
+"ui_mode_label" = "使用模式";
+"ui_mode_default" = "默认";
+"ui_mode_advanced" = "高级";
+"ui_mode_web" = "Web";
+"ui_mode_feed_layout" = "动态页布局";
+"prefs_light" = "浅色";
+"prefs_dark" = "深色";
+"font_size_label" = "字体大小";
+"font_size_compact" = "紧凑";
+"font_size_small" = "偏小";
+"font_size_normal" = "标准";
+"font_size_large" = "偏大";
+"language" = "语言";
+"language_follow_system" = "跟随系统";
+"version_short" = "版本 %@";
+"version_line_ios" = "ARK Studio iOS 版 %1$@（%2$@）";
+
+/* Navigation, Quick Menu & Common Actions */
+"nav_home" = "首页";
+"nav_map" = "地图";
+"nav_messages" = "消息";
+"nav_me" = "我的";
+"quick_menu_title" = "快捷设置与范围";
+"quick_menu_server" = "当前服务器";
+"quick_menu_projects" = "工程";
+"quick_menu_tools" = "工具与设置";
+"all_projects" = "所有工程";
+"open_in_web" = "在网页端打开";
+"loading" = "加载中…";
+"action_bookmark" = "收藏";
+"action_reply" = "回复";
+"action_save" = "保存";
+"undo_action" = "撤销";
+"setp_saved" = "已保存";
+
+/* Feed, Review Actions & Auto-Approval Guard */
+"simple_search_hint" = "搜索动态、任务、工程…";
+"simple_search_btn" = "搜索";
+"simple_tab_recommend" = "推荐";
+"simple_tab_hot" = "热榜";
+"simple_tab_accept" = "验收";
+"simple_tab_approval" = "审批";
+"simple_tab_decision" = "决策";
+"feed_unread_chip" = "未读";
+"feed_empty_title" = "当前暂无待处理动态";
+"feed_empty_subtitle" = "当前频道或筛选条件下没有待处理条目。";
+"simple_read_more" = "… 阅读全文";
+"stage_acceptance" = "待验收";
+"stage_approval" = "待审批";
+"stage_decision" = "待决策";
+"simple_action_accept" = "验收";
+"needs_approve" = "批准";
+"needs_approved" = "已批准";
+"needs_kind_decision" = "决策";
+"needs_send_back" = "退回";
+"needs_outcome_accepted" = "已接受";
+"needs_outcome_decided" = "已决定";
+"needs_outcome_sent_back" = "已退回";
+"aa_redline_blocked_default" = "硬安全红线拦截，需人工确认";
+"aa_pending_cooldown" = "自动审批冷却倒计时中";
+"aa_assistant_note" = "助手评估建议";
+
+/* Unit Detail & Comments */
+"detail_review_focus" = "审阅焦点";
+"detail_group_members" = "包含内容";
+"detail_decision_options" = "决策选项";
+"detail_confirm_decision" = "确认决策";
+"detail_body_heading" = "正文详情";
+"detail_media_heading" = "媒体画廊";
+"detail_attachments_heading" = "相关附件";
+"detail_binary_attachment" = "二进制附件（%d 字节），请在网页端打开以下载。";
+"detail_comments_heading" = "批注与讨论";
+"detail_no_comments" = "暂无批注与评论。";
+"detail_resolved" = "已解决";
+"detail_mark_resolved" = "标记已解决";
+
+/* Quick Dispatch */
+"quick_dispatch_title" = "快速新建与派发";
+"dispatch_ask_assistant" = "问 ARK 助手";
+"unit_type_idea" = "想法";
+"unit_type_task" = "任务";
+"unit_type_question" = "问题";
+"dispatch_title_placeholder" = "输入标题或想推进的事项…";
+"dispatch_body_placeholder" = "补充背景说明或给智能体的要求（可选）…";
+"dispatch_to_label" = "派发到";
+"dispatch_new_session" = "启动新智能体会话";
+"dispatch_save_only" = "仅保存";
+"dispatch_hint_wake" = "将唤醒或排入所选智能体会话执行。";
+"dispatch_hint_new" = "创建节点并拉起新的默认智能体会话。";
+"dispatch_hint_save_only" = "仅将节点保存到项目中，暂不唤醒智能体。";
+"dispatch_submit_button" = "创建并派发";
+"dispatch_submitting" = "正在提交…";
+"dispatch_created" = "已创建";
+
+/* Map, Roadmap & Force Graph */
+"simple_map_all_lines" = "全部研究线";
+"simple_map_empty" = "当前专题或研究线下暂无节点";
+"simple_map_mode_roadmap" = "路线图";
+"simple_map_mode_graph" = "图谱";
+"simple_map_mode_timeline" = "时间线";
+"graph_layout_force" = "力导图";
+"graph_layout_layered" = "层级";
+"graph_layout_radial" = "放射";
+"graph_layout_focus" = "聚焦";
+"graph_zoom_fit" = "全图";
+"map_goal_heading" = "目标";
+"map_stalled_days" = "已停滞 %d 天";
+"map_point_date" = "日期";
+"map_point_lane" = "主线";
+"map_point_kind" = "节点类型";
+"map_linked_units" = "来源节点";
+
+/* Messages, Sessions & ARK Assistant */
+"simple_msg_mark_all_read" = "一键全部已读";
+"simple_msg_all_read_toast" = "已将全部消息标为已读";
+"simple_msg_replies" = "评论回复";
+"simple_msg_mentions" = "@我的";
+"simple_msg_waiting" = "等待回答";
+"simple_msg_assistant" = "ARK 助手";
+"simple_msg_category_empty" = "该分类下暂无消息。";
+"simple_msg_sessions_header" = "会话 · %1$d 运行中 / 共 %2$d";
+"simple_msg_no_sessions" = "当前范围内暂无智能体会话。";
+"simple_msg_no_transcript" = "还没有对话记录。";
+"simple_msg_input_placeholder" = "向当前会话发送消息…";
+"assistant_empty_hint" = "助手可以创建想法、任务和论点，连接它们，搜索项目，并准备派发契约。每次写入都会出现在动态和图谱中。";
+"assistant_input_placeholder" = "向 ARK 助手提问…";
+
+/* Me, Global Board, Token Curve & Workspace Settings */
+"me_history_title" = "审阅历史";
+"me_history_empty" = "暂无审批与决策历史。";
+"me_bookmarks_title" = "收藏夹";
+"me_bookmarks_empty" = "暂无收藏的节点。";
+"me_queue_title" = "队列";
+"me_queue_empty" = "队列为空。";
+"me_global_board" = "看板";
+"board_agents" = "智能体";
+"board_gpus" = "GPU";
+"board_devices" = "设备";
+"me_sign_out_confirm" = "确定退出 %@ 吗？您可以随时重新登录。";
+"simple_me_settings_heading" = "常用设置";
+"simple_me_appearance" = "外观与主题";
+"simple_me_layout_zhihu_short" = "阅读流";
+"simple_me_layout_waterfall_short" = "瀑布流";
+"simple_me_all_settings" = "全部工作台设置";
+"ws_section_display_reading" = "显示与阅读";
+"ws_token_curve_row_title" = "Token 曲线";
+"ws_token_curve_sync_footer" = "Token 曲线参数将随 ARK 账号在桌面端、网页端、Android 与 iOS 间自动同步。";
+"ws_section_workspace" = "工作台与管理";
+"ws_open_full_web_settings" = "打开完整网页版设置";
+"token_curve_title" = "Token 曲线";
+"token_curve_total" = "总计";
+"token_curve_empty" = "该时间窗口内暂无 Token 消耗数据。";
+"token_curve_preview" = "实时预览";
+"token_curve_default_window" = "默认时间窗口";
+"token_curve_y_scale" = "纵轴缩放";
+"token_curve_scale_linear" = "线性";
+"token_curve_scale_sqrt" = "平方根";
+"token_curve_scale_log" = "对数";
+"token_curve_style" = "曲线样式";
+"token_curve_style_monotone" = "平滑曲线";
+"token_curve_style_linear" = "折线";
+"token_curve_smoothing" = "平滑指数 (EMA)";
+"token_curve_show_total" = "多会话时显示总计虚线";
+"token_curve_max_lines" = "最多显示曲线数";
+"token_curve_reset_default" = "恢复默认";
+
+/* Strict Android APK Parity Strings (Round 3) */
+"simple_map_full_map" = "完整地图";
+"roadmap_view_timeline" = "时间线";
+"roadmap_info" = "说明";
+"roadmap_info_title" = "路线图说明";
+"roadmap_all_lanes" = "全部路线 (%d)";
+"roadmap_stalled_short" = "已停滞";
+"roadmap_now_prefix" = "现在: %@";
+"roadmap_next_prefix" = "下一步: %@";
+"roadmap_now_axis" = "现在";
+"roadmap_owner_short" = "负责人";
+"roadmap_kind_start" = "起步";
+"roadmap_kind_ok" = "有效";
+"roadmap_kind_fail" = "终止";
+"roadmap_kind_turn" = "转折";
+"roadmap_kind_merge" = "合流";
+"me_history_short" = "历史";
+"me_history_sub" = "审批与决策…";
+"me_bookmarks_sub" = "带标记的节点";
+"me_queue_sub" = "算力与外部…";
+"board_assigned" = "指派";
+"board_replies" = "回复";
+"board_view_list" = "列表";
+"board_view_curve" = "曲线";
+"board_view_lanes" = "泳道";
+"simple_msg_new" = "+ 新建";
+"simple_msg_history" = "历史";
+"status_running" = "运行中";
+"status_waiting" = "等待中";
+"status_idle" = "空闲";
+"detail_chat_chip" = "对话";
+"detail_round_fmt" = "第 %d 轮";
+"detail_updated_fmt" = "最近修改 %@";
+"stage_delivery_bundle" = "交付包";
+"ws_title_short" = "设置";
+"ws_cat_appearance" = "外观与显示";
+"ws_cat_graph" = "图谱";
+"ws_cat_notifications" = "通知";
+"ws_cat_switch" = "切换工作台";
+"ws_personal_scope" = "个人";
+"ws_appearance_desc" = "语言、主题、界面配色、文字大小和首页显示。";
+"ws_theme_row" = "主题";
+"ws_layout_zhihu_full" = "知乎阅读流";
+"ws_layout_waterfall_full" = "双列瀑布流";
+"ws_high_contrast" = "高对比度文字与边框";
+"ws_soft_dark" = "深色模式柔和配色";
+"token_curve_off" = "关";
+"token_curve_dialog_title" = "Token 曲线设置";

@@ -32,28 +32,41 @@ type RedlineHit struct {
 	LabelZH string `json:"label_zh,omitempty"`
 }
 
+// CandidateEdit describes one atomic edit claimed by a candidate round.
+type CandidateEdit struct {
+	Component  string `json:"component"`
+	Hypothesis string `json:"hypothesis,omitempty"`
+	Path       string `json:"path,omitempty"`
+}
+
 // RoundCandidate carries candidate changes & telemetry screened before GPU
 // execution and again during round judgment.
 type RoundCandidate struct {
-	Variant      string   `json:"variant"`
-	Hypothesis   string   `json:"hypothesis"`
-	Component    string   `json:"component,omitempty"`
-	ChangedFiles []string `json:"changed_files,omitempty"`
-	Diff         string   `json:"diff,omitempty"`
-	TargetBranch string   `json:"target_branch,omitempty"`
-	Commands     []string `json:"commands,omitempty"`
-	Score        *float64 `json:"score,omitempty"`
-	Cost         *float64 `json:"cost,omitempty"`
-	GPUHours     float64  `json:"gpu_hours,omitempty"`
-	TokensSpent  int64    `json:"tokens_spent,omitempty"`
-	SpentUSD     float64  `json:"spent_usd,omitempty"`
-	GPUJobID     string   `json:"gpu_job_id,omitempty"`
-	CommitSHA    string   `json:"commit_sha,omitempty"`
-	SessionID    string   `json:"session_id,omitempty"`
-	JudgeSession string   `json:"judge_session_id,omitempty"`
-	ArtifactPath string   `json:"artifact_path,omitempty"`
-	LogPath      string   `json:"log_path,omitempty"`
-	DiffSummary  string   `json:"diff_summary,omitempty"`
+	RunID          string          `json:"run_id,omitempty"`
+	IdempotencyKey string          `json:"idempotency_key,omitempty"`
+	Variant        string          `json:"variant"`
+	Hypothesis     string          `json:"hypothesis"`
+	Component      string          `json:"component,omitempty"`
+	Edits          []CandidateEdit `json:"edits,omitempty"`
+	ChangedFiles   []string        `json:"changed_files,omitempty"`
+	Diff           string          `json:"diff,omitempty"`
+	TargetBranch   string          `json:"target_branch,omitempty"`
+	Commands       []string        `json:"commands,omitempty"`
+	Score          *float64        `json:"score,omitempty"`
+	Cost           *float64        `json:"cost,omitempty"`
+	GPUHours       float64         `json:"gpu_hours,omitempty"`
+	TokensSpent    int64           `json:"tokens_spent,omitempty"`
+	SpentUSD       float64         `json:"spent_usd,omitempty"`
+	GPUJobID       string          `json:"gpu_job_id,omitempty"`
+	CommitSHA      string          `json:"commit_sha,omitempty"`
+	SessionID      string          `json:"session_id,omitempty"`
+	JudgeSession   string          `json:"judge_session_id,omitempty"`
+	ArtifactPath   string          `json:"artifact_path,omitempty"`
+	LogPath        string          `json:"log_path,omitempty"`
+	DiffSummary    string          `json:"diff_summary,omitempty"`
+	Summary        string          `json:"summary,omitempty"`
+	StderrTail     string          `json:"stderr_tail,omitempty"`
+	Critic         *CriticVerdict  `json:"critic,omitempty"`
 }
 
 // RoundApprovalDecision captures T-0598 auto-approval integration for one round.
@@ -241,8 +254,10 @@ func CheckHardRedlines(run *Run, cand RoundCandidate, nextRound int, nextGPUHour
 	budgetObj := pyjson.NewObject(
 		"max_rounds", int64(cfg.Budget.MaxRounds),
 		"max_gpu_hours", cfg.Budget.MaxGPUHours,
-		"max_tokens", cfg.Budget.MaxTokens,
 	)
+	if cfg.Budget.MaxTokens > 0 {
+		budgetObj.Set("max_tokens", cfg.Budget.MaxTokens)
+	}
 	if bRes, err := skillkit.CheckAutoResearchBudget(usageObj, budgetObj); err == nil && pyjson.Truthy(bRes.Value("budget_exceeded")) {
 		hits = append(hits, RedlineHit{
 			Code:    RedlineBudgetExhausted,

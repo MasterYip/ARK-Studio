@@ -135,10 +135,12 @@
       document.head.appendChild(link);
     });
   } catch (_) { /* the import still loads it */ }
-  // The first-screen module graph (listed by the server in #ark-modules):
-  // fetch all of it in parallel instead of one import level per round trip.
-  // Skip after an automated boot recovery reload so a burst of 140+ preloads
-  // cannot compound a transient network/proxy hiccup.
+  // The first-screen module graph (listed breadth-first in #ark-modules):
+  // can exceed 300+ modules, so cap synchronous preloads at the first
+  // MAX_MODULE_PRELOADS core entries to avoid a preload burst / proxy limit
+  // hiccup.  Remaining modules load naturally via static imports.
+  // Skip after an automated boot recovery reload.
+  var MAX_MODULE_PRELOADS = 48;
   try {
     var skipPreload = false;
     try {
@@ -148,12 +150,15 @@
     if (!skipPreload) {
       var listed = document.getElementById("ark-modules");
       var version = document.querySelector('meta[name="ark-build"]');
-      JSON.parse(listed ? listed.textContent : "[]").forEach(function (path) {
-        var link = document.createElement("link");
-        link.rel = "modulepreload";
-        link.href = "./" + path + (version ? "?v=" + version.content : "");
-        document.head.appendChild(link);
-      });
+      var modList = JSON.parse(listed ? listed.textContent : "[]");
+      if (Array.isArray(modList)) {
+        modList.slice(0, MAX_MODULE_PRELOADS).forEach(function (path) {
+          var link = document.createElement("link");
+          link.rel = "modulepreload";
+          link.href = "./" + path + (version ? "?v=" + version.content : "");
+          document.head.appendChild(link);
+        });
+      }
     }
   } catch (_) { /* modules still load through their imports */ }
   // Start preloads in head, promote them without blocking the first paint.

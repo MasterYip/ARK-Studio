@@ -21,6 +21,7 @@ import (
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/mobile"
+	"arkstudio/go/internal/platform/procx"
 	"arkstudio/go/internal/platform/pyerr"
 )
 
@@ -151,10 +152,12 @@ func privateIPv4() []string {
 	}
 	if len(addrs) == 0 && goos == "windows" {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		out, _ := exec.CommandContext(ctx, "powershell", "-NoProfile", "-Command",
+		cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-Command",
 			"(Get-NetIPAddress -AddressFamily IPv4 | Where-Object "+
 				"{ $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } "+
-				"| Select-Object -ExpandProperty IPAddress) -join ','").Output()
+				"| Select-Object -ExpandProperty IPAddress) -join ','")
+		procx.HideWindow(cmd)
+		out, _ := cmd.Output()
 		cancel()
 		for _, ip := range strings.Split(pytext.Strip(string(out)), ",") {
 			if ip = pytext.Strip(ip); ip != "" && !contains(addrs, ip) {

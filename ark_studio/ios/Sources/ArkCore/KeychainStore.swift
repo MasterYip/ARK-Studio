@@ -335,39 +335,54 @@ public final class KeychainStore: @unchecked Sendable {
         return listServers().first { $0.identity?.serverId == serverId }
     }
 
-    /// Inserts or updates a server (matched by canonical URL identity or pinned `serverId`).
+    /// Inserts or updates a server (matched by canonical URL identity or pinned `serverId`),
+    /// removing any duplicate entries that match either key.
     public func upsert(_ server: SavedServer) throws {
         lock.lock()
         defer { lock.unlock() }
         var all = loadUnlocked()
-        if let idx = all.firstIndex(where: { existing in
-            existing.id == server.id
+        let matches = all.indices.filter { idx in
+            let existing = all[idx]
+            return existing.id == server.id
                 || (server.identity != nil && existing.identity?.serverId == server.identity?.serverId)
-        }) {
-            all[idx] = server
+        }
+        if let first = matches.first {
+            all[first] = server
+            for extra in matches.dropFirst().reversed() {
+                all.remove(at: extra)
+            }
         } else {
             all.append(server)
         }
         try saveUnlocked(all)
     }
 
-    /// Moves an existing server and its session token to a verified new Quick Tunnel URL.
+    /// Moves an existing server and its session token to a verified new Quick Tunnel URL,
+    /// removing any duplicate `serverId` entries or stale records already occupying that URL.
     @discardableResult
     public func relink(serverId: String, newBaseUrl: String, verifiedIdentity: ServerIdentity) throws -> SavedServer? {
         lock.lock()
         defer { lock.unlock() }
         var all = loadUnlocked()
-        guard let idx = all.firstIndex(where: { $0.identity?.serverId == serverId }) else {
+        guard let first = all.firstIndex(where: { $0.identity?.serverId == serverId }) else {
             return nil
         }
         let canonical = ServerUrl.withoutFragment(newBaseUrl) ?? newBaseUrl
         let normalized = canonical.hasSuffix("/") ? canonical : "\(canonical)/"
-        var updated = all[idx]
+        let newUrlId = ServerUrl.identity(normalized) ?? normalized
+        var updated = all[first]
         updated.serverUrl = normalized
         updated.identity = verifiedIdentity
         updated.session = updated.session?.withServer(normalized)
         updated.lastOpenedAt = Date().timeIntervalSince1970
-        all[idx] = updated
+        all[first] = updated
+        all = all.enumerated().compactMap { offset, entry in
+            if offset == first { return entry }
+            if entry.identity?.serverId == serverId || entry.id == newUrlId {
+                return nil
+            }
+            return entry
+        }
         try saveUnlocked(all)
         return updated
     }

@@ -15,7 +15,7 @@
 //     the page opens it and while it streams.
 // English and Chinese; a narrow window keeps the classic layout.
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { mkdtempSync, rmSync, existsSync } = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
@@ -62,7 +62,7 @@ async function startServer(dir, env) {
   const base = `http://127.0.0.1:${port}`;
   const server = spawn(SERVER, ['serve', '--root', path.join(dir, 'projects'), '--host', '127.0.0.1', '--port', String(port),
     '--no-demo', '--sessions-root', path.join(dir, 'sessions'), '--web-root', path.resolve(__dirname, '../../ark_studio/web')],
-  { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ARK_TASK_CUSTOM_COMMAND: `"${process.execPath}" "${FAKE}"`, ...env } });
+  { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ARK_SESSION_RELAY: '0', ARK_TASK_CUSTOM_COMMAND: `"${process.execPath}" "${FAKE}"`, ...env } });
   let log = '';
   server.stdout.on('data', (chunk) => { log += chunk; });
   server.stderr.on('data', (chunk) => { log += chunk; });
@@ -72,11 +72,14 @@ async function startServer(dir, env) {
   return { base, server };
 }
 
-async function stopServer(base, server, ids) {
+async function stopServer(base, server, ids, sessionsRoot = '') {
   for (const id of ids) await api(base, 'POST', `/api/agent-sessions/${id}/stop`, {}).catch(() => {});
   await new Promise((r) => setTimeout(r, 1500));
   server.kill();
   await new Promise((r) => (server.exitCode !== null ? r() : server.once('exit', r)));
+  if (process.platform !== 'win32' && sessionsRoot && existsSync(sessionsRoot)) {
+    try { execFileSync(SERVER, ['session-relay', 'stop-all', sessionsRoot], { stdio: 'ignore', timeout: 25000 }); } catch { /* best effort */ }
+  }
 }
 
 async function newPage(browser, lang, viewport = { width: 1440, height: 900 }) {
@@ -365,7 +368,7 @@ test('sessions sidebar and page: chat, chips, tabs, queue, images, layout', { sk
     }
   } finally {
     if (browser) await browser.close();
-    await stopServer(base, server, ids);
+    await stopServer(base, server, ids, path.join(dir, 'sessions'));
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* a stopped agent may hold its folder briefly */ }
   }
 });
@@ -411,7 +414,7 @@ test('sessions page and sidebar stay responsive with a 6k-event stream', { skip:
     await context.close();
   } finally {
     if (browser) await browser.close();
-    await stopServer(base, server, ids);
+    await stopServer(base, server, ids, path.join(dir, 'sessions'));
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* see above */ }
   }
 });
@@ -504,14 +507,18 @@ test('runs page: chat only, tabs for sub-agents and forks, standard properties',
         // Fork into a new session (Echo cannot copy its history: a seeded fork).
         await page.goto(`${base}/?lang=${lang}&session=${echo.id}#/execute/sessions`);
         await page.locator('.sw-main h2', { hasText: 'Echo parent' }).waitFor({ timeout: 20000 });
-        // The first paint scrolls the thread, which closes an open menu: open it until it stays.
+        // The first paint scrolls the thread, which closes an open menu: reopen and click until the modal appears.
         const forkItem = page.locator('.graph-menu-item', { hasText: 'Fork into a new session' });
+        const confirmFork = page.locator('.modal-backdrop .modal .modal-foot button.primary');
         await until(async () => {
+          if (await confirmFork.isVisible()) return true;
           if (!(await forkItem.isVisible())) await page.locator('.sw-main [data-session-menu]').click();
-          return forkItem.waitFor({ timeout: 1500 }).then(() => true, () => false);
+          if (await forkItem.waitFor({ timeout: 1500 }).then(() => true, () => false)) {
+            await forkItem.click({ timeout: 1500 }).catch(() => {});
+          }
+          return confirmFork.waitFor({ timeout: 1500 }).then(() => true, () => false);
         });
-        await forkItem.click();
-        await page.locator('.modal-backdrop .modal .modal-foot button.primary').click({ timeout: 10000 });
+        await confirmFork.click({ timeout: 10000 });
         const forkTab = page.locator('[data-tab-kind="session"].on');
         await forkTab.waitFor({ timeout: 30000 });
         const forkId = await forkTab.getAttribute('data-session-tab');
@@ -534,7 +541,7 @@ test('runs page: chat only, tabs for sub-agents and forks, standard properties',
     }
   } finally {
     if (browser) await browser.close();
-    await stopServer(base, server, ids);
+    await stopServer(base, server, ids, path.join(dir, 'sessions'));
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* see above */ }
   }
 });

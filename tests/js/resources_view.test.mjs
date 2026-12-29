@@ -155,6 +155,9 @@ async function mount({ payload, dashboard = null, permission = "write" } = {}) {
     await readFile(new URL("../../ark_studio/web/js/support-model.js", import.meta.url), "utf8"), { context });
   await supportModel.link(() => { throw new Error("support-model.js must remain dependency-free"); });
   const layout = await loadNodeGraphLayout(context);
+  const gridLayoutMod = new vm.SourceTextModule(
+    await readFile(new URL("../../ark_studio/web/js/resources-grid-layout.js", import.meta.url), "utf8"), { context });
+  await gridLayoutMod.link(() => { throw new Error("resources-grid-layout.js must remain dependency-free"); });
   const view = new vm.SourceTextModule(
     await readFile(new URL("../../ark_studio/web/js/resources-view.js", import.meta.url), "utf8"), { context });
   const mindSettings = new vm.SyntheticModule(["getMindSettings"], function () {
@@ -168,7 +171,7 @@ async function mount({ payload, dashboard = null, permission = "write" } = {}) {
     this.setExport("resourceMenuContext", (device, resource) => ({ context: {}, payload: { device, resource } }));
   }, { context });
   const modules = { "./dom.js": domModule, "./i18n.js": i18n, "./icons.js": icons, "./api.js": api,
-    "./context-menu.js": menu, "./plugin-menus.js": pluginMenus, "./node-graph-layout.js": layout, "./resources-model.js": model,
+    "./context-menu.js": menu, "./plugin-menus.js": pluginMenus, "./node-graph-layout.js": layout, "./resources-grid-layout.js": gridLayoutMod, "./resources-model.js": model,
     "./location-size-model.js": sizeModel, "./location-size.js": sizeDom, "./resource-open.js": resourceOpen,
     "./device-merge.js": deviceMerge, "./rename-dialogs.js": renameDialogs, "./support-model.js": supportModel,
     "./mind-settings.js": mindSettings, "./capabilities.js": capabilities };
@@ -371,4 +374,44 @@ test("right-clicking a device card offers Rename this device with its setup id",
   const viewer = await mount({ payload: named, permission: "read" });
   rightClick(viewer.state, viewer.panel, "ark");
   assert.ok(!viewer.menus.at(-1).items.some((entry) => entry?.label === "rename-device"), "read access: no rename");
+});
+
+test("12+ devices default to grid layout and auto-collapsed cards, with single non-persistent grid toggle", async () => {
+  const big = {
+    generated_at: "2026-11-16T09:00:30Z",
+    devices: [
+      { id: "ark", kind: "ark", label: "ARK server", scope: "shared", status: { state: "online" } },
+      ...Array.from({ length: 12 }, (_, i) => ({
+        id: `gpu:${i}`, kind: "gpu-server", label: `srv-${i}`, scope: "shared", status: { state: "online" },
+        occupancy: { gpus_total: 2, gpus_ours: 1, gpus_busy_others: 0, gpus_free: 1 },
+      })),
+    ],
+    resources: Array.from({ length: 12 }, (_, i) => ({
+      id: `g${i}`, device: `gpu:${i}`, kind: "gpu", label: "GPU 0 · RTX 4090",
+      metrics: { index: 0, util_pct: 50, mem_used_mb: 12000, mem_total_mb: 24000 },
+    })),
+    connections: Array.from({ length: 12 }, (_, i) => ({ id: `l${i}`, source: "ark", target: `gpu:${i}`, kind: "ssh", state: "ok" })),
+  };
+  const { panel, state } = await mount({ payload: big });
+  assert.equal(state.layoutMode, "grid");
+  assert.equal(state.layout.get("gpu:0").collapsed, true, "auto-collapsed when devices >= 12");
+  const toggleBtns = panel.findAll((el) => Boolean(el.attrs["data-resources-layout"]));
+  assert.equal(toggleBtns.length, 1, "single grid toggle button");
+  const toggleBtn = toggleBtns[0];
+  assert.equal(toggleBtn.attrs["data-resources-layout"], "grid-toggle");
+  assert.equal(toggleBtn.getAttribute("aria-pressed"), "true");
+  toggleBtn.emit("click");
+  assert.equal(state.layoutMode, "layered");
+  assert.equal(toggleBtn.getAttribute("aria-pressed"), "false");
+  toggleBtn.emit("click");
+  assert.equal(state.layoutMode, "grid");
+  assert.equal(toggleBtn.getAttribute("aria-pressed"), "true");
+  // Leaving and re-entering resets to automatic layout selection (not persisted in localStorage)
+  toggleBtn.emit("click");
+  assert.equal(state.layoutMode, "layered");
+  const remountBig = await mount({ payload: big });
+  assert.equal(remountBig.state.layoutMode, "grid", "re-entering resets to automatic grid for 12+ devices");
+  const small = { ...big, devices: big.devices.slice(0, 6), resources: big.resources.slice(0, 5), connections: big.connections.slice(0, 5) };
+  const remountSmall = await mount({ payload: small });
+  assert.equal(remountSmall.state.layoutMode, "layered", "re-entering resets to automatic layered for <12 devices");
 });

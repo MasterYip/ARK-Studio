@@ -37,6 +37,7 @@ var (
 		"killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent", "codex.close_agent",
 		"bashoutput", "taskoutput", "bash_output", "task_output",
 		"manage_task", "manage_subagents", "job_kill",
+		"send_message", "sendmessage", "codex.send_input", "send_input", "codex.resume_agent", "resume_agent",
 	)
 	killTools = set("killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent", "codex.close_agent", "job_kill")
 

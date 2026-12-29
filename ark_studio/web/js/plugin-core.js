@@ -450,13 +450,14 @@ export function createPluginRegistry({ schedule = null } = {}) {
         const uid = `menu:${++seq}`;
         const entry = {
           uid,
+          ...(item.id ? { id: String(item.id) } : {}),
           location: String(location),
           pluginId: pid,
           command: String(item.command),
           when: String(item.when || ""),
           group: String(item.group || ""),
-          title: String(item.title || ""),
-          icon: String(item.icon || ""),
+          title: typeof item.title === "function" ? item.title : String(item.title || ""),
+          icon: typeof item.icon === "function" ? item.icon : String(item.icon || ""),
           handler: typeof item.handler === "function" ? item.handler : null,
           order: seq,
         };
@@ -525,6 +526,7 @@ export function createPluginRegistry({ schedule = null } = {}) {
           entry: String(slot.entry || ""),
           component: String(slot.component || ""),
           height: Number.isFinite(Number(slot.height)) && Number(slot.height) > 0 ? Math.round(Number(slot.height)) : 0,
+          bare: Boolean(slot.bare),
           render: typeof slot.render === "function" ? slot.render : null,
           when: String(slot.when || ""),
           order: seq,

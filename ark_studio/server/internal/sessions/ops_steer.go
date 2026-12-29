@@ -383,6 +383,7 @@ func (m *Manager) SteerWithOptions(h *Hooks, id, text string, context any, opts 
 		return nil, serr("the steer queue is full", 409, "")
 	}
 	queue = append(queue, item)
+	clearedStop := clearStopOnFreshTurnLocked(s, followup)
 	s.Meta.Set("steer_queue", queue).Set("last_activity_at", NowISO())
 	m.saveLocked(s)
 	m.mu.Unlock()
@@ -405,6 +406,9 @@ func (m *Manager) SteerWithOptions(h *Hooks, id, text string, context any, opts 
 		}
 		if sendErr != nil {
 			m.mu.Lock()
+			if clearedStop {
+				s.stopRequested = true
+			}
 			item.Set("status", "failed").Set("error", sendErr.Error())
 			m.saveLocked(s)
 			m.mu.Unlock()
@@ -614,15 +618,36 @@ func (m *Manager) SendInput(h *Hooks, id, text string, context any) (*pyjson.Obj
 	if n := utf8.RuneCountInString(payload); n > maxPrompt {
 		return nil, tooLong("the input plus attached context", n)
 	}
+	// Clear stopRequested only after all rejecting input checks pass (F-0482 P2).
+	m.mu.Lock()
+	clearedStop := clearStopOnFreshTurnLocked(s, followup)
+	m.mu.Unlock()
 	shown := text
 	if shown == "" {
 		shown = "Use the attached context."
 	}
 	display := shown + contextMarker(entries)
 	if err := m.sendUserMessage(s, text, entries, display, true); err != nil {
+		if clearedStop {
+			m.mu.Lock()
+			s.stopRequested = true
+			m.mu.Unlock()
+		}
 		return nil, err
 	}
 	return m.Public(s, true), nil
+}
+
+// clearStopOnFreshTurnLocked resets stopRequested when a manual turn starts on a
+// waiting stream session after an interrupt, without changing stopGen so stale
+// fallback workers stay fenced (T-0937 / TestStreamTurnEnds).
+func clearStopOnFreshTurnLocked(s *Session, followup bool) bool {
+	if !followup || !s.stopRequested || !isStream(s) ||
+		strOr(s.Meta.Value("status")) == "stopping" || strOr(s.Meta.Value("turn_state")) != "waiting" {
+		return false
+	}
+	s.stopRequested = false
+	return true
 }
 
 // readLogLines is path.read_text(errors="replace").splitlines().

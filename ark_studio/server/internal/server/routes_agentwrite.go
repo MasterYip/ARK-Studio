@@ -57,6 +57,9 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 	if handled, err := c.agentWorkersPost(path, body); handled { // Go only (routes_workers.go, T-0247)
 		return err
 	}
+	if handled, err := c.agentLaunchSessionPost(path, body); handled { // Go only (routes_sessionlaunch.go)
+		return err
+	}
 	if handled, err := c.agentPeerSessionPost(path, body, actor); handled { // Go only (routes_agentpeer.go)
 		return err
 	}

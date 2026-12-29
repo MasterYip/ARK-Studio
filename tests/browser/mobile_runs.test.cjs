@@ -9,8 +9,8 @@
 // strip; the session list and the session properties as sheets that close
 // on the back gesture and on a swipe down; long press opens a row's menu.
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
-const { mkdtempSync, rmSync } = require('node:fs');
+const { execFileSync, spawn } = require('node:child_process');
+const { existsSync, mkdtempSync, rmSync } = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
@@ -86,7 +86,7 @@ test('phone Runs: the desktop design for touch', { skip: !chromium || !SERVER, t
   const base = `http://127.0.0.1:${port}`;
   const server = spawn(SERVER, ['serve', '--root', path.join(dir, 'projects'), '--host', '127.0.0.1', '--port', String(port),
     '--no-demo', '--sessions-root', path.join(dir, 'sessions'), '--web-root', path.resolve(__dirname, '../../ark_studio/web')],
-  { stdio: 'ignore', env: { ...process.env, ARK_TASK_CUSTOM_COMMAND: `"${process.execPath}" "${FAKE}"`, ARK_TASK_CUSTOM_LABEL: 'Recorded Claude stream', ARK_TASK_CUSTOM_FOLLOWUP: '0' } });
+  { stdio: 'ignore', env: { ...process.env, ARK_SESSION_RELAY: '0', ARK_TASK_CUSTOM_COMMAND: `"${process.execPath}" "${FAKE}"`, ARK_TASK_CUSTOM_LABEL: 'Recorded Claude stream', ARK_TASK_CUSTOM_FOLLOWUP: '0' } });
   const ids = [];
   let browser;
   try {
@@ -190,6 +190,10 @@ test('phone Runs: the desktop design for touch', { skip: !chromium || !SERVER, t
     await sleep(1000);
     server.kill();
     await new Promise((r) => (server.exitCode !== null ? r() : server.once('exit', r)));
+    const sessionsRoot = path.join(dir, 'sessions');
+    if (process.platform !== 'win32' && existsSync(sessionsRoot)) {
+      try { execFileSync(SERVER, ['session-relay', 'stop-all', sessionsRoot], { stdio: 'ignore', timeout: 25000 }); } catch { /* best effort */ }
+    }
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* see above */ }
   }
 });

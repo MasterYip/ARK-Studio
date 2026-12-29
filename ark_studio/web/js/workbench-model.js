@@ -30,7 +30,7 @@ export const VIEW_DEFAULTS = [
   { id: "filters", container: "left", icon: "filter", titleKey: "workbench.view.filters" },
   { id: "explorer", container: "left", icon: "folder", titleKey: "editor.explorer" },
   { id: "search", container: "left", icon: "search", titleKey: "workbench.view.search" },
-  { id: "changes", container: "left", icon: "git", titleKey: "workbench.view.changes" },
+  { id: "changes", container: "left", icon: "clock", titleKey: "workbench.view.changes" },
   // Topics, lines of work and the open topic's outline (topic-explorer.js).
   { id: "topics", container: "left", icon: "layers", titleKey: "workbench.view.topics" },
   { id: "details", container: "right", icon: "info", titleKey: "inspector.details" },

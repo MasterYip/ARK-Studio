@@ -83,6 +83,7 @@ export function renderOverview(host, ctx) {
     setOnboardingLockAttr(false); if (startTour) launchPendingTour(); ctx.renderTopbar?.(); renderOverview(host, ctx);
   };
   if (flow?.locked && host.firstElementChild?.__refreshWalkthrough?.({ onUnlock, relocalize: true })) { setOnboardingLockAttr(true); setDemoPreviewAttr(false); return; }
+  host.__destroyHomeBoard?.(); host.__destroyHomeBoard = null;
   cleanupPluginSlots(host); clear(host);
   const ov = S.overview || null;
   const layout = homeLayoutFor();
@@ -195,6 +196,7 @@ export function renderOverview(host, ctx) {
     activity: () => activityPanel(ctx, ov),
   };
   boardController = createHomeWidgetBoard(ctx, layout, { buildWidget: (id) => builders[id]?.() ?? null });
+  host.__destroyHomeBoard = () => boardController?.destroy?.();
   if (ctx?.S?.openHomeLayoutEdit) {
     ctx.S.openHomeLayoutEdit = false;
     queueMicrotask(() => boardController?.setEditing?.(true));

@@ -164,7 +164,22 @@ func (c *reqCtx) roadmapCompatSnapshot(ctx context.Context, p *project.Project, 
 
 func (c *reqCtx) schedulesPayloadWithRoadmap(ctx context.Context, p *project.Project, f *schedules.File, canEdit bool, keyReason, keyEnv string, now time.Time) *pyjson.Object {
 	pending, unitInfo, proposalStatus := c.roadmapCompatSnapshot(ctx, p, f)
-	return schedulesPayloadMerged(f, canEdit, keyReason, keyEnv, now, pending, unitInfo, proposalStatus)
+	payload := schedulesPayloadMerged(f, canEdit, keyReason, keyEnv, now, pending, unitInfo, proposalStatus)
+	if c.app != nil && c.app.Auth() != nil && payload != nil {
+		if runs, ok := payload.Value("runs").([]any); ok {
+			viewer := c.actor()
+			filtered := make([]any, 0, len(runs))
+			for _, raw := range runs {
+				if o, ok := raw.(*pyjson.Object); ok && o != nil &&
+					pyjson.Truthy(o.Value("owner_only")) && !sameActor(viewer, pyjson.Str(o.Value("owner"))) {
+					continue
+				}
+				filtered = append(filtered, raw)
+			}
+			payload.Set("runs", filtered)
+		}
+	}
+	return payload
 }
 
 func isRoadmapProposalRunPending(o *pyjson.Object) bool {

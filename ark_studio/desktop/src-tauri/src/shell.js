@@ -151,6 +151,12 @@
           }
           if (opts.addDir) payload.addDir = String(opts.addDir);
           if (opts.removeDir) payload.removeDir = String(opts.removeDir);
+          if (typeof opts.allowUnrestrictedFs === "boolean") {
+            payload.allowUnrestrictedFs = opts.allowUnrestrictedFs;
+          }
+          if (typeof opts.allowExec === "boolean") {
+            payload.allowExec = opts.allowExec;
+          }
           return invoke("worker_start", payload);
         },
         stop: function () { return invoke("worker_stop"); },

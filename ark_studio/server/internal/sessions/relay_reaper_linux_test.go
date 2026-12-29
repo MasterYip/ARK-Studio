@@ -34,7 +34,7 @@ exit 7`
 	if !ok || info.RelayPID <= 0 {
 		t.Fatal("relay.json has no relay pid")
 	}
-	t.Cleanup(func() { killGroup(p.childPID) })
+	t.Cleanup(func() { reapTestRelayDir(dir, dir); killGroup(p.childPID) })
 	read := func(name string) int {
 		raw, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {

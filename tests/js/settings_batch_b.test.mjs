@@ -110,9 +110,9 @@ test("F-07, F-08 & F-10: Display language + device-only UI mode badge, dead code
   assert.match(appearanceSrc, /data-ui-mode-device-badge/, "UI Mode picker must show a This device only badge");
   assert.doesNotMatch(profileSrc, /const themeSelect\b/, "dead unmounted themeSelect must be removed from profile.js");
 
-  // Plugins moved to This device; Terminal toggle moved to Admin › Server status; Tunnel consolidated into Remote access.
-  assert.equal(sectionScope("plugins"), "device");
-  assert.deepEqual(settingsTarget("plugins"), { tab: "plugins", section: "", view: "", scope: "device" });
+  // Plugins live under Personal (T-1136 / D-0971: official plugin states & configs sync with account; locally imported plugins stay on device).
+  assert.equal(sectionScope("plugins"), "personal");
+  assert.deepEqual(settingsTarget("plugins"), { tab: "plugins", section: "", view: "", scope: "personal" });
   assert.equal(sectionScope("serverTerminal"), "admin");
   assert.deepEqual(settingsTarget("serverTerminal"), { tab: "health", section: "serverTerminal", view: "", scope: "admin" });
   assert.deepEqual(settingsTarget("tunnel"), { tab: "remoteAccess", section: "tunnel", view: "", scope: "admin" });

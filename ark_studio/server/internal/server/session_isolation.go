@@ -146,7 +146,7 @@ func (c *reqCtx) linuxAccountHook(actor string) (string, error) {
 // isSessionFeedPath reports a POST route that starts a session or runs or
 // feeds the process of one.
 func isSessionFeedPath(path string) bool {
-	if path == "/api/agent-sessions" {
+	if path == "/api/agent-sessions" || path == agentSessionsListPath {
 		return true
 	}
 	for _, re := range []interface{ MatchString(string) bool }{reSessInput, reSessContinue, reSessSteerPost, reSteer,

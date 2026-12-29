@@ -255,6 +255,7 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 		authMgr.SetAccounts(orgAccounts{a.Org})
 	}
 	a.Sessions.TurnInspector = a.inspectSessionTurn
+	a.Sessions.ComplianceCoveredCheck = a.complianceCovered
 	a.Sessions.SetSteerHoldResolver(a.sessionSteerHold) // routes_modelaccounts_extras.go (T-0733)
 	a.Sessions.GPUServersForProject = a.sessionGPUServers
 	a.Sessions.ListExternalDevices = a.sessionExternalDevices

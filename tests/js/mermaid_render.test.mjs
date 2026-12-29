@@ -123,6 +123,7 @@ async function loadDom({ mermaid, failImport = false } = {}) {
   await dom.link(async (specifier) => {
     if (specifier === "./rich-model.js") return model;
     if (specifier === "./dom-core.js") return domCore;
+    if (specifier === "./markdown-tables.js") return synthetic({ wrapMarkdownTables: (root) => root });
     if (!stubs[specifier]) throw new Error(`unexpected import ${specifier}`);
     return synthetic(stubs[specifier]);
   });
@@ -326,7 +327,7 @@ test("T-0591: standaloneMermaidSvg handles unclosed HTML <br> in foreignObject a
       return m2;
     },
   });
-  await domMod.link((s) => (s === "./rich-model.js" ? model : s === "./dom-core.js" ? domCore : synthetic(stubs[s])));
+  await domMod.link((s) => (s === "./rich-model.js" ? model : s === "./dom-core.js" ? domCore : s === "./markdown-tables.js" ? synthetic({ wrapMarkdownTables: (root) => root }) : synthetic(stubs[s])));
   await domMod.evaluate();
 
   // 1. HTML-serialized outerHTML with unclosed <br> inside foreignObject recovers cleanly!

@@ -154,7 +154,7 @@ func request(ctx context.Context, body *pyjson.Object, config *pyjson.Object, ac
 	}
 	timeout := timeoutOf(config)
 	payload := body
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := 0; attempt < 4; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(pyjson.Dumps(payload)))
 		if err != nil {
 			return nil, deepseekErr("<urlopen error unknown url type: " + strings.SplitN(url, ":", 2)[0] + ">")
@@ -182,19 +182,9 @@ func request(ctx context.Context, body *pyjson.Object, config *pyjson.Object, ac
 		if detail == "" {
 			detail = strings.TrimSpace(strings.TrimPrefix(resp.Status, strconv.Itoa(resp.StatusCode)))
 		}
-		if (resp.StatusCode == 400 || resp.StatusCode == 422) && attempt < 2 {
-			low := strings.ToLower(detail)
-			retried := false
-			if _, has := payload.Get("reasoning_effort"); has && strings.Contains(low, "reasoning_effort") {
-				payload = payload.Copy()
-				payload.Delete("reasoning_effort")
-				retried = true
-			} else if _, has := payload.Get("temperature"); has && strings.Contains(low, "temperature") {
-				payload = payload.Copy()
-				payload.Delete("temperature")
-				retried = true
-			}
-			if retried {
+		if (resp.StatusCode == 400 || resp.StatusCode == 422) && attempt < 3 {
+			if next, ok := stripUnsupportedParam(payload, detail); ok {
+				payload = next
 				continue
 			}
 		}
@@ -210,18 +200,7 @@ func request(ctx context.Context, body *pyjson.Object, config *pyjson.Object, ac
 func requestBody(messages []any, tools []any, config *pyjson.Object, stream bool) *pyjson.Object {
 	body := pyjson.NewObject("model", config.Value("model"), "messages", messages,
 		"temperature", 0.2, "stream", stream)
-	if eff := strings.TrimSpace(pyjson.Str(config.Value("reasoning_effort"))); eff != "" && !strings.EqualFold(eff, "none") && !strings.EqualFold(eff, "off") {
-		body.Set("reasoning_effort", eff)
-	}
-	if raw := config.Value("max_output_tokens"); pyjson.Truthy(raw) {
-		if v, err := assistcfg.PyInt(raw); err == nil && v > 0 {
-			body.Set("max_tokens", v)
-		}
-	}
-	if len(tools) > 0 {
-		body.Set("tools", tools)
-		body.Set("tool_choice", "auto")
-	}
+	applyOptionalBodyFlags(body, config, tools)
 	return body
 }
 

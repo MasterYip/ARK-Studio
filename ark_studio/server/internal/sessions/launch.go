@@ -403,9 +403,10 @@ func (m *Manager) startWithHistory(h *Hooks, body *pyjson.Object, baseURL, actor
 		allow = allowShared
 	}
 	now := NowISO()
+	projectManage := access == "full_access" && pyjson.Truthy(body.Value("project_manage"))
 	meta := pyjson.NewObject(
 		"id", sessionID, "title", title, "platform", presetID, "platform_label", label, "model", model,
-		"effort", effort, "access_mode", access, "permission_mode", access,
+		"effort", effort, "access_mode", access, "permission_mode", access, "project_manage", projectManage,
 		"permission_history", []any{pyjson.NewObject("mode", access, "at", now, "turn", int64(1), "source", "start")},
 		"turn", int64(1), "approvals", []any{}, "approval_rules", []any{}, "agent", agent, "task_ref", taskRef,
 		"parent_id", parentID, "relation", "", "side_chat_of", "", "forked_from", "", "depth", depth,

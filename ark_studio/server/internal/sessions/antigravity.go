@@ -66,7 +66,7 @@ const PlatformAntigravity = "antigravity"
 const antigravityMaxAddDirs = 5
 
 // antigravityEffortSuffixRe matches a model slug that names its effort.
-var antigravityEffortSuffixRe = regexp.MustCompile(`-(?:low|medium|high|xhigh|max)$`)
+var antigravityEffortSuffixRe = providers.AntigravityEffortSuffixRe
 
 // agyAccount is what a model account changes in an agy run: the gemini
 // dir of a Google sign-in folder, the settings of an API-key account

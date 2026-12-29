@@ -8,9 +8,13 @@ package remoteworker
 import (
 	"os"
 	"os/exec"
+
+	"arkstudio/go/internal/platform/procx"
 )
 
-func detachProcessGroup(cmd *exec.Cmd) {}
+func detachProcessGroup(cmd *exec.Cmd) {
+	procx.Isolate(cmd)
+}
 
 func processAlive(pid int) bool {
 	if pid <= 0 {

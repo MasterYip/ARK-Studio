@@ -17,7 +17,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -60,22 +59,25 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (c *Client) allowedRoots() []string {
-	if c.supervisor != nil && len(c.supervisor.roots) > 0 {
-		return c.supervisor.roots
-	}
-	if len(c.cfg.WorkRoots) > 0 {
-		out := make([]string, 0, len(c.cfg.WorkRoots))
-		for _, r := range c.cfg.WorkRoots {
-			if abs, err := filepath.Abs(strings.TrimSpace(r)); err == nil {
-				out = append(out, abs)
-			}
+	if c.supervisor != nil {
+		if roots := c.supervisor.Roots(); len(roots) > 0 {
+			return roots
 		}
+		if c.supervisor.AllowUnrestrictedFS() {
+			return nil
+		}
+	}
+	if cfgRoots := c.currentWorkRoots(); len(cfgRoots) > 0 {
+		out := canonicalizeWorkRoots(cfgRoots)
 		if len(out) > 0 {
 			return out
 		}
 	}
-	if strings.TrimSpace(c.cfg.Dir) != "" {
-		return []string{c.cfg.Dir}
+	if c.isUnrestrictedFS() {
+		return nil
+	}
+	if dir := strings.TrimSpace(c.currentDir()); dir != "" {
+		return []string{dir}
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		return []string{home}
@@ -91,20 +93,38 @@ func (c *Client) defaultRoot() string {
 	if len(roots) > 0 {
 		return roots[0]
 	}
+	if c.isUnrestrictedFS() {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return home
+		}
+	}
 	return "."
 }
 
-// resolveDevicePath validates and resolves rawPath against this device's allowed roots.
-// Empty path resolves to the primary root. Relative paths resolve under the primary root.
-// Tilde (~) expands to the OS user's home directory when allowed.
+// resolveDevicePath validates and resolves rawPath against this device's allowed roots
+// (or any OS-user-accessible path when AllowUnrestrictedFS is explicitly enabled).
+// Rejects NUL bytes and dangling symlinks pointing outside allowed roots.
 func (c *Client) resolveDevicePath(rawPath string, allowMissing bool) (string, error) {
+	if strings.ContainsRune(rawPath, 0) {
+		return "", errors.New("path contains NUL byte")
+	}
+	unrestricted := c.isUnrestrictedFS()
 	roots := c.allowedRoots()
-	if len(roots) == 0 {
+	if !unrestricted && len(roots) == 0 {
 		return "", errors.New("no allowed root directory configured on device")
 	}
 	p := strings.TrimSpace(rawPath)
 	if p == "" || p == "." {
-		return roots[0], nil
+		if len(roots) > 0 {
+			return roots[0], nil
+		}
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return home, nil
+		}
+		if cwd, err := os.Getwd(); err == nil && cwd != "" {
+			return cwd, nil
+		}
+		return "", errors.New("no default directory available")
 	}
 	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "~\\") {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -116,38 +136,33 @@ func (c *Client) resolveDevicePath(rawPath string, allowMissing bool) (string, e
 		}
 	}
 	if !filepath.IsAbs(p) {
-		p = filepath.Join(roots[0], p)
+		if len(roots) > 0 {
+			p = filepath.Join(roots[0], p)
+		} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+			p = filepath.Join(home, p)
+		} else {
+			abs, err := filepath.Abs(p)
+			if err != nil {
+				return "", err
+			}
+			p = abs
+		}
 	}
-	abs, err := filepath.Abs(filepath.Clean(p))
+	evalTarget, err := resolveSymlinksAllowMissing(p)
 	if err != nil {
 		return "", err
 	}
-	// Resolve symlinks on the target (or its nearest existing ancestor if allowMissing).
-	evalTarget := abs
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		evalTarget = resolved
-	} else if !allowMissing {
-		return "", err
-	} else {
-		cur := abs
-		var tail []string
-		for {
-			parent := filepath.Dir(cur)
-			tail = append([]string{filepath.Base(cur)}, tail...)
-			if parent == cur {
-				break
-			}
-			if r, perr := filepath.EvalSymlinks(parent); perr == nil {
-				evalTarget = filepath.Join(append([]string{r}, tail...)...)
-				break
-			}
-			cur = parent
+	if !allowMissing {
+		if _, statErr := os.Stat(evalTarget); statErr != nil {
+			return "", statErr
 		}
 	}
-
+	if unrestricted {
+		return evalTarget, nil
+	}
 	for _, root := range roots {
 		evalRoot := root
-		if r, err := filepath.EvalSymlinks(root); err == nil {
+		if r, err := resolveSymlinksAllowMissing(root); err == nil {
 			evalRoot = r
 		}
 		if pathWithinRoot(evalTarget, evalRoot) {
@@ -167,8 +182,10 @@ func pathWithinRoot(target, root string) bool {
 
 // resolveDeviceWorkDir resolves an execution working directory for exec.start or exec.run.
 func (c *Client) resolveDeviceWorkDir(rawCwd string) (string, error) {
-	if c.cfg.Mode == ModeWorkspace && c.cfg.Dir != "" {
-		return SafeSubdir(c.cfg.Dir, rawCwd)
+	if c.currentMode() == ModeWorkspace {
+		if dir := c.currentDir(); dir != "" {
+			return SafeSubdir(dir, rawCwd)
+		}
 	}
 	p, err := c.resolveDevicePath(rawCwd, false)
 	if err != nil {
@@ -242,7 +259,7 @@ func (c *Client) handleDeviceMessage(ctx context.Context, in Envelope, enqueue f
 
 func (c *Client) runSyncExec(parent context.Context, req ExecRunPayload) ExecRunRespPayload {
 	started := time.Now()
-	if !c.cfg.AllowExec {
+	if !c.allowExec() {
 		return ExecRunRespPayload{ExitCode: -1, Error: "remote command execution is disabled (--no-exec)"}
 	}
 	if strings.TrimSpace(req.Cmd) == "" {
@@ -270,12 +287,7 @@ func (c *Client) runSyncExec(parent context.Context, req ExecRunPayload) ExecRun
 	execCtx, cancel := context.WithTimeout(parent, time.Duration(timeout)*time.Second)
 	defer cancel()
 
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(execCtx, "cmd", "/C", req.Cmd)
-	} else {
-		cmd = exec.CommandContext(execCtx, "sh", "-c", req.Cmd)
-	}
+	cmd := newDeviceShellCmd(execCtx, req.Cmd)
 	cmd.Dir = workDir
 	if len(req.Env) > 0 {
 		env := os.Environ()
@@ -447,7 +459,7 @@ func (c *Client) handleFSRead(req FSReadPayload) FSReadRespPayload {
 }
 
 func (c *Client) handleFSWrite(req FSWritePayload) FSWriteRespPayload {
-	if c.cfg.ReadOnly {
+	if c.readOnly() {
 		return FSWriteRespPayload{Error: "device is mounted read-only (--read-only)"}
 	}
 	if strings.TrimSpace(req.Path) == "" {

@@ -313,4 +313,51 @@ public class SettingsParityTest {
         assertEquals("7 px", SettingsGraphNodeSize.formatPx(7.0));
         assertEquals("7.5 px", SettingsGraphNodeSize.formatPx(7.5));
     }
+
+    @Test
+    public void tokenCurvePrefsApplyFromMeSyncsAndResetsCleanly() throws Exception {
+        try {
+            JSONObject savedMe =
+                    new JSONObject()
+                            .put(
+                                    "profile",
+                                    new JSONObject()
+                                            .put(
+                                                    "prefs",
+                                                    new JSONObject()
+                                                            .put(
+                                                                    "token_curve",
+                                                                    new JSONObject()
+                                                                            .put("smoothing", 0.5)
+                                                                            .put("y_scale", "log")
+                                                                            .put("curve_style", "linear")
+                                                                            .put("show_total", false)
+                                                                            .put("max_lines", 6)
+                                                                            .put("default_window", "24h"))));
+            PulseWindowStore.applyFromMe(null, savedMe);
+            com.masteryip.arkstudio.model.TokenCurveScale.CurvePrefs synced =
+                    PulseWindowStore.curvePrefs(null);
+            assertEquals(0.5, synced.smoothing, 1e-9);
+            assertEquals("log", synced.yScale);
+            assertEquals("linear", synced.curveStyle);
+            assertFalse(synced.showTotal);
+            assertEquals(6, synced.maxLines);
+            assertEquals("24h", synced.defaultWindow);
+
+            // Reset response omits prefs.token_curve -> reverts cleanly to defaults
+            JSONObject resetMe =
+                    new JSONObject().put("profile", new JSONObject().put("prefs", new JSONObject()));
+            PulseWindowStore.applyFromMe(null, resetMe);
+            com.masteryip.arkstudio.model.TokenCurveScale.CurvePrefs reset =
+                    PulseWindowStore.curvePrefs(null);
+            assertEquals(0.0, reset.smoothing, 1e-9);
+            assertEquals("linear", reset.yScale);
+            assertEquals("monotone", reset.curveStyle);
+            assertTrue(reset.showTotal);
+            assertEquals(8, reset.maxLines);
+            assertEquals("6h", reset.defaultWindow);
+        } finally {
+            PulseWindowStore.setCurvePrefs(null, null, true);
+        }
+    }
 }

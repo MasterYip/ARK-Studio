@@ -79,7 +79,7 @@ func (f *failureLimiter) record(key string) {
 
 // bindPersonalToken is Handler._bind_personal_agent_token.
 func (c *reqCtx) bindPersonalToken() (bool, error) {
-	if !c.personalAgentPathAllowed(c.path) {
+	if !c.personalAgentPathAllowed(c.path) && !isSessionManageAllowedPath(c.r.Method, c.path) {
 		return false, nil
 	}
 	secret := c.agentToken()
@@ -122,6 +122,10 @@ func (c *reqCtx) bindPersonalToken() (bool, error) {
 	}
 	c.user = pyjson.Str(user.Get("username"))
 	c.token = &personalToken{row: row, user: user}
+	if !c.personalAgentPathAllowed(c.path) {
+		c.user, c.token, c.forcedProject = "", nil, ""
+		return false, apiErr(403, "Personal agent token cannot access this route.", "AGENT_TOKEN_SCOPE")
+	}
 	return true, nil
 }
 

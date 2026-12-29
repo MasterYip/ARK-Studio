@@ -12,6 +12,7 @@ import android.net.Uri;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewConfiguration;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
 import android.webkit.WebResourceRequest;
@@ -48,6 +49,10 @@ final class RichDocumentView extends WebView {
     private boolean released;
     private boolean readyReceived;
     private int lastHeightPx;
+    private float touchDownX;
+    private float touchDownY;
+    private boolean touchDirectionLocked;
+    private final int touchSlop;
 
     static View create(Context c, String source, MarkdownView.LinkHandler links) {
         try {
@@ -101,6 +106,7 @@ final class RichDocumentView extends WebView {
         this.source = source == null ? "" : source;
         this.dark = (c.getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        this.touchSlop = ViewConfiguration.get(c).getScaledTouchSlop();
 
         setBackgroundColor(Ui.cardColor(c));
         // Do NOT force LAYER_TYPE_HARDWARE: tall Markdown/Mermaid documents exceed GL_MAX_TEXTURE_SIZE
@@ -370,9 +376,27 @@ final class RichDocumentView extends WebView {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        // Allow horizontal scrolling inside wide equations/diagrams/tables without trapping vertical ScrollView.
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+        // Let the outer ScrollView own vertical drags while retaining horizontal table scrolling.
+        final int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            touchDownX = event.getX();
+            touchDownY = event.getY();
+            touchDirectionLocked = false;
             if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+        } else if (action == MotionEvent.ACTION_MOVE && !touchDirectionLocked) {
+            float dx = event.getX() - touchDownX;
+            float dy = event.getY() - touchDownY;
+            float absDx = Math.abs(dx);
+            float absDy = Math.abs(dy);
+            if (Math.max(absDx, absDy) >= touchSlop) {
+                touchDirectionLocked = true;
+                if (getParent() != null) {
+                    getParent().requestDisallowInterceptTouchEvent(absDx > absDy);
+                }
+            }
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+            touchDirectionLocked = false;
         }
         return super.onTouchEvent(event);
     }

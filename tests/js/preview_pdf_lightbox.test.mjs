@@ -261,6 +261,7 @@ const STUBS = {
   "./context-menu.js": "export const contextMenuOpen = () => false; export function openContextMenu() {}",
   "./image-copy.js": "export function attachImageContextMenu() {} export function copyImageLink() {} export function openImageInNewTab(u) { window.open(u, '_blank'); }",
   "./download-link.js": 'export function nameFromUrl() { return ""; } export function saveDownload() {} export function saveDownloadAs() {}',
+  "./xmind-preview.js": "export const isXmindItem = () => false; export function renderXmindLightboxStage() {}",
 };
 const cache = new Map();
 async function loadModule(spec) {

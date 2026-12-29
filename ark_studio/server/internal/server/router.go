@@ -176,6 +176,9 @@ func init() {
 		match(reMediaPreviewToken, func(c *reqCtx, m []string) error { return c.mediaPreviewToken(m[1]) }),
 		// Go only (media_info.go: an attachment and its unit, for links to it).
 		match(reMediaInfo, func(c *reqCtx, m []string) error { return c.mediaInfo(m[1]) }),
+		// Go only (routes_xmind.go: T-1177 / D-1003 read-only XMind projections).
+		match(reMediaXmind, func(c *reqCtx, m []string) error { return c.mediaXmind(m[1]) }),
+		match(reAgentMediaXmind, func(c *reqCtx, m []string) error { return c.agentMediaXmind(m[1]) }),
 		// Go only (projectmedia.go: images of the project, not of a unit).
 		match(reProjectMediaRaw, func(c *reqCtx, m []string) error { return c.projectMediaRaw(m[1]) }),
 		// Go only (routes_invites.go: project invite links).
@@ -422,6 +425,9 @@ func init() {
 		when(isSessionSideAskOrNotePostPath, (*reqCtx).sessionSideAskOrNotePost),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.sessionsPost(path, c.body, c.writer) }),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.sessionContextsPost(path, c.body) }),
+		// Go only (routes_xmind.go: T-1184 / D-0998 controlled .xmind patches).
+		match(reMediaXmindPatch, func(c *reqCtx, m []string) error { return c.mediaXmindPatch(m[1], c.body) }),
+		match(reAgentMediaXmindPatch, func(c *reqCtx, m []string) error { return c.agentMediaXmindPatch(m[1], c.body) }),
 		prefix("/api/agent/v1/", func(c *reqCtx, path string) error {
 			if err := c.requireAgent(); err != nil {
 				return err

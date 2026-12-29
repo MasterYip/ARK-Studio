@@ -102,11 +102,62 @@ func (c *reqCtx) formatDevicesList(sc remoteworker.DeviceAccessScope) []any {
 	}
 	items := c.app.Workers.ListVisibleWorkers(sc)
 	pref := c.callerPreferredSet()
-	out := make([]any, 0, len(items))
-	for _, item := range items {
-		raw := toPyValue(item)
+	rawMode := c.r != nil && strings.TrimSpace(c.r.URL.Query().Get("raw")) == "1"
+	if rawMode {
+		out := make([]any, 0, len(items))
+		for _, item := range items {
+			raw := toPyValue(item)
+			if obj, ok := raw.(*pyjson.Object); ok {
+				obj.Set("preferred", pref != nil && pref[item.ID])
+				out = append(out, obj)
+			}
+		}
+		return out
+	}
+	grouped := remoteworker.GroupWorkers(items)
+	out := make([]any, 0, len(grouped))
+	for _, gw := range grouped {
+		info := gw.ToWorkerInfo()
+		raw := toPyValue(info)
 		if obj, ok := raw.(*pyjson.Object); ok {
-			obj.Set("preferred", pref != nil && pref[item.ID])
+			isPref := false
+			if pref != nil {
+				for _, mid := range gw.MemberIDs {
+					if pref[mid] {
+						isPref = true
+						break
+					}
+				}
+			}
+			paths := make([]any, 0, len(gw.Members))
+			for _, m := range gw.Members {
+				paths = append(paths, pyjson.NewObject(
+					"id", m.ID,
+					"root_name", m.RootName,
+					"online", m.Online,
+					"synced_files", int64(m.SyncedFiles),
+					"allow_exec", m.AllowExec,
+					"read_only", m.ReadOnly,
+				))
+			}
+			rootsAny := make([]any, 0, len(gw.Roots))
+			for _, r := range gw.Roots {
+				rootsAny = append(rootsAny, r)
+			}
+			mIDs := make([]any, 0, len(gw.MemberIDs))
+			for _, id := range gw.MemberIDs {
+				mIDs = append(mIDs, id)
+			}
+			offIDs := make([]any, 0, len(gw.OfflineIDs))
+			for _, id := range gw.OfflineIDs {
+				offIDs = append(offIDs, id)
+			}
+			obj.Set("preferred", isPref).
+				Set("roots", rootsAny).
+				Set("root_count", int64(len(gw.Roots))).
+				Set("member_ids", mIDs).
+				Set("offline_ids", offIDs).
+				Set("paths", paths)
 			out = append(out, obj)
 		}
 	}
@@ -137,9 +188,10 @@ func (a *App) sessionExternalDevices(projectID, actor string) []sessions.Externa
 		return nil
 	}
 	sc := a.sessionDeviceAccessScope(context.Background(), actor, projectID)
-	items := a.Workers.ListVisibleWorkers(sc)
-	out := make([]sessions.ExternalDeviceSummary, 0, len(items))
-	for _, w := range items {
+	grouped := remoteworker.GroupWorkers(a.Workers.ListVisibleWorkers(sc))
+	out := make([]sessions.ExternalDeviceSummary, 0, len(grouped))
+	for _, gw := range grouped {
+		w := gw.ToWorkerInfo()
 		hasGPU := false
 		gpuCount := 0
 		var labels, roots []string
@@ -153,20 +205,21 @@ func (a *App) sessionExternalDevices(projectID, actor string) []sessions.Externa
 			gpuCount = len(w.Telemetry.GPUs)
 		}
 		out = append(out, sessions.ExternalDeviceSummary{
-			ID:        w.ID,
-			Name:      w.Name,
-			OS:        w.OS,
-			Arch:      w.Arch,
-			Mode:      w.Mode,
-			Scope:     w.Scope,
-			Online:    w.Online,
-			AllowExec: w.AllowExec,
-			ReadOnly:  w.ReadOnly,
-			HasGPU:    hasGPU,
-			GPUCount:  gpuCount,
-			Labels:    labels,
-			WorkRoots: roots,
-			HomeDir:   w.HomeDir,
+			ID:                  w.ID,
+			Name:                w.Name,
+			OS:                  w.OS,
+			Arch:                w.Arch,
+			Mode:                w.Mode,
+			Scope:               w.Scope,
+			Online:              w.Online,
+			AllowExec:           w.AllowExec,
+			AllowUnrestrictedFS: w.AllowUnrestrictedFS,
+			ReadOnly:            w.ReadOnly,
+			HasGPU:              hasGPU,
+			GPUCount:            gpuCount,
+			Labels:              labels,
+			WorkRoots:           roots,
+			HomeDir:             w.HomeDir,
 		})
 	}
 	return out
@@ -213,12 +266,16 @@ func (c *reqCtx) devicesGet(path string) error {
 		}
 		ctx, cancel := context.WithTimeout(c.ctx, 20*time.Second)
 		defer cancel()
-		resp, err := c.app.Workers.DeviceJobLogs(ctx, sc, m[1], m[2], tail)
-		if err != nil {
-			return deviceRPCError(err)
+		var lastErr error
+		for _, targetID := range c.groupedDeviceCandidateIDs(sc, m[1], false) {
+			resp, err := c.app.Workers.DeviceJobLogs(ctx, sc, targetID, m[2], tail)
+			if err == nil {
+				c.ok(pyjson.NewObject("logs", toPyValue(resp)))
+				return nil
+			}
+			lastErr = err
 		}
-		c.ok(pyjson.NewObject("logs", toPyValue(resp)))
-		return nil
+		return deviceRPCError(lastErr)
 	}
 	if m := reDeviceJob.FindStringSubmatch(path); m != nil {
 		if err := c.requireDeviceTargetAllowed(sc, m[1], false); err != nil {
@@ -226,12 +283,16 @@ func (c *reqCtx) devicesGet(path string) error {
 		}
 		ctx, cancel := context.WithTimeout(c.ctx, 20*time.Second)
 		defer cancel()
-		st, err := c.app.Workers.PollDeviceJob(ctx, sc, m[1], m[2])
-		if err != nil {
-			return deviceRPCError(err)
+		var lastErr error
+		for _, targetID := range c.groupedDeviceCandidateIDs(sc, m[1], false) {
+			st, err := c.app.Workers.PollDeviceJob(ctx, sc, targetID, m[2])
+			if err == nil {
+				c.ok(pyjson.NewObject("job", toPyValue(st)))
+				return nil
+			}
+			lastErr = err
 		}
-		c.ok(pyjson.NewObject("job", toPyValue(st)))
-		return nil
+		return deviceRPCError(lastErr)
 	}
 	if m := reDeviceFS.FindStringSubmatch(path); m != nil {
 		if err := c.requireDeviceTargetAllowed(sc, m[1], false); err != nil {
@@ -243,11 +304,19 @@ func (c *reqCtx) devicesGet(path string) error {
 			op = "list"
 		}
 		remotePath := q.Get("path")
+		candidates := c.groupedFSCandidateIDs(sc, m[1], remotePath, false)
 		ctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
 		defer cancel()
 		switch op {
 		case "stat":
-			resp, err := c.app.Workers.FSStat(ctx, sc, m[1], remoteworker.FSStatPayload{Path: remotePath})
+			var resp remoteworker.FSStatRespPayload
+			var err error
+			for _, targetID := range candidates {
+				resp, err = c.app.Workers.FSStat(ctx, sc, targetID, remoteworker.FSStatPayload{Path: remotePath})
+				if !isOutsideAllowedRootsErr(err) {
+					break
+				}
+			}
 			if err != nil {
 				return deviceRPCError(err)
 			}
@@ -255,7 +324,14 @@ func (c *reqCtx) devicesGet(path string) error {
 			return nil
 		case "list":
 			limit, _ := strconv.Atoi(strings.TrimSpace(q.Get("limit")))
-			resp, err := c.app.Workers.FSList(ctx, sc, m[1], remoteworker.FSListPayload{Path: remotePath, Limit: limit})
+			var resp remoteworker.FSListRespPayload
+			var err error
+			for _, targetID := range candidates {
+				resp, err = c.app.Workers.FSList(ctx, sc, targetID, remoteworker.FSListPayload{Path: remotePath, Limit: limit})
+				if !isOutsideAllowedRootsErr(err) {
+					break
+				}
+			}
 			if err != nil {
 				return deviceRPCError(err)
 			}
@@ -264,9 +340,16 @@ func (c *reqCtx) devicesGet(path string) error {
 		case "read":
 			offset, _ := strconv.ParseInt(strings.TrimSpace(q.Get("offset")), 10, 64)
 			maxBytes, _ := strconv.Atoi(strings.TrimSpace(q.Get("max_bytes")))
-			resp, err := c.app.Workers.FSRead(ctx, sc, m[1], remoteworker.FSReadPayload{
-				Path: remotePath, Offset: offset, MaxBytes: maxBytes, Encoding: q.Get("encoding"),
-			})
+			var resp remoteworker.FSReadRespPayload
+			var err error
+			for _, targetID := range candidates {
+				resp, err = c.app.Workers.FSRead(ctx, sc, targetID, remoteworker.FSReadPayload{
+					Path: remotePath, Offset: offset, MaxBytes: maxBytes, Encoding: q.Get("encoding"),
+				})
+				if !isOutsideAllowedRootsErr(err) {
+					break
+				}
+			}
 			if err != nil {
 				return deviceRPCError(err)
 			}
@@ -308,9 +391,19 @@ func (c *reqCtx) devicesPost(path string, body *pyjson.Object) error {
 		}
 		ctx, cancel := context.WithTimeout(c.ctx, timeout)
 		defer cancel()
-		resp, err := c.app.Workers.ExecRun(ctx, sc, m[1], req)
-		log.Printf("[ark-device-audit] actor=%s session=%s device=%s op=exec exit=%d err=%v cmd=%q",
-			sc.Actor, strings.TrimSpace(c.header("X-ARK-Session")), m[1], resp.ExitCode, err, truncateAudit(req.Cmd, 120))
+		candidates := c.groupedExecCandidateIDs(sc, m[1], req.Cwd)
+		var resp remoteworker.ExecRunRespPayload
+		var err error
+		targetID := candidates[0]
+		for _, cid := range candidates {
+			targetID = cid
+			resp, err = c.app.Workers.ExecRun(ctx, sc, cid, req)
+			if !isOutsideAllowedRootsErr(err) {
+				break
+			}
+		}
+		log.Printf("[ark-device-audit] actor=%s session=%s device=%s routed=%s op=exec exit=%d err=%v cmd=%q",
+			sc.Actor, strings.TrimSpace(c.header("X-ARK-Session")), m[1], targetID, resp.ExitCode, err, truncateAudit(req.Cmd, 120))
 		if err != nil {
 			return deviceRPCError(err)
 		}
@@ -332,9 +425,19 @@ func (c *reqCtx) devicesPost(path string, body *pyjson.Object) error {
 		}
 		ctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
 		defer cancel()
-		resp, err := c.app.Workers.LaunchDeviceJob(ctx, sc, m[1], req)
-		log.Printf("[ark-device-audit] actor=%s session=%s device=%s op=job.launch job=%s err=%v cmd=%q",
-			sc.Actor, strings.TrimSpace(c.header("X-ARK-Session")), m[1], resp.JobID, err, truncateAudit(req.Command, 120))
+		candidates := c.groupedExecCandidateIDs(sc, m[1], req.WorkDir)
+		var resp remoteworker.JobLaunchedPayload
+		var err error
+		targetID := candidates[0]
+		for _, cid := range candidates {
+			targetID = cid
+			resp, err = c.app.Workers.LaunchDeviceJob(ctx, sc, cid, req)
+			if !isOutsideAllowedRootsErr(err) {
+				break
+			}
+		}
+		log.Printf("[ark-device-audit] actor=%s session=%s device=%s routed=%s op=job.launch job=%s err=%v cmd=%q",
+			sc.Actor, strings.TrimSpace(c.header("X-ARK-Session")), m[1], targetID, resp.JobID, err, truncateAudit(req.Command, 120))
 		if err != nil {
 			return deviceRPCError(err)
 		}
@@ -351,12 +454,16 @@ func (c *reqCtx) devicesPost(path string, body *pyjson.Object) error {
 		}
 		ctx, cancel := context.WithTimeout(c.ctx, 20*time.Second)
 		defer cancel()
-		resp, err := c.app.Workers.CancelDeviceJob(ctx, sc, m[1], m[2], grace)
-		if err != nil {
-			return deviceRPCError(err)
+		var lastErr error
+		for _, targetID := range c.groupedDeviceCandidateIDs(sc, m[1], true) {
+			resp, err := c.app.Workers.CancelDeviceJob(ctx, sc, targetID, m[2], grace)
+			if err == nil {
+				c.ok(toPyObject(resp))
+				return nil
+			}
+			lastErr = err
 		}
-		c.ok(toPyObject(resp))
-		return nil
+		return deviceRPCError(lastErr)
 	}
 	if m := reDeviceFS.FindStringSubmatch(path); m != nil {
 		if err := c.requireDeviceTargetAllowed(sc, m[1], true); err != nil {
@@ -380,9 +487,19 @@ func (c *reqCtx) devicesPost(path string, body *pyjson.Object) error {
 		}
 		ctx, cancel := context.WithTimeout(c.ctx, 45*time.Second)
 		defer cancel()
-		resp, err := c.app.Workers.FSWrite(ctx, sc, m[1], req)
-		log.Printf("[ark-device-audit] actor=%s session=%s device=%s op=fs.write path=%q bytes=%d err=%v",
-			sc.Actor, strings.TrimSpace(c.header("X-ARK-Session")), m[1], req.Path, resp.BytesWritten, err)
+		candidates := c.groupedFSCandidateIDs(sc, m[1], req.Path, true)
+		var resp remoteworker.FSWriteRespPayload
+		var err error
+		targetID := candidates[0]
+		for _, cid := range candidates {
+			targetID = cid
+			resp, err = c.app.Workers.FSWrite(ctx, sc, cid, req)
+			if !isOutsideAllowedRootsErr(err) {
+				break
+			}
+		}
+		log.Printf("[ark-device-audit] actor=%s session=%s device=%s routed=%s op=fs.write path=%q bytes=%d err=%v",
+			sc.Actor, strings.TrimSpace(c.header("X-ARK-Session")), m[1], targetID, req.Path, resp.BytesWritten, err)
 		if err != nil {
 			return deviceRPCError(err)
 		}

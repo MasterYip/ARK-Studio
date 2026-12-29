@@ -32,8 +32,10 @@ from pathlib import Path
 
 try:
     from scripts.dev import preflight_steps as steps
+    from scripts.dev.preflight_reap import reap_temp_session_relays
 except ImportError:
     import preflight_steps as steps  # type: ignore[no-redef]
+    from preflight_reap import reap_temp_session_relays  # type: ignore[no-redef]
 
 ROOT = steps.ROOT
 ENV = steps.ENV
@@ -72,6 +74,7 @@ GO_CORE_FAST_SERVER_TEST_RE = (
     "TestEndedSessionAgentTokensRevokedAtStart|"
     "TestAssistantAgentSessionMobileCrossProject|"
     "TestWorkerRoutesLoopbackServerAgentInMultiUserMode|"
+    "TestIndexStylesheetsAndScriptsLoad|"
     "TestServiceWorkerIsPublicWhenSignedOut|"
     "TestStaticAssetMarksStaleBuildVersion|"
     "TestProjectModelAccountImportPersonal|"
@@ -81,6 +84,8 @@ GO_CORE_FAST_SERVER_TEST_RE = (
     "TestSessionArtifactDownloadInlinePDF|"
     "TestReviewGroupCommentsPersistAndSearchAfterClose|"
     "TestProfileHomeLayoutPrefs|"
+    "TestCrossHarnessAgentAPI|"
+    "TestXmind|"
     "TestGitGraph"
 )
 GO_CORE_FAST_SESSIONS_TEST_RE = (
@@ -90,7 +95,19 @@ GO_CORE_FAST_SESSIONS_TEST_RE = (
     "TestCodexAppApproval|"
     "TestAntigravityACPApproval|"
     "TestRegisterPermissionRequestNeverDrops|"
-    "TestCodexAppBeginClearsStaleSteer"
+    "TestCodexAppBeginClearsStaleSteer|"
+    "TestAntigravitySendMessage|"
+    "TestAntigravityDispatchMatrix|"
+    "TestAntigravitySubagent|"
+    "TestAgentTranscriptAntigravitySubagent|"
+    "TestBusy|"
+    "TestClaudeSendMessage|"
+    "TestCodexSendInput|"
+    "TestCodexSubagents|"
+    "TestCodexAppSubagent|"
+    "TestDSHResumeWake|"
+    "TestDSHSubagent|"
+    "TestFallbackChain"
 )
 GATES_SPEC = [
     {
@@ -123,7 +140,8 @@ GATES_SPEC = [
         "target_time": "~45s",
         "summary": "Pre-deploy fast gate invoked by scripts/dev/deploy_local.sh (G1 ⊂ G2)",
         "checks": [
-            "all repo invariants + gofmt + Go vet/core-race/perf-ratchet",
+            "all repo invariants + gofmt + Go vet/core-race/static-SW-tests/perf-ratchet",
+            "temp ark-server build (fresh embedded webui) + mandatory browser-boot-smoke (--require-browser)",
             "web JS active suite (--test-concurrency=4), i18n audit/test, js-helper-imports",
             "offline contracts benchmark, test_go_only, android static ratchet, cargo check",
         ],
@@ -402,6 +420,82 @@ def run_push(r: Runner, base_arg: str | None) -> set[str]:
     return domains
 
 
+def _build_temp_ark_server(r: Runner, tmp_dir: Path, *, generate_webui: bool = False) -> Path | None:
+    if not steps.which("go"):
+        return None
+    srv, ge = ROOT / "ark_studio/server", steps.go_clean_env()
+    if generate_webui:
+        gen = r.run_cmd_step("go-generate-webui", ["go", "generate", "./internal/webui"], cwd=srv, extra_env=ge, ok_detail="generated embedded webui")
+        if gen.status != "PASS":
+            return None
+    bin_path = tmp_dir / "ark-server"
+    res = r.run_cmd_step("go-build-temp", ["go", "build", "-o", str(bin_path), "./cmd/ark-server"], cwd=srv, extra_env=ge, ok_detail=f"built {bin_path.name}")
+    return bin_path if res.status == "PASS" and bin_path.is_file() else None
+
+
+def _step_browser_boot_smoke(
+    r: Runner,
+    bin_path: Path | None,
+    *,
+    strict_tools: bool,
+    release: bool,
+    warn_on_pr: bool = False,
+    env_script_vars: dict[str, str] | None = None,
+    prev_binary: Path | None = None,
+) -> None:
+    if bin_path is None:
+        r.run_step("browser-boot-smoke", lambda: ("FAIL", "skipped because temporary ark-server build failed", ""))
+        return
+    smoke = ROOT / "scripts/dev/smoke_browser_boot.py"
+    if not smoke.is_file():
+        if strict_tools:
+            r.run_step("browser-boot-smoke", lambda: ("FAIL", "scripts/dev/smoke_browser_boot.py not found", ""))
+        return
+    chrome = steps.discover_chromium(env_script_vars=env_script_vars)
+    if not chrome:
+        steps.record_missing_tool(
+            r, "browser-boot-smoke", "chromium", "smoke_browser_boot.py --require-browser",
+            strict_tools=strict_tools, release=release, warn_on_pr=warn_on_pr,
+            detail_prefix="headless Chromium not found for browser boot smoke",
+        )
+        return
+    cmd = [sys.executable, "-B", str(smoke.relative_to(ROOT)), "--binary", str(bin_path), "--require-browser"]
+    if prev_binary is not None and prev_binary.is_file() and os.access(prev_binary, os.X_OK):
+        cmd.extend(["--prev-binary", str(prev_binary)])
+    r.run_cmd_step("browser-boot-smoke", cmd, extra_env={"ARK_SMOKE_CHROME": chrome})
+
+
+def _step_temp_server_g3_checks(
+    r: Runner,
+    bin_path: Path | None,
+    *,
+    strict_tools: bool,
+    release: bool,
+    env_script_vars: dict[str, str],
+) -> None:
+    if bin_path is None:
+        r.run_step("temp-server-checks", lambda: ("FAIL", "skipped because temporary ark-server build failed", ""))
+        return
+
+    def _docs_check() -> tuple[str, str, str]:
+        p1 = steps.run_cmd([str(bin_path), "docs-check"])
+        if p1.returncode != 0:
+            return ("FAIL", steps.tail(p1), "ark-server docs-check")
+        p2 = steps.run_cmd([str(bin_path), "docs-check", "--docs", str(ROOT / "docs")])
+        if p2.returncode != 0:
+            return ("FAIL", steps.tail(p2), "ark-server docs-check --docs docs")
+        return ("PASS", "embedded & repo docs verified", "ark-server docs-check (+ --docs)")
+
+    r.run_step("docs-check", _docs_check)
+    rec = ROOT / "tests/python/contract/record_fixtures.py"
+    if rec.is_file():
+        r.run_cmd_step("contract-fixtures-check", [sys.executable, "-B", str(rec.relative_to(ROOT)), "--check"])
+    harness = ROOT / "tests/python/contract/harness.py"
+    if harness.is_file():
+        r.run_cmd_step("contract-harness", [sys.executable, "-B", str(harness.relative_to(ROOT))], extra_env={"ARK_CONTRACT_SERVER": str(bin_path)})
+    _step_browser_boot_smoke(r, bin_path, strict_tools=strict_tools, release=release, warn_on_pr=True, env_script_vars=env_script_vars)
+
+
 def run_deploy(r: Runner) -> set[str]:
     domains = {"go", "web", "contract", "desktop", "android", "version"}
     _run_always_on_invariants(r)
@@ -409,6 +503,22 @@ def run_deploy(r: Runner) -> set[str]:
         r.run_cmd_step("preflight-gates-test", [sys.executable, "-B", "-m", "unittest", "tests.python.server.test_preflight_gates"])
     steps.step_gofmt(r)
     _step_go_deploy_core(r)
+    env_script_vars = steps.load_env_script_vars(steps.find_android_env_script())
+    installed = Path.home() / ".local/bin/ark-server"
+    prev_bin = installed if installed.is_file() and os.access(installed, os.X_OK) else None
+    with tempfile.TemporaryDirectory(prefix="ark-preflight-deploy-bin-") as tmp:
+        try:
+            bin_path = _build_temp_ark_server(r, Path(tmp), generate_webui=True)
+            _step_browser_boot_smoke(
+                r,
+                bin_path,
+                strict_tools=True,
+                release=False,
+                env_script_vars=env_script_vars,
+                prev_binary=prev_bin,
+            )
+        finally:
+            reap_temp_session_relays(tmp)
     steps.step_js_active_suite(r)
     r.run_cmd_step("i18n-audit", [sys.executable, "-B", "scripts/dev/i18n_audit.py"])
     r.run_cmd_step("i18n-audit-test", [sys.executable, "-B", "-m", "unittest", "tests.python.server.test_i18n_audit"])
@@ -441,6 +551,7 @@ def run_pr_or_release(
             return ("PASS", "CHANGELOG.md present", "check CHANGELOG.md")
 
         r.run_step("release-changelog", _changelog)
+        r.run_cmd_step("release-build-number-parity", ["node", "scripts/release/version.mjs", "--check-build-numbers"])
 
     r.run_cmd_step("i18n-audit", [sys.executable, "-B", "scripts/dev/i18n_audit.py"])
     steps.step_python_repo_guards(r)
@@ -453,11 +564,14 @@ def run_pr_or_release(
 
     with tempfile.TemporaryDirectory(prefix="ark-preflight-bin-") as tmp:
         tmp_dir = Path(tmp)
-        bin_path = steps.build_temp_ark_server(r, tmp_dir) if go_ok else None
-        steps.step_temp_server_g3_checks(r, bin_path, strict_tools=effective_strict, release=release, env_script_vars=env_script_vars)
-        if release:
-            steps.step_benchmarks_all(r, bin_path, tmp_dir)
-            steps.step_playwright_browser_e2e(r, bin_path, strict_tools=effective_strict, release=release, env_script_vars=env_script_vars)
+        try:
+            bin_path = _build_temp_ark_server(r, tmp_dir) if go_ok else None
+            _step_temp_server_g3_checks(r, bin_path, strict_tools=effective_strict, release=release, env_script_vars=env_script_vars)
+            if release:
+                steps.step_benchmarks_all(r, bin_path, tmp_dir)
+                steps.step_playwright_browser_e2e(r, bin_path, strict_tools=effective_strict, release=release, env_script_vars=env_script_vars)
+        finally:
+            reap_temp_session_relays(tmp_dir)
 
     steps.step_cargo(r, run_tests=True, run_clippy=True, strict_tools=effective_strict, release=release)
     if release:

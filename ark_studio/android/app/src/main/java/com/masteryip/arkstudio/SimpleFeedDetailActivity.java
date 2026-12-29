@@ -66,6 +66,7 @@ import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.HorizontalStripScrollView;
 import com.masteryip.arkstudio.ui.Images;
 import com.masteryip.arkstudio.ui.Labels;
+import com.masteryip.arkstudio.ui.MarkdownTables;
 import com.masteryip.arkstudio.ui.MarkdownView;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -348,7 +349,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }
         String barTitle = targetProjectName.isEmpty() ? getString(R.string.nav_home) : targetProjectName;
         buildFrame(barTitle, true);
-        AdaptiveLayout.centerScrollContent(scroll, AdaptiveWidth.Column.READING);
+        AdaptiveLayout.centerScrollContent(scroll, AdaptiveWidth.Column.DETAIL);
         int surface = ZhihuReviewCardView.zhihuSurface(this);
         int chrome = ZhihuReviewCardView.zhihuChrome(this);
         getWindow().setStatusBarColor(chrome);
@@ -508,7 +509,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         stickyBar.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
         stickyBar.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 10));
         stickyBar.setVisibility(View.GONE);
-        root.addView(AdaptiveLayout.centered(stickyBar, AdaptiveWidth.Column.READING), Ui.lp(Ui.MATCH, Ui.WRAP));
+        root.addView(AdaptiveLayout.centered(stickyBar, AdaptiveWidth.Column.DETAIL), Ui.lp(Ui.MATCH, Ui.WRAP));
     }
 
     private void updateScrollJumpState() {
@@ -1485,7 +1486,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
     /** Applies crisp Zhihu Fig 1 reading typography (16sp, 1.54x) to prose while preserving code, tables & RichDocumentView. */
     private void applyEditorialProseStyle(View rootView) {
-        if (rootView instanceof RichDocumentView || rootView instanceof android.widget.TableLayout) {
+        if (rootView instanceof RichDocumentView || rootView instanceof android.widget.TableLayout
+                || MarkdownTables.TABLE_TAG.equals(rootView.getTag())) {
             return;
         }
         if (rootView instanceof TextView) {
@@ -1576,7 +1578,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
     /** Styles review-callout Markdown blocks cleanly without breaking monospace, tables, pills, or RichDocumentView. */
     private void applyCalloutProseStyle(View rootView) {
-        if (rootView instanceof RichDocumentView || rootView instanceof android.widget.TableLayout) {
+        if (rootView instanceof RichDocumentView || rootView instanceof android.widget.TableLayout
+                || MarkdownTables.TABLE_TAG.equals(rootView.getTag())) {
             return;
         }
         if (rootView instanceof TextView) {
@@ -2253,8 +2256,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         return tv;
     }
 
-    @Override
-    protected void onResume() {
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus); if (hasFocus) commentComposer.onHostWindowFocus();
+    }
+    @Override protected void onResume() {
         super.onResume();
         if (!ready()) return;
         if ((targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP

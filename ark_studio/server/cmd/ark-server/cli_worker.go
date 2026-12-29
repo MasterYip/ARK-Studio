@@ -45,6 +45,12 @@ func runWorkerOrTunnel(cmdName, defaultMode string, argv []string, out, errOut i
 	scope := fs.String("scope", remoteworker.ScopePersonal, "Device sharing scope: personal | project | org")
 	projectID := fs.String("project", os.Getenv("ARK_PROJECT"), "Optional ARK project ID when --scope project")
 	workRoots := fs.String("work-roots", "", "Comma-separated allowed root directories (default: $HOME in device mode)")
+	var workRootList multiStringFlag
+	fs.Var(&workRootList, "work-root", "Allowed root directory (repeatable; accepts comma-separated paths)")
+	var legacyIDList multiStringFlag
+	fs.Var(&legacyIDList, "legacy-id", "Legacy derived worker ID to redirect to this primary ID (repeatable)")
+	allowUnrestrictedFS := fs.Bool("allow-unrestricted-fs", false, "Allow non-mirrored fs access across paths permitted by the OS user (default false)")
+	controlStdin := fs.Bool("control-stdin", false, "Read newline-delimited JSON config.update frames from stdin for live hot-reload")
 	gpuAllow := fs.String("gpu-allow", "", "Comma-separated GPU indices to expose (empty = all detected GPUs)")
 	labels := fs.String("labels", "", "Comma-separated device labels (e.g. rtx4090,office,linux)")
 	stateDir := fs.String("state-dir", "", "Directory for detached job state & logs (default: ~/.ark-worker)")
@@ -75,6 +81,11 @@ func runWorkerOrTunnel(cmdName, defaultMode string, argv []string, out, errOut i
 	if dirVal == "" && modeVal != remoteworker.ModeCompute && modeVal != remoteworker.ModeDevice {
 		dirVal = "."
 	}
+	roots := append(parseCSVStrings(*workRoots), workRootList...)
+	var ctrlReader io.Reader
+	if *controlStdin {
+		ctrlReader = os.Stdin
+	}
 	gpuIdx, err := parseCSVInts(*gpuAllow)
 	if err != nil {
 		fmt.Fprintf(errOut, "ark-server %s: invalid --gpu-allow: %v\n", cmdName, err)
@@ -85,25 +96,28 @@ func runWorkerOrTunnel(cmdName, defaultMode string, argv []string, out, errOut i
 		tlsCfg = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
 	}
 	client, err := remoteworker.NewClient(remoteworker.ClientConfig{
-		ServerURL:         *serverURL,
-		Token:             *token,
-		Dir:               dirVal,
-		WorkerID:          *id,
-		Name:              *name,
-		Mode:              modeVal,
-		Scope:             *scope,
-		ProjectID:         strings.TrimSpace(*projectID),
-		WorkRoots:         parseCSVStrings(*workRoots),
-		GPUAllow:          gpuIdx,
-		Labels:            parseCSVStrings(*labels),
-		StateDir:          *stateDir,
-		AllowExec:         !*noExec,
-		AllowEnvSetup:     *allowEnvSetup,
-		ReadOnly:          *readOnly,
-		SyncInterval:      time.Duration(max(50, *intervalMS)) * time.Millisecond,
-		TelemetryInterval: time.Duration(max(2, *telemetrySec)) * time.Second,
-		TLSConfig:         tlsCfg,
-		Version:           version,
+		ServerURL:           *serverURL,
+		Token:               *token,
+		Dir:                 dirVal,
+		WorkerID:            *id,
+		Name:                *name,
+		Mode:                modeVal,
+		Scope:               *scope,
+		ProjectID:           strings.TrimSpace(*projectID),
+		WorkRoots:           roots,
+		LegacyIDs:           legacyIDList,
+		GPUAllow:            gpuIdx,
+		Labels:              parseCSVStrings(*labels),
+		StateDir:            *stateDir,
+		AllowExec:           !*noExec,
+		AllowUnrestrictedFS: *allowUnrestrictedFS,
+		AllowEnvSetup:       *allowEnvSetup,
+		ReadOnly:            *readOnly,
+		ControlReader:       ctrlReader,
+		SyncInterval:        time.Duration(max(50, *intervalMS)) * time.Millisecond,
+		TelemetryInterval:   time.Duration(max(2, *telemetrySec)) * time.Second,
+		TLSConfig:           tlsCfg,
+		Version:             version,
 		Logf: func(format string, args ...any) {
 			fmt.Fprintf(out, "[ark-%s] "+format+"\n", append([]any{cmdName}, args...)...)
 		},
@@ -136,6 +150,19 @@ func firstEnv(keys ...string) string {
 		}
 	}
 	return ""
+}
+
+type multiStringFlag []string
+
+func (m *multiStringFlag) String() string { return strings.Join(*m, ",") }
+
+func (m *multiStringFlag) Set(val string) error {
+	for _, part := range strings.Split(val, ",") {
+		if s := strings.TrimSpace(part); s != "" {
+			*m = append(*m, s)
+		}
+	}
+	return nil
 }
 
 func parseCSVStrings(raw string) []string {

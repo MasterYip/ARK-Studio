@@ -131,23 +131,23 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 	alive, turnAt := m.antigravityProcessAlive(s)
 
 	used := map[string]bool{}
-	fallbackParentConv := parentConv
-	for _, it := range b.items {
-		if it.Value("type") != "tool" || pytext.Lower(strOr(it.Value("name"))) != "invoke_subagent" {
-			continue
-		}
-		if fallbackParentConv == "" {
-			fallbackParentConv = agyConvFromToolID(strOr(it.Value("id")))
-		}
-		if ref, ok := antigravityChildRef(PlatformAntigravity, it); ok && ref.convID != "" {
-			used[ref.convID] = true
+	var itemWakes map[string]string
+	var itemWakeIdx map[string]int
+	itemWakes, itemWakeIdx, fallbackParentConv := agyCollectItemWakes(b.items, parentConv, parentConv, used)
+	wakes := map[string]string{}
+	for cid, at := range agyParentWakes(fallbackParentConv, geminiDir) {
+		if cid != parentConv && cid != fallbackParentConv {
+			wakes[cid] = at
 		}
 	}
-
+	for cid, at := range itemWakes {
+		agyMergeWakeTime(wakes, cid, at)
+	}
 	managed := agyManagedStatesFromItems(b.items)
 	if pm := agyParentManagedStates(fallbackParentConv, geminiDir); len(pm) > 0 {
 		agyMergeManagedStates(managed, pm)
 	}
+	changed := agySynthesizeOrphanSubagents(b, fallbackParentConv, geminiDir, wakes, managed, used, alive, turnAt)
 	// Track the latest authoritative 0-active manage_subagents(list) snapshot and
 	// explicit "Killed roles:" notices so even subagents whose conversation_id could
 	// not be resolved from disk never stay stuck as running after being killed/cleared.
@@ -181,9 +181,14 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 		}
 	}
 
-	changed := false
 	for idx, it := range b.items {
-		if it.Value("type") != "tool" || pytext.Lower(strOr(it.Value("name"))) != "invoke_subagent" {
+		typ := it.Value("type")
+		isInvoke := typ == "tool" && pytext.Lower(strOr(it.Value("name"))) == "invoke_subagent"
+		isSynthTask := typ == "task" && func() bool {
+			t, _ := it.Value("task").(*pyjson.Object)
+			return t != nil && pytext.Lower(strOr(t.Value("type"))) == "agent" && strings.HasPrefix(strOr(it.Value("id")), "agy-subagent-")
+		}()
+		if !isInvoke && !isSynthTask {
 			continue
 		}
 		input := objOr(it.Value("input"))
@@ -191,7 +196,7 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 		ref, _ := antigravityChildRef(PlatformAntigravity, it)
 
 		// 1. Recover missing conversation_id / log_uri from parent transcript.jsonl.
-		if ref.convID == "" && ref.logURI == "" {
+		if isInvoke && ref.convID == "" && ref.logURI == "" {
 			pConv := firstNonEmpty(agyConvFromToolID(strOr(it.Value("id"))), parentConv)
 			var minCreatedAt time.Time
 			if alive {
@@ -245,14 +250,19 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 		}
 		curStatus := agyNormalizeStatus(strOr(task.Value("status")))
 		curReason := pytext.Lower(strOr(task.Value("reason")))
-		// Allow upgrading "stopped" (interrupted) back to "completed"/"failed"
-		// when the child's disk transcript or manage_subagents reports a terminal result.
-		if curStatus != "" && curStatus != "running" && !(curStatus == "stopped" && (curReason == "" || curReason == "interrupted")) {
+		wakeAt := wakes[ref.convID]
+		effIdx := idx
+		if wIdx, ok := itemWakeIdx[ref.convID]; ok && (isSynthTask || wIdx > effIdx) {
+			effIdx = wIdx
+		}
+		childPath := agyChildPath(ref.logURI, ref.convID)
+		prompt := firstString(input, "prompt", "Prompt")
+		if !agyAllowChildReread(curStatus, curReason, wakeAt, childPath, ref.convID, prompt, task) {
 			continue
 		}
 		// Check if manage_subagents killed this child before its conversation_id was known.
 		if ref.convID != "" && b.agy.killed != nil {
-			if killedAt, wasKilled := b.agy.killed[ref.convID]; wasKilled {
+			if killedAt, wasKilled := b.agy.killed[ref.convID]; wasKilled && !agyHasPostKillActivity(childPath, ref.convID, prompt, killedAt) {
 				if curStatus != "stopped" || curReason != "killed" {
 					task.Set("status", "stopped").Set("reason", "killed")
 					if killedAt != nil && !pyjson.Truthy(task.Value("ended_at")) {
@@ -263,27 +273,28 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 				continue
 			}
 		}
-		if path := agyChildPath(ref.logURI, ref.convID); path != "" {
-			c := agyChildFor(path, ref.convID)
+		if childPath != "" {
+			c := agyChildFor(childPath, ref.convID)
 			c.mu.Lock()
 			c.sync(firstString(input, "prompt", "Prompt"))
 			cst := c.state()
 			c.mu.Unlock()
 			if hasManaged {
-				agyApplyManagedState(&cst, ms)
+				agyApplyManagedStateWithWake(&cst, ms, wakeAt)
 			}
 			status, reason := agyEffectiveStatus(cst.Status, cst.LastAt, alive, turnAt)
 			if reason == "" {
 				reason = cst.Reason
 			}
 			if status != "" && status != curStatus {
-				// Allow re-activating a stopped (interrupted) subagent back to
-				// running only when the parent process is alive and the child
-				// transcript has fresh activity newer than ended_at.
-				if curStatus == "stopped" && status == "running" {
+				// Allow re-activating a terminal subagent back to running only
+				// when the parent process is alive and the child transcript has
+				// fresh SYSTEM_MESSAGE/USER_INPUT/PLANNER_RESPONSE activity newer
+				// than ended_at.
+				if curStatus != "" && curStatus != "running" && status == "running" {
 					canReactivate := false
-					if alive && (curReason == "" || curReason == "interrupted") {
-						if lastT, ok1 := agyParseTime(cst.LastAt); ok1 {
+					if alive {
+						if lastT, ok1 := agyParseTime(cst.LastActiveAt); ok1 {
 							endedAtStr := strOr(task.Value("ended_at"))
 							if endedAtStr == "" {
 								if !turnAt.IsZero() && lastT.After(turnAt) {
@@ -372,7 +383,7 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 					}
 				}
 			}
-			if !stale && idx < lastZeroListIdx {
+			if !stale && effIdx < lastZeroListIdx {
 				stale = true
 				reason = "not_active"
 				endedAt = lastZeroListAt
@@ -380,7 +391,7 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 			if !stale {
 				roleKey := strings.ToLower(firstString(input, "Role", "role", "description"))
 				if roleKey != "" {
-					if kIdx, ok := killedRoleIdx[roleKey]; ok && idx < kIdx {
+					if kIdx, ok := killedRoleIdx[roleKey]; ok && effIdx < kIdx {
 						stale = true
 						reason = "killed"
 						endedAt = killedRoleAt[roleKey]
@@ -650,9 +661,19 @@ func (m *Manager) antigravityAgentTranscript(s *Session, agent string, ref agyCh
 	if model == "" {
 		model = strOr(input.Value("model"))
 	}
+	descVal := input.Value("description")
+	subTypeVal := input.Value("subagent_type")
+	if task != nil {
+		if strOr(descVal) == "" {
+			descVal = task.Value("description")
+		}
+		if strOr(subTypeVal) == "" {
+			subTypeVal = task.Value("subagent_type")
+		}
+	}
 	data.Set("signature", strOr(data.Value("signature"))+"|"+status+"|"+reason)
-	data.Set("agent", pyjson.NewObject("id", agent, "name", call.Value("name"), "description", input.Value("description"),
-		"subagent_type", input.Value("subagent_type"), "model", model, "status", status, "reason", reason,
+	data.Set("agent", pyjson.NewObject("id", agent, "name", call.Value("name"), "description", descVal,
+		"subagent_type", subTypeVal, "model", model, "status", status, "reason", reason,
 		"conversation_id", ref.convID, "log_uri", ref.logURI, "task", agentTask, "output", lastChars(st.LastMessage, 4000)))
 	return shapeTranscript(data, found, o), nil
 }

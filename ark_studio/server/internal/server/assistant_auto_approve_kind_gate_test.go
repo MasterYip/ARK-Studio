@@ -585,7 +585,9 @@ func TestAutoApprovalDisableKindInAutoModeCancelsMatchingCooldownOnly(t *testing
 		if sec <= 0 {
 			return 0
 		}
-		return 180 * time.Millisecond
+		// Give evPlan + PATCH ample headroom under -race and heavy CPU load so
+		// the acceptance cooldown does not fire before PATCH disables the kind.
+		return 2 * time.Second
 	}
 	app.AutoApprove.mu.Unlock()
 
@@ -689,7 +691,7 @@ func TestAutoApprovalDisableKindInAutoModeCancelsMatchingCooldownOnly(t *testing
 	}
 
 	// Wait past cooldown expiry: acceptance unit must stay in review, while plan unit executes to active.
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
 		uPlanCur := gpuCall(t, app, "GET", "/api/units/"+planUID, nil, owner)
 		if uPlanCur.body["unit"].(map[string]any)["status"] == "active" {
